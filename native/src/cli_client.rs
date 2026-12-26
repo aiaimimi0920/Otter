@@ -98,24 +98,30 @@ pub(crate) fn send_raw_to_pipe(name: &str, frame: &[u8]) -> Result<CliResponse, 
     decode_response(&body).map_err(|e| PipeError::Protocol(e.into()))
 }
 fn emit(resp: &CliResponse, want_json: bool) {
+    use otter_core::native_ocr_codes::inert_text;
     if want_json {
         if let Ok(line) = serde_json::to_string(resp) {
-            let _ = writeln!(std::io::stdout(), "{line}");
+            let _ = writeln!(std::io::stdout(), "{}", inert_text(&line));
         }
     } else if resp.ok {
         if let Some(msg) = &resp.message {
-            let _ = writeln!(std::io::stdout(), "{msg}");
+            let _ = writeln!(std::io::stdout(), "{}", inert_text(msg));
         } else if let Some(data) = &resp.data {
             if let Some(text) = data.get("fullText").and_then(|v| v.as_str()) {
-                let _ = writeln!(std::io::stdout(), "{text}");
+                let _ = writeln!(std::io::stdout(), "{}", inert_text(text));
             } else if let Ok(pretty) = serde_json::to_string_pretty(data) {
-                let _ = writeln!(std::io::stdout(), "{pretty}");
+                let _ = writeln!(std::io::stdout(), "{}", inert_text(&pretty));
             }
         }
     } else {
         let code = resp.error_code.as_deref().unwrap_or("E_ERROR");
         let msg = resp.message.as_deref().unwrap_or("Failed");
-        let _ = writeln!(std::io::stderr(), "{code}: {msg}");
+        let _ = writeln!(
+            std::io::stderr(),
+            "{}: {}",
+            inert_text(code),
+            inert_text(msg)
+        );
     }
 }
 

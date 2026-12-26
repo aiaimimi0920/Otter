@@ -154,6 +154,45 @@ fn writes_png_and_webp_atomically_without_overwrite_and_formats_markdown() {
 }
 
 #[test]
+fn vault_links_cannot_be_closed_by_a_window_title() {
+    let dir = TempVault::new();
+    let cancel = AtomicBool::new(false);
+    for (wiki, template) in [
+        (true, "![[{{name}}]]"),
+        (false, otter_core::wave3_prefs::VAULT_PRESET_MARKDOWN),
+    ] {
+        let prefs = VaultExportPrefs {
+            directory: dir.0.to_str().unwrap().into(),
+            template: template.into(),
+            ..Default::default()
+        };
+        let (path, md) = execute_export(
+            &prefs,
+            "截图 ]](x)#^%20",
+            Payload::Flat(sample_image()),
+            &cancel,
+        )
+        .unwrap();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        assert!(path.is_file() && name.starts_with("截图"));
+        assert!(
+            !name.contains([' ', ']', '(', ')', '#', '^', '%']),
+            "{name}"
+        );
+        assert_eq!(
+            md,
+            if wiki {
+                format!("![[{name}]]")
+            } else {
+                format!("![{stem}](./assets/{name})")
+            }
+        );
+    }
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+}
+
+#[test]
 fn rejects_relative_traversal_unc_and_unconfigured_vault_directories() {
     let cancel = AtomicBool::new(false);
     for dir in [

@@ -293,7 +293,18 @@ fn stage_export(
         target,
         file,
         prefs: prefs.clone(),
-        stem: stem.to_owned(),
+        // Window titles can contain wiki delimiters, URL escapes and fragments.
+        // Allocate the safe name first so both templates use the file actually saved.
+        stem: stem
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect(),
     })
 }
 

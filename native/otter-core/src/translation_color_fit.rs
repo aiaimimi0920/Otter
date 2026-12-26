@@ -195,6 +195,11 @@ impl Field {
         }
     }
 
+    // Equal corners alone do not exclude a gradient or ink along an edge.
+    pub(crate) fn is_solid(&self, paper: Rgb) -> bool {
+        self.corners == [paper; 4] && self.edges.iter().flatten().all(|&rgb| rgb == paper)
+    }
+
     #[inline]
     pub(crate) fn row(&self, r: PixelRect, y: usize) -> impl Iterator<Item = Rgb> + '_ {
         // Keep subpixel precision in the axis step; bound the inner Coons products to i32.

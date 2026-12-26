@@ -7,16 +7,35 @@ use crate::{
 use std::{cmp::Ordering, collections::BinaryHeap};
 
 pub const FMM_TILE_LIMIT: usize = 512;
-const FMM_RADIUS: isize = 4;
+// Horizontal half-width of each scanline in the radius-four disk, indexed
+// by |dy|. Preserve the original accumulation order, including at tile edges.
+const DISK: [usize; 5] = [4, 3, 3, 2, 0];
 const KNOWN: u8 = 0;
 const BAND: u8 = 1;
 const INSIDE: u8 = 2;
 const LARGE_T: f32 = 1.0e9;
 
+#[test]
+fn full_tile_fits_compact_scratch_and_repairs_the_last_pixel() {
+    let n = FMM_TILE_LIMIT;
+    assert!(scratch_bytes(n, n).unwrap() <= 25 * n * n);
+    let mut mask = vec![0; n * n];
+    let mut pixels = [40u8, 80, 160, 255].repeat(n * n);
+    mask[n * n - 1] = 1;
+    let last = pixels.len() - 4;
+    pixels[last..].copy_from_slice(&[0, 0, 0, 128]);
+    run_tile(&mut pixels, n, n, &mask, &|| false).unwrap();
+    assert_eq!(&pixels[last..], &[20, 40, 80, 128]);
+    assert!(pixels[..last]
+        .chunks_exact(4)
+        .all(|p| p == [40, 80, 160, 255]));
+}
+
 #[derive(Clone, Copy)]
 struct HeapItem {
     dist: f32,
-    idx: usize,
+    // The largest accepted tile contains only 512 * 512 pixels.
+    idx: u32,
 }
 
 impl PartialEq for HeapItem {
@@ -43,8 +62,9 @@ impl Ord for HeapItem {
 /// Scratch memory upper bound in bytes for a `w * h` tile.
 pub(crate) fn scratch_bytes(w: usize, h: usize) -> Option<usize> {
     let area = w.checked_mul(h)?;
-    // Float RGB, flags, distance, alpha and a bounded narrow-band heap.
-    area.checked_mul(12 + 1 + 4 + 1 + std::mem::size_of::<HeapItem>())
+    // Float RGB, flags, distance and a bounded narrow-band heap. Alpha stays
+    // in the original patch until the final in-place write.
+    area.checked_mul(12 + 1 + 4 + std::mem::size_of::<HeapItem>())
 }
 
 /// Inpaint pixels where `mask[i] != 0` inside a `w x h` PBGRA buffer (`rgba` in-place).
@@ -69,11 +89,9 @@ pub(crate) fn run_tile(
     let mut rgb = vec![[0f32; 3]; area];
     let mut flags = vec![KNOWN; area];
     let mut dist = vec![0.0f32; area];
-    let mut alpha = vec![255u8; area];
 
     for i in 0..area {
         let px = &patch_bgra[i * 4..i * 4 + 4];
-        alpha[i] = px[3];
         let s = color::straight(px);
         rgb[i] = [f32::from(s[0]), f32::from(s[1]), f32::from(s[2])];
         if mask[i] != 0 {
@@ -99,7 +117,7 @@ pub(crate) fn run_tile(
                 dist[idx] = solve_eikonal(x, y, w, h, &flags, &dist);
                 heap.push(HeapItem {
                     dist: dist[idx],
-                    idx,
+                    idx: idx as u32,
                 });
             }
         }
@@ -107,7 +125,7 @@ pub(crate) fn run_tile(
 
     let mut steps = 0usize;
     while let Some(item) = heap.pop() {
-        let idx = item.idx;
+        let idx = item.idx as usize;
         if flags[idx] == KNOWN {
             continue;
         }
@@ -138,7 +156,10 @@ pub(crate) fn run_tile(
                 }
                 dist[nidx] = t;
                 flags[nidx] = BAND;
-                heap.push(HeapItem { dist: t, idx: nidx });
+                heap.push(HeapItem {
+                    dist: t,
+                    idx: nidx as u32,
+                });
             }
         }
     }
@@ -148,7 +169,7 @@ pub(crate) fn run_tile(
         if mask[i] == 0 {
             continue;
         }
-        let a = alpha[i];
+        let a = patch_bgra[i * 4 + 3];
         let s: Rgb = [
             rgb[i][0].round().clamp(0.0, 255.0) as u8,
             rgb[i][1].round().clamp(0.0, 255.0) as u8,
@@ -219,29 +240,27 @@ fn telea_sample(
     let tp = dist[idx];
     let (gx_t, gy_t) = dist_gradient(x, y, w, h, flags, dist);
 
-    let y0 = (y as isize - FMM_RADIUS).max(0) as usize;
-    let y1 = (y as isize + FMM_RADIUS).min(h as isize - 1) as usize;
-    let x0 = (x as isize - FMM_RADIUS).max(0) as usize;
-    let x1 = (x as isize + FMM_RADIUS).min(w as isize - 1) as usize;
-    let r2_max = (FMM_RADIUS * FMM_RADIUS) as f32;
+    let radius = DISK.len() - 1;
+    let y0 = y.saturating_sub(radius);
+    let y1 = (y + radius).min(h - 1);
 
     let mut sum = [0.0f32; 3];
     let mut w_sum = 0.0f32;
     let mut plain_sum = [0.0f32; 3];
-    let mut plain_w = 0.0f32;
 
     for qy in y0..=y1 {
+        let reach = DISK[y.abs_diff(qy)];
+        let x0 = x.saturating_sub(reach);
+        let x1 = (x + reach).min(w - 1);
         let dy = y as f32 - qy as f32;
         for qx in x0..=x1 {
             let qidx = qy * w + qx;
+            // The center is still BAND until this estimate returns.
             if flags[qidx] != KNOWN {
                 continue;
             }
             let dx = x as f32 - qx as f32;
             let d2 = dx * dx + dy * dy;
-            if d2 < 0.5 || d2 > r2_max {
-                continue;
-            }
             let d = d2.sqrt();
             let dir = ((gx_t * dx + gy_t * dy) / d).abs().max(1.0e-3);
             let dst = 1.0 / d2;
@@ -252,7 +271,6 @@ fn telea_sample(
             plain_sum[0] += weight * qrgb[0];
             plain_sum[1] += weight * qrgb[1];
             plain_sum[2] += weight * qrgb[2];
-            plain_w += weight;
 
             let (ix, iy) = image_gradient(qx, qy, w, h, flags, rgb);
             for c in 0..3 {
@@ -269,9 +287,9 @@ fn telea_sample(
     }
     // Blend 70% gradient-continued + 30% direct weighted mean for crisp stripes without overshoot.
     [
-        ((sum[0] / w_sum) * 0.7 + (plain_sum[0] / plain_w) * 0.3).clamp(0.0, 255.0),
-        ((sum[1] / w_sum) * 0.7 + (plain_sum[1] / plain_w) * 0.3).clamp(0.0, 255.0),
-        ((sum[2] / w_sum) * 0.7 + (plain_sum[2] / plain_w) * 0.3).clamp(0.0, 255.0),
+        ((sum[0] / w_sum) * 0.7 + (plain_sum[0] / w_sum) * 0.3).clamp(0.0, 255.0),
+        ((sum[1] / w_sum) * 0.7 + (plain_sum[1] / w_sum) * 0.3).clamp(0.0, 255.0),
+        ((sum[2] / w_sum) * 0.7 + (plain_sum[2] / w_sum) * 0.3).clamp(0.0, 255.0),
     ]
 }
 

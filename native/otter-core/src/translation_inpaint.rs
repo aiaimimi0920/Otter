@@ -74,12 +74,12 @@ pub fn inpaint_block_cancellable(
     let _scratch =
         pixels::reserve(area + (rect.width + rect.height) * 6 + 128 + frost::scratch_bytes(rect))
             .ok_or(Error::Budget)?;
-    let lease = pixels::reserve(area * 4).ok_or(Error::Budget)?;
+    let allocate = || pixels::reserve(area * 4).ok_or(Error::Budget);
     let mut field = Field::sample(source, size, rect);
     let center = (block.x + block.width / 2, block.y + block.height / 2);
     let background = field.tint();
     let mut ink = [(0u32, [0; 3]); 256];
-    let mut patched = vec![0; area * 4];
+    let center_offset = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
     let pairs = |y| {
         let i = ((rect.y + y) * width + rect.x) * 4;
         source[i..i + rect.width * 4].chunks_exact(4)
@@ -94,12 +94,14 @@ pub fn inpaint_block_cancellable(
         true
     };
     let mut use_frost = force_frosted;
-    let final_background = if force_frosted {
+    let (pixels, final_background) = if force_frosted {
+        let lease = allocate()?;
+        let mut patched = vec![0; area * 4];
         frost::render(source, size, rect, background, &mut patched, |original| {
             record(original, background);
         });
-        let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
-        color::straight(&patched[i..i + 4])
+        let bg = color::straight(&patched[center_offset..]);
+        (Pixels::from_reserved(patched, lease), bg)
     } else if field.photographic {
         // On textured backgrounds a colour threshold can mark the entire patch as
         // ink, leaving FMM no seeds. Keep the padding as context, never as a target.
@@ -116,7 +118,9 @@ pub fn inpaint_block_cancellable(
                 }
             }
         }
-        match crate::magic_inpaint::inpaint_with_mask(
+        // The solver returns the exact padded rectangle with its own lease.
+        // Allocate a separate output only if we actually need the fallback.
+        let pixels = match crate::magic_inpaint::inpaint_with_mask(
             source,
             size,
             rect,
@@ -124,23 +128,41 @@ pub fn inpaint_block_cancellable(
             crate::magic_inpaint::InpaintEngine::TeleaFmm,
             cancelled,
         ) {
-            Ok(fmm_patch) => {
-                patched.copy_from_slice(&fmm_patch.pixels);
-                let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
-                color::straight(&patched[i..i + 4])
-            }
+            Ok(fmm_patch) => fmm_patch.pixels,
             Err(crate::magic_inpaint::InpaintError::Cancelled) => return Err(Error::Cancelled),
             Err(_) => {
                 use_frost = true;
+                let lease = allocate()?;
+                let mut patched = vec![0; area * 4];
                 frost::render(source, size, rect, background, &mut patched, |_| {});
-                let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
-                color::straight(&patched[i..i + 4])
+                Pixels::from_reserved(patched, lease)
             }
-        }
+        };
+        let bg = color::straight(&pixels[center_offset..]);
+        (pixels, bg)
     } else {
+        let lease = allocate()?;
+        let mut patched = vec![0; area * 4];
         field.exclude_neighbor_ink(source, width, rect);
+        let solid = field.is_solid(background);
         surfaces::seed(source, width, rect, background, &mut patched);
         let mut mask = vec![MASK_REACH; area];
+        // Read the center in straight RGB before replacing the temporary tags
+        // with premultiplied output. The center can be on an inline label.
+        let center_rgb = if patched[center_offset + 3] != 0 {
+            patched[center_offset..center_offset + 3]
+                .try_into()
+                .unwrap()
+        } else if solid {
+            background
+        } else {
+            field
+                .row(rect, center.1 - rect.y)
+                .nth(center.0 - rect.x)
+                .unwrap()
+        };
+        let paper = [background[2], background[1], background[0], 255];
+        let mut needs_feather = false;
         for (y, (out, mask)) in patched
             .chunks_exact_mut(rect.width * 4)
             .zip(mask.chunks_exact_mut(rect.width))
@@ -149,57 +171,48 @@ pub fn inpaint_block_cancellable(
             if y % 32 == 0 && cancelled() {
                 return Err(Error::Cancelled);
             }
-            for (((bg, original), dst), distance) in field
-                .row(rect, y)
-                .zip(pairs(y))
-                .zip(out.chunks_exact_mut(4))
-                .zip(mask)
-            {
-                let bg = if dst[3] != 0 {
+            let mut colors = field.row(rect, y);
+            for ((original, dst), distance) in pairs(y).zip(out.as_chunks_mut::<4>().0).zip(mask) {
+                if solid && dst[3] == 0 && original == paper {
+                    *dst = paper;
+                    continue;
+                }
+                let fitted = if solid {
+                    background
+                } else {
+                    colors.next().unwrap()
+                };
+                let tagged = dst[3] != 0;
+                let bg = if tagged {
                     [dst[0], dst[1], dst[2]]
                 } else {
-                    dst[..3].copy_from_slice(&bg);
-                    bg
+                    fitted
                 };
                 let rgb = color::straight(original);
+                let [r, g, b] = frost::premultiply(bg, original[3]);
+                *dst = [b, g, r, original[3]];
                 // Also erase isolated low-contrast fringes inside confirmed faces,
                 // without adding them to the replacement text colour histogram.
-                if record(rgb, bg) || (dst[3] != 0 && rgb != bg) {
+                if record(rgb, bg) || (tagged && rgb != bg) {
                     *distance = 0;
+                } else {
+                    // Distance only affects non-ink pixels that would actually
+                    // change. Compare encoded bytes to include alpha rounding.
+                    needs_feather |= dst[..] != *original;
                 }
             }
         }
-        let i = ((center.1 - rect.y) * rect.width + center.0 - rect.x) * 4;
-        let center_rgb = [patched[i], patched[i + 1], patched[i + 2]];
-        dilate(&mut mask, rect.width);
-        for (y, (out, mask)) in patched
-            .chunks_exact_mut(rect.width * 4)
-            .zip(mask.chunks_exact(rect.width))
-            .enumerate()
-        {
-            for ((dst, base), distance) in out.chunks_exact_mut(4).zip(pairs(y)).zip(mask) {
-                let orig = [base[2], base[1], base[0]];
-                let [r, g, b] = if *distance == MASK_REACH {
-                    orig
-                } else {
-                    let rgb = frost::premultiply([dst[0], dst[1], dst[2]], base[3]);
-                    match distance {
-                        0..=2 => rgb,
-                        3 => color::mix(orig, rgb, 171),
-                        _ => color::mix(orig, rgb, 85),
-                    }
-                };
-                dst.copy_from_slice(&[b, g, r, base[3]]);
-            }
+        if needs_feather {
+            feather(source, width, rect, &mut patched, &mut mask, cancelled)?;
         }
-        center_rgb
+        (Pixels::from_reserved(patched, lease), center_rgb)
     };
     if cancelled() {
         return Err(Error::Cancelled);
     }
     Ok(Patch {
         rect,
-        pixels: Pixels::from_reserved(patched, lease),
+        pixels,
         kind: if use_frost {
             BackdropKind::FrostedScrim
         } else {
@@ -208,6 +221,50 @@ pub fn inpaint_block_cancellable(
         background: final_background,
         ink: color::calibrate(median(ink).unwrap_or(final_background), final_background),
     })
+}
+
+fn feather(
+    source: &[u8],
+    width: usize,
+    rect: PixelRect,
+    patched: &mut [u8],
+    mask: &mut [u8],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), Error> {
+    dilate(mask, rect.width);
+    for (y, (out, distances)) in patched
+        .chunks_exact_mut(rect.width * 4)
+        .zip(mask.chunks_exact(rect.width))
+        .enumerate()
+    {
+        if y % 32 == 0 && cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let i = ((rect.y + y) * width + rect.x) * 4;
+        let base = &source[i..i + rect.width * 4];
+        for ((dst, orig), &d) in out
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(base.as_chunks::<4>().0)
+            .zip(distances)
+        {
+            match d {
+                0..=2 => (),
+                3 | 4 => {
+                    let [b, g, r, a] = *dst;
+                    let bg = color::mix(
+                        [orig[0], orig[1], orig[2]],
+                        [b, g, r],
+                        if d == 3 { 171 } else { 85 },
+                    );
+                    *dst = [bg[0], bg[1], bg[2], a];
+                }
+                _ => *dst = *orig,
+            }
+        }
+    }
+    Ok(())
 }
 
 fn median(histogram: [(u32, Rgb); 256]) -> Option<Rgb> {

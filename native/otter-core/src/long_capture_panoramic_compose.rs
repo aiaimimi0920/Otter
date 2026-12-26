@@ -184,7 +184,6 @@ fn render(
                 continue;
             }
             let dst_row = line * stride;
-            let src_bytes = item.frame.span(0, fw, ly);
             let mut full = sx0 == left && sx1 == right && chrome.is_none();
             // A retained toolbar is a single surface. A sidebar or the FAB
             // halo must not punch holes through its border or icons.
@@ -200,25 +199,22 @@ fn render(
                 && covered[line] == Row::Empty
             {
                 let dst = &mut pixels[dst_row..dst_row + stride];
-                dst.copy_from_slice(&src_bytes);
+                item.frame.copy_opaque_row(ly, dst);
                 if let Some((column, retained)) = sidebar {
                     let lo = column.lo as usize * 4;
                     let hi = column.hi as usize * 4;
                     if let Some(row) = retained {
-                        dst[lo..hi].copy_from_slice(&row[lo..hi]);
+                        super::archive::copy_opaque(&mut dst[lo..hi], &row[lo..hi]);
                     } else {
                         provisional += u64::from(column.hi - column.lo);
                         let [b, g, r] = column.bg;
                         dst[lo..hi].as_chunks_mut::<4>().0.fill([b, g, r, 255]);
                     }
                 }
-                // Source alpha can be undefined in desktop captures.
-                for px in dst.chunks_exact_mut(4) {
-                    px[3] = 255;
-                }
                 covered[line] = Row::Full;
                 continue;
             }
+            let src_bytes = item.frame.span(0, fw, ly);
             for col in 0..sx1 - sx0 {
                 let gx = if reverse_x { sx1 - 1 - col } else { sx0 + col };
                 if chrome.as_ref().is_some_and(|r| r.contains(&gx)) {

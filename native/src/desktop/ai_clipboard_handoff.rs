@@ -81,8 +81,13 @@ fn failure() -> Error {
     Error::new(E_FAIL, text("ai-path-failed"))
 }
 pub(super) fn eligible(s: &State) -> bool {
-    // This handoff does not compose extension overlays or in-image translation.
-    display_snapshot::static_pin_ready(s) && s.canvas.borrow().extension_views.is_none()
+    // The extension pump also binds empty view sets on ordinary static pins.
+    display_snapshot::static_pin_ready(s)
+        && s.canvas
+            .borrow()
+            .extension_views
+            .as_ref()
+            .is_none_or(|views| views.is_empty())
 }
 pub(super) fn bundle_eligible(s: &State) -> bool {
     super::pin_egress_shortcuts::eligible(s)

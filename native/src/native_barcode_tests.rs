@@ -83,6 +83,48 @@ fn decodes_synthetic_qr_and_marks_uri_inert() {
 }
 
 #[test]
+fn quick_access_qr_offers_copyable_text_without_changing_raw_data() {
+    let text = " x\0y\x1b[31m ";
+    let (w, h, pixels) = render_qr_pbgra(text, 6, 24);
+    let cancel = AtomicBool::new(false);
+    assert_eq!(decode_codes(w, h, &pixels, &cancel)[0].text, text);
+    assert_eq!(
+        decode_primary_qr(w, h, &pixels, &cancel).as_deref(),
+        Some(r" x\u0000y\u001b[31m ")
+    );
+}
+
+#[test]
+fn same_value_in_two_symbologies_keeps_qr_and_one_copy_line() {
+    let (w, h, mut pixels) = render_code128_123456(3, 120);
+    let (qw, qh, qr) = render_qr_pbgra("123456", 6, 24);
+    pixels.resize((w * (h + qh) * 4) as usize, 255);
+    for y in 0..qh {
+        let dst = (((h + y) * w + (w - qw) / 2) * 4) as usize;
+        pixels[dst..dst + (qw * 4) as usize]
+            .copy_from_slice(&qr[(y * qw * 4) as usize..((y + 1) * qw * 4) as usize]);
+    }
+    let cancel = AtomicBool::new(false);
+    let codes = decode_codes(w, h + qh, &pixels, &cancel);
+    for format in ["QR_CODE", "CODE_128"] {
+        assert!(
+            codes
+                .iter()
+                .any(|c| c.format == format && c.text == "123456"),
+            "{codes:?}"
+        );
+    }
+    assert_eq!(
+        decode_primary_qr(w, h + qh, &pixels, &cancel).as_deref(),
+        Some("123456")
+    );
+    assert_eq!(
+        otter_core::native_ocr_codes::merge_ocr_and_codes_text("", &codes),
+        "123456"
+    );
+}
+
+#[test]
 fn decodes_synthetic_code128_barcode() {
     let (w, h, pixels) = render_code128_123456(3, 120);
     let cancel = AtomicBool::new(false);

@@ -143,7 +143,7 @@ fn named_pipe_round_trip_handles_history_privacy_redline_and_oversized_frame() {
 fn pipe_ocr_reads_a_local_png_without_ui_and_shutdown_interrupts_pending_ui() {
     let pipe = unique_test_pipe();
     let mut server = Server::start_at(pipe.clone(), Arc::new(|| {})).unwrap();
-    let text = "https://example.invalid/inert";
+    let text = " https://example.invalid/inert\0\x1b[31m ";
     let (width, height, pixels) = crate::native_barcode::tests::render_qr_pbgra(text, 6, 24);
     let png = crate::desktop::export::png_raw(
         &crate::desktop::image::Image {
@@ -170,7 +170,9 @@ fn pipe_ocr_reads_a_local_png_without_ui_and_shutdown_interrupts_pending_ui() {
     assert!(result.ok, "{result:?}");
     let data = result.data.unwrap();
     assert_eq!(data["codes"][0]["text"], text);
-    assert!(data["fullText"].as_str().unwrap().contains(text));
+    let full = data["fullText"].as_str().unwrap();
+    assert!(full.contains(r"https://example.invalid/inert\u0000\u001b[31m"));
+    assert!(!full.contains(['\0', '\x1b']));
     assert!(data["textBlocks"].is_array());
     assert_eq!(data["text"], data["fullText"]);
     assert!(data["blocks"].is_array());

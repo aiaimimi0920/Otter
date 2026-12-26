@@ -3,6 +3,7 @@
 //! Decoded payloads (including URI schemes) are strictly inert copyable text — never executable links.
 use serde::Serialize;
 use serde_json::Value;
+use std::{borrow::Cow, fmt::Write};
 
 const MAX_CODES: usize = 16;
 const MAX_CODE_TEXT_BYTES: usize = 8192;
@@ -48,6 +49,28 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     &value[..end]
 }
 
+/// Keep untrusted text copyable through CF_UNICODETEXT and inert in terminals.
+/// JSON-compatible escapes also preserve values when applied to serialized CLI output.
+pub fn inert_text(text: &str) -> Cow<'_, str> {
+    let mut start = 0;
+    let mut out = String::new();
+    for (i, c) in text.char_indices() {
+        if matches!(c, '\n' | '\t') || (c == '\r' && text[i + 1..].starts_with('\n')) {
+            continue;
+        }
+        if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            out.push_str(&text[start..i]);
+            write!(out, "\\u{:04x}", c as u32).expect("writing to String");
+            start = i + c.len_utf8();
+        }
+    }
+    if start == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[start..]);
+    Cow::Owned(out)
+}
+
 /// Merge plain OCR text and decoded code payloads without duplicating values already present.
 pub fn merge_ocr_and_codes_text(ocr_text: &str, codes: &[DecodedCode]) -> String {
     let base = ocr_text.trim();
@@ -71,7 +94,11 @@ pub fn merge_ocr_and_codes_text(ocr_text: &str, codes: &[DecodedCode]) -> String
         seen.push(trimmed);
         parts.push(trimmed);
     }
-    parts.join("\n")
+    let merged = parts.join("\n");
+    match inert_text(&merged) {
+        Cow::Borrowed(_) => merged,
+        Cow::Owned(safe) => safe,
+    }
 }
 
 /// Serialize decoded codes into the `neuro.official/ocr.codes.v1` pure-data JSON schema.
@@ -85,7 +112,7 @@ pub fn to_codes_attachment_payload(
         .take(MAX_CODES)
         .filter(|c| !c.text.trim().is_empty())
         .map(|c| {
-            let text = truncate_utf8(c.text.trim(), MAX_CODE_TEXT_BYTES);
+            let text = truncate_utf8(&c.text, MAX_CODE_TEXT_BYTES);
             let mut obj = crate::json_obj_lit! {
                 "format" => c.format.as_str(),
                 "text" => text,
@@ -177,6 +204,10 @@ pub fn append_codes_to_surface_scene(
                 (cx, cy, cw, ch)
             }
         };
+        let display = inert_text(raw_text);
+        if display.len() > MAX_CODE_TEXT_BYTES {
+            continue;
+        }
         let node = crate::json_obj_lit! {
             "id" => format!("ocr-code-{index}"),
             "type" => "stack",
@@ -196,7 +227,7 @@ pub fn append_codes_to_surface_scene(
                 "id" => format!("ocr-code-text-{index}"),
                 "type" => "text",
                 "props" => crate::json_obj_lit! {
-                    "text" => raw_text,
+                    "text" => display.as_ref(),
                     "selectable" => true,
                 },
                 "layout" => crate::json_obj_lit! {
@@ -211,10 +242,12 @@ pub fn append_codes_to_surface_scene(
             }],
         };
         let approx = serde_json::to_vec(&node).map_or(usize::MAX, |b| b.len());
-        if used_bytes.saturating_add(approx).saturating_add(1) > MAX_SCENE_BYTES {
+        used_bytes = used_bytes
+            .saturating_add(approx)
+            .saturating_add(usize::from(!children.is_empty()));
+        if used_bytes > MAX_SCENE_BYTES {
             break;
         }
-        used_bytes += approx;
         children.push(node);
     }
 }
@@ -222,6 +255,54 @@ pub fn append_codes_to_surface_scene(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_bytes_are_visible_only_on_text_surfaces() {
+        let codes = [DecodedCode {
+            format: "QR_CODE".into(),
+            text: " 注\0意\x1b[31m\u{202e} ".into(),
+            bounds: None,
+        }];
+        let shown = r"注\u0000意\u001b[31m\u202e";
+        assert_eq!(
+            merge_ocr_and_codes_text("A\r\nB\tC", &codes),
+            format!("A\r\nB\tC\n{shown}")
+        );
+        let mut scene = serde_json::json!({"id":"ocr-overlay-root", "children":[]});
+        append_codes_to_surface_scene(&mut scene, 300, 200, &codes);
+        assert_eq!(
+            scene["children"][0]["children"][0]["props"]["text"],
+            format!(" {shown} ")
+        );
+        let payload = to_codes_attachment_payload(300, 200, &codes);
+        assert_eq!(payload["codes"][0]["text"], codes[0].text);
+        let line = serde_json::to_string(&payload).unwrap();
+        let safe = inert_text(&line);
+        assert!(!safe.contains('\u{202e}'));
+        assert_eq!(serde_json::from_str::<Value>(&safe).unwrap(), payload);
+        assert_eq!(inert_text("A\rB\u{9b}"), r"A\u000dB\u009b");
+    }
+
+    #[test]
+    fn scene_budget_includes_all_array_separators() {
+        let codes = vec![
+            DecodedCode {
+                format: "QR_CODE".into(),
+                text: "a".into(),
+                bounds: None
+            };
+            4
+        ];
+        let mut scene = serde_json::json!({"id":"ocr-overlay-root", "children":[], "padding":""});
+        let mut probe = scene.clone();
+        append_codes_to_surface_scene(&mut probe, 300, 200, &codes);
+        scene["padding"] = Value::String(
+            "p".repeat(MAX_SCENE_BYTES + 1 - serde_json::to_vec(&probe).unwrap().len()),
+        );
+        append_codes_to_surface_scene(&mut scene, 300, 200, &codes);
+        assert_eq!(scene["children"].as_array().unwrap().len(), 3);
+        assert!(serde_json::to_vec(&scene).unwrap().len() <= MAX_SCENE_BYTES);
+    }
 
     #[test]
     fn merges_deduplicates_and_marks_uri_payloads_inert_without_events() {

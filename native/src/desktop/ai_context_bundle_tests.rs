@@ -10,6 +10,60 @@ fn point(x: f32, y: f32) -> Point {
 }
 
 #[test]
+fn masked_and_trimmed_text_is_not_recoverable_from_bundle_json() {
+    use otter_core::ai_vision_optimize::{Transform, TrimRect};
+    let image = Image {
+        width: 400,
+        height: 300,
+        pixels: vec![255; 400 * 300 * 4].into(),
+    };
+    let state = State::new(None, false).unwrap();
+    let mut editor = Editor::with_layers(crate::erase_layers::Layers {
+        size: (400, 300),
+        base: image.pixels.clone(),
+        annotation_size: None,
+        annotations: None,
+    })
+    .unwrap();
+    for (text, x, y) in [
+        ("hidden", 40., 50.),
+        ("visible", 220., 140.),
+        ("clipped", 120., 210.),
+    ] {
+        let note = TextAnnotation::new(text, "Arial", 12., false)
+            .unwrap()
+            .with_geometry(TextBox::new(80., 1.));
+        editor
+            .insert_text(point(x, y), point(80., 25.), note)
+            .unwrap()
+            .unwrap();
+    }
+    assert!(editor
+        .redact_rectangles(&[(point(30., 40.), point(130., 90.))])
+        .unwrap());
+    let context = Context::capture(&state, &image, &editor.export_snapshot(), false, 96).unwrap();
+    let mut t = Transform::identity(400, 300);
+    let raw = context.publish("test.png", &t).unwrap();
+    assert!(!raw.contains("hidden"));
+    assert!(raw.contains("visible") && raw.contains("clipped"));
+    t.trim = TrimRect {
+        x: 150,
+        y: 100,
+        width: 200,
+        height: 150,
+    };
+    t.output_size = [100, 75];
+    t.solid_margin_trimmed = true;
+    let json = context.publish("test.png", &t).unwrap();
+    let data: Value = serde_json::from_str(&json).unwrap();
+    let details = &data["details"];
+    assert_eq!(details["omittedLabels"], 2);
+    assert_eq!(details["annotations"].as_array().unwrap().len(), 1);
+    assert_eq!(details["annotations"][0]["text"], "visible");
+    assert!(!json.contains("hidden") && !json.contains("clipped"));
+}
+
+#[test]
 fn ai_bundle_only_describes_in_frame_labels_and_maps_both_kinds_of_leader() {
     let mut editor = Editor::with_layers(crate::erase_layers::Layers {
         size: (400, 300),

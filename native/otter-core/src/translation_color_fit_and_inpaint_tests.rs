@@ -44,6 +44,58 @@ fn channel_error(a: &[u8], b: &[u8]) -> u8 {
 }
 
 #[test]
+fn flat_paper_keeps_exact_feather_steps_and_ink() {
+    let measure = std::env::var_os("OTTER_STRIP_BENCH").is_some();
+    let size = (if measure { 1536 } else { 120 }, 56);
+    let block = PixelRect {
+        x: 8,
+        y: 8,
+        width: size.0 as usize - 16,
+        height: 32,
+    };
+    let paper = [236, 241, 252];
+    let ink = [14, 22, 33];
+    let faint = [230, 235, 246];
+    for fringe in [false, true] {
+        let mut bytes = [252, 241, 236, 255u8].repeat(size.0 as usize * size.1 as usize);
+        let mut expected = Vec::new();
+        let rect = block.padded(PADDING, (size.0 as usize, size.1 as usize));
+        for y in rect.y..rect.bottom() {
+            for x in rect.x..rect.right() {
+                let d = (x % 16).abs_diff(8).max(y.abs_diff(24).saturating_sub(9));
+                let rgb = if d == 0 {
+                    ink
+                } else if fringe && d <= 5 {
+                    faint
+                } else {
+                    paper
+                };
+                let i = (y * size.0 as usize + x) * 4;
+                bytes[i..i + 3].copy_from_slice(&[rgb[2], rgb[1], rgb[0]]);
+                let [r, g, b] = match d {
+                    0..=2 => paper,
+                    3 => color::mix(rgb, paper, 171),
+                    4 => color::mix(rgb, paper, 85),
+                    _ => rgb,
+                };
+                expected.extend([b, g, r, 255]);
+            }
+        }
+        let source = Pixels::from(bytes);
+        let n = if measure { 100 } else { 1 };
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            let patch = inpaint_block(&source, size, block, false).unwrap();
+            assert_eq!((patch.background, patch.ink), (paper, ink));
+            assert!(patch.pixels[..] == expected, "fringe={fringe}");
+        }
+        if measure {
+            eprintln!("flat fringe={fringe} {:?}", start.elapsed() / n);
+        }
+    }
+}
+
+#[test]
 fn translation_inpaint_preserves_linear_and_bilinear_fields() {
     for (name, gradient, alpha, ink) in [
         ("horizontal", (1, 0, 0), 255, [255; 3]),

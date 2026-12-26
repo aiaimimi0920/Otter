@@ -3,6 +3,51 @@ use super::*;
 use std::time::Instant;
 
 #[test]
+fn archived_strip_preserves_every_color_and_normalizes_undefined_alpha() {
+    use crate::long_capture::{archive, panoramic_compose::Raster};
+    let stop = AtomicBool::new(false);
+    let (w, h) = (301, 143);
+    let mut bytes = crop_world(0, 0, w, h).bytes().to_vec();
+    for (i, p) in bytes.chunks_exact_mut(4).enumerate() {
+        p[3] = i as u8;
+    }
+    let tile = Frame::new(w, h, bytes.clone().into()).unwrap();
+    let mut frames: Vec<_> = (0..5)
+        .map(|i| SpatialFrame {
+            x: -13,
+            y: i * i64::from(h),
+            frame: tile.clone(),
+        })
+        .collect();
+    archive::freeze(&mut frames, false, &stop);
+    assert!(frames[0].frame.archive.is_some());
+    let mask = StickyMask::empty();
+    let plan = Raster::new(
+        &frames,
+        &mask,
+        PanoramicCropMode::FullEnvelopeTransparent,
+        &stop,
+    )
+    .unwrap();
+    for p in bytes.chunks_exact_mut(4) {
+        p[3] = 255;
+    }
+    let (image, missing) = plan.compose_with_missing(&stop).unwrap();
+    assert_eq!(missing, 0);
+    assert!(image.pixels[..] == bytes.repeat(5));
+    let mut rows = bytes.chunks_exact(w as usize * 4).cycle();
+    let mut count = 0;
+    plan.rows(&stop, |row| {
+        assert!(row == rows.next().unwrap(), "row {count}");
+        count += 1;
+        Ok::<_, ()>(())
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(count, h * 5);
+}
+
+#[test]
 fn filled_strip_export_and_minimap_match_unfilled_continuous_page() {
     use crate::long_capture::panoramic_compose::{render_minimap, Raster};
     let stop = AtomicBool::new(false);

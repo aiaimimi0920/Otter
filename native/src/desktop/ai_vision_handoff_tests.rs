@@ -143,6 +143,11 @@ fn ai_vision_handoff_trims_resizes_optimal1568_remaps_callout_and_respects_priva
         let original =
             desktop::export::decode_png(fs::read(orig_data["pngPath"].as_str().unwrap()).unwrap());
         assert_eq!((original.width, original.height), (2400, 1600));
+        assert_eq!(&original.pixels[..4], &[20, 24, 32, 255]);
+        assert_eq!(
+            &original.pixels[(2400 * 200 + 200) * 4..][..4],
+            &[238, 242, 246, 255]
+        );
 
         // Private / force_redaction omits details and ocrText completely
         let mut pol = s.pin_interaction.get();

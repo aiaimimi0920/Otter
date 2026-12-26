@@ -343,13 +343,12 @@ pub fn inpaint_with_mask(
         patch[dst_off..dst_off + rect.width * 4]
             .copy_from_slice(&source[src_off..src_off + rect.width * 4]);
     }
-    let field = Field::sample(source, size, rect);
-    let use_fmm = match engine {
-        InpaintEngine::Auto => field.photographic,
-        InpaintEngine::UiGradient => false,
-        InpaintEngine::TeleaFmm => true,
-    };
-    if use_fmm {
+    // OCR already selected the photographic solver. Only auto selection and
+    // gradient reconstruction need to sample the exterior ring here.
+    let field = (engine != InpaintEngine::TeleaFmm)
+        .then(|| Field::sample(source, size, rect))
+        .filter(|f| engine == InpaintEngine::UiGradient || !f.photographic);
+    let Some(field) = field else {
         match run_fmm_tiled(&mut patch, rect.width, rect.height, mask, cancelled) {
             Ok(()) => {
                 return Ok(InpaintPatch {
@@ -363,7 +362,7 @@ pub fn inpaint_with_mask(
                 return Err(InpaintError::Budget);
             }
         }
-    }
+    };
     for (y, row) in patch.chunks_exact_mut(rect.width * 4).enumerate() {
         if y % 64 == 0 && cancelled() {
             return Err(InpaintError::Cancelled);

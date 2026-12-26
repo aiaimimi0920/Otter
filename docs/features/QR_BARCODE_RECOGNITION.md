@@ -4,6 +4,8 @@ Standalone pin OCR (`Ctrl+4`), silent OCR and CLI file OCR combine local Windows
 
 The default build scans QR, Data Matrix and PDF417 with the locked `rxing` readers and Code 128, EAN-13, EAN-8 and UPC-A with bounded local scan lines. Decoding uses a grayscale working image with a maximum edge of 1600 px. Very small, rotated or damaged symbols may not be recognized. This is separate from [projection invitation QR codes](QR_PROJECTION.md).
 
+Structured `codes` retain the decoded text, including surrounding spaces, and distinguish symbols by format and value. A QR code and a Code 128 barcode with the same value produce two records but only one copy line. Text cards and merged `fullText` show unsafe control and bidirectional override characters as visible escapes such as `\u001b`. Read `codes[].text` from parsed CLI JSON when exact values are needed; treat them as untrusted input.
+
 ### Authorized Loom OCR
 
 Loom owns capability packages, installation, authorization and decoded results. Otter dispatches commands

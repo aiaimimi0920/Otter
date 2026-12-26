@@ -145,7 +145,39 @@ pub(super) fn freeze(frames: &mut [SpatialFrame], vertical: bool, cancel: &Atomi
     }
 }
 
+pub(super) fn copy_opaque(dst: &mut [u8], src: &[u8]) {
+    debug_assert_eq!(dst.len(), src.len());
+    // Four pixels at a time without alignment or CPU feature requirements.
+    const ALPHA: u128 = 0xff000000_ff000000_ff000000_ff000000;
+    let (out, tail) = dst.as_chunks_mut::<16>();
+    let (input, rest) = src.as_chunks::<16>();
+    for (d, s) in out.iter_mut().zip(input) {
+        *d = (u128::from_le_bytes(*s) | ALPHA).to_le_bytes();
+    }
+    for (d, s) in tail
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(rest.as_chunks::<4>().0)
+    {
+        *d = [s[0], s[1], s[2], 255];
+    }
+}
+
 impl Frame {
+    // Copy directly across tile boundaries. Desktop captures have undefined
+    // alpha, so normalize it during the copy rather than rereading the row.
+    pub(super) fn copy_opaque_row(&self, y: u32, dst: &mut [u8]) {
+        debug_assert_eq!(dst.len(), self.width as usize * 4);
+        let mut x = 0;
+        while x < self.width {
+            let run = self.run(x, y);
+            let start = x as usize * 4;
+            copy_opaque(&mut dst[start..start + run.len()], run);
+            x += (run.len() / 4) as u32;
+        }
+    }
+
     pub(super) fn run(&self, x: u32, y: u32) -> &[u8] {
         if let Some(grid) = &self.archive {
             return grid.run(x, y);

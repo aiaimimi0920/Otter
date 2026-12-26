@@ -285,6 +285,15 @@ fn private_pin_offers_only_a_leased_flat_png_path_and_revokes_stale_publication(
         let root = Root::new();
         let doc = redacted_pin();
         let (h, s) = (doc.window.0, &*doc.state);
+        {
+            let mut c = s.canvas.borrow_mut();
+            c.extension_views = Some(
+                desktop::extension_visuals::Views::prepare(Vec::new(), [64.; 2])
+                    .unwrap()
+                    .bind(&c, None),
+            );
+        }
+        assert!(eligible(s), "an empty bound view has no overlay pixels");
         let menu = desktop::context_menu::build(s).unwrap();
         assert_eq!(
             GetMenuState(menu.0, COMMAND as u32, MF_BYCOMMAND),
@@ -329,8 +338,13 @@ fn private_pin_offers_only_a_leased_flat_png_path_and_revokes_stale_publication(
                     "superseded" => s.copy_authority.borrow().store(true, Ordering::Release),
                     "overlay" => {
                         let mut c = s.canvas.borrow_mut();
+                        let visual = crate::extension_visual::local_ocr(&serde_json::json!({
+                            "id":"ocr-overlay-root", "type":"stack", "children":[{
+                                "id":"ocr-code-text-0", "type":"text", "props":{"text":"Decoded", "selectable":true}
+                            }]
+                        }), 1).unwrap();
                         c.extension_views = Some(
-                            desktop::extension_visuals::Views::prepare(Vec::new(), [64.; 2])
+                            desktop::extension_visuals::Views::prepare(vec![visual], [64.; 2])
                                 .unwrap()
                                 .bind(&c, None),
                         );

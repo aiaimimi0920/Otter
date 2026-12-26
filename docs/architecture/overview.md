@@ -5,6 +5,7 @@ The pin menu's AI handoff exports a single flattened PNG to the managed cache. I
 - **Wave 3 (W3-6) offline integrations**:
   - Standalone pin OCR, silent OCR and CLI file OCR share `local_ocr_offline::scan`. It combines `Windows.Media.Ocr` with a bounded luminance pass, linear readers and the locked `rxing` matrix readers. [Decoded codes](../features/QR_BARCODE_RECOGNITION.md) are inert data, not actions. No separate scan control is needed.
   - Pure-local Vault Markdown direct export (`vault_export`, `preferences_vault`, `wave3_prefs::VaultExportPrefs`) validates fixed-local directory handles, writes PNG or lossless WebP atomically without overwrite, substitutes `{{name}}`/`{{stem}}` in a single pass, copies Markdown text, and enforces `force_redaction` confirmation via pin context menu, Quick Access right-click menu, or bindable `pin.export-vault`.
+  - Vault stems keep letters, numbers, dots, underscores and hyphens. Other characters become underscores before collision handling, so a window title cannot terminate a Markdown link. Both placeholders use the published filename.
   - Under `force_redaction`, Quick Access opens the selected image as a static pin for the same sensitive-content review as the pin menu. Raw card exports are denied. Vault output is staged off-thread; the UI checks policy, destination and owner again before publishing. A failed clipboard copy does not remove a saved file.
   - AI Coding visual token optimization (`otter-core::ai_vision_optimize`, `preferences_ai_vision`, `ai_clipboard_handoff`, `ai_context_bundle`) defaults to `Optimal1568` + solid-margin auto-trim solely for AI handoff (leaving ordinary Save/Copy untouched), adding `physicalSize`, `outputSize`, `dpiScalePct`, `logicalDipSize`, `solidMarginTrimmed`, and `normalizedTarget1000` inside non-private bundle metadata.
 
@@ -17,6 +18,8 @@ Recording export maps cursor samples, camera frames and zoom edits through the t
 Local OCR corrections are editable overlays in the workspace and Capture History vector sidecar, not evidence for a privacy decision. Only corrected rows and their geometry are retained, bound to the source revision and size. History opens a new document at revision zero. SOP capture checks the target before and after sampling and drains accepted steps before review. The review exports the current order, headings and notes. AI resolution and trim controls in the confirmation dialog apply to that handoff only.
 
 Opening an OCR row preserves its source raster. The inline draft, committed pin and export use one replacement interval: unchanged full-width characters can stay in the image, and added text can use adjacent empty paper. If the line must reflow or the character boundaries are uncertain, the replacement covers the row rather than splitting a glyph. Selection and caret are editor-only.
+
+AI context excludes labels intersecting a privacy mask and labels whose corners or targets fall outside the final crop. `omittedLabels` counts these exclusions. Unknown mask geometry or more than 256 masks suppresses all labels rather than guessing which are visible.
 
 ### Local command-line interface
 

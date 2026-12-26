@@ -92,15 +92,16 @@ fn push_results(
         if out.len() >= MAX_CODES {
             break;
         }
-        let text = res.getText().trim();
-        if text.is_empty() || text.len() > MAX_TEXT_BYTES {
+        let text = res.getText();
+        if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
             continue;
         }
-        if out.iter().any(|c| c.text == text) {
+        let format = format!("{:?}", res.getBarcodeFormat());
+        if out.iter().any(|c| c.format == format && c.text == text) {
             continue;
         }
         out.push(DecodedCode {
-            format: format!("{:?}", res.getBarcodeFormat()),
+            format,
             text: text.to_owned(),
             bounds: result_bounds(&res, sx, sy, src_w, src_h),
         });
@@ -187,7 +188,7 @@ pub fn decode_primary_qr(
     decode_codes(width, height, pbgra, cancel)
         .into_iter()
         .find(|c| c.format == "QR_CODE")
-        .map(|c| c.text)
+        .map(|c| otter_core::native_ocr_codes::inert_text(&c.text).into_owned())
 }
 
 #[cfg(test)]

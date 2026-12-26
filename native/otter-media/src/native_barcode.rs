@@ -102,7 +102,7 @@ pub fn linear(
                     let Some((format, text, n)) = symbols::decode(bars) else {
                         continue;
                     };
-                    if output.iter().any(|c| c.text == text) {
+                    if output.iter().any(|c| c.format == format && c.text == text) {
                         continue;
                     }
                     let span = bars[..n].iter().sum::<usize>();

@@ -2,7 +2,8 @@
 //! workspace, a source path, a plugin payload or a second image into the bundle.
 use crate::{
     desktop::{export, image::Image, pin_egress_shortcuts, State},
-    editor::{Editor, Stroke, Tool},
+    editor::{is_privacy_redaction, Editor, Stroke, Tool},
+    group_bounds::{bounds, Bounds},
     rotation::{center, Rotation},
     viewport::Point,
 };
@@ -64,6 +65,62 @@ struct Label {
     normalized_target_1000: [u16; 2],
 }
 
+// Flattening hides pixels, but the editable label still has its
+// original text. Fail closed on unknown geometry or excessive mask counts.
+fn privacy_masks(editor: &Editor) -> Option<Vec<Bounds>> {
+    let mut masks = Vec::new();
+    for stroke in editor.elements().iter().filter(|s| is_privacy_redaction(s)) {
+        if masks.len() == MAX_LABELS {
+            return None;
+        }
+        // A snapped mask fills its four corners exactly; the brush radius
+        // in group selection bounds would hide unrelated adjacent labels.
+        if stroke.effect_rect {
+            let [a, b, c, d] = stroke.points.as_slice() else {
+                return None;
+            };
+            let rotate = Rotation::new(center(&stroke.points), stroke.rotation);
+            let first = rotate.apply(*a);
+            let mut rect = Bounds {
+                low: first,
+                high: first,
+            };
+            for p in [*b, *c, *d].map(|p| rotate.apply(p)) {
+                rect.low.x = rect.low.x.min(p.x);
+                rect.low.y = rect.low.y.min(p.y);
+                rect.high.x = rect.high.x.max(p.x);
+                rect.high.y = rect.high.y.max(p.y);
+            }
+            masks.push(rect);
+        } else {
+            masks.push(bounds(stroke)?);
+        }
+    }
+    Some(masks)
+}
+
+fn clear_of_masks(stroke: &Stroke, masks: &[Bounds]) -> bool {
+    masks.is_empty()
+        || bounds(stroke).is_some_and(|label| {
+            masks.iter().all(|m| {
+                m.high.x < label.low.x
+                    || label.high.x < m.low.x
+                    || m.high.y < label.low.y
+                    || label.high.y < m.low.y
+            })
+        })
+}
+
+impl Label {
+    fn inside(&self, trim: otter_core::ai_vision_optimize::TrimRect) -> bool {
+        let contains = |[x, y]: [f32; 2]| {
+            (trim.x as f32..=(trim.x + trim.width) as f32).contains(&x)
+                && (trim.y as f32..=(trim.y + trim.height) as f32).contains(&y)
+        };
+        contains(self.target) && self.corners.into_iter().all(contains)
+    }
+}
+
 impl Context {
     pub(super) fn capture(
         s: &State,
@@ -104,13 +161,16 @@ impl Context {
             window_title: naming.map(|m| m.title.clone()).unwrap_or_default(),
         };
         let map = Projection::new(editor, size);
+        let masks = privacy_masks(editor);
         let mut remaining = MAX_LABEL_BYTES;
         for stroke in editor
             .elements()
             .iter()
             .filter(|s| matches!(s.tool, Tool::Serial | Tool::Text))
         {
-            if details.annotations.len() < MAX_LABELS {
+            if details.annotations.len() < MAX_LABELS
+                && masks.as_deref().is_some_and(|m| clear_of_masks(stroke, m))
+            {
                 if let Some(label) = map.label(stroke, remaining) {
                     remaining -= label.text.len();
                     details.annotations.push(label);
@@ -135,16 +195,12 @@ impl Context {
         path: &str,
         transform: &otter_core::ai_vision_optimize::Transform,
     ) -> Result<Zeroizing<String>> {
-        let remapped = self.details.as_ref().map(|d| Details {
-            coordinates: d.coordinates,
-            physical_size: transform.physical_size,
-            output_size: transform.output_size,
-            dpi_scale_pct: (self.dpi * 100 + 48) / 96,
-            logical_dip_size: d.logical_dip_size,
-            solid_margin_trimmed: transform.solid_margin_trimmed,
-            annotations: d
+        let remapped = self.details.as_ref().map(|d| {
+            // Never clamp a clipped annotation to the edge and disclose its full text.
+            let annotations: Vec<_> = d
                 .annotations
                 .iter()
+                .filter(|lbl| lbl.inside(transform.trim))
                 .map(|lbl| {
                     let target = transform.map_point(lbl.target);
                     let normalized_target_1000 = transform.normalize_1000(target);
@@ -157,11 +213,20 @@ impl Context {
                         normalized_target_1000,
                     }
                 })
-                .collect(),
-            omitted_labels: d.omitted_labels,
-            capture: d.capture.clone(),
-            source_app: d.source_app.clone(),
-            window_title: d.window_title.clone(),
+                .collect();
+            Details {
+                coordinates: d.coordinates,
+                physical_size: transform.physical_size,
+                output_size: transform.output_size,
+                dpi_scale_pct: (self.dpi * 100 + 48) / 96,
+                logical_dip_size: d.logical_dip_size,
+                solid_margin_trimmed: transform.solid_margin_trimmed,
+                omitted_labels: d.omitted_labels + d.annotations.len() - annotations.len(),
+                annotations,
+                capture: d.capture.clone(),
+                source_app: d.source_app.clone(),
+                window_title: d.window_title.clone(),
+            }
         });
         let data = Envelope {
             format: "otter.ai-context.v1",

@@ -312,6 +312,24 @@ impl Snapshot {
         let composed = self.compose_cancellable(image, editor, &wic, opacity, stop)?;
         let (mut w, mut h) = (0u32, 0u32);
         unsafe { composed.bitmap.GetSize(&mut w, &mut h)? };
+        // No geometry change: encode the already composited bitmap rather than
+        // round-tripping a full-resolution image through two pixel buffers.
+        if !vision.trim_solid_margins
+            && vision
+                .max_long_edge
+                .limit_px()
+                .is_none_or(|limit| w.max(h) <= limit)
+        {
+            if stop.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(Error::from(windows::Win32::Foundation::E_ABORT));
+            }
+            let (stream, size) = encode_bitmap(&wic, &composed.bitmap)?;
+            drop(composed);
+            return Ok((
+                stream_pixels(stream, size)?,
+                otter_core::ai_vision_optimize::Transform::identity(w, h),
+            ));
+        }
         let byte_len = checked_image_bytes(w, h)
             .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid AI handoff image dimensions"))?;
         let raw_lease = crate::pixels::reserve(byte_len).ok_or_else(|| {
