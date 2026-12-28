@@ -60,21 +60,24 @@ fn draft() -> Draft {
     draft
 }
 
-unsafe fn resize(hwnd: HWND, dpi: u32, w: i32, h: i32) -> bool {
+// The monitor work area can cap WM_DPICHANGED. Sample the verified client at that fitted DPI.
+unsafe fn resize(hwnd: HWND, dpi: u32, w: i32, h: i32) -> u32 {
     let mut suggested = RECT::default();
-    if GetWindowRect(hwnd, &mut suggested).is_err() {
-        return false;
-    }
+    GetWindowRect(hwnd, &mut suggested).unwrap();
     let wp = WPARAM((dpi | (dpi << 16)) as usize);
     let lp = LPARAM(std::ptr::from_ref(&suggested) as isize);
-    let Some(size) = preferences_dpi::Resize::suggested(wp, lp, w, h) else {
-        return false;
-    };
+    let size = preferences_dpi::Resize::suggested(wp, lp, w, h).expect("monitor work area");
     SendMessageW(hwnd, WM_DPICHANGED, Some(wp), Some(lp));
     let mut rc = RECT::default();
     let _ = UpdateWindow(hwnd);
-    GetClientRect(hwnd, &mut rc).is_ok()
-        && (rc.right, rc.bottom) == (px(size.dpi, w), px(size.dpi, h))
+    GetClientRect(hwnd, &mut rc).unwrap();
+    assert_eq!(
+        (rc.right, rc.bottom),
+        (px(size.dpi, w), px(size.dpi, h)),
+        "requested {dpi}, fitted {}",
+        size.dpi
+    );
+    size.dpi
 }
 
 struct Restore(DisplayLanguage);
@@ -104,7 +107,8 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
             );
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             for requested in [96, 120, 144, 192] {
-                assert!(resize(hwnd, requested, WIN_W, WIN_H));
+                let fitted = resize(hwnd, requested, WIN_W, WIN_H);
+                assert_eq!(host.dpi, fitted);
                 let mut client = RECT::default();
                 GetClientRect(hwnd, &mut client).unwrap();
                 use neuro_mini_ui::theme::Graphite;
@@ -247,8 +251,16 @@ unsafe fn check_sheet_drafts() {
             };
             assert!(!IsWindowEnabled(session.hwnd).as_bool());
             let edit = GetWindow(child, GW_CHILD).unwrap();
-            for dpi in [96, 120, 144, 192] {
-                assert!(resize(child, dpi, w, h));
+            for requested in [96, 120, 144, 192, 384] {
+                let dpi = resize(child, requested, w, h);
+                // Different requests can fit to the same DPI; keep their renders distinct.
+                let fitted_mode;
+                let mode = if dpi == requested {
+                    mode
+                } else {
+                    fitted_mode = format!("{mode}-requested-{requested}");
+                    &fitted_mode
+                };
                 let dib = crate::software_dib::Bitmap::new(D2D_SIZE_U {
                     width: px(dpi, w) as u32,
                     height: px(dpi, h) as u32,
@@ -317,7 +329,7 @@ unsafe fn check_sheet_drafts() {
                 let label = format!("{name}-{mode}-{dpi}");
                 assert_eq!(actual, expected, "{label}: background, field, text");
                 print_with_surface(child, &label, colors.background);
-                if dpi == 96 {
+                if requested == 96 {
                     results::check_picker(child, sample, session.host.form.theme(), &label);
                 }
                 SendMessageW(child, WM_THEMECHANGED, None, None);
@@ -341,7 +353,8 @@ unsafe fn cycle(dpi: u32) {
         preferences_window::create_window(HWND::default(), Page::General, None, draft()).unwrap();
     let guard = crate::desktop::Window(hwnd);
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-    assert!(resize(hwnd, dpi, WIN_W, WIN_H));
+    let fitted = resize(hwnd, dpi, WIN_W, WIN_H);
+    assert_eq!(host.dpi, fitted);
     assert!(GetWindow(hwnd, GW_OWNER).unwrap_or_default().0.is_null());
     for watermark in [false, true] {
         if watermark {
@@ -353,11 +366,12 @@ unsafe fn cycle(dpi: u32) {
             .unwrap();
             let child = sheet.hwnd();
             assert!(!IsWindowEnabled(hwnd).as_bool());
-            assert!(resize(child, dpi, 620, 524));
+            let fitted = resize(child, dpi, 620, 524);
             use preferences_watermark_modal_layout::{WHit, WLayout};
             let ptr = GetWindowLongPtrW(child, GWLP_USERDATA)
                 as *mut preferences_watermark_modal::ModalHost;
             assert!(!ptr.is_null());
+            assert_eq!((*ptr).dpi, fitted);
             let mut rc = RECT::default();
             let _ = GetClientRect(child, &mut rc);
             for i in [1, 2, 0] {
@@ -381,7 +395,7 @@ unsafe fn cycle(dpi: u32) {
             .unwrap();
             let child = sheet.hwnd();
             assert!(!IsWindowEnabled(hwnd).as_bool());
-            assert!(resize(child, dpi, 580, 546));
+            resize(child, dpi, 580, 546);
             SendMessageW(child, WM_CLOSE, None, None);
             assert!(sheet.is_done());
             drop(sheet);
