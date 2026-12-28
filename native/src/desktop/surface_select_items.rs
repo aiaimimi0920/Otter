@@ -1,6 +1,6 @@
 //! Fixed-height owner drawing controls pixels only; HASSTRINGS preserves system keyboard, indexing, and accessibility.
 use super::*;
-use crate::desktop::surface_control_colors as colors;
+use crate::desktop::{modal_shell::bgr, strip_theme, surface_control_colors as colors};
 use windows::Win32::UI::{Controls::*, HiDpi::GetDpiForWindow, Shell::*};
 const ID: usize = 0x4f54534c;
 struct Saved(HDC, i32);
@@ -64,23 +64,19 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
     let disabled =
         item.itemState.0 & ODS_DISABLED.0 != 0 || !IsWindowEnabled(item.hwndItem).as_bool();
     let themed = colors::enabled();
+    let theme = strip_theme::current();
+    let c = theme.colors();
     let (background, ink) = if themed {
-        (
-            if selected {
-                colors::FOCUS_SURFACE
-            } else {
-                colors::BACKGROUND
-            },
-            if disabled && selected {
-                colors::FOCUS_MUTED
-            } else if disabled {
-                colors::MUTED
-            } else if selected {
-                colors::FOCUS_INK
-            } else {
-                color::ink(item.hwndItem, colors::BACKGROUND, colors::TEXT)
-            },
-        )
+        if selected {
+            // The highlight owns both channels: a declared label ink might vanish on it.
+            use neuro_mini_ui::theme::{Face, Interaction};
+            let highlight = theme.style(Face::Primary, Interaction::Idle, false);
+            (bgr(highlight.fill), bgr(highlight.ink))
+        } else if disabled {
+            color::normal(item.hwndItem, bgr(c.control), bgr(c.disabled), false)
+        } else {
+            color::list(item.hwndItem)
+        }
     } else {
         // Owner-drawn high contrast cannot rely on default handling to fill in pixels; explicitly use system colors.
         (
@@ -127,7 +123,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
     if item.itemState.0 & ODS_FOCUS.0 != 0 && item.itemState.0 & ODS_NOFOCUSRECT.0 == 0 {
         if themed {
             let mut border = rect;
-            SetDCBrushColor(dc, colors::FOCUS);
+            SetDCBrushColor(dc, if selected { ink } else { bgr(c.accent) });
             for _ in 0..(2 * dpi).div_ceil(96) {
                 if border.right <= border.left || border.bottom <= border.top {
                     break;

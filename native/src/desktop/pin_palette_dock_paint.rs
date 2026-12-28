@@ -1,5 +1,9 @@
-//! Shared NeuroDesign dark-glass paint geometry (`#12161D` + `#D9FF38`) for the attached OKLab palette dock.
-use crate::{color_format::Format, desktop::modal_shell, wcag_contrast::WcagAudit};
+//! Theme the attached dock, keeping the spectrum and WCAG samples in the source color space.
+use crate::{
+    color_format::Format,
+    desktop::{chrome_skin as skin, modal_shell, strip_theme},
+    wcag_contrast::WcagAudit,
+};
 use otter_core::{
     capture_loupe_layout::scale,
     palette_oklab::Palette,
@@ -24,6 +28,11 @@ fn color([r, g, b]: [u8; 3]) -> COLORREF {
 
 fn pack_rgb([r, g, b]: [u8; 3]) -> u32 {
     (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+}
+
+fn rgb(value: u32) -> [u8; 3] {
+    let [_, r, g, b] = value.to_be_bytes();
+    [r, g, b]
 }
 
 impl Ink {
@@ -83,16 +92,13 @@ pub(super) unsafe fn paint(
     hover: Option<Hit>,
 ) {
     let ink = Ink(dc);
-    let bg = [0x12, 0x16, 0x1D];
-    let outer_bd = [0x28, 0x2D, 0x37];
-    let text_main = [0xF3, 0xF5, 0xF7];
-    let accent = [0xD9, 0xFF, 0x38];
+    let c = strip_theme::current().colors();
     let r4 = scale(4, dpi).max(3);
 
-    ink.fill([0, 0, area.right, area.bottom], bg);
+    ink.fill([0, 0, area.right, area.bottom], rgb(c.background));
     let dock = Dock::new(area.right, dpi, palette.swatches.len());
     ink.spectrum(dock.spectrum, palette);
-    ink.stroke(dock.spectrum, [0x26, 0x2C, 0x36]);
+    ink.stroke(dock.spectrum, rgb(c.line));
 
     let old_font = select_font(dc, mono_font);
     for (i, (&[l, t, r, b], swatch)) in dock.colors.iter().zip(&palette.swatches).enumerate() {
@@ -101,13 +107,10 @@ pub(super) unsafe fn paint(
         let split = t + (b - t) * 14 / 25;
         let card_rc = rect([l, t, r, b]);
         modal_shell::aa::rounded(dc, card_rc, r4, pack_rgb(swatch.rgb), pack_rgb(swatch.rgb));
-        modal_shell::aa::fill(dc, rect([l + 1, split, r - 1, b - 1]), 0x191E27);
-        modal_shell::aa::fill(dc, rect([l + 1, split, r - 1, split + 1]), 0x262C36);
-        let rim = if hot || anchored { 0xD9FF38 } else { 0x2D3440 };
-        ink.stroke(
-            [l, t, r, b],
-            [(rim >> 16) as u8, (rim >> 8) as u8, rim as u8],
-        );
+        modal_shell::aa::fill(dc, rect([l + 1, split, r - 1, b - 1]), c.panel);
+        modal_shell::aa::fill(dc, rect([l + 1, split, r - 1, split + 1]), c.line);
+        let rim = if hot || anchored { c.accent } else { c.edge };
+        ink.stroke([l, t, r, b], rgb(rim));
 
         let tag = match base {
             Some(j) if j == i => "A".to_string(),
@@ -132,7 +135,7 @@ pub(super) unsafe fn paint(
         ink.text(
             [l + 3, split + 1, r - 3, b - 1],
             &format.describe(swatch.rgb),
-            if hot { accent } else { text_main },
+            rgb(if hot { c.accent } else { c.text }),
             DT_CENTER,
         );
     }
@@ -152,15 +155,15 @@ pub(super) unsafe fn paint(
         (dock.buttons[2], Hit::Close, "✕"),
     ] {
         let hot = hover == Some(hit);
-        let (fill, border, fg) = match (hit, hot) {
-            (Hit::Close, true) => (0x381D22, 0x7A3A45, [0xFF, 0x8A, 0x8A]),
-            (Hit::Close, false) => (0x191E27, 0x262C36, [0x8E, 0x98, 0xA8]),
-            (_, true) => (0x262E3B, 0xD9FF38, text_main),
-            (_, false) => (0x1D232D, 0x2D3440, text_main),
+        let role = if hit == Hit::Close && hot {
+            skin::Command::Destructive
+        } else {
+            skin::Command::Standard
         };
-        modal_shell::aa::rounded(dc, rect(area), r4, fill, border);
-        ink.text(area, label, fg, DT_CENTER);
+        let style = skin::command(role, skin::interaction(true, hot, false), false);
+        modal_shell::aa::rounded(dc, rect(area), r4, style.fill, style.edge);
+        ink.text(area, label, rgb(style.ink), DT_CENTER);
     }
     let _ = SelectObject(dc, old_font);
-    ink.stroke([0, 0, area.right, area.bottom], outer_bd);
+    ink.stroke([0, 0, area.right, area.bottom], rgb(c.edge));
 }

@@ -3,6 +3,7 @@
 mod actions;
 
 use crate::desktop::{
+    pin_layer_tree_paint::gdi_rgb,
     pin_node_inspector_layout::{compute_layout, edit_rect, hit_test, px, HitPart},
     pin_node_inspector_model::RowControl,
     pin_node_inspector_paint as paint,
@@ -198,10 +199,6 @@ pub(super) unsafe extern "system" fn node_proc(
         let _ = RemoveWindowSubclass(hwnd, Some(node_proc), id);
         if raw != 0 {
             let host_rc = std::rc::Rc::from_raw(raw as *const NodeHost);
-            let bg = host_rc.edit_brush.replace(HBRUSH::default());
-            if !bg.is_invalid() {
-                let _ = DeleteObject(bg.into());
-            }
             let font = host_rc.edit_font.replace(HFONT::default());
             if !font.is_invalid() {
                 let _ = DeleteObject(font.into());
@@ -219,9 +216,12 @@ pub(super) unsafe extern "system" fn node_proc(
         WM_ERASEBKGND => return LRESULT(1),
         WM_CTLCOLOREDIT => {
             let hdc = HDC(wp.0 as *mut _);
-            SetTextColor(hdc, COLORREF(0x00ef_f8f7));
-            SetBkColor(hdc, COLORREF(0x0020_1711));
-            return LRESULT(host.edit_brush.get().0 as isize);
+            // Keep the live EDIT, its focus and draft. The DC owns this stock brush.
+            let bg = gdi_rgb(paint::field_rgb());
+            SetTextColor(hdc, gdi_rgb(paint::text_rgb()));
+            SetBkColor(hdc, bg);
+            SetDCBrushColor(hdc, bg);
+            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
         }
         WM_PAINT => {
             #[cfg(test)]

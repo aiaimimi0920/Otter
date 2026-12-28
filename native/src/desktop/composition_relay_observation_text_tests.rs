@@ -1,5 +1,8 @@
 use super::*;
 use serde_json::{json, Value};
+fn render(business: Option<&Business>) -> String {
+    super::render(business).0
+}
 fn snapshot(observations: Vec<Value>, audits: Vec<Value>) -> Business {
     Business::from_snapshot(&serde_json::to_vec(&json!({"session":{"observationCapabilities":["adapter"]},"observations":observations,"triggerAudits":audits})).unwrap()).unwrap()
 }

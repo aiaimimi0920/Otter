@@ -619,7 +619,7 @@ dependencies = [
 [[package]]
 name = "neuro-mini-ui"
 version = "0.1.0"
-source = "git+https://github.com/aiaimimi0920/NeuroDesign?rev=02420e8d129cf952c6bee3cda96ab7ebc95c2d67#02420e8d129cf952c6bee3cda96ab7ebc95c2d67"
+source = "git+https://github.com/aiaimimi0920/NeuroDesign?rev=a7459106da860fc369ceae885dc3dd257e9561b6#a7459106da860fc369ceae885dc3dd257e9561b6"
 dependencies = [
  "roxmltree",
  "svgtypes",

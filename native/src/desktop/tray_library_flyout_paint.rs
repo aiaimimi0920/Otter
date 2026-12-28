@@ -1,18 +1,10 @@
 //! No child controls, activation or capture. The subclass reads only a local
 //! snapshot and never borrows the application's document or storage state.
 use super::*;
+use crate::desktop::{chrome_skin as skin, strip_theme};
 use crate::ui_text::text as tr;
 use desktop::modal_shell::{aa::rounded, bgr};
-
-const LIME: u32 = 0xd9ff38;
-const BG: u32 = 0x0e1218;
-const SHELL_BG: u32 = 0x12161d;
-const SHELL_BORDER: u32 = 0x282d37;
-const DIVIDER: u32 = 0x262c36;
-const TEXT_MAIN: u32 = 0xe6ecf4;
-const TEXT_BRIGHT: u32 = 0xf7f8ef;
-const TEXT_MUTED: u32 = 0x8e98a8;
-const INK_DARK: u32 = 0x10140c;
+use neuro_mini_ui::theme::Feedback;
 
 fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {
@@ -70,12 +62,13 @@ unsafe fn draw_scrollbar(dc: HDC, m: &Model) {
     let Some(sb) = m.scrollbar() else {
         return;
     };
+    let c = strip_theme::current().colors();
     let color = if m.scroll_drag.is_some() {
-        LIME
+        c.accent
     } else if m.scroll_hot {
-        0x5b6980
+        c.muted
     } else {
-        0x363f4e
+        c.scroll
     };
     rounded(
         dc,
@@ -87,24 +80,26 @@ unsafe fn draw_scrollbar(dc: HDC, m: &Model) {
 }
 
 unsafe fn draw_card(dc: HDC, m: &Model, i: usize, b: RECT, r: i32, ui: HGDIOBJ, badge: HGDIOBJ) {
+    let theme = strip_theme::current();
+    let c = theme.colors();
     let selected = m.selected.iter().position(|&s| s == i);
     let hot_card = matches!(
         m.hot,
         Some(Hit::Card(h) | Hit::Delete(h) | Hit::Recap(h)) if h == i
     );
     let body = if selected.is_some() {
-        0x1f261d
+        c.down
     } else if hot_card {
-        0x202631
+        c.hot
     } else {
-        0x191e27
+        c.panel
     };
     let border = if selected.is_some() {
-        LIME
+        c.accent
     } else if hot_card {
-        0x3e485b
+        c.scroll
     } else {
-        DIVIDER
+        c.line
     };
     rounded(dc, b, r, body, border);
     let pad = m.px(5);
@@ -114,10 +109,10 @@ unsafe fn draw_card(dc: HDC, m: &Model, i: usize, b: RECT, r: i32, ui: HGDIOBJ, 
         b.right - pad,
         b.bottom - m.px(21),
     );
-    fill(dc, well, 0x0d1117);
+    fill(dc, well, c.background);
     let thumb = m.thumbs.iter().find(|(k, _)| *k == i);
     if let Some((_, t)) = thumb {
-        let _ = crate::image_thumbnail::draw::draw(dc, well, t, bgr(0x0d1117).0);
+        let _ = crate::image_thumbnail::draw::draw(dc, well, t, bgr(c.background).0);
     }
     let caption = if m.lib == 0 {
         let s = &m.data.screenshots[i];
@@ -132,11 +127,7 @@ unsafe fn draw_card(dc: HDC, m: &Model, i: usize, b: RECT, r: i32, ui: HGDIOBJ, 
             .to_owned()
     };
     let cap_rc = rect(b.left + pad, well.bottom, b.right - pad, b.bottom - m.px(1));
-    let cap_col = if thumb.is_some() {
-        TEXT_MAIN
-    } else {
-        TEXT_MUTED
-    };
+    let cap_col = if thumb.is_some() { c.text } else { c.muted };
     draw_text(dc, ui, cap_rc, &caption, cap_col, DT_CENTER);
     if m.lib == 0 {
         let s = &m.data.screenshots[i];
@@ -149,17 +140,18 @@ unsafe fn draw_card(dc: HDC, m: &Model, i: usize, b: RECT, r: i32, ui: HGDIOBJ, 
                 b.left + pad + m.px(2) + dot,
                 cy - dot / 2 + dot,
             );
-            rounded(dc, mark, dot / 2, LIME, LIME);
+            rounded(dc, mark, dot / 2, c.accent, c.accent);
         }
     }
     if hot_card {
+        let danger = Feedback::Danger.ink(theme);
         for (button, rc) in m.buttons(i, b) {
             let hot = m.hot == Some(button);
             let (bg, bd, fg, glyph) = match (button, hot) {
-                (Hit::Delete(_), true) => (0x381d22, 0x7a3a45, 0xfca5a5, "×"),
-                (Hit::Delete(_), false) => (0x141820, 0x2d3440, 0xf87171, "×"),
-                (_, true) => (0x2f3925, LIME, LIME, "⌖"),
-                (_, false) => (0x141820, 0x2d3440, 0xc3c8ce, "⌖"),
+                (Hit::Delete(_), true) => (c.hot, danger, danger, "×"),
+                (Hit::Delete(_), false) => (c.low, c.edge, danger, "×"),
+                (_, true) => (c.down, c.accent, c.accent, "⌖"),
+                (_, false) => (c.low, c.edge, c.muted, "⌖"),
             };
             rounded(dc, rc, m.px(4), bg, bd);
             draw_text(dc, badge, rc, glyph, fg, DT_CENTER);
@@ -173,50 +165,44 @@ unsafe fn draw_card(dc: HDC, m: &Model, i: usize, b: RECT, r: i32, ui: HGDIOBJ, 
             b.left + pad + sz,
             b.top + pad + sz,
         );
-        rounded(dc, pill, m.px(9), LIME, LIME);
-        draw_text(dc, badge, pill, &(n + 1).to_string(), INK_DARK, DT_CENTER);
+        rounded(dc, pill, m.px(9), c.accent, c.accent);
+        draw_text(dc, badge, pill, &(n + 1).to_string(), c.thumb_on, DT_CENTER);
     }
 }
 
 unsafe fn draw_footer(dc: HDC, m: &Model, ui: HGDIOBJ, badge: HGDIOBJ) {
-    fill(dc, m.rect(0, 354, 356, 36), BG);
+    let c = strip_theme::current().colors();
+    fill(dc, m.rect(0, 354, 356, 36), c.background);
     let ftr_y = m.px(354);
-    fill(dc, rect(0, ftr_y, m.px(356), ftr_y + 1), DIVIDER);
+    fill(dc, rect(0, ftr_y, m.px(356), ftr_y + 1), c.line);
     let summary = crate::ui_text::format1("tray-selected", "count", m.selected.len() as u32);
-    draw_text(
-        dc,
-        ui,
-        m.rect(10, 354, 110, 36),
-        &summary,
-        TEXT_MAIN,
-        DT_LEFT,
-    );
+    draw_text(dc, ui, m.rect(10, 354, 110, 36), &summary, c.text, DT_LEFT);
     let batch_rc = m.rect(124, 360, 106, 24);
     let batch_bg = if m.hot == Some(Hit::Batch) {
-        0x262e3b
+        c.hot
     } else {
-        0x1d232d
+        c.control
     };
-    rounded(dc, batch_rc, m.px(4), batch_bg, 0x354052);
+    rounded(dc, batch_rc, m.px(4), batch_bg, c.edge);
     let batch_key = if m.lib == 0 {
         "tray-files"
     } else {
         "tray-delete"
     };
-    draw_text(dc, badge, batch_rc, tr(batch_key), TEXT_MAIN, DT_CENTER);
+    draw_text(dc, badge, batch_rc, tr(batch_key), c.text, DT_CENTER);
     let paste_rc = m.rect(244, 360, 104, 24);
-    let paste_bg = if m.hot == Some(Hit::Paste) {
-        0xe3ff63
-    } else {
-        LIME
-    };
-    rounded(dc, paste_rc, m.px(4), paste_bg, paste_bg);
+    let paste = skin::command(
+        skin::Command::Primary,
+        skin::interaction(true, m.hot == Some(Hit::Paste), false),
+        false,
+    );
+    rounded(dc, paste_rc, m.px(4), paste.fill, paste.edge);
     let paste_key = if m.lib == 0 {
         "tray-paste"
     } else {
         "tray-restore"
     };
-    draw_text(dc, badge, paste_rc, tr(paste_key), INK_DARK, DT_CENTER);
+    draw_text(dc, badge, paste_rc, tr(paste_key), paste.ink, DT_CENTER);
 }
 
 pub(super) unsafe fn paint(dc: HDC, m: &Model) {
@@ -224,6 +210,7 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
         desktop::tray_groups_flyout_paint::paint(dc, &m.groups);
         return;
     }
+    let c = strip_theme::current().colors();
     let r = m.px(6);
     let ui_font = make_font(m.px(12), 400);
     let badge_font = make_font(m.px(11), 600);
@@ -240,23 +227,23 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
     let old = SelectObject(dc, ui_obj);
     SetBkMode(dc, TRANSPARENT);
     let shell = m.rect(0, 0, 356, 390);
-    fill(dc, shell, SHELL_BG);
-    let search_bd = if m.focus { LIME } else { 0x2d3543 };
-    rounded(dc, m.rect(8, 6, 286, 32), r, BG, search_bd);
-    draw_text(dc, ui_obj, m.rect(12, 6, 18, 32), "⌕", 0x7e8794, DT_CENTER);
+    fill(dc, shell, c.panel);
+    let search_bd = if m.focus { c.accent } else { c.edge };
+    rounded(dc, m.rect(8, 6, 286, 32), r, c.background, search_bd);
+    draw_text(dc, ui_obj, m.rect(12, 6, 18, 32), "⌕", c.dim, DT_CENTER);
     let (q, q_col) = if m.query.is_empty() {
-        (tr("tray-find"), 0x727c8c)
+        (tr("tray-find"), c.dim)
     } else if m.all {
-        (m.query.as_str(), LIME)
+        (m.query.as_str(), c.accent)
     } else {
-        (m.query.as_str(), TEXT_BRIGHT)
+        (m.query.as_str(), c.text)
     };
     draw_text(dc, ui_obj, m.rect(30, 6, 232, 32), q, q_col, DT_LEFT);
     if !m.query.is_empty() {
         let clear_col = if m.hot == Some(Hit::Clear) {
-            TEXT_BRIGHT
+            c.text
         } else {
-            TEXT_MUTED
+            c.muted
         };
         draw_text(
             dc,
@@ -273,9 +260,9 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
         _ => m.slots.len().to_string(),
     };
     let (hdr_bg, hdr_bd) = if m.hot == Some(Hit::Header) {
-        (0x262e3b, LIME)
+        (c.hot, c.accent)
     } else {
-        (0x191e27, 0x2d3543)
+        (c.panel, c.edge)
     };
     rounded(dc, m.rect(302, 6, 46, 32), r, hdr_bg, hdr_bd);
     let hdr_txt = if m.busy { "…" } else { &title };
@@ -284,11 +271,11 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
         badge_obj,
         m.rect(302, 6, 46, 32),
         hdr_txt,
-        LIME,
+        c.accent,
         DT_CENTER,
     );
     let hdr_y = m.px(44) - 1;
-    fill(dc, rect(0, hdr_y, m.px(356), hdr_y + 1), DIVIDER);
+    fill(dc, rect(0, hdr_y, m.px(356), hdr_y + 1), c.line);
     let saved = SaveDC(dc);
     IntersectClipRect(dc, 0, m.px(44), m.px(356), m.px(m.bottom()));
     let mut tip = None;
@@ -296,11 +283,11 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
         match hit {
             Hit::Chip(i) => {
                 let hot = m.hot == Some(hit);
-                let c = &m.data.colors[i];
-                let rgb = (c.rgb.r as u32) << 16 | (c.rgb.g as u32) << 8 | c.rgb.b as u32;
-                rounded(dc, b, r, rgb, if hot { 0xf8fafc } else { 0x2d3440 });
+                let chip = &m.data.colors[i];
+                let rgb = (chip.rgb.r as u32) << 16 | (chip.rgb.g as u32) << 8 | chip.rgb.b as u32;
+                rounded(dc, b, r, rgb, if hot { c.text } else { c.edge });
                 if hot {
-                    tip = Some((b, c.hex.to_ascii_uppercase()));
+                    tip = Some((b, chip.hex.to_ascii_uppercase()));
                 }
             }
             Hit::Card(i) => draw_card(dc, m, i, b, r, ui_obj, badge_obj),
@@ -318,7 +305,7 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
             ui_obj,
             m.rect(16, 80, 324, 180),
             empty,
-            0x7e8794,
+            c.dim,
             DT_CENTER,
         );
     }
@@ -326,14 +313,14 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
     if let Some((b, s)) = tip {
         let x = b.left.min(m.px(268));
         let rc = rect(x, b.bottom + m.px(2), x + m.px(84), b.bottom + m.px(22));
-        rounded(dc, rc, (rc.bottom - rc.top) / 2, 0x090c11, 0x2d3440);
-        draw_text(dc, badge_obj, rc, &s, TEXT_MAIN, DT_CENTER);
+        rounded(dc, rc, (rc.bottom - rc.top) / 2, c.background, c.edge);
+        draw_text(dc, badge_obj, rc, &s, c.text, DT_CENTER);
     }
     let _ = RestoreDC(dc, saved);
     if !m.selected.is_empty() {
         draw_footer(dc, m, ui_obj, badge_obj);
     }
-    SetDCBrushColor(dc, bgr(SHELL_BORDER));
+    SetDCBrushColor(dc, bgr(c.edge));
     FrameRect(dc, &shell, HBRUSH(GetStockObject(DC_BRUSH).0));
     SelectObject(dc, old);
     if !ui_font.is_invalid() {

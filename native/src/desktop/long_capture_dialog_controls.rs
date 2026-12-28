@@ -71,10 +71,30 @@ pub(super) unsafe fn route_theme(
     lp: LPARAM,
     input: &Input,
 ) -> Option<isize> {
+    use crate::desktop::modal_shell;
+    if message == WM_INITDIALOG {
+        if let Err(error) = modal_shell::bind_profile(hwnd, input.theme) {
+            abort_error(hwnd, input, "long-capture-start-failed", error);
+            return Some(1);
+        }
+        return None;
+    }
+    if message == WM_DESTROY {
+        modal_shell::unbind_profile(hwnd);
+        return None;
+    }
     if input.modeless.get() && input.recording.has_panoramic() {
+        if matches!(message, WM_SETTINGCHANGE | WM_THEMECHANGED)
+            && input.theme == neuro_mini_ui::theme::Preference::System
+        {
+            overlay::refresh_system_theme(hwnd);
+        }
+        if message == WM_CTLCOLORBTN && wp.0 != 0 {
+            return Some(overlay::sidecar_ui::button_background(hwnd, wp));
+        }
         return overlay::navigation::message(hwnd, message, wp, lp, input);
     }
-    if input.modeless.get() || message == WM_INITDIALOG {
+    if input.modeless.get() {
         return None;
     }
     let preview_guard = (message == WM_DRAWITEM && wp.0 == 104).then(|| input.preview.borrow());

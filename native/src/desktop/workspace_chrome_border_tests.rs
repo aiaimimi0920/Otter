@@ -150,7 +150,8 @@ fn opacity_changes_only_its_border_and_modes_keep_ports_independent() {
 
 #[test]
 fn moving_pin_uses_one_cached_image_border_window_and_restores_only_its_border() {
-    unsafe {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let doc = &app.documents[0];
@@ -217,5 +218,5 @@ fn moving_pin_uses_one_cached_image_border_window_and_restores_only_its_border()
         assert!(doc.state.error.borrow().is_none());
         assert_eq!(GetWindow(first, GW_HWNDNEXT).unwrap(), doc.window.0);
         app.shutdown();
-    }
+    });
 }

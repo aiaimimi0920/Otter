@@ -1,7 +1,9 @@
-//! Control regressions before first display of a real synchronous modal window; run only on the unchanged desktop, without global input injection.
+//! Synchronous modal regressions; visible rendering tests run on a private desktop only.
 use super::*;
 use std::any::Any;
 use windows::{core::w, Win32::Graphics::Gdi::*};
+#[path = "art_picker_graphite_tests.rs"]
+mod graphite;
 type Initialize = Box<dyn FnOnce(HWND)>;
 thread_local! {
     static READY: RefCell<Option<Initialize>> = const { RefCell::new(None) };
@@ -145,6 +147,7 @@ fn dpi_keeps_edit_and_draft_and_first_show_is_capture_excluded_then_font_is_rele
                 Some(LPARAM(&rect as *const _ as isize)),
             );
             assert_eq!(GetDlgItem(Some(hwnd), SEARCH).unwrap(), edit);
+            graphite::assert_region(hwnd);
             assert_eq!(text(edit), "中文😀");
             assert_eq!(ui(hwnd).composing.get(), 1);
             *capture.borrow_mut() = Some((hwnd, desktop::tool_panel::font::object(hwnd)));

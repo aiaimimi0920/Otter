@@ -141,11 +141,14 @@ fn modeless_hwnd_preserves_long_scrollable_body_default_id_and_dark_surface() {
         let _guard = WindowGuard(hwnd);
 
         assert!(state.scrollable.get());
+        let before = GetDlgItem(Some(hwnd), BODY_EDIT_ID).unwrap();
+        crate::desktop::modal_bitmap_fixture::dialog_pair(hwnd, "decision-long");
         assert_eq!(
             (SendMessageW(hwnd, DM_GETDEFID, None, None).0 & 0xffff) as i32,
             IDCANCEL.0
         );
         let edit = GetDlgItem(Some(hwnd), BODY_EDIT_ID).unwrap();
+        assert_eq!(edit, before);
         let len = GetWindowTextLengthW(edit) as usize;
         let mut buf = vec![0u16; len + 1];
         let copied = GetWindowTextW(edit, &mut buf) as usize;
@@ -160,7 +163,35 @@ fn modeless_hwnd_preserves_long_scrollable_body_default_id_and_dark_surface() {
         let old = windows::Win32::Graphics::Gdi::SelectObject(mem, HGDIOBJ(bmp.0));
         SendMessageW(hwnd, WM_ERASEBKGND, Some(WPARAM(mem.0 as usize)), None);
         let sample = windows::Win32::Graphics::Gdi::GetPixel(mem, 4, 4);
-        assert_eq!(sample, modal_shell::bgr(modal_shell::BG_HEADER));
+        assert!(crate::desktop::strip_theme::modeless::tracks(hwnd));
+        {
+            use neuro_mini_ui::theme::{Graphite, Preference};
+            assert_eq!(sample, modal_shell::bgr(Graphite::Dark.colors().panel));
+            crate::desktop::strip_theme::publish(Preference::Light);
+            SendMessageW(hwnd, WM_ERASEBKGND, Some(WPARAM(mem.0 as usize)), None);
+            let light = Graphite::Light.colors();
+            assert_eq!(
+                windows::Win32::Graphics::Gdi::GetPixel(mem, 4, 4),
+                modal_shell::bgr(light.panel)
+            );
+            SendMessageW(
+                hwnd,
+                WM_CTLCOLORSTATIC,
+                Some(WPARAM(mem.0 as usize)),
+                Some(LPARAM(edit.0 as isize)),
+            );
+            assert_eq!(
+                windows::Win32::Graphics::Gdi::GetTextColor(mem),
+                modal_shell::bgr(light.text)
+            );
+            assert_eq!(GetWindowTextLengthW(edit) as usize, len);
+            crate::desktop::strip_theme::publish(Preference::Dark);
+            assert_eq!(GetDlgItem(Some(hwnd), BODY_EDIT_ID).unwrap(), edit);
+            assert_eq!(
+                (SendMessageW(hwnd, DM_GETDEFID, None, None).0 & 0xffff) as i32,
+                IDCANCEL.0
+            );
+        }
         let _ = windows::Win32::Graphics::Gdi::SelectObject(mem, old);
         let _ = DeleteObject(HGDIOBJ(bmp.0));
         let _ = windows::Win32::Graphics::Gdi::DeleteDC(mem);

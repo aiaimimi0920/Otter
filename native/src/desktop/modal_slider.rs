@@ -166,13 +166,16 @@ unsafe fn paint(hwnd: HWND, out_dc: HDC, s: &SliderState) {
         let ob = SelectObject(dc, HGDIOBJ(brush.0));
         let op = SelectObject(dc, HGDIOBJ(pen.0));
 
-        SetDCBrushColor(dc, modal_shell::bgr(s.bg_rgb));
+        let colors = modal_shell::theme(hwnd).map(|t| t.colors());
+        SetDCBrushColor(dc, modal_shell::bgr(colors.map_or(s.bg_rgb, |c| c.panel)));
         FillRect(dc, &rc, brush);
 
         let pad = modal_shell::px(hwnd, 7);
         let cy = (rc.top + rc.bottom) / 2;
         let th = modal_shell::px(hwnd, 4).max(3);
-        let track = if s.accent_thumb.get() {
+        let track = if let Some(c) = colors {
+            c.edge
+        } else if s.accent_thumb.get() {
             0x424C5A
         } else {
             0x262E3B
@@ -192,7 +195,11 @@ unsafe fn paint(hwnd: HWND, out_dc: HDC, s: &SliderState) {
         let span = (rc.right - rc.left - pad * 2).max(1);
         let range = (s.max - s.min).max(1);
         let kx = rc.left + pad + ((s.value.get() - s.min) * span + range / 2) / range;
-        let active_rgb = if enabled { accent() } else { text_muted() };
+        let active_rgb = if enabled {
+            colors.map_or_else(accent, |c| c.accent)
+        } else {
+            colors.map_or_else(text_muted, |c| c.disabled)
+        };
         if kx > rc.left + pad {
             SetDCBrushColor(dc, modal_shell::bgr(active_rgb));
             SetDCPenColor(dc, modal_shell::bgr(active_rgb));
@@ -216,18 +223,22 @@ unsafe fn paint(hwnd: HWND, out_dc: HDC, s: &SliderState) {
                 bottom: cy + radius,
             };
             let edge = if focused && enabled {
-                text_main()
+                colors.map_or_else(text_main, |c| c.text)
             } else {
                 active_rgb
             };
             modal_shell::aa::rounded(dc, thumb, radius, active_rgb, edge);
         } else {
             let kr = modal_shell::px(hwnd, 6).max(4);
-            let fill = if enabled { text_main() } else { BG_CARD };
-            let edge = if focused && enabled {
-                accent()
+            let fill = if enabled {
+                colors.map_or_else(text_main, |c| c.text)
             } else {
-                BORDER_FIELD
+                colors.map_or(BG_CARD, |c| c.control)
+            };
+            let edge = if focused && enabled {
+                active_rgb
+            } else {
+                colors.map_or(BORDER_FIELD, |c| c.edge)
             };
             SetDCBrushColor(dc, modal_shell::bgr(fill));
             SetDCPenColor(dc, modal_shell::bgr(edge));

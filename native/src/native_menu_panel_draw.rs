@@ -1,5 +1,6 @@
 //! Neuro semantic colors for panels/controls/text; restore GDI state each time, without cross-frame DC ownership.
 use super::*;
+use crate::desktop::chrome_skin as skin;
 #[path = "native_menu_panel_columns.rs"]
 mod columns;
 #[path = "native_menu_panel_gallery.rs"]
@@ -60,11 +61,11 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
     }
     let _saved = SavedDc(dc, saved);
     {
-        fill(dc, &bounds, 0x18120e);
+        fill(dc, &bounds, skin::bgr(skin::panel()));
         let bar = data.bar.get();
         if let Some(bar) = bar {
-            fill(dc, &bar.track, 0x201711);
-            fill(dc, &bar.thumb, 0x9f9a92);
+            fill(dc, &bar.track, skin::bgr(skin::low()));
+            fill(dc, &bar.thumb, skin::bgr(skin::scroll()));
         }
         SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, data.fonts.object(false));
@@ -104,25 +105,32 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
             if row.separator {
                 rect.top += data.row_height / 2;
                 rect.bottom = rect.top + font::scaled(1, data.dpi).max(1);
-                fill(dc, &rect, 0x2c2218);
+                fill(dc, &rect, skin::bgr(skin::line()));
                 continue;
             }
-            SetTextColor(dc, COLORREF(if row.enabled { 0xeff8f7 } else { 0x9f9a92 }));
+            SetTextColor(
+                dc,
+                COLORREF(if row.enabled {
+                    skin::bgr(skin::text())
+                } else {
+                    skin::bgr(skin::disabled())
+                }),
+            );
             if row.focused && row.enabled {
-                fill(dc, &rect, 0x2c2218);
+                fill(dc, &rect, skin::bgr(skin::hot()));
                 let marker = RECT {
                     right: rect.left + font::scaled(2, data.dpi).max(1),
                     ..rect
                 };
-                fill(dc, &marker, 0x38ffd9);
+                fill(dc, &marker, skin::bgr(skin::accent()));
             }
             let layout = columns::columns_with(rect, data.dpi, shortcut_width, data.slim.get());
             let (label, shortcut) = content.parts();
             SelectObject(dc, data.fonts.object(false));
             let bg = if row.focused && row.enabled {
-                0x2c2218
+                skin::bgr(skin::hot())
             } else {
-                0x18120e
+                skin::bgr(skin::panel())
             };
             if let Some(image) = &row.thumbnail {
                 if !thumbnail::draw(dc, layout.mark, image, bg) {

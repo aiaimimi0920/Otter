@@ -1,4 +1,4 @@
-//! Direct2D dark-obsidian card painter for Quick Access (Scheme A).
+//! Direct2D Graphite card painter for Quick Access.
 //! Alpha-checkered `16:10` thumbnail, pure-vector badges & 6-icon row, mono dims pill, 2px countdown bar.
 use super::{
     image::Image,
@@ -14,16 +14,7 @@ use windows::Win32::{
     },
 };
 
-pub(super) const BG: u32 = 0x0E1218;
-pub(super) const CHECK_A: u32 = 0x12161E;
-pub(super) const CHECK_B: u32 = 0x1A202B;
-pub(super) const BORDER: u32 = 0x24282E;
-pub(super) const BORDER_HOT: u32 = 0x3A414D;
-pub(super) const ACCENT: u32 = 0xD9FF38;
-pub(super) const DANGER: u32 = 0xFF6B6B;
-pub(super) const ICON: u32 = 0xC8D0DC;
-pub(super) const ICON_HOT: u32 = 0xF4F7FB;
-pub(super) const PILL_BG: u32 = 0x090C11;
+use neuro_mini_ui::theme::{Face, Feedback, Interaction};
 
 pub(super) fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -131,8 +122,9 @@ unsafe fn draw_checker(
     dpi: u32,
 ) -> windows::core::Result<()> {
     let cell = scale_dip(8, dpi).max(4);
-    let a = rt.CreateSolidColorBrush(&color(CHECK_A, 1.0), None)?;
-    let b = rt.CreateSolidColorBrush(&color(CHECK_B, 1.0), None)?;
+    let c = super::strip_theme::current().colors();
+    let a = rt.CreateSolidColorBrush(&color(c.low, 1.0), None)?;
+    let b = rt.CreateSolidColorBrush(&color(c.line, 1.0), None)?;
     rt.FillRectangle(&rc_f(rect), &a);
     let mut y = rect.top;
     let mut row = 0usize;
@@ -175,13 +167,15 @@ pub(super) unsafe fn paint_card(
         radiusX: rad,
         radiusY: rad,
     };
-    let bg = rt.CreateSolidColorBrush(&color(BG, 0.98), None)?;
+    let theme = crate::desktop::strip_theme::current();
+    let c = theme.colors();
+    let bg = rt.CreateSolidColorBrush(&color(c.panel, 0.98), None)?;
     let border_rgb = if spec.selected {
-        ACCENT
+        c.accent
     } else if spec.card_hovered {
-        BORDER_HOT
+        c.scroll
     } else {
-        BORDER
+        c.edge
     };
     let border = rt.CreateSolidColorBrush(&color(border_rgb, 1.0), None)?;
     rt.BeginDraw();
@@ -255,8 +249,8 @@ pub(super) unsafe fn paint_card(
     }
 
     // Top-left Lock & optional QR pure-vector badges.
-    let pill_bg = rt.CreateSolidColorBrush(&color(PILL_BG, 0.84), None)?;
-    let pill_border = rt.CreateSolidColorBrush(&color(BORDER, 0.9), None)?;
+    let pill_bg = rt.CreateSolidColorBrush(&color(c.panel, 0.96), None)?;
+    let pill_border = rt.CreateSolidColorBrush(&color(c.edge, 0.9), None)?;
     if spec.locked || spec.card_hovered {
         let lr = input::lock_badge_rect(dpi);
         let hot = spec.hot_hit == Some(CardHit::LockBadge);
@@ -265,15 +259,25 @@ pub(super) unsafe fn paint_card(
             radiusX: 4.0 * s,
             radiusY: 4.0 * s,
         };
+        let selected = theme.style(Face::Segment { selected: true }, Interaction::Idle, false);
         let b = if spec.locked {
-            rt.CreateSolidColorBrush(&color(ACCENT, 0.18), None)?
+            rt.CreateSolidColorBrush(&color(selected.fill, 0.98), None)?
         } else {
             pill_bg.clone()
         };
         rt.FillRoundedRectangle(&lrr, &b);
         rt.DrawRoundedRectangle(&lrr, &pill_border, 1.0, None);
         let ic = rt.CreateSolidColorBrush(
-            &color(if spec.locked || hot { ACCENT } else { ICON }, 1.0),
+            &color(
+                if spec.locked {
+                    selected.ink
+                } else if hot {
+                    c.accent
+                } else {
+                    c.muted
+                },
+                1.0,
+            ),
             None,
         )?;
         icons::draw_lock(
@@ -297,7 +301,7 @@ pub(super) unsafe fn paint_card(
         rt.FillRoundedRectangle(&qrr, &pill_bg);
         rt.DrawRoundedRectangle(&qrr, &pill_border, 1.0, None);
         let ic =
-            rt.CreateSolidColorBrush(&color(if hot { ACCENT } else { ICON_HOT }, 1.0), None)?;
+            rt.CreateSolidColorBrush(&color(if hot { c.accent } else { c.text }, 1.0), None)?;
         icons::draw_qr_finder(
             rt,
             (qr.left + qr.right) as f32 * 0.5,
@@ -332,7 +336,7 @@ pub(super) unsafe fn paint_card(
                 radiusY: 4.0 * s,
             };
             rt.FillRoundedRectangle(&prr, &pill_bg);
-            let tb = rt.CreateSolidColorBrush(&color(ICON_HOT, 0.92), None)?;
+            let tb = rt.CreateSolidColorBrush(&color(c.text, 0.92), None)?;
             rt.DrawText(
                 &wide,
                 &fmt,
@@ -369,7 +373,7 @@ pub(super) unsafe fn paint_card(
                 radiusX: 4.0 * s,
                 radiusY: 4.0 * s,
             };
-            let ab = rt.CreateSolidColorBrush(&color(ACCENT, 0.95), None)?;
+            let ab = rt.CreateSolidColorBrush(&color(c.accent, 0.95), None)?;
             rt.FillRoundedRectangle(&orr, &pill_bg);
             rt.DrawRoundedRectangle(&orr, &ab, 1.0, None);
             rt.DrawText(
@@ -385,7 +389,7 @@ pub(super) unsafe fn paint_card(
 
     // Bottom 6-icon row (100% pure vector icons — ZERO text!).
     let bar = input::toolbar_rect(w, h, dpi);
-    let div = rt.CreateSolidColorBrush(&color(BORDER, 0.7), None)?;
+    let div = rt.CreateSolidColorBrush(&color(c.edge, 0.7), None)?;
     rt.DrawLine(
         D2D_POINT_2F {
             x: 1.0,
@@ -399,7 +403,7 @@ pub(super) unsafe fn paint_card(
         1.0,
         None,
     );
-    let hover_bg = rt.CreateSolidColorBrush(&color(0x1D232E, 1.0), None)?;
+    let hover_bg = rt.CreateSolidColorBrush(&color(c.hot, 1.0), None)?;
     for btn in CardButton::ALL {
         let br = input::button_rect(w, h, dpi, btn);
         let hot = spec.hot_hit == Some(CardHit::Button(btn));
@@ -414,11 +418,11 @@ pub(super) unsafe fn paint_card(
             );
         }
         let rgb = match (btn, hot, spec.delivered == Some(btn), spec.ocr_busy) {
-            (_, _, true, _) => ACCENT,
-            (CardButton::Ocr, _, _, true) => ACCENT,
-            (CardButton::Delete, true, _, _) => DANGER,
-            (_, true, _, _) => ICON_HOT,
-            _ => ICON,
+            (_, _, true, _) => Feedback::Success.ink(theme),
+            (CardButton::Ocr, _, _, true) => Feedback::Info.ink(theme),
+            (CardButton::Delete, true, _, _) => Feedback::Danger.ink(theme),
+            (_, true, _, _) => c.text,
+            _ => c.muted,
         };
         let brush = rt.CreateSolidColorBrush(&color(rgb, 1.0), None)?;
         let cx = (br.left + br.right) as f32 * 0.5;
@@ -444,7 +448,7 @@ pub(super) unsafe fn paint_card(
         right: w as f32 - 2.0,
         bottom: h as f32 - 1.0,
     };
-    let track_bg = rt.CreateSolidColorBrush(&color(0x161B23, 1.0), None)?;
+    let track_bg = rt.CreateSolidColorBrush(&color(c.line, 1.0), None)?;
     rt.FillRectangle(&track, &track_bg);
     let frac = spec.remaining.clamp(0.0, 1.0);
     if frac > 0.0 {
@@ -454,7 +458,7 @@ pub(super) unsafe fn paint_card(
             right: track.left + (track.right - track.left) * frac,
             bottom: track.bottom,
         };
-        let accent = rt.CreateSolidColorBrush(&color(ACCENT, 1.0), None)?;
+        let accent = rt.CreateSolidColorBrush(&color(c.accent, 1.0), None)?;
         rt.FillRectangle(&fill, &accent);
     }
 

@@ -1,6 +1,6 @@
-//! Owned borderless dark-glass popup (`#12161D` + `#D9FF38`). The owner is looked up only for a synchronous message.
+//! Owned, nonactivating palette popup. The owner is looked up only for a synchronous message.
 use super::{input, session};
-use crate::desktop::{buffered_paint, modal_shell, pin_palette_dock_paint, State};
+use crate::desktop::{buffered_paint, modal_shell, pin_palette_dock_paint, strip_theme, State};
 use otter_core::{capture_loupe_layout::scale, pin_palette_layout::place_dock};
 use std::{cell::Cell, rc::Rc};
 use windows::{
@@ -59,6 +59,7 @@ impl Window {
         let mut affinity = 0;
         GetWindowDisplayAffinity(owner, &mut affinity)?;
         SetWindowDisplayAffinity(hwnd.0, WINDOW_DISPLAY_AFFINITY(affinity))?;
+        strip_theme::modeless::attach(hwnd.0)?;
         modal_shell::apply_dark_frame(hwnd.0);
         let window = Rc::new(Self {
             hwnd: Cell::new(HWND::default()),
@@ -233,6 +234,121 @@ unsafe extern "system" fn procedure(
         return LRESULT(0);
     }
     DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+#[cfg(test)]
+#[test]
+fn pin_palette_theme_repaints_in_place_preserving_swatch_pixels_and_pending_press() {
+    use crate::desktop::{
+        document_window::DocumentWindow, modal_bitmap_fixture, workspace_window_fixture, Apartment,
+    };
+    use neuro_mini_ui::theme::{Graphite, Preference};
+    use otter_core::pin_palette_layout::{Dock, Hit};
+    use windows::Win32::{
+        Graphics::Direct2D::Common::D2D_SIZE_U,
+        UI::Input::KeyboardAndMouse::{GetCapture, GetFocus},
+    };
+
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _language = modal_bitmap_fixture::access_language();
+        let _com = Apartment::new().unwrap();
+        let _session = buffered_paint::Session::new().unwrap();
+        let image = crate::image_decode::Image {
+            width: 96,
+            height: 64,
+            pixels: [
+                [0x30, 0x20, 0x10, 255].repeat(96 * 48),
+                [0x44, 0xa5, 0xf9, 255].repeat(96 * 16),
+            ]
+            .concat()
+            .into(),
+        };
+        let doc = DocumentWindow::create(
+            workspace_window_fixture::register(),
+            State::new(Some(image), true).unwrap(),
+            false,
+        )
+        .unwrap();
+        let owner = doc.window.0;
+        let _ = ShowWindow(owner, SW_SHOWNOACTIVATE);
+        let input = || (GetForegroundWindow(), GetFocus(), GetCapture());
+        let before = input();
+        super::toggle(owner, &doc.state).unwrap();
+        let hwnd = super::wait_for_popup(owner, &doc.state);
+        let entry = session(&doc.state).unwrap();
+        let ready = entry.ready.borrow().clone().unwrap();
+        assert_eq!(ready.palette.swatches.len(), 2);
+        let dpi = GetDpiForWindow(owner);
+        let mut area = RECT::default();
+        GetClientRect(hwnd, &mut area).unwrap();
+        let size = D2D_SIZE_U {
+            width: area.right as u32,
+            height: area.bottom as u32,
+        };
+        let layout = Dock::new(area.right, dpi, 2);
+        let [l, t, r, b] = layout.colors[1];
+        let xy = LPARAM(((((t + b) / 2) << 16) | ((l + r) / 2)) as isize);
+        SendMessageW(hwnd, WM_RBUTTONDOWN, None, Some(xy));
+        for (mode, theme, suffix) in [
+            (Preference::Light, Graphite::Light, "light"),
+            (Preference::Dark, Graphite::Dark, "dark"),
+        ] {
+            let _ = UpdateWindow(hwnd);
+            assert!(!GetUpdateRect(hwnd, None, false).as_bool());
+            strip_theme::publish(mode);
+            assert!(
+                GetUpdateRect(hwnd, None, false).as_bool(),
+                "{suffix} invalidation"
+            );
+            let _ = UpdateWindow(hwnd);
+            assert_eq!(entry.popup.hwnd.get(), hwnd);
+            assert_eq!(modal_shell::theme(hwnd), Some(theme));
+            assert_eq!(entry.pressed.get(), Some((1, Hit::Color(1))));
+            assert_eq!(entry.base.get(), Some(0));
+            assert_eq!(input(), before);
+            // Reuse the actual HWND's buffered-paint inputs without sampling the screen.
+            let dib = crate::software_dib::Bitmap::new(size).unwrap();
+            pin_palette_dock_paint::paint(
+                dib.dc(),
+                area,
+                dpi,
+                entry.popup.fonts(dpi),
+                &ready.palette,
+                entry.format.get(),
+                entry.base.get(),
+                entry.hovered_hit.get(),
+            );
+            GdiFlush().ok().unwrap();
+            let pixel = |x, y| GetPixel(dib.dc(), x, y).0.swap_bytes() >> 8;
+            let c = theme.colors();
+            assert_eq!(pixel(2, 2), c.background, "{suffix} shell");
+            assert_eq!(pixel(layout.colors[0][0], t + 4), c.accent, "{suffix} base");
+            assert_eq!(pixel(l, t + 4), c.edge, "{suffix} unselected");
+            assert_eq!(pixel(l + 2, b - 2), c.panel, "{suffix} label");
+            let [left, top, right, bottom] = layout.spectrum;
+            assert_eq!(
+                pixel(left + 2, (top + bottom) / 2),
+                0x102030,
+                "{suffix} spectrum"
+            );
+            assert_eq!(
+                pixel(right - 3, (top + bottom) / 2),
+                0xf9a544,
+                "{suffix} spectrum"
+            );
+            assert_eq!(pixel((l + r) / 2, t + 2), 0xf9a544, "{suffix} swatch");
+            strip_theme::samples::save_pixels(
+                &format!("pin-palette-dock-{suffix}"),
+                size,
+                &dib.pixels(),
+            );
+        }
+        SendMessageW(hwnd, WM_RBUTTONUP, None, Some(xy));
+        assert_eq!(entry.base.get(), Some(1));
+        super::close(owner, &doc.state);
+        assert!(!strip_theme::modeless::tracks(hwnd));
+        assert!(!IsWindow(Some(hwnd)).as_bool());
+    });
 }
 
 #[cfg(test)]

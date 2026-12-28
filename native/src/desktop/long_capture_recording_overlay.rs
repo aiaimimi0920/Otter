@@ -153,6 +153,17 @@ pub(super) unsafe fn end(hwnd: HWND, input: &Input, result: isize) {
         let _ = EndDialog(hwnd, result);
     }
 }
+// The backing DIB and clipped input HWND must switch together, even while idle.
+pub(super) unsafe fn refresh_system_theme(hwnd: HWND) {
+    use crate::desktop::modal_shell;
+    let previous = modal_shell::theme(hwnd);
+    if let Err(err) = modal_shell::bind_profile(hwnd, neuro_mini_ui::theme::Preference::System) {
+        eprintln!("long-capture-theme: {err}");
+    } else if previous != modal_shell::theme(hwnd) {
+        refresh(hwnd);
+        let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+}
 pub(super) unsafe fn refresh(hwnd: HWND) {
     if GetPropW(hwnd, BACKING).is_invalid() {
         return;
@@ -311,9 +322,9 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
             height: height as u32,
         })?;
     let dc = bitmap.dc();
-    let palette = neuro_mini_ui::Palette::default();
-    let color = |rgb: u32| COLORREF(((rgb & 255) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 255));
-    SetDCBrushColor(dc, color(palette.surface));
+    let theme = sidecar_ui::theme(hwnd);
+    let palette = theme.colors();
+    SetDCBrushColor(dc, crate::desktop::modal_shell::bgr(palette.panel));
     FillRect(
         dc,
         &RECT {
@@ -334,10 +345,11 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         edge,
         bottom,
         dpi,
+        theme,
         input,
         image.as_ref(),
     );
-    SetDCBrushColor(dc, color(palette.signal));
+    SetDCBrushColor(dc, crate::desktop::modal_shell::bgr(palette.edge));
     FrameRect(
         dc,
         &RECT {

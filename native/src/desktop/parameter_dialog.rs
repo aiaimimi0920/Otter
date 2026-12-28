@@ -71,7 +71,7 @@ unsafe extern "system" fn procedure(
     }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lparam.0);
-        let _ = modal_shell::install(
+        let _ = modal_shell::install_live(
             hwnd,
             &[INPUT],
             &[],
@@ -319,7 +319,7 @@ mod tests {
             )
             .unwrap();
             assert!(!IsWindowVisible(hwnd).as_bool());
-            crate::desktop::modal_bitmap_fixture::print(hwnd, "parameter-input");
+            crate::desktop::modal_bitmap_fixture::dialog_pair(hwnd, "parameter-input");
             let slider = GetDlgItem(Some(hwnd), super::super::parameter_slider::ID).unwrap();
             SendMessageW(
                 slider,
@@ -337,6 +337,7 @@ mod tests {
             assert_eq!(SendMessageW(slider, WM_USER, None, None).0, 4000);
             assert!(input.result.is_none());
             DestroyWindow(hwnd).unwrap();
+            assert!(!crate::desktop::strip_theme::modeless::tracks(hwnd));
             assert!(!IsWindow(Some(slider)).as_bool());
         }
     }

@@ -1,11 +1,8 @@
 //! Direct2D vector iconography for PinSettings Tab 3 (`节点`) top `3 × 2` buttons and front port-visibility eye toggles.
 use super::super::{
-    button_visual_scheme::{d2d_color, SIGNAL},
-    pin_node_inspector_model::TopSlot,
+    button_visual_scheme::d2d_color, chrome_skin as skin, pin_node_inspector_model::TopSlot,
 };
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
-
-const TEXT_MUTED: u32 = 0x929a9f;
 
 pub(super) unsafe fn draw_eye_icon(
     rt: &ID2D1RenderTarget,
@@ -18,13 +15,13 @@ pub(super) unsafe fn draw_eye_icon(
     hot: bool,
 ) {
     let col = if hot {
-        SIGNAL
+        skin::accent()
     } else if !enabled {
-        0x3e454d
+        skin::disabled()
     } else if visible {
-        TEXT_MUTED
+        skin::muted()
     } else {
-        0x555d65
+        skin::dim()
     };
     brush.SetColor(&d2d_color(col, 1.0));
     rt.DrawEllipse(

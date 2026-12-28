@@ -31,8 +31,9 @@ fn move_starts_with_current_redaction_pixels_before_next_host_paint() {
 
 #[test]
 fn cached_move_preserves_backend_and_releases_on_exit_cancel_and_destroy() {
-    let _apartment = Apartment::new().unwrap();
-    unsafe {
+    // The cached proxy and host must stay adjacent in the topmost band.
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
         for renderer in [None, Some(crate::desktop::render_commands::SOFTWARE)] {
             for event in [WM_EXITSIZEMOVE, WM_CANCELMODE, WM_CLOSE] {
                 let fixture = Fixture::with_renderer(renderer);
@@ -57,7 +58,10 @@ fn cached_move_preserves_backend_and_releases_on_exit_cancel_and_destroy() {
                     .unwrap();
                     let host = fixture.rect();
                     let mut bounds = RECT::default();
-                    GetWindowRect(proxy, &mut bounds).unwrap();
+                    GetWindowRect(proxy, &mut bounds).unwrap_or_else(|error| {
+                        panic!("{renderer:?} {event} step {index}: proxy {proxy:?}, current {:?}, state {:?}: {error}",
+                            preview::handle(&fixture.state), fixture.state.error.borrow());
+                    });
                     assert_eq!(bounds.left, host.x - padding);
                     assert_eq!(bounds.top, host.y - padding);
                     assert_eq!(bounds.right, host.x + host.width as i32 + padding);
@@ -87,5 +91,5 @@ fn cached_move_preserves_backend_and_releases_on_exit_cancel_and_destroy() {
                 assert!(fixture.state.error.borrow().is_none());
             }
         }
-    }
+    });
 }

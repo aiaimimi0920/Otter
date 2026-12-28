@@ -56,9 +56,11 @@ unsafe extern "system" fn procedure(
         if windows::Win32::UI::Controls::GetComboBoxInfo(hwnd, &mut info).is_ok()
             && info.hwndList == HWND(lp.0 as *mut _)
         {
-            if let Some(result) = crate::desktop::surface_control_colors::paint(HDC(wp.0 as *mut _))
-            {
-                return result;
+            use crate::desktop::surface_control_colors;
+            let dc = HDC(wp.0 as *mut _);
+            if !dc.is_invalid() && surface_control_colors::enabled() {
+                let (fill, ink) = color::list(hwnd);
+                return surface_control_colors::brush(dc, fill, ink);
             }
         }
     }

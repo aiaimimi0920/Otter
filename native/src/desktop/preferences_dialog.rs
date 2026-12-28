@@ -12,6 +12,8 @@ use windows::Win32::{
     },
 };
 
+#[path = "preferences_graphite.rs"]
+pub(in crate::desktop) mod graphite;
 #[path = "preferences_actions.rs"]
 mod preferences_actions;
 #[path = "preferences_ai_vision.rs"]
@@ -170,6 +172,12 @@ impl Session {
                     .handle_hit(self.hwnd, preferences_layout::Hit::Apply, RECT::default());
                 return true;
             }
+            if self.host.state.page == Page::General
+                && (vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB.0
+                    || self.host.picker.contains(&msg.hwnd))
+            {
+                return IsDialogMessageW(self.hwnd, msg).as_bool();
+            }
         }
         false
     }
@@ -210,11 +218,15 @@ impl Session {
                         self.beautify = preferences_beautify_modal::Sheet::open(
                             self.hwnd,
                             &self.host.state.draft.general.beautify_presets,
+                            self.host.state.draft.general.theme,
                         );
                     }
                     preferences_layout::Hit::WmConfig => {
-                        let cur = self.host.state.draft.watermark.clone();
-                        self.watermark = preferences_watermark_modal::Sheet::open(self.hwnd, &cur);
+                        self.watermark = preferences_watermark_modal::Sheet::open(
+                            self.hwnd,
+                            &self.host.state.draft.watermark,
+                            self.host.state.draft.general.theme,
+                        );
                     }
                     _ => {
                         if let Some(deferred) =

@@ -1,5 +1,6 @@
 //! Compact titleless search menu; DialogBox retains modal, focus, and exit ownership, without duplicating capability business logic.
 use super::*;
+use windows::Win32::System::SystemServices::SS_CENTER;
 pub(super) fn template() -> Vec<u32> {
     fn string(data: &mut Vec<u16>, text: &str) {
         data.extend(text.encode_utf16());
@@ -44,7 +45,7 @@ pub(super) fn template() -> Vec<u32> {
             158,
             "",
         ),
-        (STATUS, 0x82, 0, 8, 198, 324, 18, ""),
+        (STATUS, 0x82, SS_CENTER.0, 8, 198, 324, 18, ""),
         (
             REFRESH,
             0x80,

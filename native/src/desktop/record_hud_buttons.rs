@@ -1,6 +1,6 @@
-//! Pin-Strip-styled (`28×28` rounded `#1F242C` / `#D9FF38` slots) HUD buttons,
-//! Direct2D vector icon slots, microphone+VU slot, and primary start/stop actions.
+//! Graphite recording strip controls. Input and capture state remain with the HUD.
 use super::{icons::*, *};
+use neuro_mini_ui::theme::{Face, Feedback, Interaction};
 
 pub(super) unsafe fn draw_label(
     dc: HDC,
@@ -16,31 +16,14 @@ pub(super) unsafe fn draw_label(
     DrawTextW(dc, &mut wide, &mut rc, align);
 }
 
-fn item_hot(item: &DRAWITEMSTRUCT) -> bool {
-    let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-    !disabled
-        && (item.itemState.0 & ODS_HOTLIGHT.0 != 0
-            || unsafe { !GetPropW(item.hwndItem, w!("NeuroMini.Button.Hover")).is_invalid() })
-}
-
-fn item_pressed(item: &DRAWITEMSTRUCT) -> bool {
-    item_hot(item) || item.itemState.0 & ODS_SELECTED.0 != 0
-}
-
 fn slot_face(item: &DRAWITEMSTRUCT, active: bool) -> (u32, u32, u32) {
-    let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-    let hot = item_pressed(item);
-    if disabled && active {
-        (theme::ACTIVE_BG, 0x37543E, 0x90B99A)
-    } else if disabled {
-        (0x14181F, 0x1D222A, 0x565D63)
-    } else if active {
-        (theme::ACTIVE_BG, theme::ACTIVE_BORDER, theme::ACTIVE_BORDER)
-    } else if hot {
-        (theme::PILL_HOVER, 0x3D434D, theme::TEXT_MAIN)
+    let face = if active {
+        Face::Segment { selected: true }
     } else {
-        (theme::PILL_BG, theme::PILL_BG, theme::ICON_IDLE)
-    }
+        Face::Secondary
+    };
+    let style = appearance::button(item, face);
+    (style.fill, style.edge, style.ink)
 }
 
 unsafe fn inset_slot(h: HWND, rc: RECT) -> RECT {
@@ -49,7 +32,7 @@ unsafe fn inset_slot(h: HWND, rc: RECT) -> RECT {
 
 pub(super) unsafe fn draw_grip(h: HWND, item: &DRAWITEMSTRUCT) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, theme::BG_DOCK);
+        aa::fill(dc, item.rcItem, appearance::current().colors().panel);
         let (dot, gap) = (modal_shell::px(h, 2).max(2), modal_shell::px(h, 4).max(3));
         let (cx, cy) = (
             (item.rcItem.left + item.rcItem.right) / 2,
@@ -64,29 +47,23 @@ pub(super) unsafe fn draw_grip(h: HWND, item: &DRAWITEMSTRUCT) {
                 right: left + dot,
                 bottom: top + dot,
             };
-            aa::fill(dc, square, theme::TEXT_MUTED);
+            aa::fill(dc, square, appearance::current().colors().muted);
         }
         Ok(())
     });
 }
 
 pub(super) unsafe fn draw_icon_btn(h: HWND, item: &DRAWITEMSTRUCT, icon: HudIcon, active: bool) {
-    let tone = active.then_some((theme::ACTIVE_BG, theme::ACTIVE_BORDER));
-    draw_icon_btn_tone(h, item, icon, tone);
-}
-
-pub(super) unsafe fn draw_icon_btn_tone(
-    h: HWND,
-    item: &DRAWITEMSTRUCT,
-    icon: HudIcon,
-    tone: Option<(u32, u32)>,
-) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, theme::BG_DOCK);
-        let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-        let (fill, border, ink) = match tone {
-            Some((bg, fg)) if !disabled => (bg, fg, fg),
-            _ => slot_face(item, tone.is_some()),
+        let c = appearance::current().colors();
+        aa::fill(dc, item.rcItem, c.panel);
+        let (fill, border, ink) = if matches!(icon, HudIcon::FollowCursor { locked: true })
+            && appearance::interaction(item) != Interaction::Disabled
+        {
+            let amber = appearance::paused();
+            (aa::mix(c.panel, amber, 1, 10), amber, amber)
+        } else {
+            slot_face(item, active)
         };
         let face = inset_slot(h, item.rcItem);
         aa::rounded(dc, face, modal_shell::px(h, 5), fill, border);
@@ -98,7 +75,7 @@ pub(super) unsafe fn draw_icon_btn_tone(
 
 pub(super) unsafe fn draw_fps_chip(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT, active: bool) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, theme::BG_DOCK);
+        aa::fill(dc, item.rcItem, appearance::current().colors().panel);
         let (fill, border, ink) = slot_face(item, active);
         let face = inset_slot(h, item.rcItem);
         aa::rounded(dc, face, modal_shell::px(h, 5), fill, border);
@@ -124,7 +101,7 @@ pub(super) unsafe fn draw_mic_btn(
     muted: bool,
 ) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, theme::BG_DOCK);
+        aa::fill(dc, item.rcItem, appearance::current().colors().panel);
         let active = enabled && !muted;
         let (fill, border, ink) = slot_face(item, active);
         let face = inset_slot(h, item.rcItem);
@@ -153,30 +130,23 @@ pub(super) unsafe fn draw_mic_btn(
 
 pub(super) unsafe fn draw_record_cta(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT, counting_down: bool) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, theme::BG_DOCK);
+        aa::fill(dc, item.rcItem, appearance::current().colors().panel);
         let face = inset_slot(h, item.rcItem);
         if counting_down {
-            let fill = if item_hot(item) {
-                theme::STOP_HOVER
-            } else {
-                theme::STOP_BG
-            };
-            aa::rounded(dc, face, modal_shell::px(h, 5), fill, theme::REC_RED);
+            let (fill, border, ink) = appearance::danger(item);
+            aa::rounded(dc, face, modal_shell::px(h, 5), fill, border);
             let inner = modal_shell::aa::inset(face, modal_shell::px(h, 4).max(3));
-            let _ = draw_icon(dc, inner, HudIcon::Close, 0xFCA5A5, fill);
+            let _ = draw_icon(dc, inner, HudIcon::Close, ink, fill);
             return Ok(());
         }
-        let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-        let (fill, fg) = if disabled {
-            (theme::PILL_BG, theme::TEXT_MUTED)
-        } else if item.itemState.0 & ODS_SELECTED.0 != 0 {
-            (theme::PRIMARY_PRESSED, theme::PRIMARY_INK)
-        } else if item_hot(item) {
-            (theme::PRIMARY_HOVER, theme::PRIMARY_INK)
+        let style = appearance::button(item, Face::Primary);
+        let fg = style.ink;
+        let marker = if item.itemState.0 & ODS_DISABLED.0 == 0 {
+            Feedback::Danger.mark()
         } else {
-            (theme::PRIMARY_CTA, theme::PRIMARY_INK)
+            fg
         };
-        aa::rounded(dc, face, modal_shell::px(h, 5), fill, fill);
+        aa::rounded(dc, face, modal_shell::px(h, 5), style.fill, style.edge);
         let cy = (face.top + face.bottom) / 2;
         let dot = modal_shell::px(h, 7).max(5);
         let pad = modal_shell::px(h, 7);
@@ -189,8 +159,8 @@ pub(super) unsafe fn draw_record_cta(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT, co
                 bottom: cy + (dot + 1) / 2,
             },
             dot / 2,
-            theme::REC_RED,
-            theme::REC_RED,
+            marker,
+            marker,
         );
         let old = s.ui.theme.select_bold(dc, h);
         draw_label(
@@ -211,25 +181,12 @@ pub(super) unsafe fn draw_record_cta(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT, co
 
 pub(super) unsafe fn draw_stop_cta(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, theme::BG_DOCK);
+        aa::fill(dc, item.rcItem, appearance::current().colors().panel);
         let face = inset_slot(h, item.rcItem);
-        let hot = item_pressed(item);
-        let (fill, red, ink) = if item.itemState.0 & ODS_DISABLED.0 != 0 {
-            slot_face(item, false)
-        } else {
-            (
-                if hot {
-                    theme::STOP_HOVER
-                } else {
-                    theme::STOP_BG
-                },
-                theme::REC_RED,
-                theme::TEXT_MAIN,
-            )
-        };
+        let (fill, red, ink) = appearance::danger(item);
         aa::rounded(dc, face, modal_shell::px(h, 5), fill, red);
         let cy = (face.top + face.bottom) / 2;
-        let sq = modal_shell::px(h, 7).max(5);
+        let sq = modal_shell::px(h, 8).max(5);
         let pad = modal_shell::px(h, 7);
         let (left, top) = (face.left + pad, cy - sq / 2);
         let square = RECT {
@@ -258,13 +215,16 @@ pub(super) unsafe fn draw_stop_cta(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
 
 pub(super) unsafe fn draw_close_btn(h: HWND, item: &DRAWITEMSTRUCT, danger: bool) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, theme::BG_DOCK);
+        aa::fill(dc, item.rcItem, appearance::current().colors().panel);
         let face = inset_slot(h, item.rcItem);
-        let hot = item_pressed(item);
-        let (fill, border, fg) = match (danger, hot) {
-            (true, true) => (theme::STOP_HOVER, theme::REC_RED, 0xFCA5A5),
-            (false, true) => (theme::PILL_HOVER, 0x3D434D, theme::TEXT_MAIN),
-            (_, false) => (theme::PILL_BG, theme::PILL_BG, theme::TEXT_MUTED),
+        let (fill, border, fg) = if danger
+            && matches!(
+                appearance::interaction(item),
+                Interaction::Hover | Interaction::Pressed
+            ) {
+            appearance::danger(item)
+        } else {
+            slot_face(item, false)
         };
         aa::rounded(dc, face, modal_shell::px(h, 5), fill, border);
         let inner = modal_shell::aa::inset(face, modal_shell::px(h, 3).max(2));

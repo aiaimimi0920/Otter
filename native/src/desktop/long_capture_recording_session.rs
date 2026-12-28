@@ -42,8 +42,9 @@ impl Recorder {
     ) -> Result<()> {
         let initial = state.long_capture_prefs.get();
         let gate = long_capture_source::SampleGate::default();
-        let (input, region) =
+        let (mut input, region) =
             ui::prepare_recording(rect, &state.capture_active, initial, gate.clone())?;
+        input.theme = state.appearance.ui_theme();
         self.open(input, region, gate, hidden, icons)
     }
     pub(super) unsafe fn open(

@@ -72,10 +72,13 @@ impl Tone {
     }
 
     pub(super) fn rgb(self) -> u32 {
+        use neuro_mini_ui::theme::{Feedback, Graphite};
+        let theme = crate::desktop::strip_theme::current();
         match self {
-            Self::Error => 0xF87171,
+            Self::Error => Feedback::Danger.ink(theme),
+            Self::Warning if theme == Graphite::Light => 0x945700,
             Self::Warning => 0xF5C451,
-            Self::Info => modal_shell::accent(),
+            Self::Info => theme.colors().accent,
         }
     }
 }
@@ -216,7 +219,7 @@ pub(in crate::desktop) unsafe fn show_details<T: Text, C: Text>(
 struct Feedback {
     owner: HWND,
     entries: Vec<neuro_mini_ui::Notice>,
-    stack: neuro_mini_ui::NoticeStack,
+    stack: std::rc::Rc<neuro_mini_ui::NoticeStack>,
 }
 thread_local! {
     static FEEDBACK: std::cell::RefCell<Option<Feedback>> = const { std::cell::RefCell::new(None) };
@@ -253,7 +256,7 @@ unsafe fn notify(spec: &Spec) -> windows::core::Result<()> {
         _ => Feedback {
             owner,
             entries: Vec::new(),
-            stack: neuro_mini_ui::NoticeStack::new(owner)?,
+            stack: crate::desktop::chrome_skin::notices(owner)?,
         },
     };
     feedback.entries.retain(|n| n.window().is_some());
@@ -269,10 +272,14 @@ unsafe fn notify(spec: &Spec) -> windows::core::Result<()> {
             })
             .collect()
     };
-    let notice = feedback.stack.push(
+    let notice = feedback.stack.push_feedback(
+        match spec.tone {
+            Tone::Info => neuro_mini_ui::NoticeKind::Info,
+            Tone::Error => neuro_mini_ui::NoticeKind::Error,
+            Tone::Warning => neuro_mini_ui::NoticeKind::Warning,
+        },
         &bounded(&spec.caption, 128),
         &bounded(&spec.body, 2048),
-        ui_text::text("integration-acknowledge"),
     )?;
     feedback.entries.push(notice);
     drop(FEEDBACK.replace(Some(feedback)));

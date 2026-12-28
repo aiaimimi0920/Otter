@@ -2,6 +2,8 @@
 use super::*;
 #[path = "edit_extension_toolbar_tests.rs"]
 mod extension_tools;
+#[path = "edit_strip_icon_tests.rs"]
+mod glyphs;
 #[path = "edit_strip_interaction_tests.rs"]
 mod interaction;
 #[path = "pin_settings_mirror_tests.rs"]
@@ -402,6 +404,7 @@ fn dropdown_modal_refresh_keeps_all_buttons_and_properties_in_their_real_state()
         };
         let before = enabled();
         let properties = neuro_mini_ui::property_window(f.panel.0);
+        crate::desktop::strip_theme::verify_pair(f.panel.0, "editor");
         let number = GetDlgItem(
             properties,
             crate::desktop::edit_properties::WIDTH as i32 * 4,

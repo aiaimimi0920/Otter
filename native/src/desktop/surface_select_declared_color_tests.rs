@@ -53,8 +53,11 @@ fn surface_select_declared_color_override_currentcolor_invalid_and_reset_reach_p
     for (value, ink) in [
         (serde_json::json!("#00ff00"), [0, 255, 0]),
         (serde_json::json!("currentcolor"), [0, 0, 255]),
-        (serde_json::json!("url(secret)"), [0xef, 0xf8, 0xf7]),
-        (serde_json::Value::Null, [0xef, 0xf8, 0xf7]),
+        (
+            serde_json::json!("url(secret)"),
+            bgr(Graphite::Dark.colors().text),
+        ),
+        (serde_json::Value::Null, bgr(Graphite::Dark.colors().text)),
     ] {
         window.replace(colored(value)).unwrap();
         // Node styles belong to edit contracts, and replacement revokes the old HWND; verify the current actual control.
@@ -77,7 +80,9 @@ fn surface_select_declared_color_override_currentcolor_invalid_and_reset_reach_p
                 "unselected list rows must use the same declaration"
             );
             assert!(
-                list.contains(&[0x2b, 0x25, 0x20]),
+                list.contains(&bgr(Graphite::Dark
+                    .style(Face::Primary, Interaction::Idle, false)
+                    .ink)),
                 "selected row must retain contrasting focus ink"
             );
             SendMessageW(hwnd, CB_SHOWDROPDOWN, Some(WPARAM(0)), None);
@@ -97,9 +102,14 @@ fn surface_select_declared_alpha_composites_against_actual_normal_and_hover_back
         .unwrap();
     let hwnd = current(&window);
     unsafe {
-        assert!(pixels(hwnd, "select-alpha.png").contains(&[16, 12, 136]));
+        let half_red = |base| {
+            let [blue, green, red] = bgr(base);
+            [blue.div_ceil(2), green.div_ceil(2), 128 + red / 2]
+        };
+        let c = Graphite::Dark.colors();
+        assert!(pixels(hwnd, "select-alpha.png").contains(&half_red(c.control)));
         SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(LPARAM(5 | (5 << 16))));
-        assert!(pixels(hwnd, "select-alpha-hover.png").contains(&[22, 17, 140]));
+        assert!(pixels(hwnd, "select-alpha-hover.png").contains(&half_red(c.hot)));
     }
     assert!(!window.has_pending_edit());
     assert!(window.take_error().is_none());

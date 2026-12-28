@@ -132,13 +132,14 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
     let r = match msg {
         WM_INITDIALOG => {
             s.ui.hwnd.set(Some(h));
-            init(h, s)
+            appearance::attach(h).and_then(|()| init(h, s))
         }
         frame::MSG_FRAME_RESIZED => {
             on_frame_resized(h, s);
             return 1;
         }
         WM_ERASEBKGND if wp.0 != 0 => {
+            s.ui.theme.sync_tooltip();
             paint::paint_backdrop(h, HDC(wp.0 as _), s);
             return 1;
         }

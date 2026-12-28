@@ -89,11 +89,14 @@ unsafe fn grid(app: &Application) -> HWND {
     .unwrap();
     GetWindow(aux, GW_CHILD).unwrap()
 }
-unsafe fn notifications(aux: HWND) {
+unsafe fn notifications(aux: HWND) -> usize {
+    let mut count = 0;
     let mut msg = MSG::default();
     while PeekMessageW(&mut msg, Some(aux), WM_APP + 96, WM_APP + 96, PM_REMOVE).as_bool() {
         DispatchMessageW(&msg);
+        count += 1;
     }
+    count
 }
 #[test]
 fn total_tab_attaches_candidate_grid_after_outputs_with_actual_parent_region_and_shared_transaction(
@@ -121,8 +124,15 @@ fn total_tab_attaches_candidate_grid_after_outputs_with_actual_parent_region_and
         .as_bool());
         let _ = DeleteObject(HGDIOBJ(region.0));
         let button = GetDlgItem(Some(grid), 2).unwrap();
+        desktop::strip_theme::samples::check(grid, "candidates", || {
+            assert_eq!(self::grid(&app), grid);
+            assert_eq!(GetDlgItem(Some(grid), 2).unwrap(), button);
+            assert!(IsWindowEnabled(button).as_bool());
+            assert!(app.documents[0].parameters.as_ref().unwrap().exit_idle());
+        });
         SendMessageW(button, BM_CLICK, None, None);
-        notifications(aux);
+        crate::desktop::strip_theme::publish(neuro_mini_ui::theme::Preference::Light);
+        assert_eq!(notifications(aux), 1);
         assert!(!app.documents[0].parameters.as_ref().unwrap().exit_idle());
         app.process_parameter_panels(true);
         assert_eq!(
@@ -237,6 +247,12 @@ fn right_grid_scroll_is_local_and_moving_the_pin_moves_the_same_child_tree() {
         let mut scrolled = RECT::default();
         GetWindowRect(button, &mut scrolled).unwrap();
         assert_eq!(scrolled.top, before.top - 48);
+        {
+            crate::desktop::strip_theme::publish(neuro_mini_ui::theme::Preference::Light);
+            let mut themed = RECT::default();
+            GetWindowRect(button, &mut themed).unwrap();
+            assert_eq!(themed, scrolled);
+        }
         assert_eq!(*app.chrome.ui.rail_offsets.borrow(), left);
         assert_eq!(GetDlgItem(Some(grid), 20).unwrap(), button);
         let host = app.documents[0].window.0;
@@ -271,6 +287,10 @@ fn escape_from_candidate_button_closes_parameters_and_restores_pin_focus_without
         let host = app.documents[0].window.0;
         let _ = SetFocus(Some(button));
         assert_eq!(GetFocus(), button);
+        {
+            crate::desktop::strip_theme::publish(neuro_mini_ui::theme::Preference::Light);
+            assert_eq!(GetFocus(), button);
+        }
         assert!(app.documents[0]
             .parameters
             .as_ref()

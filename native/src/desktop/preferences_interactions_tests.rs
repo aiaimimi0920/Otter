@@ -32,6 +32,64 @@ fn sample_state() -> PrefsState {
     )
 }
 
+fn check_sheet_edges(state: &mut PrefsState) {
+    use super::preferences_theme::px;
+    for dpi in [96, 120, 144, 192] {
+        let client = RECT {
+            right: px(dpi, 860),
+            bottom: px(dpi, 580),
+            ..Default::default()
+        };
+        state.scroll = 0;
+        let first = compute_layout(state, client, dpi);
+        let wm = first.rect_of(Hit::WmToggle).unwrap();
+        assert_eq!(wm.bottom - wm.top, px(dpi, 22), "watermark switch @ {dpi}");
+        assert_eq!(
+            first.rows[9].bottom, first.sheet.bottom,
+            "watermark row @ {dpi}"
+        );
+        state.scroll = i32::MAX;
+        let last = compute_layout(state, client, dpi);
+        assert_eq!(
+            last.cards[0].bottom, last.sheet.top,
+            "stray card edge @ {dpi}"
+        );
+        assert_eq!(last.cards[1].bottom, last.sheet.bottom);
+        for (hit, height, top_edge) in [
+            (Hit::LangSelect, 30, true),
+            (Hit::EdgeHideToggle, 22, false),
+        ] {
+            let row = first.rows[if top_edge { 1 } else { 10 }];
+            let edge = if top_edge {
+                first.sheet.top
+            } else {
+                first.sheet.bottom
+            };
+            state.scroll = (row.top + row.bottom) / 2 - edge;
+            let lay = compute_layout(state, client, dpi);
+            let rc = lay.rect_of(hit).unwrap();
+            assert_eq!(
+                rc.bottom - rc.top,
+                px(dpi, height),
+                "{hit:?} squashed @ {dpi}"
+            );
+            let x = (rc.left + rc.right) / 2;
+            let (found, anchor) = lay.hit_at(x, edge - i32::from(!top_edge)).unwrap();
+            assert_eq!(found, hit);
+            assert_eq!(
+                (anchor.top, anchor.bottom),
+                (rc.top.max(lay.sheet.top), rc.bottom.min(lay.sheet.bottom))
+            );
+            assert_eq!(lay.hit_test(x, edge - i32::from(top_edge)), None);
+            let apply = lay.rect_of(Hit::Apply).unwrap();
+            assert_eq!(
+                lay.hit_test(apply.left + 1, apply.top + 1),
+                Some(Hit::Apply)
+            );
+        }
+    }
+}
+
 #[test]
 fn interactions_tab_keeps_gestures_and_general_hosts_wave2_workspace_controls() {
     let mut state = sample_state();
@@ -53,9 +111,10 @@ fn interactions_tab_keeps_gestures_and_general_hosts_wave2_workspace_controls() 
     assert!(ilay.rect_of(Hit::EdgeHideToggle).is_none());
 
     state.page = Page::General;
+    check_sheet_edges(&mut state);
     state.scroll = 260;
     let lay = compute_layout(&state, client, 96);
-    assert_eq!(lay.rows.len(), 14);
+    assert_eq!(lay.rows.len(), 15);
     for hit in [
         Hit::EdgeHideToggle,
         Hit::EdgeHideLeft,

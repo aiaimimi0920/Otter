@@ -67,7 +67,8 @@ pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
     let dw = crate::desktop::annotation_text::shared_factory()?;
     let units: Vec<u16> = digit.to_string().encode_utf16().collect();
     let layout = dw.CreateTextLayout(&units, font, st.side as f32, st.side as f32)?;
-    let brush = target.CreateSolidColorBrush(&rgba(0x090C11, 0.88), None)?;
+    let colors = crate::desktop::strip_theme::current().colors();
+    let brush = target.CreateSolidColorBrush(&rgba(colors.panel, 0.96), None)?;
     let c = D2D_POINT_2F {
         x: st.side as f32 * 0.5,
         y: st.side as f32 * 0.5,
@@ -81,18 +82,18 @@ pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
             radiusX: disc_r,
             radiusY: disc_r,
         };
-        brush.SetColor(&rgba(0x090C11, 0.88));
         target.FillEllipse(&ell, &brush);
-        brush.SetColor(&rgba(0x282D37, 0.94));
+        brush.SetColor(&rgba(colors.edge, 0.94));
         target.DrawEllipse(&ell, &brush, 1.5, None);
         let track = D2D1_ELLIPSE {
             point: c,
             radiusX: arc_r,
             radiusY: arc_r,
         };
-        brush.SetColor(&rgba(0x1F242C, 0.95));
+        brush.SetColor(&rgba(colors.line, 0.95));
         target.DrawEllipse(&track, &brush, stroke_w, None);
         let mut prev = None;
+        brush.SetColor(&rgba(colors.accent, 1.0));
         for i in 0..=64 {
             let frac = i as f32 / 64.0;
             if frac > progress + 1e-4 {
@@ -104,12 +105,11 @@ pub(super) unsafe fn paint(hwnd: HWND, st: &State) -> Result<()> {
                 y: c.y + arc_r * ang.sin(),
             };
             if let Some(p0) = prev {
-                brush.SetColor(&rgba(0xD9FF38, 1.0));
                 target.DrawLine(p0, pt, &brush, stroke_w, None);
             }
             prev = Some(pt);
         }
-        brush.SetColor(&rgba(0xF7F8EF, 1.0));
+        brush.SetColor(&rgba(colors.text, 1.0));
         target.DrawTextLayout(
             D2D_POINT_2F::default(),
             &layout,
@@ -165,5 +165,50 @@ fn countdown_discards_failed_target_and_recreates_on_next_frame() {
         assert!(state.canvas.borrow().is_none());
         paint(overlay.hwnd(), state).unwrap();
         assert!(state.canvas.borrow().is_some());
+        use neuro_mini_ui::theme::{Graphite, Preference};
+        for (mode, theme) in [
+            (Preference::Light, Graphite::Light),
+            (Preference::Dark, Graphite::Dark),
+        ] {
+            crate::desktop::strip_theme::publish(mode);
+            paint(overlay.hwnd(), state).unwrap();
+            let pixels = state.canvas.borrow().as_ref().unwrap().1.pixels();
+            assert_eq!(pixels[0], [0; 4]);
+            let [_, r, g, b] = theme.colors().text.to_be_bytes();
+            assert!(
+                pixels.contains(&[b, g, r, 255]),
+                "wrong face for countdown: {theme:?}"
+            );
+            if let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") {
+                let suffix = if theme == Graphite::Light {
+                    "light"
+                } else {
+                    "dark"
+                };
+                let rgb: Vec<_> = pixels
+                    .iter()
+                    .flat_map(|&[b, g, r, a]| {
+                        // Display the premultiplied layered window against the matching desktop surface.
+                        let [_, br, bg, bb] = theme.colors().background.to_be_bytes();
+                        let compose = |v: u8, under: u8| {
+                            v.saturating_add(((255 - u16::from(a)) * u16::from(under) / 255) as u8)
+                        };
+                        [compose(r, br), compose(g, bg), compose(b, bb)]
+                    })
+                    .collect();
+                let size = RECT {
+                    right: state.side,
+                    bottom: state.side,
+                    ..Default::default()
+                };
+                crate::desktop::modal_bitmap_fixture::save(
+                    &dir,
+                    &format!("record-countdown-{suffix}"),
+                    theme.colors().text,
+                    size,
+                    &rgb,
+                );
+            }
+        }
     });
 }

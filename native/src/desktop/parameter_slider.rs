@@ -86,6 +86,12 @@ impl Control {
         self.hwnd
     }
     pub unsafe fn create(parent: HWND, rect: RECT, range: Range) -> Result<Self> {
+        Self::mount(parent, rect, range, false)
+    }
+    pub(super) unsafe fn create_panel(parent: HWND, rect: RECT, range: Range) -> Result<Self> {
+        Self::mount(parent, rect, range, true)
+    }
+    unsafe fn mount(parent: HWND, rect: RECT, range: Range, panel: bool) -> Result<Self> {
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
             dwICC: ICC_BAR_CLASSES,
@@ -112,7 +118,7 @@ impl Control {
             Some(WPARAM(1)),
             Some(LPARAM(TICKS as isize)),
         );
-        let _ = SetWindowSubclass(hwnd, Some(skin_proc), 1, 0);
+        let _ = SetWindowSubclass(hwnd, Some(skin_proc), 1, usize::from(panel));
         let mut control = Self { hwnd, range };
         control.sync(range);
         Ok(control)
@@ -136,7 +142,7 @@ impl Control {
     }
 }
 
-unsafe fn paint_trackbar(hwnd: HWND, dc: HDC) {
+unsafe fn paint_trackbar(hwnd: HWND, dc: HDC, _panel: bool) {
     let mut rc = RECT::default();
     if dc.is_invalid() || GetClientRect(hwnd, &mut rc).is_err() || rc.right <= 0 || rc.bottom <= 0 {
         return;
@@ -150,6 +156,27 @@ unsafe fn paint_trackbar(hwnd: HWND, dc: HDC) {
     let cy = rc.bottom / 2;
     let [x0, x1] = [pad, (rc.right - pad).max(pad + 1)];
     let kx = x0 + (((x1 - x0) as i64 * pos as i64 + (TICKS / 2) as i64) / TICKS as i64) as i32;
+    if _panel && x0 > 0 && x1 < rc.right {
+        use neuro_mini_ui::theme::{Interaction, SliderState};
+        let state = SliderState {
+            start: x0,
+            end: x1,
+            thumb: kx,
+            interaction: if enabled {
+                Interaction::Idle
+            } else {
+                Interaction::Disabled
+            },
+            keyboard_focus: focused,
+            accent_thumb: false,
+        };
+        match super::document_window::parameter_panel::theme::form(hwnd)
+            .and_then(|form| form.paint_slider(dc, rc, state))
+        {
+            Ok(()) => return,
+            Err(error) => eprintln!("native-parameter-slider: {error}"),
+        }
+    }
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
         modal_shell::aa::fill(mem, rc, modal_shell::BG_CARD);
         let track = RECT {
@@ -191,19 +218,19 @@ unsafe extern "system" fn skin_proc(
     wp: WPARAM,
     lp: LPARAM,
     id: usize,
-    _: usize,
+    panel: usize,
 ) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);
-            paint_trackbar(hwnd, dc);
+            paint_trackbar(hwnd, dc, panel != 0);
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
         WM_PRINTCLIENT if wp.0 != 0 => {
-            paint_trackbar(hwnd, HDC(wp.0 as _));
+            paint_trackbar(hwnd, HDC(wp.0 as _), panel != 0);
             LRESULT(0)
         }
         WM_NCDESTROY => {

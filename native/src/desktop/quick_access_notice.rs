@@ -77,6 +77,7 @@ pub(super) struct CardNotice {
     pub(super) window: Window,
     pub(super) receipt: Rc<Receipt>,
     dpi: u32,
+    theme: neuro_mini_ui::theme::Graphite,
     size: SIZE,
     position: POINT,
 }
@@ -98,10 +99,11 @@ impl CardNotice {
             x: rect.right - scale_dip(8, dpi) - width,
             y: rect.top + scale_dip(8, dpi),
         };
-        if let Some(n) = current
-            .as_mut()
-            .filter(|n| n.dpi == dpi && Rc::ptr_eq(&n.receipt, &receipt))
-        {
+        let theme = crate::desktop::strip_theme::current();
+        let reuse = current
+            .as_ref()
+            .is_some_and(|n| n.dpi == dpi && Rc::ptr_eq(&n.receipt, &receipt));
+        if let Some(n) = current.as_mut().filter(|n| reuse && n.theme == theme) {
             let pos = at(n.size.cx);
             if n.position != pos {
                 SetWindowPos(
@@ -117,7 +119,6 @@ impl CardNotice {
             }
             return Ok(());
         }
-        *current = None;
         let (title, detail) = receipt.labels();
         let action = matches!(*receipt, Receipt::Saved(_))
             .then(|| crate::ui_text::text("toast-action-locate"));
@@ -125,29 +126,37 @@ impl CardNotice {
             Some(locate) => format!("{title} · {locate} — {detail}"),
             None => format!("{title} — {detail}"),
         });
-        let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            w!("STATIC"),
-            &label,
-            WS_POPUP | WINDOW_STYLE(0x0100),
-            0,
-            0,
-            1,
-            1,
-            Some(owner),
-            None,
-            None,
-            None,
-        )?;
-        let window = Window(hwnd);
-        SetPropW(hwnd, NON_RUDE, Some(HANDLE(1usize as *mut _)))?;
-        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
-        let mut affinity = 0;
-        GetWindowDisplayAffinity(hwnd, &mut affinity)?;
-        if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
-            return Err(Error::from(E_ACCESSDENIED));
-        }
-        SetWindowSubclass(hwnd, Some(notice_proc), 1, usize::from(action.is_some())).ok()?;
+        // Keep the action HWND and any pointer capture across palette-only changes.
+        let window = if reuse {
+            current.take().expect("matching receipt").window
+        } else {
+            *current = None;
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                &label,
+                WS_POPUP | WINDOW_STYLE(0x0100),
+                0,
+                0,
+                1,
+                1,
+                Some(owner),
+                None,
+                None,
+                None,
+            )?;
+            let window = Window(hwnd);
+            SetPropW(hwnd, NON_RUDE, Some(HANDLE(1usize as *mut _)))?;
+            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+            let mut affinity = 0;
+            GetWindowDisplayAffinity(hwnd, &mut affinity)?;
+            if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
+                return Err(Error::from(E_ACCESSDENIED));
+            }
+            SetWindowSubclass(hwnd, Some(notice_proc), 1, usize::from(action.is_some())).ok()?;
+            window
+        };
+        let hwnd = window.0;
         // Measure the same glyph runs we paint, including mixed digits, CJK and ellipses.
         let s = dpi as f32 / 96.;
         let height = scale_dip(32, dpi);
@@ -191,6 +200,7 @@ impl CardNotice {
             receipt,
             dpi,
             size,
+            theme,
             position,
         });
         Ok(())
@@ -207,17 +217,20 @@ unsafe fn paint(
     let s = dpi as f32 / 96.;
     let rt = &surface.target;
     let (w, h) = (surface.size.cx as f32, surface.size.cy as f32);
+    use neuro_mini_ui::theme::Feedback;
+    let theme = crate::desktop::strip_theme::current();
+    let c = theme.colors();
     let tint = match receipt {
-        Receipt::Saving(_) | Receipt::Recognizing(_) => 0x06B6D4,
-        Receipt::OcrWarning(_) | Receipt::ReviewRequired => 0xD9FF38,
-        Receipt::SaveFailed | Receipt::CopyFailed => 0xF43F5E,
-        _ => 0x22C55E,
+        Receipt::Saving(_) | Receipt::Recognizing(_) => Feedback::Info.ink(theme),
+        Receipt::OcrWarning(_) | Receipt::ReviewRequired => c.accent,
+        Receipt::SaveFailed | Receipt::CopyFailed => Feedback::Danger.ink(theme),
+        _ => Feedback::Success.ink(theme),
     };
     let brush = |rgb| rt.CreateSolidColorBrush(&color(rgb, 1.), None);
     let (bg, edge, ink, signal) = (
-        brush(0x0E1218)?,
-        brush(0x38404A)?,
-        brush(0xF7F8EF)?,
+        brush(c.panel)?,
+        brush(c.edge)?,
+        brush(c.text)?,
         brush(tint)?,
     );
     let pt = |x: f32, y: f32| D2D_POINT_2F { x: x * s, y: y * s };
@@ -250,7 +263,10 @@ unsafe fn paint(
     if receipt.pending() {
         line(17., 11.5, 17., 16.);
         line(16.5, 15.6, 20.5, 18.);
-    } else if tint == 0x22C55E {
+    } else if matches!(
+        receipt,
+        Receipt::Copied | Receipt::Saved(_) | Receipt::QrCopied | Receipt::OcrCopied(_)
+    ) {
         line(13.4, 16., 16.4, 19.);
         line(15.5, 19., 21., 13.);
     } else {
@@ -261,7 +277,7 @@ unsafe fn paint(
     if let Some((action, width)) = link {
         let x = (w - width) / s - 11.;
         rt.DrawLine(pt(x - 8., 9.), pt(x - 8., 23.), &edge, s, None);
-        ink.SetColor(&color(0xD9FF38, 1.));
+        ink.SetColor(&color(c.accent, 1.));
         rt.DrawTextLayout(pt(x, 0.), &action, &ink, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     rt.EndDraw(None, None).map_err(Error::from)

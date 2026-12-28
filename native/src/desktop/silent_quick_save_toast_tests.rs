@@ -168,6 +168,25 @@ fn ctrl_t_ctrl_s_selection_and_quick_save_writes_incremented_png_without_modal()
         let (toast, tone, _) = silent_capture_toast::test_snapshot();
         assert_eq!(tone, Tone::Success);
         assert!(IsWindowVisible(toast).as_bool());
+        use neuro_mini_ui::theme::{Graphite, Preference};
+        let switch = |mode| {
+            let mut profile = crate::app_settings_document::Document::default();
+            profile.set_ui_theme(mode).unwrap();
+            doc.state.appearance.install_startup_tool_profiles(&profile);
+        };
+        let action = silent_capture_toast::test_palette(toast, "toast-dark");
+        assert!(action.right > action.left);
+        switch(Preference::Light);
+        assert_eq!(crate::desktop::strip_theme::current(), Graphite::Light);
+        assert_eq!(
+            silent_capture_toast::test_palette(toast, "toast-light"),
+            action
+        );
+        switch(Preference::Dark);
+        assert_eq!(
+            silent_capture_toast::test_palette(toast, "toast-restored"),
+            action
+        );
 
         dock::enqueue(doc.window.0, &doc.state, image.clone(), origin, None, None).unwrap();
         let id = dock::test_card_ids()[0];
@@ -181,6 +200,17 @@ fn ctrl_t_ctrl_s_selection_and_quick_save_writes_incremented_png_without_modal()
         SendMessageW(doc.window.0, WM_TIMER, Some(WPARAM(super::TIMER)), None);
         let notice = dock::test_notice(id).unwrap();
         dock::test_print_notice(id, "quick-save");
+        {
+            let cards = dock::test_card_ids();
+            switch(Preference::Light);
+            assert_eq!(crate::desktop::strip_theme::current(), Graphite::Light);
+            dock::test_print_notice(id, "quick-save-light");
+            assert_eq!(dock::test_notice(id), Some(notice));
+            assert_eq!(dock::test_card_ids(), cards);
+            switch(Preference::Dark);
+            assert_eq!(crate::desktop::strip_theme::current(), Graphite::Dark);
+            dock::test_print_notice(id, "quick-save-restored");
+        }
         assert!(IsWindowVisible(notice).as_bool());
         assert!(!IsWindowVisible(toast).as_bool());
 

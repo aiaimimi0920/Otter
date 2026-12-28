@@ -41,7 +41,10 @@ impl WindowHost {
                 WINDOW_EX_STYLE(0),
                 w!("EDIT"),
                 &HSTRING::from(initials[i].as_str()),
-                WS_CHILD | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32 | align),
+                WS_CHILD
+                    | WS_TABSTOP
+                    | WINDOW_STYLE(ES_AUTOHSCROLL as u32 | align)
+                    | if i == 0 { WS_GROUP } else { WINDOW_STYLE(0) },
                 0,
                 0,
                 10,
@@ -118,6 +121,7 @@ impl WindowHost {
         let mut rc = RECT::default();
         let _ = GetClientRect(hwnd, &mut rc);
         let lay = compute_layout(&self.state, rc, self.dpi);
+        self.place_picker(hwnd, &lay);
         for &slot in &EditSlot::ALL {
             let ctl = self.edits[slot as usize];
             if ctl.is_invalid() {

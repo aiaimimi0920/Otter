@@ -79,7 +79,7 @@ pub(super) unsafe fn build(ui: &Ui) -> Result<()> {
                             right: 156,
                             bottom: b.y + 20,
                         };
-                        let slider = Rc::new(desktop::parameter_slider::Control::create(
+                        let slider = Rc::new(desktop::parameter_slider::Control::create_panel(
                             ui.hwnd.get(),
                             layout::scaled(rect, GetDpiForWindow(ui.hwnd.get())),
                             range,

@@ -14,9 +14,27 @@ pub(super) unsafe fn initial(host: HWND) -> Result<RECT> {
     .ok()?;
     let work = monitor.rcWork;
     let dpi = GetDpiForWindow(host).max(96);
-    let width = (460 * dpi as i64 / 96)
-        .min((work.right - work.left) as i64)
-        .max(1) as i32;
+    let preferred = {
+        // Reserve the full 440-DIP content area. AdjustWindowRectExForDpi excludes scrollbars.
+        let mut area = scaled(
+            RECT {
+                right: 440,
+                ..Default::default()
+            },
+            dpi,
+        );
+        let style =
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_VSCROLL | WS_HSCROLL;
+        AdjustWindowRectExForDpi(
+            &mut area,
+            style,
+            false,
+            WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT,
+            dpi,
+        )?;
+        area.right - area.left + GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)
+    };
+    let width = preferred.min(work.right - work.left).max(1);
     let height = (620 * dpi as i64 / 96)
         .min((work.bottom - work.top) as i64)
         .max(1) as i32;

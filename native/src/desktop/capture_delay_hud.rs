@@ -80,14 +80,18 @@ unsafe fn layout(s: &Selection) -> Option<[RECT; 4]> {
         p.y + scale(6)
     };
     let y = y.clamp(a.top, (a.bottom - h).max(a.top)) - s.origin.y;
-    Some(
-        [(0, 354), (170, 216), (242, 319), (319, 354)].map(|(l, r)| RECT {
-            left: x + scale(l),
-            right: x + scale(r),
-            top: y,
-            bottom: y + h,
-        }),
-    )
+    Some(zones(x, y, dpi))
+}
+
+fn zones(x: i32, y: i32, dpi: u32) -> [RECT; 4] {
+    let scale = |v| crate::capture_loupe_layout::scale(v, dpi);
+    let h = scale(34);
+    [(0, 354), (170, 216), (242, 319), (319, 354)].map(|(l, r)| RECT {
+        left: x + scale(l),
+        right: x + scale(r),
+        top: y,
+        bottom: y + h,
+    })
 }
 pub(super) unsafe fn handle(s: &Selection, msg: u32, wp: WPARAM, p: POINT) -> bool {
     if !s.adjusting.get() || s.model.get().is_dragging() {
@@ -175,17 +179,31 @@ unsafe fn text_width(dc: HDC, text: &str) -> i32 {
     rc.right - rc.left
 }
 pub(super) unsafe fn paint(s: &Selection, dc: HDC) {
-    let Some([bar, field, ok, cancel]) = layout(s) else {
+    let Some(bounds) = layout(s) else {
         return;
     };
     let Some(r) = s.model.get().rect else { return };
     let v = s.delay.get();
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(s.outline.get()).max(96);
+    let dims = format!("{} × {}", r.right - r.left, r.bottom - r.top);
+    paint_bar(dc, bounds, dpi, &dims, v);
+}
+
+unsafe fn paint_bar(
+    dc: HDC,
+    [bar, field, ok, cancel]: [RECT; 4],
+    dpi: u32,
+    dims: &str,
+    v: Seconds,
+) {
+    use neuro_mini_ui::theme::{Face, Interaction};
+    let theme = crate::desktop::strip_theme::current();
+    let c = theme.colors();
     let scale = |n| crate::capture_loupe_layout::scale(n, dpi);
     let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-    SetDCBrushColor(dc, bgr(0x0e1218));
+    SetDCBrushColor(dc, bgr(c.panel));
     FillRect(dc, &bar, brush);
-    SetDCBrushColor(dc, bgr(0xd9ff38));
+    SetDCBrushColor(dc, bgr(c.accent));
     FrameRect(dc, &bar, brush);
     let font = CreateFontW(
         -scale(12).max(10),
@@ -210,18 +228,17 @@ pub(super) unsafe fn paint(s: &Selection, dc: HDC) {
     };
     let old_font = SelectObject(dc, font_obj);
     SetBkMode(dc, TRANSPARENT);
-    let dims = format!("{} × {}", r.right - r.left, r.bottom - r.top);
     let (sep, prompt) = (" │ ", tr("delay-input"));
     let (w0, w1, w2) = (
-        text_width(dc, &dims),
+        text_width(dc, dims),
         text_width(dc, sep),
         text_width(dc, prompt),
     );
     let mut x = bar.left + ((field.left - bar.left - (w0 + w1 + w2)) / 2).max(scale(6));
     for (part, width, rgb) in [
-        (dims.as_str(), w0, 0xd9ff38),
-        (sep, w1, 0x344052),
-        (prompt, w2, 0xc5d0df),
+        (dims, w0, c.accent),
+        (sep, w1, c.edge),
+        (prompt, w2, c.text),
     ] {
         let rc = rect(
             x,
@@ -241,18 +258,19 @@ pub(super) unsafe fn paint(s: &Selection, dc: HDC) {
         field.right,
         field.bottom - vpad,
     );
-    let (f_bg, f_bd) = if v.selected {
-        (0x233216, 0xd9ff38)
+    let face = if v.selected {
+        Face::Segment { selected: true }
     } else {
-        (0x18222c, 0x8fb324)
+        Face::Field { invalid: false }
     };
-    rounded(dc, inner, rad, f_bg, f_bd);
-    draw_label(dc, inner, &v.n.to_string(), 0xd9ff38, DT_CENTER);
+    let field_style = theme.style(face, Interaction::Idle, false);
+    rounded(dc, inner, rad, field_style.fill, c.accent);
+    draw_label(dc, inner, &v.n.to_string(), field_style.ink, DT_CENTER);
     draw_label(
         dc,
         rect(field.right, bar.top, ok.left, bar.bottom),
         tr("delay-unit"),
-        0xc5d0df,
+        c.text,
         DT_CENTER,
     );
     let ok_rc = rect(
@@ -261,12 +279,13 @@ pub(super) unsafe fn paint(s: &Selection, dc: HDC) {
         ok.right - hpad,
         ok.bottom - vpad,
     );
-    rounded(dc, ok_rc, rad, 0xd9ff38, 0xd9ff38);
+    let primary = theme.style(Face::Primary, Interaction::Idle, false);
+    rounded(dc, ok_rc, rad, primary.fill, primary.edge);
     draw_label(
         dc,
         ok_rc,
         &format!("{} ↵", tr("delay-accept")),
-        0x10140c,
+        primary.ink,
         DT_CENTER,
     );
     let cancel_rc = rect(
@@ -275,8 +294,8 @@ pub(super) unsafe fn paint(s: &Selection, dc: HDC) {
         cancel.right - vpad,
         cancel.bottom - vpad,
     );
-    rounded(dc, cancel_rc, rad, 0x1d232d, 0x354052);
-    draw_label(dc, cancel_rc, "✕", 0xc5d0df, DT_CENTER);
+    rounded(dc, cancel_rc, rad, c.control, c.edge);
+    draw_label(dc, cancel_rc, "✕", c.text, DT_CENTER);
     let _ = SelectObject(dc, old_font);
     if !font.is_invalid() {
         let _ = DeleteObject(HGDIOBJ(font.0));
@@ -304,5 +323,38 @@ mod tests {
         }
         assert!(!d.edit(27));
         assert_eq!(SECONDS.get(), 3);
+        unsafe {
+            check_bar(d);
+        }
+    }
+
+    unsafe fn check_bar(v: Seconds) {
+        use crate::desktop::strip_theme::{current, publish, samples};
+        use neuro_mini_ui::theme::Preference;
+        use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+        for (mode, dpi, name) in [
+            (Preference::Light, 144, "delay-light"),
+            (Preference::Dark, 144, "delay-dark"),
+            (Preference::Dark, 96, "delay-96"),
+        ] {
+            publish(mode);
+            let bounds = zones(0, 0, dpi);
+            let size = D2D_SIZE_U {
+                width: bounds[0].right as u32,
+                height: bounds[0].bottom as u32,
+            };
+            let bitmap = crate::software_dib::Bitmap::new(size).unwrap();
+            paint_bar(bitmap.dc(), bounds, dpi, "1920 × 1080", v);
+            GdiFlush().ok().unwrap();
+            let pixels = bitmap.pixels();
+            let check = |x: i32, y: i32, rgb: u32| {
+                let [b, g, r, _] = pixels[(y * size.width as i32 + x) as usize];
+                assert_eq!(u32::from_be_bytes([0, r, g, b]), rgb, "{name} at {x},{y}");
+            };
+            let colors = current().colors();
+            check(3, 3, colors.panel);
+            check(0, 0, colors.accent);
+            samples::save_pixels(name, size, &pixels);
+        }
     }
 }

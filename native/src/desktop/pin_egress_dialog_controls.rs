@@ -1,5 +1,5 @@
 //! Win32 child-control accessors for frozen-pixel egress modals.
-use super::pin_egress_dialog::PREVIEW;
+use super::pin_egress_dialog::{PREVIEW, STATUS};
 use super::pin_egress_dialog_proc::header_of;
 use windows::{
     core::{HSTRING, PCWSTR},
@@ -61,7 +61,18 @@ pub(super) unsafe fn options(
     }
     select(hwnd, id, 0);
 }
+pub(super) unsafe fn failure(hwnd: HWND, label: &str) {
+    set_label(hwnd, STATUS, label, true);
+}
 pub(super) unsafe fn value(hwnd: HWND, id: u16, label: &str) {
+    set_label(hwnd, id, label, false);
+}
+unsafe fn set_label(hwnd: HWND, id: u16, label: &str, failed: bool) {
+    if id == STATUS {
+        if let Some(header) = header_of(hwnd) {
+            header.status_error.set(failed);
+        }
+    }
     let label = HSTRING::from(label);
     let _ = SetDlgItemTextW(hwnd, id.into(), PCWSTR(label.as_ptr()));
 }

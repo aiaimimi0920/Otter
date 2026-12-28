@@ -4,7 +4,7 @@
 use super::*;
 use crate::desktop::{
     record_entry::recording_worker::compose::{current_webcam, FrameCompositor},
-    workspace_window_fixture::{with_private_desktop, with_private_input_desktop},
+    workspace_window_fixture::with_private_input_desktop,
     Window,
 };
 use otter_core::record_burnin_model::BurninSnapshot;
@@ -188,7 +188,9 @@ fn follow_cursor_toggle_shrinks_fullscreen_rect_and_disables_on_window_target() 
         click(13);
     });
 
-    with_private_desktop(|| unsafe {
+    // This case also creates a dialog. Tear down the input thread (including any
+    // IME windows) before closing its private desktop, just like the fullscreen case.
+    with_private_input_desktop(|| unsafe {
         let src = Window(
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW,
@@ -215,8 +217,11 @@ fn follow_cursor_toggle_shrinks_fullscreen_rect_and_disables_on_window_target() 
             Some(target),
             false,
         );
-        assert!(!IsWindowEnabled(GetDlgItem(Some(win.0), 38).unwrap()).as_bool());
+        let h = win.0;
+        assert!(appearance::tracks(h));
+        assert!(!IsWindowEnabled(GetDlgItem(Some(h), 38).unwrap()).as_bool());
         drop(win);
+        assert!(!IsWindow(Some(h)).as_bool() && !appearance::tracks(h));
         drop(hud_state);
     });
 }

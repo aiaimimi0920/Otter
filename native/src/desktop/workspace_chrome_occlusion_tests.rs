@@ -23,6 +23,7 @@ fn both_ports_keep_only_outer_half_at_scaled_negative_and_minified_geometry() {
         let host = app.documents[0].window.0;
         for (x, y, dpi, minified) in [
             (240, 180, 96, false),
+            (100, -120, 120, false),
             (-320, -180, 144, false),
             (-640, -300, 192, true),
         ] {

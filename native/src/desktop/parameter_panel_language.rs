@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct Caption {
     id: &'static str,
     arguments: Vec<(&'static str, String)>,
-    checked: Option<bool>,
+    pub(super) checked: Option<bool>,
 }
 
 impl Caption {

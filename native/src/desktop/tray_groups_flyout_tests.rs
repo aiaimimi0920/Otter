@@ -82,6 +82,83 @@ fn click_at(m: &mut GroupModel, pt: POINT, now: Instant) -> Option<GroupAction> 
 }
 
 #[test]
+fn group_theme_preserves_pending_preview_group_colors_and_pin_pixels() {
+    use crate::desktop::{
+        modal_bitmap_fixture, strip_theme, tray_groups_flyout_paint, workspace_window_fixture,
+    };
+    use neuro_mini_ui::theme::{Feedback, Graphite, Preference};
+    use windows::Win32::Graphics::{
+        Direct2D::Common::D2D_SIZE_U,
+        Gdi::{GdiFlush, GetPixel},
+    };
+
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _language = modal_bitmap_fixture::access_language();
+        let mut snapshot = sample_snapshot();
+        snapshot.pins[0].thumb =
+            Some(Thumbnail::from_rgba(2, 1, &[21, 81, 143, 255].repeat(2)).unwrap());
+        let mut m = GroupModel::default();
+        m.apply_snapshot(snapshot, true);
+        let rows: Vec<_> = m.rail_rows().map(|(_, row)| row).collect();
+        for &row in &rows[1..=2] {
+            assert_eq!(click_at(&mut m, center(row), Instant::now()), None);
+        }
+        let card = m.grid().next().unwrap().1;
+        let remove = m.card_remove_button(card, 0).unwrap();
+        assert_eq!(m.input(WM_MOUSEMOVE, 0, center(remove), false), None);
+        let size = D2D_SIZE_U {
+            width: PANEL_WIDTH as u32,
+            height: PANEL_HEIGHT as u32,
+        };
+        for (mode, theme, suffix) in [
+            (Preference::Light, Graphite::Light, "light"),
+            (Preference::Dark, Graphite::Dark, "dark"),
+        ] {
+            strip_theme::publish(mode);
+            let dib = crate::software_dib::Bitmap::new(size).unwrap();
+            tray_groups_flyout_paint::paint(dib.dc(), &m);
+            GdiFlush().ok().unwrap();
+            let pixel = |x, y| GetPixel(dib.dc(), x, y).0.swap_bytes() >> 8;
+            let c = theme.colors();
+            assert_eq!(pixel(4, 12), c.background, "{suffix} rail");
+            assert_eq!(pixel(PANEL_WIDTH - 4, 120), c.panel, "{suffix} shell");
+            assert_eq!(pixel(RAIL_WIDTH - 1, 120), c.line, "{suffix} divider");
+            assert_eq!(
+                pixel(rows[2].left, center(rows[2]).y),
+                0x38bdf8,
+                "{suffix} group"
+            );
+            assert_eq!(
+                pixel(center(card).x, card.top + 35),
+                0x15518f,
+                "{suffix} thumbnail"
+            );
+            assert_eq!(
+                pixel(remove.left, center(remove).y),
+                Feedback::Danger.ink(theme)
+            );
+            assert_eq!(m.hot, Some(GroupHit::RemovePin(0)));
+            assert_eq!(m.visible_pins, [0, 1]);
+            assert!(m.is_dirty() && m.snapshot.desktop_active.is_empty());
+            strip_theme::samples::save_pixels(
+                &format!("tray-groups-{suffix}"),
+                size,
+                &dib.pixels(),
+            );
+        }
+        let apply = center(m.apply_button_rect());
+        let expected = vec![
+            m.snapshot.groups[1].id.clone(),
+            m.snapshot.groups[2].id.clone(),
+        ];
+        assert_eq!(
+            click_at(&mut m, apply, Instant::now()),
+            Some(GroupAction::ApplyVisibleGroups(expected))
+        );
+    });
+}
+
+#[test]
 fn preview_multi_select_includes_ungrouped_stays_local_until_apply_and_protects_ungrouped_row() {
     let mut m = GroupModel::default();
     m.dpi = 96;

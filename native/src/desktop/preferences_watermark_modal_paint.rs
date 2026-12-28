@@ -1,5 +1,4 @@
-//! Direct2D chrome compositor for `Otter.PrefsWatermarkModal`, aligned 1:1 with
-//! `Otter.PreferencesWindow`'s obsidian theme.
+//! Themed Watermark controls; preview card and swatches represent document content.
 use super::{
     pin_layer_tree_paint::with_d2d,
     preferences_theme::*,
@@ -133,11 +132,11 @@ pub(super) unsafe fn paint_modal(
         }
         for ep in &lay.edits {
             let (b, bw) = if focused == Some(ep.slot) {
-                (SIGNAL, pxf(dpi, 1.6))
+                (focus_color(), pxf(dpi, 1.6))
             } else {
                 (LINE, pxf(dpi, 1.0))
             };
-            fill_stroke_rr(rt, ep.box_rc, pxf(dpi, 6.0), CONTROL, b, bw);
+            fill_stroke_rr(rt, ep.box_rc, pxf(dpi, 6.0), field_color(), b, bw);
         }
         paint_tab_chrome_d2d(rt, tab, mark, lay, hover, detect, dpi);
         rt.PopAxisAlignedClip();
@@ -262,23 +261,29 @@ unsafe fn paint_tab_chrome_d2d(
                 if let Some(rc) = lay.rect_of(WHit::VisColorPreset(i)) {
                     let sel = mark.rgb == rgb;
                     let (b, bw) = if sel {
-                        (SIGNAL, pxf(dpi, 1.8))
+                        (focus_color(), pxf(dpi, 1.8))
                     } else if hot(WHit::VisColorPreset(i)) {
                         (LINE_HOT, pxf(dpi, 1.2))
                     } else {
                         (LINE, pxf(dpi, 1.0))
                     };
-                    fill_stroke_rr(rt, rc, pxf(dpi, 5.0), rgb, b, bw);
+                    let radius = pxf(dpi, 5.0);
+                    {
+                        let _sample = Frame::literal();
+                        fill_rr(rt, rc, radius, rgb);
+                    }
+                    stroke_rr(rt, rc, radius, b, bw);
                 }
             }
             if let Some(rc) = lay.rect_of(WHit::VisColorCustom) {
                 let b = if hot(WHit::VisColorCustom) {
-                    SIGNAL
+                    focus_color()
                 } else {
                     LINE_HOT
                 };
                 fill_stroke_rr(rt, rc, pxf(dpi, 5.0), CONTROL, b, pxf(dpi, 1.0));
                 let ins = px(dpi, 4);
+                let _sample = Frame::literal();
                 fill_rr(
                     rt,
                     r(rc.left + ins, rc.top + ins, rc.right - ins, rc.bottom - ins),

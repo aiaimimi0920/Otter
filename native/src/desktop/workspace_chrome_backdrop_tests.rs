@@ -1,6 +1,10 @@
 //! Original Application Tab-backdrop pixels, clipping, and caching; no user-screen capture.
 use super::*;
-
+fn backing_color() -> COLORREF {
+    {
+        COLORREF(0x26201c)
+    } // Graphite Dark low, in COLORREF order
+}
 unsafe fn pixel(ui: &Ui, point: Point) -> COLORREF {
     let node = ui.node(0).unwrap();
     let backings = ui.backings.borrow();
@@ -145,7 +149,7 @@ fn tab_groups_paint_continuously_without_turning_row_gaps_into_input_or_repainti
             x: row.frame.x + row.frame.width / 2,
             y: row.frame.y - 4,
         };
-        assert_eq!(pixel(ui, point), COLORREF(0x120d0a));
+        assert_eq!(pixel(ui, point), backing_color());
         let parent = strip(&app);
         let mut bounds = RECT::default();
         GetWindowRect(parent, &mut bounds).unwrap();
@@ -159,6 +163,18 @@ fn tab_groups_paint_continuously_without_turning_row_gaps_into_input_or_repainti
         );
         let backing = ui.backings.borrow()[0].clone();
         let submissions = backing.surface.borrow().as_ref().unwrap().submissions.get();
+        let submissions = {
+            use neuro_mini_ui::theme::Preference;
+            desktop::strip_theme::publish(Preference::Light);
+            assert_eq!(pixel(ui, point), COLORREF(0xf8f7f5));
+            assert_eq!(
+                backing.surface.borrow().as_ref().unwrap().submissions.get(),
+                submissions + 1
+            );
+            desktop::strip_theme::publish(Preference::Dark);
+            assert_eq!(pixel(ui, point), backing_color());
+            submissions + 2
+        };
         window::refresh(ui).unwrap();
         assert_eq!(
             backing.surface.borrow().as_ref().unwrap().submissions.get(),
@@ -234,7 +250,7 @@ fn backdrop_tracks_scroll_clip_and_excludes_the_image_even_when_it_is_transparen
         };
         assert_eq!(
             pixel(ui, point),
-            COLORREF(0x120d0a),
+            backing_color(),
             "long groups must extend their own backing bounds"
         );
         let outside = Point {
@@ -266,7 +282,7 @@ fn backdrop_tracks_scroll_clip_and_excludes_the_image_even_when_it_is_transparen
             Some(WPARAM(((-30i16) as u16 as usize) << 16)),
             Some(lp(scroll_point.x, scroll_point.y)),
         );
-        assert_eq!(pixel(ui, point), COLORREF(0x120d0a));
+        assert_eq!(pixel(ui, point), backing_color());
         let host = app.documents[0].window.0;
         let mut before = RECT::default();
         GetWindowRect(host, &mut before).unwrap();
@@ -288,7 +304,7 @@ fn backdrop_tracks_scroll_clip_and_excludes_the_image_even_when_it_is_transparen
                     y: point.y + 20
                 }
             ),
-            COLORREF(0x120d0a)
+            backing_color()
         );
         app.shutdown();
     }

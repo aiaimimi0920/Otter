@@ -131,6 +131,9 @@ fn pin_dialog(key: VIRTUAL_KEY, shift: bool, field: u16, from_button: bool) {
 
 #[test]
 fn pin_egress_shortcut_opens_visible_print_preview() {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        pin_egress_dialog::fixture::print_pair();
+    });
     for from_button in [false, true] {
         pin_dialog(VK_P, false, pin_print_options::PRINTER, from_button);
     }

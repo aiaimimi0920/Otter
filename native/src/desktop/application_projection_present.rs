@@ -1,10 +1,9 @@
 //! Synchronous presentation fence for received originals; proves only that a new frame was committed to a visible HWND, not physical display scanout.
 use super::*;
 use crate::desktop::document_window::DocumentWindow;
-use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_INVALIDATE, RDW_UPDATENOW};
 use windows::Win32::Graphics::{
     Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
-    Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL},
+    Gdi::{GetMonitorInfoW, InvalidateRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL},
 };
 
 pub(in crate::desktop::application) struct Visual {
@@ -147,9 +146,12 @@ impl Visual {
             let canvas = doc.state.canvas.borrow();
             (canvas.paints, canvas.confirmed_paints)
         };
-        if !RedrawWindow(Some(self.hwnd), None, None, RDW_INVALIDATE | RDW_UPDATENOW).as_bool() {
-            return Err(Error::new(E_ABORT, "Projection synchronous redraw failed"));
+        // A repeated presentation can have no drawable update region. Dispatch
+        // through the owned HWND even then; delivery alone is never a receipt.
+        if !InvalidateRect(Some(self.hwnd), None, false).as_bool() {
+            return Err(Error::new(E_ABORT, "Projection invalidation failed"));
         }
+        SendMessageW(self.hwnd, WM_PAINT, None, None);
         if !self.visible(doc) {
             return Err(Error::new(
                 E_ABORT,

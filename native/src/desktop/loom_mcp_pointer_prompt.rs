@@ -202,6 +202,24 @@ unsafe fn valid(docs: &[Doc], stamps: &[(UnitId, Evidence, bool)]) -> bool {
     })
 }
 
+/// Only the visual receipt changes. A guarded text copy is never an image-copy receipt.
+pub(super) enum PointerNotice {
+    Copied,
+    NotCopied,
+    Failed,
+}
+impl PointerNotice {
+    pub(super) unsafe fn show(self, hwnd: HWND, state: &State) -> Result<()> {
+        use super::extension_notices::{self, Kind};
+        let (key, kind) = match self {
+            Self::Copied => ("pointer-copied", Kind::Success),
+            Self::NotCopied => ("pointer-not-copied", Kind::Warning),
+            Self::Failed => ("pointer-failure", Kind::Error),
+        };
+        extension_notices::show_kind(hwnd, state, None, tr("pointer-title"), tr(key), kind)
+    }
+}
+
 pub(super) unsafe fn pump(docs: &[Doc], selected: impl Fn() -> Vec<UnitId>) {
     for doc in docs {
         let s = &doc.state;
@@ -210,13 +228,12 @@ pub(super) unsafe fn pump(docs: &[Doc], selected: impl Fn() -> Vec<UnitId>) {
             slot.cancel();
             continue;
         }
-        let notice = |key| {
-            let _ =
-                super::extension_notices::show(doc.window.0, s, None, tr("pointer-title"), tr(key));
+        let notice = |receipt: PointerNotice| {
+            let _ = receipt.show(doc.window.0, s);
         };
         if let Some((seq, e)) = slot.pending.take() {
             if start(doc, docs, &selected(), seq, e).is_err() {
-                notice("pointer-failure")
+                notice(PointerNotice::Failed)
             }
         }
         let Some(mut task) = slot.active.take() else {
@@ -239,12 +256,12 @@ pub(super) unsafe fn pump(docs: &[Doc], selected: impl Fn() -> Vec<UnitId>) {
                 )
                 .is_ok();
                 notice(if copied {
-                    "pointer-copied"
+                    PointerNotice::Copied
                 } else {
-                    "pin-egress-stale"
+                    PointerNotice::NotCopied
                 });
             }
-            _ => notice("pointer-failure"),
+            _ => notice(PointerNotice::Failed),
         }
     }
 }

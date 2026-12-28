@@ -99,6 +99,16 @@ impl Owner {
                     bottom: field.rect[3] - field.rect[1],
                 },
             )?;
+            let palette = popup::palette(&scene, &field.node);
+            session.control().set_palette(palette)?;
+            session.control().frame_if_room(
+                [
+                    (field.rect[2] - field.rect[0]) as f32,
+                    (field.rect[3] - field.rect[1]) as f32,
+                ],
+                Some(&field.font),
+                palette,
+            )?;
             let edit = super::peer(
                 state,
                 &field.anchor.view,
@@ -332,6 +342,9 @@ impl Owner {
                 slot.field = next;
                 let scene = Scene::parse(&slot.field.anchor.snapshot.scene)
                     .map_err(|_| Error::new(E_INVALIDARG, "Tile text scene"))?;
+                slot.session
+                    .control()
+                    .set_palette(popup::palette(&scene, &slot.field.node))?;
                 slot.session
                     .synchronize_unbound(scene.root().visible_node(&slot.field.node).unwrap())?;
                 slot.reconcile(state)?;

@@ -1,10 +1,10 @@
 //! Offscreen double-buffered CaptureHistory painting with strict IntersectClipRect viewport clipping.
 use super::{
-    card_paint, chrome, grid,
+    card_paint, chrome,
     layout::{rect, Metrics},
     *,
 };
-use crate::desktop::{buffered_paint, modal_shell};
+use crate::desktop::{buffered_paint, modal_shell, strip_theme};
 use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
 
 #[derive(Default)]
@@ -16,13 +16,13 @@ pub(super) struct PaintCache {
 }
 
 impl PaintCache {
-    unsafe fn ensure_fonts(&mut self, dpi: u32) -> (HFONT, HFONT) {
+    pub(super) unsafe fn ensure_fonts(&mut self, dpi: u32) -> (HFONT, HFONT) {
         let dpi = dpi.max(96);
         if self.dpi != dpi || self.ui_font.is_none() || self.badge_font.is_none() {
             self.release_fonts();
             self.dpi = dpi;
-            self.ui_font = Some(make_font(layout::scaled(dpi, 12), 400));
-            self.badge_font = Some(make_font(layout::scaled(dpi, 11), 600));
+            self.ui_font = Some(make_font(layout::scaled(dpi, 13), 400));
+            self.badge_font = Some(make_font(layout::scaled(dpi, 12), 600));
         }
         (self.ui_font.unwrap(), self.badge_font.unwrap())
     }
@@ -115,15 +115,31 @@ pub(super) unsafe fn render_to_dc(hwnd: HWND, state: &State, target_dc: HDC) {
         return;
     }
     let (ui_font, badge_font) = state.paint.borrow_mut().ensure_fonts(metrics.dpi);
+    let search_focused =
+        GetDlgItem(Some(hwnd), search::ID as i32).is_ok_and(|edit| GetFocus() == edit);
     if let Ok(Some(frame)) = buffered_paint::Frame::begin(target_dc, &metrics.client) {
-        render_scene(state, frame.dc, &metrics, ui_font, badge_font);
+        render_scene(
+            state,
+            frame.dc,
+            &metrics,
+            ui_font,
+            badge_font,
+            search_focused,
+        );
         if frame.commit().is_ok() {
             return;
         }
     }
     let mut cache = state.paint.borrow_mut();
     if let Some(dib) = cache.ensure_fallback(w as u32, h as u32) {
-        render_scene(state, dib.dc(), &metrics, ui_font, badge_font);
+        render_scene(
+            state,
+            dib.dc(),
+            &metrics,
+            ui_font,
+            badge_font,
+            search_focused,
+        );
         let _ = BitBlt(target_dc, 0, 0, w, h, Some(dib.dc()), 0, 0, SRCCOPY);
     }
 }
@@ -141,11 +157,19 @@ pub(super) unsafe fn render_offscreen(hwnd: HWND, state: &State) -> crate::softw
     bitmap
 }
 
-unsafe fn render_scene(state: &State, dc: HDC, m: &Metrics, ui_font: HFONT, badge_font: HFONT) {
-    modal_shell::aa::fill(dc, m.client, modal_shell::bg_modal());
+unsafe fn render_scene(
+    state: &State,
+    dc: HDC,
+    m: &Metrics,
+    ui_font: HFONT,
+    badge_font: HFONT,
+    search_focused: bool,
+) {
+    let c = strip_theme::current().colors();
+    modal_shell::aa::fill(dc, m.client, c.background);
     let grid = state.grid.borrow();
     let (hover, focus, selected) = (grid.hover, grid.focus, &grid.selected);
-    chrome::draw_header(dc, m, focus == grid::Focus::Search);
+    chrome::draw_header(dc, m, search_focused);
     let scroll = state.scroll.get();
     let data = state.data.borrow();
     let filter = state.filter.borrow();
@@ -186,25 +210,18 @@ unsafe fn render_scene(state: &State, dc: HDC, m: &Metrics, ui_font: HFONT, badg
                 }
             }
             drop(view);
-            if shots.is_empty() {
+            if shots.is_empty() && colors.is_empty() {
                 let y = m.header_bottom + m.shots_top + m.scale(24);
                 let empty_rc = rect(m.margin, y, m.client.right - m.margin, y + m.scale(32));
                 let msg =
                     crate::ui_text::text_for(state.language.get(), "capture-history-images-empty");
-                card_paint::draw_text(
-                    dc,
-                    ui_font,
-                    empty_rc,
-                    msg,
-                    modal_shell::text_muted(),
-                    DT_CENTER,
-                );
+                card_paint::draw_text(dc, ui_font, empty_rc, msg, c.muted, DT_CENTER);
             }
             chrome::draw_scrollbar(dc, m, scroll, grid.scroll_drag.is_some(), grid.scroll_hover);
         }
         let _ = RestoreDC(dc, saved);
     }
-    chrome::draw_footer(dc, state, m, ui_font, badge_font, selected.len(), hover);
+    chrome::draw_footer(dc, state, m, ui_font, badge_font, selected, hover);
     chrome::draw_hover_overlay(
         dc,
         m,

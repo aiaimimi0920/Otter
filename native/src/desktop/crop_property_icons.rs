@@ -4,15 +4,9 @@ use neuro_mini_ui::Icon;
 
 pub(in crate::desktop) fn mode_icon(mode: Mode) -> Icon {
     match mode {
-        Mode::Rect => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v13a2 2 0 0 0 2 2h13"/><path d="M18 21V8a2 2 0 0 0-2-2H3"/></svg>"#,
-        ),
-        Mode::StripCut => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6V4.5A1.5 1.5 0 0 1 5.5 3h13A1.5 1.5 0 0 1 20 4.5V6"/><path d="M4 18v1.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V18"/><circle cx="5.6" cy="8.8" r="1.9"/><circle cx="5.6" cy="15.2" r="1.9"/><path d="M7.2 9.8 13.8 14.6M7.2 14.2 13.8 9.4"/><path d="M15.5 9.4h4.5M15.5 14.6h4.5"/></svg>"#,
-        ),
-        Mode::StripInsert => Icon::svg(
-            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3" width="17" height="4.5" rx="1.2"/><rect x="3.5" y="16.5" width="17" height="4.5" rx="1.2"/><path d="M12 9.2v5.6M9.2 12h5.6"/><path d="M3.5 12h2.2M18.3 12h2.2"/></svg>"#,
-        ),
+        Mode::Rect => Icon::svg(include_str!("../../assets/edit-strip/CropTool.svg")),
+        Mode::StripCut => Icon::svg(include_str!("../../assets/edit-strip/StripCut.svg")),
+        Mode::StripInsert => Icon::svg(include_str!("../../assets/edit-strip/StripInsert.svg")),
     }
 }
 

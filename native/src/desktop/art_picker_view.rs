@@ -1,7 +1,12 @@
 //! Native layout/rendering for the baseline 250x300 search menu; picker still owns catalog, authorization, and creation transactions.
 use super::*;
-use crate::desktop::modal_shell;
+use crate::desktop::{
+    modal_shell::{bgr, px},
+    strip_theme, surface_control_colors,
+};
 use windows::Win32::{Graphics::Gdi::*, UI::Controls::*};
+#[path = "art_picker_paint.rs"]
+mod appearance;
 
 pub(super) unsafe fn visible(hwnd: HWND, id: i32, shown: bool) {
     let child = GetDlgItem(Some(hwnd), id).unwrap_or_default();
@@ -35,30 +40,31 @@ pub(super) unsafe fn position(hwnd: HWND, owner: HWND) -> Result<()> {
         height,
         SWP_NOACTIVATE | SWP_NOZORDER,
     )?;
-    layout(hwnd)
+    layout(hwnd, false)
 }
-pub(super) unsafe fn layout(hwnd: HWND) -> Result<()> {
+pub(super) unsafe fn layout(hwnd: HWND, id_rows: bool) -> Result<()> {
     let dpi = GetDpiForWindow(hwnd).max(96);
     desktop::tool_panel::font::update(hwnd, dpi)?;
     let font = desktop::tool_panel::font::object(hwnd);
-    let px = |n: i32| n * dpi as i32 / 96;
+    let px = |n: i32| (n * dpi as i32 + 48) / 96;
     let mut rect = RECT::default();
     GetClientRect(hwnd, &mut rect)?;
     let width = rect.right;
     let height = rect.bottom;
     for (id, x, y, w, h) in [
-        (SEARCH, px(8), px(8), (width - px(76)).max(1), px(22)),
-        (CLEAR, width - px(62), px(6), px(24), px(24)),
-        (IDCANCEL.0, width - px(32), px(4), px(28), px(28)),
+        // Borderless EDIT and the real clear button share a parent-painted focus frame.
+        (SEARCH, px(37), px(13), (width - px(106)).max(1), px(19)),
+        (CLEAR, width - px(66), px(10), px(24), px(24)),
+        (IDCANCEL.0, width - px(34), px(8), px(28), px(28)),
         (
             LIST,
-            px(4),
-            px(40),
-            (width - px(8)).max(1),
-            (height - px(44)).max(1),
+            px(5),
+            px(50),
+            (width - px(10)).max(1),
+            (height - px(55)).max(1),
         ),
-        (STATUS, px(8), px(58), (width - px(16)).max(1), px(32)),
-        (REFRESH, px(40), px(96), (width - px(80)).max(1), px(28)),
+        (STATUS, px(8), px(95), (width - px(16)).max(1), px(38)),
+        (REFRESH, px(54), px(137), (width - px(108)).max(1), px(30)),
     ] {
         let control = GetDlgItem(Some(hwnd), id)?;
         SendMessageW(
@@ -77,14 +83,60 @@ pub(super) unsafe fn layout(hwnd: HWND) -> Result<()> {
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
         )?;
     }
+    row_height(GetDlgItem(Some(hwnd), LIST)?, id_rows);
+    round(hwnd)
+}
+
+pub(super) unsafe fn row_height(list: HWND, id_rows: bool) {
+    let height = px(list, if id_rows { 44 } else { 30 });
     SendMessageW(
-        GetDlgItem(Some(hwnd), LIST)?,
+        list,
         LB_SETITEMHEIGHT,
         Some(WPARAM(0)),
-        Some(LPARAM(px(30) as isize)),
+        Some(LPARAM(height as isize)),
     );
-    let _ = modal_shell::install(hwnd, &[SEARCH], &[], &[]);
-    let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, px(16), px(16));
+}
+
+/// The shared frame refresh preserves our region. Never re-layout or rebuild the list here.
+pub(super) unsafe fn refresh_theme(hwnd: HWND) {
+    if let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
+        surface_control_colors::scrollbar(list);
+    }
+}
+
+fn search_box(h: HWND, width: i32) -> RECT {
+    RECT {
+        left: px(h, 8),
+        top: px(h, 7),
+        right: width - px(h, 39),
+        bottom: px(h, 37),
+    }
+}
+
+/// The glyph and padding act as part of the field, without replacing the EDIT's hit testing.
+pub(super) unsafe fn focus_search(h: HWND, lp: LPARAM) -> bool {
+    let point = POINT {
+        x: lp.0 as i16 as i32,
+        y: (lp.0 >> 16) as i16 as i32,
+    };
+    let mut bounds = RECT::default();
+    if GetClientRect(h, &mut bounds).is_err()
+        || !PtInRect(&search_box(h, bounds.right), point).as_bool()
+    {
+        return false;
+    }
+    let Ok(edit) = GetDlgItem(Some(h), SEARCH) else {
+        return false;
+    };
+    let _ = SetFocus(Some(edit));
+    true
+}
+
+unsafe fn round(hwnd: HWND) -> Result<()> {
+    let mut bounds = RECT::default();
+    GetClientRect(hwnd, &mut bounds)?;
+    let d = px(hwnd, 16);
+    let region = CreateRoundRectRgn(0, 0, bounds.right + 1, bounds.bottom + 1, d, d);
     if region.is_invalid() {
         return Err(Error::from_win32());
     }
@@ -95,6 +147,71 @@ pub(super) unsafe fn layout(hwnd: HWND) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) fn reason(ui: &Ui<'_>, index: usize, enabled: bool) -> &'static str {
+    if !enabled {
+        crate::ui_text::text("art-picker-disabled")
+    } else if (ui.context.allowed)(index) {
+        ""
+    } else if ui.context.origin.is_none() {
+        crate::ui_text::text("art-picker-service-required")
+    } else {
+        crate::ui_text::text("art-picker-unavailable")
+    }
+}
+
+pub(super) unsafe fn move_selection(edit: HWND, wp: WPARAM) -> bool {
+    let delta = if wp.0 == VK_DOWN.0 as usize {
+        1
+    } else if wp.0 == VK_UP.0 as usize {
+        -1
+    } else {
+        return false;
+    };
+    if [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+        .into_iter()
+        .any(|key| GetKeyState(key.0 as i32) < 0)
+    {
+        return false;
+    }
+    let Ok(list) = GetParent(edit).and_then(|h| GetDlgItem(Some(h), LIST)) else {
+        return false;
+    };
+    let count = SendMessageW(list, LB_GETCOUNT, None, None).0;
+    if count <= 0 {
+        return false;
+    }
+    let row = SendMessageW(list, LB_GETCURSEL, None, None).0;
+    let next = (row + delta).clamp(0, count - 1);
+    SendMessageW(list, LB_SETCURSEL, Some(WPARAM(next as usize)), None);
+    true
+}
+
+pub(super) unsafe fn hover(list: HWND, ui: &Ui<'_>, msg: u32, lp: LPARAM) {
+    let next = match msg {
+        WM_MOUSEMOVE => row_at(list, lp),
+        WM_MOUSELEAVE | WM_VSCROLL | WM_MOUSEWHEEL | WM_KEYDOWN | WM_CANCELMODE => None,
+        _ => return,
+    };
+    let old = ui.hovered.replace(next);
+    if next == old {
+        return;
+    }
+    if old.is_none() {
+        let mut event = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: list,
+            ..Default::default()
+        };
+        if TrackMouseEvent(&mut event).is_err() {
+            ui.hovered.set(None);
+            return;
+        }
+    }
+    let _ = InvalidateRect(Some(list), None, false);
+}
+
 pub(super) unsafe fn paint(
     hwnd: HWND,
     msg: u32,
@@ -105,19 +222,18 @@ pub(super) unsafe fn paint(
     if msg == WM_ERASEBKGND {
         return Some(1);
     }
-    if msg == WM_PAINT {
+    if msg == WM_PAINT || (msg == WM_PRINT && wp.0 != 0 && lp.0 & PRF_CLIENT as isize != 0) {
         let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(hwnd, &mut ps);
-        let result = neuro_mini_ui::paint_batch::window(hwnd, dc, |out| {
-            let mut rect = RECT::default();
-            GetClientRect(hwnd, &mut rect)?;
-            SetDCBrushColor(out, modal_shell::bgr(modal_shell::bg_modal()));
-            FillRect(out, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
-            SetDCBrushColor(out, modal_shell::bgr(modal_shell::BORDER_OUTER));
-            FrameRect(out, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
-            Ok(())
-        });
-        let _ = EndPaint(hwnd, &ps);
+        let dc = if msg == WM_PAINT {
+            BeginPaint(hwnd, &mut ps)
+        } else {
+            HDC(wp.0 as _)
+        };
+        let result =
+            neuro_mini_ui::paint_batch::window(hwnd, dc, |out| appearance::root(hwnd, out, ui));
+        if msg == WM_PAINT {
+            let _ = EndPaint(hwnd, &ps);
+        }
         if let Err(error) = result {
             *ui.error.borrow_mut() = Some(error);
             let _ = EndDialog(hwnd, 0);
@@ -129,7 +245,7 @@ pub(super) unsafe fn paint(
         let result = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
             let mut item = *item;
             item.hDC = dc;
-            draw(&item, ui);
+            appearance::draw(&item, ui);
             Ok(())
         });
         if let Err(error) = result {
@@ -138,107 +254,25 @@ pub(super) unsafe fn paint(
         }
         return Some(1);
     }
-    if matches!(msg, WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX) {
-        let dc = HDC(wp.0 as *mut _);
-        let bg = modal_shell::bgr(modal_shell::bg_modal());
-        SetTextColor(dc, modal_shell::bgr(modal_shell::text_muted()));
-        SetBkColor(dc, bg);
-        SetDCBrushColor(dc, bg);
-        return Some(GetStockObject(DC_BRUSH).0 as isize);
+    if msg == WM_CTLCOLOREDIT {
+        return surface_control_colors::paint(HDC(wp.0 as _)).map(|value| value.0);
+    }
+    if matches!(
+        msg,
+        WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN
+    ) {
+        let c = strip_theme::current().colors();
+        let ink = if msg == WM_CTLCOLORSTATIC && ui.context.failed {
+            neuro_mini_ui::theme::Feedback::Danger.ink(strip_theme::current())
+        } else {
+            c.muted
+        };
+        let background = if msg == WM_CTLCOLORBTN && GetDlgCtrlID(HWND(lp.0 as _)) == CLEAR {
+            c.field
+        } else {
+            c.background
+        };
+        return Some(surface_control_colors::brush(HDC(wp.0 as _), bgr(background), bgr(ink)).0);
     }
     None
-}
-unsafe fn draw(item: &DRAWITEMSTRUCT, ui: &Ui<'_>) {
-    let list = item.CtlID == LIST as u32;
-    let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-    SetDCBrushColor(item.hDC, modal_shell::bgr(modal_shell::bg_modal()));
-    FillRect(item.hDC, &item.rcItem, brush);
-    if list && item.itemID == u32::MAX {
-        return;
-    }
-    let allowed = !list || (ui.context.allowed)(item.itemData);
-    let selected = item.itemState.0 & (ODS_SELECTED.0 | ODS_FOCUS.0) != 0;
-    let mut rect = item.rcItem;
-    if list {
-        rect.bottom -= (2 * GetDpiForWindow(item.hwndItem).max(96) / 96) as i32;
-    }
-    let fill_rgb = if !allowed {
-        0x151921
-    } else if selected {
-        0x273120
-    } else {
-        modal_shell::BG_CARD
-    };
-    let pen = HPEN(GetStockObject(DC_PEN).0);
-    let ob = SelectObject(item.hDC, HGDIOBJ(brush.0));
-    let op = SelectObject(item.hDC, HGDIOBJ(pen.0));
-    SetDCBrushColor(item.hDC, modal_shell::bgr(fill_rgb));
-    SetDCPenColor(
-        item.hDC,
-        modal_shell::bgr(if selected && allowed {
-            modal_shell::accent()
-        } else {
-            modal_shell::BORDER_CARD
-        }),
-    );
-    let r = modal_shell::px(item.hwndItem, 6);
-    let _ = RoundRect(item.hDC, rect.left, rect.top, rect.right, rect.bottom, r, r);
-    let _ = SelectObject(item.hDC, ob);
-    let _ = SelectObject(item.hDC, op);
-    SetTextColor(
-        item.hDC,
-        modal_shell::bgr(if !allowed {
-            modal_shell::text_muted()
-        } else if selected {
-            modal_shell::accent()
-        } else {
-            modal_shell::text_main()
-        }),
-    );
-    SetBkMode(item.hDC, TRANSPARENT);
-    let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
-    let old = SelectObject(item.hDC, HGDIOBJ(font.0 as *mut _));
-    let label = if list {
-        ui.context
-            .catalog
-            .as_ref()
-            .and_then(|c| c.handshake.capability(item.itemData))
-            .map(|art| {
-                format!(
-                    "{}{}",
-                    art.label,
-                    if !art.enabled {
-                        crate::ui_text::text("art-picker-disabled")
-                    } else if !allowed && ui.context.origin.is_none() {
-                        crate::ui_text::text("art-picker-service-required")
-                    } else if !allowed {
-                        crate::ui_text::text("art-picker-unavailable")
-                    } else {
-                        ""
-                    }
-                )
-            })
-            .unwrap_or_default()
-    } else if item.CtlID == CLEAR as u32 || item.CtlID == IDCANCEL.0 as u32 {
-        "✕".into()
-    } else {
-        text(item.hwndItem)
-    };
-    rect.left += 8;
-    rect.right -= 8;
-    DrawTextW(
-        item.hDC,
-        &mut label.encode_utf16().collect::<Vec<_>>(),
-        &mut rect,
-        DT_VCENTER
-            | DT_SINGLELINE
-            | DT_NOPREFIX
-            | DT_END_ELLIPSIS
-            | if list { DT_LEFT } else { DT_CENTER },
-    );
-    if item.itemState.0 & ODS_FOCUS.0 != 0 {
-        SetDCBrushColor(item.hDC, modal_shell::bgr(modal_shell::accent()));
-        FrameRect(item.hDC, &item.rcItem, brush);
-    }
-    SelectObject(item.hDC, old);
 }

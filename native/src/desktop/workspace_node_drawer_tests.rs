@@ -284,9 +284,69 @@ fn bottom_triangle_drawer_is_retired_and_tab_3_node_grid_controls_pin_and_art_se
     }
 }
 
+unsafe fn check_edit_brush(inspector: HWND, edit: HWND, field: u32, ink: u32) {
+    let dc = CreateCompatibleDC(None);
+    assert!(!dc.is_invalid());
+    let brush = SendMessageW(
+        inspector,
+        WM_CTLCOLOREDIT,
+        Some(WPARAM(dc.0 as usize)),
+        Some(LPARAM(edit.0 as isize)),
+    );
+    let colors = (GetBkColor(dc), GetDCBrushColor(dc), GetTextColor(dc));
+    assert!(DeleteDC(dc).as_bool());
+    assert_eq!(brush.0, GetStockObject(DC_BRUSH).0 as isize);
+    let bgr = desktop::modal_shell::bgr;
+    assert_eq!(colors, (bgr(field), bgr(field), bgr(ink)));
+}
+
+unsafe fn check_live_node(inspector: HWND, edit: HWND) {
+    use desktop::{
+        modal_bitmap_fixture as fixture, pin_node_inspector_view::NODE_PAINTS, strip_theme,
+    };
+    use neuro_mini_ui::theme::{Face, Graphite, Interaction, Preference};
+    use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+
+    let mut bounds = RECT::default();
+    GetClientRect(inspector, &mut bounds).unwrap();
+    let focus = GetFocus();
+    SendMessageW(edit, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(2)));
+    let caret = SendMessageW(edit, EM_GETSEL, None, None);
+    strip_theme::publish(Preference::Dark);
+    let _ = UpdateWindow(inspector);
+    for (mode, theme, suffix) in [
+        (Preference::Light, Graphite::Light, "light"),
+        (Preference::Dark, Graphite::Dark, "dark"),
+    ] {
+        let paints = NODE_PAINTS.get();
+        strip_theme::publish(mode);
+        let _ = UpdateWindow(inspector);
+        assert!(NODE_PAINTS.get() > paints, "{suffix}: stale inspector");
+        assert_eq!(text_edit(inspector, "草稿"), edit);
+        assert!(IsWindowVisible(edit).as_bool());
+        assert_eq!(GetFocus(), focus);
+        assert_eq!(SendMessageW(edit, EM_GETSEL, None, None), caret);
+        let c = theme.colors();
+        check_edit_brush(inspector, edit, c.field, c.text);
+        let (r, rgb) = fixture::client_rgb(inspector);
+        assert_eq!(r, bounds);
+        let run = theme.style(Face::Primary, Interaction::Idle, false);
+        for color in [c.panel, c.field, c.accent, run.fill] {
+            assert!(
+                rgb.chunks_exact(3).any(|p| p == &color.to_be_bytes()[1..]),
+                "{suffix}: missing node color {color:06x}"
+            );
+        }
+        if let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") {
+            fixture::save(&dir, &format!("layers-node-{suffix}"), c.panel, r, &rgb);
+        }
+    }
+}
+
 #[test]
 fn node_tab_single_rows_edit_parameters_and_front_eye_toggles_port_visibility() {
     unsafe {
+        let _language = desktop::modal_bitmap_fixture::access_language();
         let mut app = pinned_app();
         art(&mut app);
         let unit = app.documents[0].state.unit_id.clone();
@@ -302,7 +362,40 @@ fn node_tab_single_rows_edit_parameters_and_front_eye_toggles_port_visibility() 
         let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(inspector).max(96);
         let layout = compute_layout(cr, snap.rows.len(), dpi);
 
-        // 1. Click numeric `▴` stepper on `steps` row (20 -> 21).
+        // 1. Exercise an uncommitted draft before either real edit queues a parameter trigger.
+        // `param_driven` is checked by the scheduler, not by the Win32 callbacks.
+        assert!(app.documents[0].state.pending_start.borrow().is_none());
+        let text_idx = snap.rows.iter().position(|r| r.id == "text").unwrap();
+        let r_text = row_rect(&layout, text_idx, 0);
+        let value = || {
+            app.documents[0]
+                .state
+                .selected_art
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .parameters
+                .get("text")
+                .unwrap()
+                .cloned()
+        };
+        let before = value();
+        click_pt(
+            inspector,
+            r_text.right - 12,
+            (r_text.top + r_text.bottom) / 2,
+        );
+        let edit = text_edit(inspector, "原值");
+        SetWindowTextW(edit, windows::core::w!("草稿")).unwrap();
+        check_live_node(inspector, edit);
+        assert_eq!(value(), before);
+        assert!(app.documents[0].state.pending_start.borrow().is_none());
+        SendMessageW(edit, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
+        assert!(!IsWindowVisible(edit).as_bool());
+        assert_eq!(value(), before);
+        assert!(app.documents[0].state.pending_start.borrow().is_none());
+
+        // 2. Click numeric `▴` stepper on `steps` row (20 -> 21).
         let r_steps = row_rect(&layout, steps_idx, 0);
         click_pt(inspector, r_steps.right - 3, r_steps.top + 3);
         assert_eq!(
@@ -318,7 +411,7 @@ fn node_tab_single_rows_edit_parameters_and_front_eye_toggles_port_visibility() 
             Some(&serde_json::json!(21))
         );
 
-        // 2. Click boolean row `hires` (false -> true).
+        // 3. Click boolean row `hires` (false -> true).
         let r_hires = row_rect(&layout, hires_idx, 0);
         click_pt(
             inspector,
@@ -338,7 +431,20 @@ fn node_tab_single_rows_edit_parameters_and_front_eye_toggles_port_visibility() 
             Some(&serde_json::json!(true))
         );
 
-        // 3. Click front eye on `steps` and `output` to toggle external endpoint-rail visibility!
+        {
+            let state = &app.documents[0].state;
+            let pending = state.pending_start.borrow();
+            let request = pending
+                .as_ref()
+                .expect("committed parameters must queue a request");
+            assert_eq!(
+                request.trigger,
+                crate::graph_execution_config::Trigger::Parameter { final_change: true }
+            );
+            assert!(request.stamp.matches(state));
+        }
+
+        // 4. Click front eye on `steps` and `output` to toggle external endpoint-rail visibility!
         assert_eq!(app.workspace.port_visibility(&unit).get("steps"), None);
         click_pt(
             inspector,

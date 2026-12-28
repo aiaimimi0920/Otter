@@ -103,12 +103,42 @@ fn pixel(body: u32, edge: u32, inner: u32, outer: u32) -> u32 {
     ((outer * 255 + 8) / 16) << 24 | c(16) | c(8) | c(0)
 }
 
-pub(super) fn mix(a: u32, b: u32, step: u32, span: u32) -> u32 {
+pub(in crate::desktop) fn mix(a: u32, b: u32, step: u32, span: u32) -> u32 {
     [0, 8, 16].into_iter().fold(0, |out, shift| {
         let x = (a >> shift) & 255;
         let y = (b >> shift) & 255;
         out | (((x * (span - step) + y * step + span / 2) / span) << shift)
     })
+}
+
+/// A font-independent down mark, limited to the native button's own hit rectangle.
+pub(in crate::desktop) unsafe fn combo_chevron(dc: HDC, button: RECT, size: i32, ink: u32) {
+    let w = button.right - button.left;
+    let h = button.bottom - button.top;
+    let d = size.min(w - 2).min(h - 2).min(48);
+    if d < 4 {
+        return;
+    }
+    let left = button.left + (w - d) / 2;
+    let top = button.top + (h - d) / 2;
+    let area = RECT {
+        left,
+        top,
+        right: left + d,
+        bottom: top + d,
+    };
+    dib(dc, area, |x, y| {
+        // In eighths of a pixel, fold both arms around the vertical centerline.
+        let mut hits = 0;
+        for sy in [1, 3, 5, 7] {
+            for sx in [1, 3, 5, 7] {
+                let dx = (8 * x + sx - 4 * d).abs();
+                let dy = 8 * y + sy - 4 * d;
+                hits += u32::from((dx + dy - d * 4 / 3).abs() <= d * 3 / 4 && dx - dy <= 4 * d);
+            }
+        }
+        pixel(ink, ink, hits, hits)
+    });
 }
 
 /// Small diagonal preset tiles; reuse the same premultiplied corner mask as buttons.

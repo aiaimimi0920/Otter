@@ -16,7 +16,6 @@ mod template;
 pub(in crate::desktop) mod tests;
 #[path = "art_picker_view.rs"]
 mod view;
-use desktop::document_window::parameter_panel::theme;
 const SEARCH: i32 = 1001;
 const LIST: i32 = 1002;
 const STATUS: i32 = 1003;
@@ -35,6 +34,8 @@ struct Ui<'a> {
     error: RefCell<Option<Error>>,
     composing: Cell<u8>,
     pressed: Cell<Option<(usize, POINT)>>,
+    hovered: Cell<Option<usize>>,
+    id_rows: Cell<bool>,
 }
 /// Borrow for synchronous display; reuse only catalog UI, without fabricating document State or execution authorization for Live.
 pub(in crate::desktop) struct Context<'a> {
@@ -74,6 +75,8 @@ pub(in crate::desktop) unsafe fn show_with(owner: HWND, context: Context<'_>) ->
         error: RefCell::new(None),
         composing: Cell::new(0),
         pressed: Cell::new(None),
+        hovered: Cell::new(None),
+        id_rows: Cell::new(false),
     };
     let template = template::template();
     let result = DialogBoxIndirectParamW(
@@ -107,23 +110,33 @@ unsafe fn text(hwnd: HWND) -> String {
 unsafe fn refresh(hwnd: HWND, ui: &Ui<'_>) {
     let list = GetDlgItem(Some(hwnd), LIST).unwrap_or_default();
     let query = text(GetDlgItem(Some(hwnd), SEARCH).unwrap_or_default());
+    let needle = query.trim().to_lowercase();
+    let mut id_rows = false;
     let _redraw = neuro_mini_ui::paint_batch::Hold::new(hwnd);
     let list_redraw = neuro_mini_ui::paint_batch::Hold::new(list);
     ui.pressed.set(None);
+    ui.hovered.set(None);
     SendMessageW(list, LB_RESETCONTENT, None, None);
     if let Some(catalog) = &ui.context.catalog {
-        for index in model::search(Some(catalog), &query) {
+        let matches = model::search(Some(catalog), &query);
+        // A fixed-height LISTBOX needs a uniform second line when only the ID matched.
+        id_rows = !needle.is_empty()
+            && matches.iter().any(|&i| {
+                catalog
+                    .handshake
+                    .capability(i)
+                    .is_some_and(|art| !art.label.to_lowercase().contains(&needle))
+            });
+        for index in matches {
             let Some(art) = catalog.handshake.capability(index) else {
                 continue;
             };
-            let suffix = if !art.enabled {
-                crate::ui_text::text("art-picker-disabled")
-            } else if !(ui.context.allowed)(index) {
-                crate::ui_text::text("art-picker-service-required")
+            let suffix = view::reason(ui, index, art.enabled);
+            let label = HSTRING::from(if id_rows {
+                format!("{} ({}){}", art.label, art.id, suffix)
             } else {
-                ""
-            };
-            let label = HSTRING::from(format!("{}{}", art.label, suffix));
+                format!("{}{}", art.label, suffix)
+            });
             let row = SendMessageW(
                 list,
                 LB_ADDSTRING,
@@ -140,6 +153,9 @@ unsafe fn refresh(hwnd: HWND, ui: &Ui<'_>) {
                 );
             }
         }
+    }
+    if ui.id_rows.replace(id_rows) != id_rows {
+        view::row_height(list, id_rows);
     }
     SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
     drop(list_redraw);
@@ -177,9 +193,6 @@ unsafe fn update(hwnd: HWND, ui: &Ui<'_>) {
         &HSTRING::from(status),
     );
 }
-unsafe fn layout(hwnd: HWND) -> Result<()> {
-    view::layout(hwnd)
-}
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     std::panic::catch_unwind(|| dispatch(hwnd, msg, wp, lp)).unwrap_or_else(|_| {
         let _ = EndDialog(hwnd, 0);
@@ -210,6 +223,9 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
                     WDA_NONE
                 },
             )?;
+            // Install once, before position() transfers the rounded region to Windows.
+            desktop::strip_theme::modeless::attach_with_refresh(hwnd, view::refresh_theme)?;
+            desktop::modal_shell::install(hwnd, &[], &[], &[REFRESH, CLEAR, IDCANCEL.0])?;
             SendMessageW(
                 GetDlgItem(Some(hwnd), SEARCH)?,
                 EM_SETLIMITTEXT,
@@ -232,9 +248,6 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
                     pointer as usize,
                 )
                 .ok()?;
-            }
-            for id in [REFRESH, CLEAR, IDCANCEL.0] {
-                neuro_mini_ui::prepare_button(GetDlgItem(Some(hwnd), id)?)?;
             }
             view::position(hwnd, GetWindow(hwnd, GW_OWNER)?)?;
             refresh(hwnd, ui);
@@ -267,21 +280,18 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
             rect.bottom - rect.top,
             SWP_NOZORDER | SWP_NOACTIVATE,
         )
-        .and_then(|_| layout(hwnd));
+        .and_then(|_| view::layout(hwnd, ui.id_rows.get()));
         if let Err(error) = result {
             *ui.error.borrow_mut() = Some(error);
             let _ = EndDialog(hwnd, 0);
         }
         return 1;
     }
-    if matches!(
-        msg,
-        WM_CTLCOLORDLG | WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX
-    ) {
-        return theme::colors(msg, wp, lp, false).0;
-    }
     // DialogBox has its own nested message pump; reuse the original session input gate instead of relying on outer Application filtering.
     if blocked(ui, msg) {
+        return 1;
+    }
+    if msg == WM_LBUTTONDOWN && view::focus_search(hwnd, lp) {
         return 1;
     }
     if msg == WM_COMMAND {
@@ -299,6 +309,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
             let edit = GetDlgItem(Some(hwnd), SEARCH).unwrap_or_default();
             let _ = SetWindowTextW(edit, w!(""));
             let _ = SetFocus(Some(edit));
+            ui.composing.set(0);
             return 1;
         }
         if id == IDCANCEL.0 {
@@ -367,10 +378,34 @@ unsafe extern "system" fn policy(
             }
             return LRESULT(0);
         }
+        let control = GetDlgCtrlID(hwnd);
+        // There is no visible IDOK. Keep arrows and Enter in the picker instead of
+        // letting DialogBox move focus or activate the last focused small button.
+        if msg == WM_GETDLGCODE && matches!(control, SEARCH | LIST) && lp.0 != 0 {
+            let code = DefSubclassProc(hwnd, msg, wp, lp).0;
+            let extra = if wp.0 == VK_RETURN.0 as usize {
+                DLGC_WANTMESSAGE
+            } else {
+                DLGC_WANTARROWS
+            };
+            return LRESULT(code | extra as isize);
+        }
+        if matches!(msg, WM_SETFOCUS | WM_KILLFOCUS) && matches!(control, SEARCH | CLEAR) {
+            if let Ok(parent) = GetParent(hwnd) {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(parent), None, false);
+            }
+        }
+        if control == SEARCH
+            && msg == WM_KEYDOWN
+            && ui.composing.get() == 0
+            && view::move_selection(hwnd, wp)
+        {
+            return LRESULT(0);
+        }
         if ui.composing.get() == 0
             && msg == WM_KEYDOWN
             && wp.0 == VK_RETURN.0 as usize
-            && [SEARCH, LIST].contains(&GetDlgCtrlID(hwnd))
+            && [SEARCH, LIST].contains(&control)
         {
             if lp.0 & (1 << 30) == 0 {
                 SendMessageW(
@@ -382,7 +417,8 @@ unsafe extern "system" fn policy(
             }
             return LRESULT(0);
         }
-        if GetDlgCtrlID(hwnd) == LIST {
+        if control == LIST {
+            view::hover(hwnd, ui, msg, lp);
             let point = POINT {
                 x: lp.0 as i16 as i32,
                 y: (lp.0 >> 16) as i16 as i32,

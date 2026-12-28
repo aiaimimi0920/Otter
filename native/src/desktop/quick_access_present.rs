@@ -1,6 +1,13 @@
 //! Present one coherent stack, including per-card receipts, then place tooltips last.
 use super::*;
 
+// Do not restore a hidden stack or start a new delivery when only the palette changed.
+pub(in crate::desktop) fn refresh_theme() {
+    if DOCK.with_borrow(|d| !d.model.is_empty() && !d.model.is_suspended()) {
+        sync_windows();
+    }
+}
+
 pub(in crate::desktop) fn sync_windows() {
     // Moving/hiding HWNDs may synchronously dispatch mouse-leave messages. While
     // owners are checked out, a nested render must not create another stack.

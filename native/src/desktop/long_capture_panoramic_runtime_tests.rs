@@ -2,7 +2,9 @@
 //! foreign windows, the clipboard, the cursor or global shortcut registration.
 use super::*;
 use crate::desktop::{self, capture_input, file_dialog, open_job};
+use neuro_mini_ui::theme::{Graphite, Preference};
 use otter_core::wave3_prefs::{LongCaptureMode, PanoramicCropMode};
+use overlay::sidecar_ui::samples::{self, assert_side_arrows};
 use windows::{core::w, Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled};
 
 unsafe fn pump_until(note: &str, done: impl Fn() -> bool) {
@@ -63,35 +65,6 @@ unsafe fn drag_from(hwnd: HWND, input: &Input, down: u32, moves: &[(i32, i32)]) 
         hwnd
     );
     assert_eq!(panel_rect(hwnd), outer);
-}
-
-unsafe fn assert_side_arrows(hwnd: HWND) {
-    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
-    for id in [109, 110] {
-        let button = GetDlgItem(Some(hwnd), id).unwrap();
-        assert!(IsWindowEnabled(button).as_bool() && IsWindowVisible(button).as_bool());
-        let mut r = RECT::default();
-        GetWindowRect(button, &mut r).unwrap();
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
-        assert_eq!(
-            WindowFromPoint(POINT {
-                x: r.left + w / 2,
-                y: r.top + h / 2
-            }),
-            button
-        );
-        // Read the actual child surface after the parent clip changed, not a
-        // WM_PRINTCLIENT redraw which would hide a stale/blank button.
-        let dc = GetDC(Some(button));
-        let ink = (h / 3..2 * h / 3).any(|y| {
-            (w / 3..2 * w / 3).any(|x| {
-                let c = GetPixel(dc, x, y).0;
-                c != u32::MAX && (c & 255) > 135 && ((c >> 8) & 255) > 135
-            })
-        });
-        ReleaseDC(Some(button), dc);
-        assert!(ink, "arrow {id} was not repainted at {r:?}");
-    }
 }
 
 unsafe fn prepare_panel(r: Region) -> Input {
@@ -373,6 +346,7 @@ fn owned_panorama_viewport_drag_and_arrows_scroll_original_window_and_stitch() {
         await_position(0, 16);
         click(109);
         await_position(-8, 16);
+        samples::check(hwnd, &input, Graphite::Dark, "long-live-dark");
         click(1);
         pump_until("finish after navigation", || {
             !IsWindow(Some(hwnd)).as_bool()
@@ -399,6 +373,9 @@ fn owned_panorama_tracks_turns_retraces_and_delivers_transparent_envelope() {
         let _com = desktop::Apartment::new().unwrap();
         let host = desktop::State::new(None, false).unwrap();
         host.modals.register(&host.file_dialog);
+        let mut doc = crate::app_settings_document::Document::default();
+        doc.set_ui_theme(Preference::Light).unwrap();
+        host.appearance.install_startup_tool_profiles(&doc);
         let owner = desktop::Window(
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -491,6 +468,7 @@ fn owned_panorama_tracks_turns_retraces_and_delivers_transparent_envelope() {
                 .unwrap()
                 .loop_closed
         );
+        samples::check(hwnd, input, Graphite::Light, "long-live-light");
         assert!(capture_input::finish_route::request(&host.capture_active));
         pump_until("finish did not drain", || recorder.finished());
         recorder.settle(owner.0, &host);
@@ -520,6 +498,7 @@ fn owned_panorama_tracks_turns_retraces_and_delivers_transparent_envelope() {
                 assert_eq!(pixel[3], 0, "hole {x},{y}");
             }
         }
+        samples::check_export(image);
         assert!(hook::test_inactive());
     }
 }

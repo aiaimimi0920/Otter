@@ -138,6 +138,56 @@ fn malformed_or_over_budget_selection_never_falls_back_to_whole_image() {
         .is_none());
 }
 
+unsafe fn check_live_panel(h: HWND) {
+    use crate::desktop::{modal_bitmap_fixture as fixture, strip_theme};
+    use neuro_mini_ui::theme::{Graphite, Preference};
+
+    let child = |id: u16| {
+        let mut r = RECT::default();
+        GetWindowRect(GetDlgItem(Some(h), id.into()).unwrap(), &mut r).unwrap();
+        let mut origin = POINT {
+            x: r.left,
+            y: r.top,
+        };
+        assert!(ScreenToClient(h, &mut origin).as_bool());
+        (origin.x, origin.y, r.right - r.left, r.bottom - r.top)
+    };
+    let list = child(LIST);
+    let preview = child(PREVIEW);
+    assert!(strip_theme::modeless::tracks(h));
+    for (mode, theme, suffix) in [
+        (Preference::Light, Graphite::Light, "light"),
+        (Preference::Dark, Graphite::Dark, "dark"),
+    ] {
+        strip_theme::publish(mode);
+        assert_eq!(modal_shell::theme(h), Some(theme));
+        assert_eq!(child(LIST), list);
+        assert_eq!(child(PREVIEW), preview);
+        let (r, rgb) = fixture::client_rgb(h);
+        let pixel = |x: i32, y: i32| {
+            let i = ((y * r.right + x) * 3) as usize;
+            u32::from_be_bytes([0, rgb[i], rgb[i + 1], rgb[i + 2]])
+        };
+        let c = theme.colors();
+        // The second row from the top is selected. Sample before the text inset.
+        let y = list.1 + 3 * list.3 / (2 * ROWS as i32);
+        assert_eq!(pixel(list.0 + 1, y), c.accent, "{suffix} marker");
+        assert_eq!(pixel(list.0 + modal_shell::px(h, 5), y), c.control);
+        assert_eq!(pixel(list.0 + 1, list.1 + 2), c.panel);
+        let (x, y, w, height) = preview;
+        assert_eq!(pixel(x + w / 2, y + height / 2), 0x5d3312, "{suffix} image");
+        if let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") {
+            fixture::save(
+                &dir,
+                &format!("layers-panel-{suffix}"),
+                c.background,
+                r,
+                &rgb,
+            );
+        }
+    }
+}
+
 #[test]
 fn hidden_native_panel_routes_tools_rejects_bad_fields_and_paints_committed_preview() {
     // Keep this modeless fixture hidden. Skip only the production modal
@@ -158,9 +208,28 @@ fn hidden_native_panel_routes_tools_rejects_bad_fields_and_paints_committed_prev
         }
     }
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _language = crate::desktop::modal_bitmap_fixture::access_language();
         let size = (8, 4);
         let src = pixels([18, 51, 93, 255].repeat(32));
         let stack = LayerStack::from_base(size, src.clone(), "Base".into()).unwrap();
+        // Only transparent additions: the original committed thumbnail stays valid.
+        let layers = [
+            Edit::Blank,
+            Edit::Rename("Guides".into()),
+            Edit::ToggleVisible,
+            Edit::Blank,
+            Edit::Rename("Shadow".into()),
+            Edit::Opacity(95),
+            Edit::Blank,
+            Edit::Rename("Label".into()),
+            Edit::Blank,
+            Edit::Rename("Frame".into()),
+            Edit::ToggleLock,
+        ]
+        .into_iter()
+        .try_fold(stack.clone(), |s, edit| s.edited(edit))
+        .unwrap();
+        let layers = layers.edited(Edit::Select(layers.layers[3].id)).unwrap();
         let mut panel = Panel {
             size,
             ..Panel::default()
@@ -186,7 +255,7 @@ fn hidden_native_panel_routes_tools_rejects_bad_fields_and_paints_committed_prev
             LPARAM(&dialog as *const _ as isize),
         )
         .unwrap();
-        let _window = Window(h);
+        let window = Window(h);
         layout::install(h).unwrap();
         dialog.borrow().init(h);
         assert!(!IsWindowVisible(h).as_bool());
@@ -246,6 +315,11 @@ fn hidden_native_panel_routes_tools_rejects_bad_fields_and_paints_committed_prev
         click(MASK);
         let selected = dialog.borrow_mut().select_path(vec![(4, 2)]);
         let marked = draw();
+        use neuro_mini_ui::theme::{Graphite, Preference};
+        crate::desktop::strip_theme::publish(Preference::Light);
+        let light_marked = draw();
+        crate::desktop::strip_theme::publish(Preference::Dark);
+        let dark_marked = draw();
         click(CLEAR);
         let cleared = draw();
         SelectObject(dc, old);
@@ -255,6 +329,31 @@ fn hidden_native_panel_routes_tools_rejects_bad_fields_and_paints_committed_prev
         assert!(selected);
         assert_eq!(pixel, modal_shell::bgr(0x5D3312));
         assert_eq!(marked, modal_shell::bgr(modal_shell::accent()));
+        assert_eq!(
+            light_marked,
+            modal_shell::bgr(Graphite::Light.colors().accent)
+        );
+        assert_eq!(dark_marked, marked);
         assert_eq!(cleared, pixel);
+
+        {
+            let mut d = dialog.borrow_mut();
+            d.stack = &layers;
+            d.active = &layers.layers[3];
+            d.init(h);
+        }
+        click(BRUSH);
+        controls::value(h, OPACITY, "50");
+        check_live_panel(h);
+        assert_eq!(dialog.borrow().panel.tool, BRUSH);
+        assert_eq!(dialog.borrow().panel.rgb, 0xff5147);
+        assert!(dialog.borrow().action.is_none());
+        assert!(matches!(
+            dialog.borrow_mut().command(h, FADE),
+            Some(Action::Edit(Edit::Opacity(128)))
+        ));
+        assert_eq!(layers.layers[3].opacity, 255);
+        drop(window);
+        assert!(!crate::desktop::strip_theme::modeless::tracks(h));
     });
 }

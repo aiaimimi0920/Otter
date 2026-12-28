@@ -193,6 +193,12 @@ pub(super) unsafe fn on_lbutton_down(hwnd: HWND, state: &State, lp: LPARAM) {
     let Ok(metrics) = Metrics::compute(hwnd, state) else {
         return;
     };
+    if PtInRect(&metrics.search_slot(), pt).as_bool() {
+        if let Ok(edit) = GetDlgItem(Some(hwnd), search::ID as i32) {
+            let _ = SetFocus(Some(edit));
+        }
+        return;
+    }
     if pt.y >= metrics.header_bottom {
         let _ = SetFocus(Some(hwnd));
     }
@@ -285,7 +291,12 @@ unsafe fn activate_hit(hwnd: HWND, state: &State, hit: Hit) {
         Hit::CardDelete(rank) => grid_nav::delete_action(state, rank),
         Hit::CardRecapture(rank) => grid_nav::recapture_action(state, rank),
         Hit::FooterPin => grid_nav::batch_reuse_action(state),
-        Hit::FooterCopy => return drag::copy_selection(hwnd, state),
+        Hit::FooterCopy => {
+            if grid_nav::batch_ready(state, &state.grid.borrow().selected) {
+                drag::copy_selection(hwnd, state);
+            }
+            return;
+        }
         Hit::Card(rank) if ctrl || shift => {
             grid_nav::update_selection(state, rank, ctrl, shift);
             let _ = layout::clamp_and_invalidate(hwnd, state);

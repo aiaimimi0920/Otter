@@ -3,6 +3,7 @@ use super::*;
 use std::{cell::RefCell, path::PathBuf};
 thread_local! {
     static INPUT: RefCell<Option<(PathBuf,usize)>> = const {RefCell::new(None)};
+    static PAIR_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     unsafe extern "system" fn visit(hwnd: HWND, owner: LPARAM) -> windows::core::BOOL {
@@ -17,7 +18,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             let _ = SetDlgItemTextW(hwnd, 7, &HSTRING::from("5"));
             let _ = SetDlgItemTextW(hwnd, 9, &HSTRING::from(path.to_string_lossy().as_ref()));
             if command == 2 {
-                crate::desktop::modal_bitmap_fixture::print(hwnd, "pin-stitch");
+                // Do not unwind through the window enumeration callback.
+                PAIR_OK.set(
+                    std::panic::catch_unwind(|| {
+                        crate::desktop::modal_bitmap_fixture::dialog_pair(hwnd, "pin-stitch");
+                    })
+                    .is_ok(),
+                );
             }
             let _ = PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(command), LPARAM(0));
         }
@@ -71,6 +78,9 @@ fn configured_stitch_cancel_export_and_collision_preserve_both_sources() {
             assert!(snap.execute(&mut app, &id, stitch::BASE + 3).unwrap());
             KillTimer(Some(owner), timer).unwrap();
             assert!(INPUT.take().is_none());
+            if command == 2 {
+                assert!(PAIR_OK.take());
+            }
             assert_eq!(app.documents.len(), 4);
             for (i, (id, hwnd, stamp)) in [1, 2].into_iter().zip(&originals) {
                 let doc = &app.documents[i];

@@ -26,6 +26,13 @@ mod font;
 #[path = "surface_edit_placeholder.rs"]
 mod placeholder;
 const OWNER: windows::core::PCWSTR = w!("Otter.Surface.Edit.Owner");
+pub(super) unsafe fn refresh_scrollbar(hwnd: HWND) {
+    if !GetPropW(hwnd, OWNER).is_invalid()
+        && GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & ES_MULTILINE as u32 != 0
+    {
+        super::surface_control_colors::scrollbar(hwnd);
+    }
+}
 pub struct Control {
     hwnd: HWND,
     marker: Box<u8>,
@@ -106,6 +113,9 @@ impl Control {
                 multiline,
                 _thread: PhantomData,
             };
+            if multiline {
+                super::surface_control_colors::scrollbar(hwnd);
+            }
             SendMessageW(hwnd, EM_SETLIMITTEXT, Some(WPARAM(limit)), None);
             // This owner must not destroy shared system fonts; later styled fonts require separate explicit ownership.
             SendMessageW(

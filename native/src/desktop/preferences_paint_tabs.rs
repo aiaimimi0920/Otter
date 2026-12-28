@@ -32,7 +32,9 @@ pub(super) struct AboutVersionXs {
     pub(super) pill: RECT,
 }
 
-pub(super) fn about_version_xs(row0: RECT, in_l: i32, english: bool, dpi: u32) -> AboutVersionXs {
+pub(super) fn about_version_xs(row0: RECT, in_l: i32, dpi: u32) -> AboutVersionXs {
+    // Changing the draft language does not relocalize labels until Apply.
+    let english = crate::ui_text::current_language() == DisplayLanguage::English;
     let ver_x = in_l + px(dpi, if english { 58 } else { 38 });
     let sep_x = ver_x + px(dpi, 62);
     let lat_lbl_x = sep_x + px(dpi, 12);
@@ -133,11 +135,11 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
         }
         let focused = state.focused_edit == Some(ep.slot);
         let (border, width) = if focused {
-            (SIGNAL, pxf(dpi, 1.6))
+            (focus_color(), pxf(dpi, 1.6))
         } else {
             (LINE, pxf(dpi, 1.0))
         };
-        fill_stroke_rr(rt, ep.box_rc, pxf(dpi, 6.0), CONTROL, border, width);
+        fill_stroke_rr(rt, ep.box_rc, pxf(dpi, 6.0), field_color(), border, width);
     }
 
     let is_hot = |h: Hit| state.hover == Some(h);
@@ -322,8 +324,7 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
             let in_l = lay.sheet.left + px(dpi, 18);
             let in_r = lay.sheet.right - px(dpi, 18);
             if let Some(&row0) = lay.rows.first() {
-                let en = state.draft.general.language == DisplayLanguage::English;
-                let xs = about_version_xs(row0, in_l, en, dpi);
+                let xs = about_version_xs(row0, in_l, dpi);
                 if matches!(
                     state.update,
                     UpdateUi::Checking
@@ -351,7 +352,7 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                         xs.pill.left as f32 + pxf(dpi, 12.0),
                         (xs.pill.top + xs.pill.bottom) as f32 * 0.5,
                         pxf(dpi, 3.6),
-                        SIGNAL,
+                        focus_color(),
                         dpi,
                     );
                 }
@@ -361,7 +362,13 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                 let cy = (band.top + band.bottom) as f32 * 0.5;
                 match &state.update {
                     UpdateUi::Available(_) => {
-                        fill_dot(rt, in_l as f32 + pxf(dpi, 4.0), cy, pxf(dpi, 3.5), SIGNAL);
+                        fill_dot(
+                            rt,
+                            in_l as f32 + pxf(dpi, 4.0),
+                            cy,
+                            pxf(dpi, 3.5),
+                            focus_color(),
+                        );
                         let ax0 = (in_l + px(dpi, 76)) as f32;
                         let ax1 = (in_l + px(dpi, 90)) as f32;
                         let ah = pxf(dpi, 3.2);
@@ -394,7 +401,7 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                                 ..track
                             },
                             rad,
-                            SIGNAL,
+                            focus_color(),
                         );
                         let bh = px(dpi, 30);
                         let bt = band.top + ((band.bottom - band.top) - bh) / 2;
@@ -485,7 +492,7 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
     if let Some((thumb, _, _)) = lay.scroll_thumb {
         let hot = state.hover == Some(Hit::Scrollbar) || state.thumb_drag.is_some();
         let col = if state.thumb_drag.is_some() {
-            SIGNAL
+            focus_color()
         } else if hot {
             SCROLL_THUMB_HOT
         } else {

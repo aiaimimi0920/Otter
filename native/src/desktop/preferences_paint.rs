@@ -1,6 +1,5 @@
 //! Double-buffered Direct2D + ClearType compositor for `Otter.PreferencesWindow` (`WM_PAINT` and
-//! `WM_PRINTCLIENT`), painting the `#090C11` obsidian canvas, floating Loom header tabs, unified
-//! `#0E1218` sheet, and `#D9FF38` lime primary footer in a single zero-flicker pass.
+//! `WM_PRINTCLIENT`), composing the header, settings sheet and footer in a single pass.
 use super::{
     pin_layer_tree_paint::with_d2d,
     preferences_geometry::compute_layout,

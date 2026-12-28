@@ -2,7 +2,7 @@
 //! Owns the single shared 33ms stack timer for all Quick Access cards.
 use super::{
     quick_access_icons as icons,
-    quick_access_paint::{color, rc_f, ACCENT, BG, BORDER, BORDER_HOT, ICON_HOT},
+    quick_access_paint::{color, rc_f},
 };
 use crate::software_dib::Bitmap;
 use otter_core::quick_access_model::{scale_dip, WorkArea};
@@ -192,12 +192,13 @@ impl EarWindow {
             radiusX: rad,
             radiusY: rad,
         };
-        let bg = rt.CreateSolidColorBrush(&color(BG, 0.96), None)?;
+        let c = super::strip_theme::current().colors();
+        let bg = rt.CreateSolidColorBrush(&color(c.panel, 0.96), None)?;
         let br =
-            rt.CreateSolidColorBrush(&color(if hovered { ACCENT } else { BORDER_HOT }, 1.0), None)?;
-        let accent = rt.CreateSolidColorBrush(&color(ACCENT, 1.0), None)?;
+            rt.CreateSolidColorBrush(&color(if hovered { c.accent } else { c.scroll }, 1.0), None)?;
+        let accent = rt.CreateSolidColorBrush(&color(c.accent, 1.0), None)?;
         let fg =
-            rt.CreateSolidColorBrush(&color(if hovered { ACCENT } else { ICON_HOT }, 1.0), None)?;
+            rt.CreateSolidColorBrush(&color(if hovered { c.accent } else { c.text }, 1.0), None)?;
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F::default()));
         rt.FillRoundedRectangle(&body, &bg);
@@ -299,7 +300,13 @@ impl EarWindow {
 #[derive(Default)]
 pub(super) struct TipWindow {
     hwnd: HWND,
-    shown: Option<(&'static str, RECT, WorkArea, u32)>,
+    shown: Option<(
+        &'static str,
+        RECT,
+        WorkArea,
+        u32,
+        neuro_mini_ui::theme::Graphite,
+    )>,
 }
 
 impl TipWindow {
@@ -317,7 +324,7 @@ impl TipWindow {
             self.hwnd = h;
             self.shown = None;
         }
-        let target = (key, anchor, work, dpi);
+        let target = (key, anchor, work, dpi, super::strip_theme::current());
         if self.shown == Some(target) {
             self.raise();
             return;
@@ -370,10 +377,11 @@ impl TipWindow {
             radiusX: 4.0 * s,
             radiusY: 4.0 * s,
         };
+        let c = super::strip_theme::current().colors();
         let (Ok(bg), Ok(br), Ok(fg)) = (
-            rt.CreateSolidColorBrush(&color(BG, 0.96), None),
-            rt.CreateSolidColorBrush(&color(BORDER, 1.0), None),
-            rt.CreateSolidColorBrush(&color(ICON_HOT, 1.0), None),
+            rt.CreateSolidColorBrush(&color(c.panel, 0.96), None),
+            rt.CreateSolidColorBrush(&color(c.edge, 1.0), None),
+            rt.CreateSolidColorBrush(&color(c.text, 1.0), None),
         ) else {
             return;
         };

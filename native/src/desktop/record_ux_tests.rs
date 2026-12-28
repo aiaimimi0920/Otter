@@ -37,7 +37,7 @@ fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     }
 }
 
-unsafe fn hidden_owner() -> Window {
+pub(super) unsafe fn hidden_owner() -> Window {
     Window(
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),
@@ -69,6 +69,9 @@ fn frame_overlay_edge_pan_and_preset_clamps_within_monitor() {
             GetWindowDisplayAffinity(hwnd, &mut aff).unwrap();
             assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0);
         }
+        let header = fo.header_hwnd().unwrap();
+        crate::desktop::modal_bitmap_fixture::recording_pair(header, "record-frame-header", true);
+        assert_eq!(fo.current_rect(), rect(100, 100, 700, 500));
         fo.apply_preset(FramePreset::FullHd1080);
         let full = fo.current_rect();
         assert!(full.right - full.left <= 1280 && full.bottom - full.top <= 720);
@@ -83,6 +86,7 @@ fn frame_overlay_edge_pan_and_preset_clamps_within_monitor() {
         );
         fo.set_recording_state(true, false);
         assert!(fo.header_hwnd().is_none());
+        assert!(!appearance::tracks(header));
         assert_ne!(
             (GetWindowLongPtrW(fo.hwnd(), GWL_EXSTYLE) as u32) & WS_EX_TRANSPARENT.0,
             0
@@ -247,12 +251,19 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
         click(40);
         assert!(hud_state.flags.follow_enabled.load(Ordering::Acquire));
         assert!(hud_state.flags.auto_zoom_enabled.load(Ordering::Acquire));
-        crate::desktop::modal_bitmap_fixture::print_with_surface(h, "record-hud-ready", 0x090C11);
+        crate::desktop::modal_bitmap_fixture::recording_pair(h, "record-hud-ready", true);
         click(12);
         assert_eq!(positions(), before);
         assert!(enabled(32) && enabled(13) && enabled(38) && !enabled(40));
         hud_state.flags.elapsed.store(14_000, Ordering::Release);
-        crate::desktop::modal_bitmap_fixture::print_with_surface(h, "record-hud-active", 0x090C11);
+        crate::desktop::modal_bitmap_fixture::recording_pair(h, "record-hud-active", true);
+        click(12);
+        assert!(hud_state.flags.pause.load(Ordering::Acquire));
+        crate::desktop::modal_bitmap_fixture::recording_pair(h, "record-hud-paused", true);
+        assert!(hud_state.flags.pause.load(Ordering::Acquire));
+        click(12);
+        assert!(!hud_state.flags.pause.load(Ordering::Acquire));
+        assert_eq!(positions(), before);
         // The legacy setup control is disabled during capture. The live pill
         // is the separately routed ID_AUDIO_MIC (35).
         click(35);
@@ -265,6 +276,7 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
             (rc.right - rc.left, rc.bottom - rc.top),
             (modal_shell::px(h, 124), modal_shell::px(h, 24))
         );
+        crate::desktop::modal_bitmap_fixture::recording_pair(h, "record-hud-mini", true);
         assert_eq!(hud_state.flags.elapsed.load(Ordering::Acquire), 14_000);
         assert!(hud_state.flags.live_mix.is_mic_muted());
         SendMessageW(h, WM_MOUSEMOVE, None, Some(LPARAM(1 | (1 << 16))));
@@ -281,6 +293,8 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
         );
         assert_eq!(positions(), before);
         click(13);
+        assert!(hud_state.flags.finish.load(Ordering::Acquire));
         drop(_win);
+        assert!(!appearance::tracks(h));
     }
 }

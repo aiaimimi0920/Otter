@@ -187,6 +187,7 @@ pub(super) unsafe fn refresh(state: &State) {
         return;
     };
     let tool = canvas.tool;
+    let line_faces = icons::LineFaces::read(&canvas);
     let solid_redact = canvas.tool_profiles.solid_redact;
     let callout = canvas.tool_profiles.callout;
     let selection_enabled = canvas.selection_enabled;
@@ -295,7 +296,7 @@ pub(super) unsafe fn refresh(state: &State) {
         if let Err(error) = neuro_mini_ui::update(
             panel,
             button.id,
-            catalog::icon(command),
+            line_faces.icon(command),
             active,
             enabled,
             if button.id == catalog::SETTINGS {

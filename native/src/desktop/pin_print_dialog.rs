@@ -159,7 +159,7 @@ impl ui::Panel for Panel<'_> {
 
     unsafe fn accept_failed(&mut self, hwnd: HWND) {
         *self.pending_output.borrow_mut() = None;
-        ui::value(hwnd, ui::STATUS, tr("pin-print-failure"));
+        ui::failure(hwnd, tr("pin-print-failure"));
     }
 
     unsafe fn command(&mut self, hwnd: HWND, id: u16, code: u16) {
@@ -173,7 +173,7 @@ impl ui::Panel for Panel<'_> {
         let clicked = code == BN_CLICKED as u16;
         if id == ui::ACCEPT && clicked {
             if self.submit(hwnd).is_err() {
-                ui::value(hwnd, ui::STATUS, tr("pin-print-failure"));
+                ui::failure(hwnd, tr("pin-print-failure"));
             }
         } else if options::affects_preview(id, code) {
             self.refresh(hwnd, 0, true);
@@ -236,7 +236,7 @@ impl ui::Panel for Panel<'_> {
         if self.job.is_none() {
             if let Some(first) = self.desired.take() {
                 if self.start_preview(hwnd, first).is_err() {
-                    ui::value(hwnd, ui::STATUS, tr("pin-print-failure"));
+                    ui::failure(hwnd, tr("pin-print-failure"));
                 }
             }
         }

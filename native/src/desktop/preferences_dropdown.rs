@@ -1,4 +1,4 @@
-//! Standalone Direct2D dark-obsidian dropdown menu (`Otter.PrefsDropdown`) anchored beneath any
+//! Standalone Direct2D dropdown menu (`Otter.PrefsDropdown`) anchored beneath any
 //! Preferences Select control, matching Loom's `@neuro/ui` popover aesthetic with keyboard and
 //! click-outside dismissal.
 use super::{
@@ -26,8 +26,14 @@ use windows::{
 
 const CLASS: windows::core::PCWSTR = w!("Otter.PrefsDropdown");
 static REGISTER: Once = Once::new();
+#[cfg(test)]
+thread_local! {
+    pub(super) static ON_OPEN: std::cell::Cell<Option<fn(HWND, u32, neuro_mini_ui::theme::Graphite)>>
+        = const { std::cell::Cell::new(None) };
+}
 
 struct PopupState {
+    form: neuro_mini_ui::form::Form,
     items: Vec<String>,
     selected: usize,
     hover: Option<usize>,
@@ -65,7 +71,7 @@ pub(super) unsafe fn choose(
     anchor_screen: RECT,
     items: &[String],
     selected: usize,
-    dpi: u32,
+    form: neuro_mini_ui::form::Form,
     active: &std::cell::Cell<bool>,
     deferred: &mut Option<MSG>,
 ) -> Option<usize> {
@@ -73,7 +79,9 @@ pub(super) unsafe fn choose(
         return None;
     }
     register_class();
+    let dpi = form.dpi();
     let mut state = Box::new(PopupState {
+        form,
         items: items.to_vec(),
         selected: selected.min(items.len() - 1),
         hover: Some(selected.min(items.len() - 1)),
@@ -128,7 +136,7 @@ pub(super) unsafe fn choose(
         return None;
     };
     // Keep Preferences dropdown menus capturable alongside PreferencesWindow.
-    let dark: BOOL = true.into();
+    let dark: BOOL = (state.form.theme() == neuro_mini_ui::theme::Graphite::Dark).into();
     let corner = DWMWCP_ROUND.0 as u32;
     let _ = DwmSetWindowAttribute(
         hwnd,
@@ -149,6 +157,10 @@ pub(super) unsafe fn choose(
         return None;
     }
     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    #[cfg(test)]
+    if let Some(sample) = ON_OPEN.take() {
+        sample(hwnd, dpi, state.form.theme());
+    }
     let mut msg = MSG::default();
     while active.get() && !state.done && IsWindow(Some(hwnd)).as_bool() {
         let res = GetMessageW(&mut msg, None, 0, 0);
@@ -290,7 +302,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
-            paint(hwnd, state);
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            paint(hwnd, state, dc);
+            let _ = EndPaint(hwnd, &ps);
+            return LRESULT(0);
+        }
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            paint(hwnd, state, HDC(wp.0 as _));
             return LRESULT(0);
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -390,9 +409,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
-unsafe fn paint(hwnd: HWND, state: &PopupState) {
-    let mut ps = PAINTSTRUCT::default();
-    let hdc = BeginPaint(hwnd, &mut ps);
+unsafe fn paint(hwnd: HWND, state: &PopupState, hdc: HDC) {
+    let _scope = super::preferences_theme::Frame::enter(state.form.theme());
     let mut rc = RECT::default();
     let _ = GetClientRect(hwnd, &mut rc);
     let (w, h) = ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1));
@@ -438,7 +456,7 @@ unsafe fn paint(hwnd: HWND, state: &PopupState) {
                     item_rc.right as f32 - pxf(dpi, 14.0),
                     (item_rc.top + item_rc.bottom) as f32 * 0.5,
                     pxf(dpi, 4.2),
-                    SIGNAL,
+                    super::preferences_theme::focus_color(),
                     dpi,
                 );
             } else if is_hot {
@@ -472,5 +490,4 @@ unsafe fn paint(hwnd: HWND, state: &PopupState) {
     SelectObject(mem, old);
     let _ = DeleteObject(HGDIOBJ(bmp.0));
     let _ = DeleteDC(mem);
-    let _ = EndPaint(hwnd, &ps);
 }

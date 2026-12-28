@@ -28,7 +28,7 @@ fn isolated_profile_loads_english_and_legacy_chinese_without_rewriting_settings(
     let profile = Profile::new();
     let loaded = settings_startup::resolve_in_profile(None, false, Some(&profile.0)).unwrap();
     assert!(loaded.source.is_none());
-    loaded.install_language().unwrap();
+    loaded.install_startup_ui().unwrap();
     assert_eq!(ui_text::current_language(), DisplayLanguage::English);
     assert!(!profile.settings().exists());
     for (bytes, expected) in [
@@ -48,7 +48,7 @@ fn isolated_profile_loads_english_and_legacy_chinese_without_rewriting_settings(
         fs::write(profile.settings(), bytes).unwrap();
         let loaded = settings_startup::resolve_in_profile(None, false, Some(&profile.0)).unwrap();
         assert_eq!(loaded.source.as_ref().unwrap().path(), profile.settings());
-        loaded.install_language().unwrap();
+        loaded.install_startup_ui().unwrap();
         assert_eq!(ui_text::current_language(), expected);
         assert_eq!(fs::read(profile.settings()).unwrap(), bytes);
     }
@@ -62,4 +62,31 @@ fn isolated_profile_loads_english_and_legacy_chinese_without_rewriting_settings(
         ui_text::current_language(),
         DisplayLanguage::SimplifiedChinese
     );
+}
+
+#[test]
+fn early_ui_uses_the_selected_profile_without_opening_a_workspace() {
+    use crate::desktop::{preferences_dialog::graphite::resolve, strip_theme};
+    use neuro_mini_ui::theme::{Graphite, Preference};
+    let profile = Profile::new();
+    for (name, expected) in [
+        ("light", Graphite::Light),
+        ("dark", Graphite::Dark),
+        ("system", resolve(Preference::System)),
+        ("light", Graphite::Light),
+    ] {
+        let data = format!(r#"{{"schemaVersion":2,"uiTheme":"{name}"}}"#);
+        fs::write(profile.settings(), &data).unwrap();
+        let loaded = settings_startup::resolve_in_profile(None, false, Some(&profile.0)).unwrap();
+        loaded.install_startup_ui().unwrap();
+        strip_theme::system_changed();
+        assert_eq!(strip_theme::current(), expected, "{name}");
+        assert_eq!(fs::read(profile.settings()).unwrap(), data.as_bytes());
+    }
+    let bad = br#"{"schemaVersion":2,"uiTheme":"other"}"#;
+    fs::write(profile.settings(), bad).unwrap();
+    assert!(settings_startup::resolve_in_profile(None, false, Some(&profile.0)).is_err());
+    assert_eq!(strip_theme::current(), Graphite::Light);
+    assert_eq!(fs::read(profile.settings()).unwrap(), bad);
+    strip_theme::publish(Preference::Dark);
 }

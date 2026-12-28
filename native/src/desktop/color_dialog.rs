@@ -6,7 +6,7 @@ use windows::{
     core::{Error, Result},
     Win32::{
         Foundation::{HWND, POINT, RECT},
-        Graphics::Gdi::{DeleteObject, HBRUSH, HFONT, HGDIOBJ},
+        Graphics::Gdi::{DeleteObject, HFONT, HGDIOBJ},
         UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect},
     },
 };
@@ -22,6 +22,11 @@ mod paint;
 #[path = "color_picker_value.rs"]
 mod value;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static ON_OPEN: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
+}
+
 pub(super) struct Options {
     pub initial: Rgba,
     pub palette: Vec<Rgba>,
@@ -30,6 +35,8 @@ pub(super) struct Options {
 }
 
 struct Data {
+    modal_owner: HWND,
+    draft_form: Option<neuro_mini_ui::form::Form>,
     initial: Rgba,
     value: Cell<value::Hsva>,
     mode: Cell<value::CodeMode>,
@@ -48,7 +55,6 @@ struct Data {
     renderer: paint::Renderer,
     font: HFONT,
     small_font: HFONT,
-    edit_brush: HBRUSH,
 }
 
 impl Drop for Data {
@@ -56,13 +62,12 @@ impl Drop for Data {
         unsafe {
             let _ = DeleteObject(HGDIOBJ(self.font.0));
             let _ = DeleteObject(HGDIOBJ(self.small_font.0));
-            let _ = DeleteObject(HGDIOBJ(self.edit_brush.0));
         }
     }
 }
 
 pub(super) unsafe fn track(owner: HWND, anchor: RECT, options: Options) -> Result<ColorResult> {
-    input::track(owner, anchor, options)
+    input::track(owner, anchor, options, None)
 }
 
 pub(super) unsafe fn cursor_anchor(fallback_hwnd: HWND) -> RECT {
@@ -93,8 +98,25 @@ pub(super) unsafe fn cursor_anchor(fallback_hwnd: HWND) -> RECT {
 }
 
 pub(super) unsafe fn choose_anchored(hwnd: HWND, color: Color, anchor: RECT) -> Option<Color> {
+    choose_at(hwnd, color, anchor, None)
+}
+
+pub(super) unsafe fn choose_for_form(
+    hwnd: HWND,
+    color: Color,
+    form: &neuro_mini_ui::form::Form,
+) -> Option<Color> {
+    choose_at(hwnd, color, cursor_anchor(hwnd), Some(form.clone()))
+}
+
+unsafe fn choose_at(
+    hwnd: HWND,
+    color: Color,
+    anchor: RECT,
+    draft_form: Option<neuro_mini_ui::form::Form>,
+) -> Option<Color> {
     let Color(r, g, b) = color;
-    let res = track(
+    let res = input::track(
         hwnd,
         anchor,
         Options {
@@ -103,6 +125,7 @@ pub(super) unsafe fn choose_anchored(hwnd: HWND, color: Color, anchor: RECT) -> 
             allow_alpha: false,
             screen_pick: false,
         },
+        draft_form,
     )
     .ok()?;
     match res.action {

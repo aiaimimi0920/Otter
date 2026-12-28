@@ -114,7 +114,7 @@ fn panoramic_crop_dashes_and_hole_matte_follow_requested_mode_before_worker_repl
                     bottom: 85
                 }
             );
-            sidecar_minimap::paint_minimap(dc, stage, &input);
+            sidecar_minimap::paint_minimap(dc, stage, &input, Graphite::Light, 96);
             assert_eq!(GetPixel(dc, right - 1, 16), blue);
             assert_ne!(GetPixel(dc, right - 1, 21), blue, "gap in dashed border");
             assert_ne!(
@@ -341,10 +341,11 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
             .unwrap(),
         );
         let before_fg = GetForegroundWindow();
-        let input = panoramic_input(LongCapturePrefs {
+        let mut input = panoramic_input(LongCapturePrefs {
             last_mode: LongCaptureMode::Panoramic2D,
             ..Default::default()
         });
+        input.theme = neuro_mini_ui::theme::Preference::Light;
         let _ = super::super::run_with(owner.0, &input, |hwnd| {
             assert_eq!(GetForegroundWindow(), before_fg);
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -388,9 +389,19 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
                     has_holes: false,
                     sticky_detected: false,
                     loop_closed: false,
-                    frame_count: 24,
+                    frame_count: 12345,
                 }));
+            SetDlgItemTextW(hwnd, 103, w!(""))?;
             super::super::refresh(hwnd);
+            samples::check(hwnd, &input, Graphite::Light, "long-panel-light");
+            let view = input.recording.nav.viewport.get();
+            crate::desktop::modal_shell::bind_profile(
+                hwnd,
+                neuro_mini_ui::theme::Preference::Dark,
+            )?;
+            super::super::refresh(hwnd);
+            samples::check(hwnd, &input, Graphite::Dark, "long-panel-dark");
+            assert_eq!(input.recording.nav.viewport.get(), view);
             let mut after = RECT::default();
             GetWindowRect(hwnd, &mut after)?;
             assert_eq!(after, outer, "toolbar changed the panel placement");

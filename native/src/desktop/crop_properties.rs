@@ -184,7 +184,7 @@ unsafe fn execute_fill_menu(owner: HWND, state: &State, target: &MenuTarget) -> 
         let Some(_guard) = file_dialog::Guard::begin(&state.file_dialog) else {
             return Ok(());
         };
-        neuro_mini_ui::track_menu(popup_owner, anchor, entries, false)?
+        crate::desktop::strip_theme::track_menu(popup_owner, anchor, entries, false)?
     };
     let Some(picked) = selected
         .and_then(|v| {

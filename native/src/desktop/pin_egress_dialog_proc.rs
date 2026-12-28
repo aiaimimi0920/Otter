@@ -24,14 +24,21 @@ pub(super) unsafe extern "system" fn procedure<P: Panel>(
     lp: LPARAM,
 ) -> isize {
     if let Some(ret) = modal_shell::handle_chrome(hwnd, msg, wp, lp, &CARD, Some(FOOTER_Y)) {
+        if msg == WM_CTLCOLORSTATIC && header_of(hwnd).is_some_and(|h| h.status_error.get()) {
+            modal_shell::controls::danger_label(
+                hwnd,
+                wp,
+                lp,
+                super::pin_egress_dialog::STATUS.into(),
+            );
+        }
         return ret;
     }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, USER, lp.0);
         enable(hwnd, ACCEPT, false);
         let slot = &*(lp.0 as *const Slot<P>);
-        slot.header.install(hwnd);
-        if SetTimer(Some(hwnd), 1, 50, None) == 0 {
+        if slot.header.install(hwnd).is_err() || SetTimer(Some(hwnd), 1, 50, None) == 0 {
             let _ = EndDialog(hwnd, -1);
             return 1;
         }

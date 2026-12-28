@@ -199,18 +199,14 @@ pub(super) fn apply_sheet_scroll(
             offset_rc(&mut ep.edit_rc, -scroll);
         }
     }
-    let mut kept = hits.split_off(sheet_hit_start);
-    kept.retain_mut(|(_, rc)| {
-        let vt = rc.top.max(sheet_t);
-        let vb = rc.bottom.min(max_sheet_b);
-        if vb <= vt {
-            return false;
-        }
-        rc.top = vt;
-        rc.bottom = vb;
-        true
+    // Only cull fully hidden controls. Painting already clips the sheet; shrinking a
+    // switch here would change its radius and move its center during scrolling.
+    let mut index = 0;
+    hits.retain(|(_, rc)| {
+        let keep = index < sheet_hit_start || (rc.bottom > sheet_t && rc.top < max_sheet_b);
+        index += 1;
+        keep
     });
-    hits.extend(kept);
     for ep in edits.iter_mut() {
         ep.visible = ep.box_rc.top >= sheet_t + 1 && ep.box_rc.bottom <= max_sheet_b - 1;
     }

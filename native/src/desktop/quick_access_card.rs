@@ -154,9 +154,7 @@ impl CardWindow {
     // desktop fixtures request a composite of the two actual DIBs.
     #[cfg(test)]
     pub(super) fn print_notice(&self, name: &str) {
-        let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") else {
-            return;
-        };
+        use crate::desktop::strip_theme::samples;
         let card = &self.surface.as_ref().unwrap().bitmap;
         let notice = self.receipt.as_ref().unwrap();
         let mut rect = RECT::default();
@@ -167,12 +165,21 @@ impl CardWindow {
         }
         let mut pixels = card.pixels();
         let width = card.size.width as usize;
-        for (y, row) in notice
-            .bitmap
-            .pixels()
-            .chunks_exact(notice.bitmap.size.width as usize)
-            .enumerate()
-        {
+        let inset = (width / 84).max(3);
+        samples::check_panel_pixel(
+            name,
+            pixels[width * (card.size.height as usize / 2) + inset],
+        );
+        let badge_pixels = notice.bitmap.pixels();
+        let badge_width = notice.bitmap.size.width as usize;
+        samples::check_panel_pixel(
+            name,
+            badge_pixels[badge_width * (notice.bitmap.size.height as usize / 8) + badge_width / 2],
+        );
+        if std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR").is_none() {
+            return;
+        }
+        for (y, row) in badge_pixels.chunks_exact(badge_width).enumerate() {
             let start =
                 (y + (badge.top - rect.top) as usize) * width + (badge.left - rect.left) as usize;
             for (dst, src) in pixels[start..].iter_mut().zip(row) {
@@ -182,16 +189,7 @@ impl CardWindow {
                 }
             }
         }
-        let file =
-            std::fs::File::create_new(std::path::Path::new(&dir).join(format!("{name}.png")))
-                .unwrap();
-        let mut png = png::Encoder::new(file, card.size.width, card.size.height);
-        png.set_color(png::ColorType::Rgb);
-        let rgb: Vec<_> = pixels
-            .into_iter()
-            .flat_map(|[b, g, r, _]| [r, g, b])
-            .collect();
-        png.write_header().unwrap().write_image_data(&rgb).unwrap();
+        samples::save_pixels(name, card.size, &pixels);
     }
 
     pub(super) fn saved_path(&self, hwnd: HWND) -> Option<PathBuf> {

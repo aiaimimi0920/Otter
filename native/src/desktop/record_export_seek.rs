@@ -36,20 +36,21 @@ unsafe fn paint(bar: HWND, dc: HDC, dialog: HWND, s: &State) {
     let span = range(dialog, s);
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |dc| {
         use modal_shell::aa;
-        aa::fill(dc, rc, modal_shell::BG_CARD);
-        aa::fill(dc, track, 0x414751);
+        let c = crate::desktop::strip_theme::current().colors();
+        aa::fill(dc, rc, c.panel);
+        aa::fill(dc, track, c.scroll);
         let Some([a, b]) = span else { return Ok(()) };
         let elapsed = preview_ms(s.focus.get(), [a, b]) - a;
         let width = i64::from((right - left).max(1));
         let x = left + (i64::from(elapsed) * width / i64::from((b - a - 1).max(1))) as i32;
-        aa::fill(dc, RECT { right: x, ..track }, 0xD9FF38);
+        aa::fill(dc, RECT { right: x, ..track }, c.accent);
         let thumb = RECT {
             left: x - radius,
             right: x + radius,
             top: cy - radius,
             bottom: cy + radius,
         };
-        aa::rounded(dc, thumb, radius, 0xD9FF38, 0xD9FF38);
+        aa::rounded(dc, thumb, radius, c.accent, c.accent);
         Ok(())
     });
 }

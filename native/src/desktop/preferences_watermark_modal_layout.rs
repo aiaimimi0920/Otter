@@ -201,7 +201,7 @@ impl WLayout {
                 ));
 
                 let r1 = push_row(&mut y, rh);
-                let chip_w = [48, 48, 72, 92];
+                let chip_w = [48, 48, 80, 116];
                 let chip_h = px(dpi, 24);
                 let mut cx = in_r;
                 for i in (0..VIS_CHIPS.len()).rev() {
@@ -211,7 +211,7 @@ impl WLayout {
                     cx -= cw + px(dpi, 5);
                 }
                 let pat_r = cx - px(dpi, 4);
-                let pat_w = px(dpi, 168);
+                let pat_w = px(dpi, 136);
                 let pt = cy(r1, ctl_h);
                 add_edit(
                     &mut edits,

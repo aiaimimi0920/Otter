@@ -35,11 +35,10 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn draw_icon_button(
     ) {
         return false;
     }
-    let disabled = item.itemState.0 & 0x0004 != 0;
-    let hot = !disabled
-        && (item.itemState.0 & 0x11 != 0
-            || !GetPropW(item.hwndItem, w!("NeuroMini.Button.Hover")).is_invalid());
-    let accent = modal_shell::accent();
+    use crate::desktop::record_entry::appearance;
+    use neuro_mini_ui::theme::{Face, Feedback};
+    let t = appearance::current();
+    let c = t.colors();
     let cut = id == layout::ID_SEG_CUT
         && state.selected_seg.get().is_some_and(|i| {
             state
@@ -51,22 +50,26 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn draw_icon_button(
         });
     let (fill, border, fg) = if label {
         (
-            modal_shell::BG_CARD,
-            modal_shell::BG_CARD,
-            if id == 38 { 0x94A3B8 } else { accent },
+            c.panel,
+            c.panel,
+            if id == 38 {
+                c.muted
+            } else {
+                Feedback::Info.ink(t)
+            },
         )
-    } else if disabled {
-        (0x14181F, 0x24282E, 0x565D63)
-    } else if id == ID_PLAY {
-        (if hot { 0xE7FF84 } else { accent }, accent, 0x090C11)
     } else if cut {
-        (0x351B23, 0xFB7185, 0xFDA4AF)
-    } else if hot {
-        (0x28311F, accent, accent)
+        appearance::danger(item)
     } else {
-        (0x111720, 0x2A313B, 0xD2DAE4)
+        let face = if id == ID_PLAY {
+            Face::Primary
+        } else {
+            Face::Secondary
+        };
+        let s = appearance::button(item, face);
+        (s.fill, s.edge, s.ink)
     };
-    aa::fill(item.hDC, item.rcItem, modal_shell::BG_CARD);
+    aa::fill(item.hDC, item.rcItem, c.panel);
     let face = aa::inset(item.rcItem, 1);
     if !label {
         aa::rounded(item.hDC, face, modal_shell::px(h, 6), fill, border);

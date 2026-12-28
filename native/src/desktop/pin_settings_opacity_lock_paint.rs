@@ -39,9 +39,13 @@ pub(super) unsafe fn paint_lock_button(
     };
     let shackle = build_shackle(&factory, w * 0.5, h * 0.5, s, locked)?;
     target.BindDC(draw.hDC, &draw.rcItem)?;
-    let brush = target.CreateSolidColorBrush(&rgb(0x1a2029, 1.0), None)?;
+    let (surface, latched, accent, hover, muted, text) = {
+        let c = crate::desktop::strip_theme::current().colors();
+        (c.panel, c.control, c.accent, c.hot, c.muted, c.text)
+    };
+    let brush = target.CreateSolidColorBrush(&rgb(surface, 1.0), None)?;
     target.BeginDraw();
-    target.Clear(Some(&rgb(0x1a2029, 1.0)));
+    target.Clear(Some(&rgb(surface, 1.0)));
     let face = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
             left: 1.0 * s,
@@ -53,27 +57,27 @@ pub(super) unsafe fn paint_lock_button(
         radiusY: 3.5 * s,
     };
     if locked {
-        brush.SetColor(&rgb(0x313b2b, if enabled { 1.0 } else { 0.5 }));
+        brush.SetColor(&rgb(latched, if enabled { 1.0 } else { 0.5 }));
         target.FillRoundedRectangle(&face, &brush);
-        brush.SetColor(&rgb(0xd9ff38, if enabled { 0.9 } else { 0.4 }));
+        brush.SetColor(&rgb(accent, if enabled { 0.9 } else { 0.4 }));
         target.DrawRoundedRectangle(&face, &brush, 1.0 * s, None);
     } else if (hot || pressed) && enabled {
-        brush.SetColor(&rgb(0x262d37, 1.0));
+        brush.SetColor(&rgb(hover, 1.0));
         target.FillRoundedRectangle(&face, &brush);
-        brush.SetColor(&rgb(0x929a9f, 0.45));
+        brush.SetColor(&rgb(muted, 0.45));
         target.DrawRoundedRectangle(&face, &brush, 1.0 * s, None);
     } else {
-        brush.SetColor(&rgb(0x929a9f, 0.24));
+        brush.SetColor(&rgb(muted, 0.24));
         target.DrawRoundedRectangle(&face, &brush, 0.9 * s, None);
     }
     let ink = if !enabled {
-        rgb(0x929a9f, 0.45)
+        rgb(muted, 0.45)
     } else if locked {
-        rgb(0xd9ff38, 1.0)
+        rgb(accent, 1.0)
     } else if hot {
-        rgb(0xf7f8ef, 1.0)
+        rgb(text, 1.0)
     } else {
-        rgb(0x929a9f, 1.0)
+        rgb(muted, 1.0)
     };
     brush.SetColor(&ink);
     let (cx, cy) = (w * 0.5, h * 0.5);

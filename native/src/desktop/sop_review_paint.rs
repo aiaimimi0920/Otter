@@ -8,16 +8,15 @@ type Rect = D2D_RECT_F;
 mod canvas;
 pub(super) use canvas::Painter;
 
-const BASE: u32 = 0x090c11;
-const PANEL: u32 = 0x0e1218;
-const LINE: u32 = 0x29313b;
-const MUTED: u32 = 0x9fa8b2;
-const GREEN: u32 = 0x42d886;
-const SIGNAL: u32 = 0xd9ff38;
-const DANGER: u32 = 0xff627d;
-const HOVER: u32 = 0x18222c;
-pub(super) const CONTROL: u32 = 0x111720;
-pub(super) const TEXT: u32 = 0xf7f8ef;
+use crate::desktop::{
+    chrome_skin::{self, Command},
+    strip_theme::current,
+};
+use neuro_mini_ui::theme::{Face, Feedback, Interaction};
+
+// These two inks are part of the drag preview on the screenshot, not window chrome.
+const MASK_INK: u32 = 0x090c11;
+const MARKER_INK: u32 = 0xd9ff38;
 
 fn caption(a: Action, focus: bool) -> &'static str {
     text(match a {
@@ -65,7 +64,10 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC) {
     });
     if ok != Some(true) {
         // In particular, never leave an old unmasked preview on a lost device.
-        SetDCBrushColor(dc, crate::desktop::pin_layer_tree_paint::gdi_rgb(BASE));
+        SetDCBrushColor(
+            dc,
+            crate::desktop::pin_layer_tree_paint::gdi_rgb(current().colors().background),
+        );
         FillRect(dc, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
     }
 }
@@ -73,30 +75,36 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC) {
 impl Painter {
     unsafe fn draw(&self, s: &ReviewState, focus: HWND) -> Result<()> {
         let l = s.layout;
-        self.rt.Clear(Some(&color(BASE, 1.)));
+        let c = current().colors();
+        self.rt.Clear(Some(&color(c.background, 1.)));
         if let Some(view) = &s.reader {
             return view.paint(self, s);
         }
-        self.fill(rect(0., 0., l.w, HEAD), PANEL);
-        self.fill(rect(0., HEAD, l.rail, l.foot), 0x070a0f);
-        self.fill(rect(0., l.foot, l.w, l.h), PANEL);
-        self.fill(rect(0., HEAD - 1., l.w, HEAD), LINE);
-        self.fill(rect(0., l.foot, l.w, l.foot + 1.), LINE);
-        self.fill(rect(l.rail - 1., 0., l.rail, l.foot), LINE);
-        self.fill(rect(17., 18., 20., 38.), SIGNAL);
+        self.fill(rect(0., 0., l.w, HEAD), c.panel);
+        self.fill(rect(0., HEAD, l.rail, l.foot), c.rail);
+        self.fill(rect(0., l.foot, l.w, l.h), c.panel);
+        self.fill(rect(0., HEAD - 1., l.w, HEAD), c.line);
+        self.fill(rect(0., l.foot, l.w, l.foot + 1.), c.line);
+        self.fill(rect(l.rail - 1., 0., l.rail, l.foot), c.line);
+        self.fill(rect(17., 18., 20., 38.), c.accent);
         self.label(
             text("sop-review-steps"),
             rect(30., 0., l.rail - 64., HEAD),
-            TEXT,
+            c.text,
             16.,
             true,
             false,
         )?;
-        self.tile(rect(l.rail - 56., 15., l.rail - 16., 41.), HOVER, LINE, 1.);
+        self.tile(
+            rect(l.rail - 56., 15., l.rail - 16., 41.),
+            c.control,
+            c.line,
+            1.,
+        );
         self.label(
             &s.doc.steps.len().to_string(),
             rect(l.rail - 56., 15., l.rail - 16., 41.),
-            TEXT,
+            c.text,
             13.,
             true,
             true,
@@ -112,7 +120,7 @@ impl Painter {
         {
             let r = l.fields[i];
             let active = focus == s.edits[i];
-            let fg = if active { SIGNAL } else { MUTED };
+            let fg = if active { c.accent } else { c.muted };
             self.label(
                 text(key),
                 rect(
@@ -126,19 +134,22 @@ impl Painter {
                 false,
                 false,
             )?;
-            self.tile(
-                r,
-                CONTROL,
-                if active { SIGNAL } else { LINE },
-                if active { 2. } else { 1. },
+            let field = current().style(
+                Face::Field { invalid: false },
+                chrome_skin::interaction(true, false, active),
+                false,
             );
+            self.tile(r, field.fill, field.edge, if active { 2. } else { 1. });
         }
         for (a, r) in l.buttons() {
             self.button(s, a, r, focus == s.hwnd && s.focus == Focus::Button(a))?;
         }
         self.rows(s, focus == s.hwnd && s.focus == Focus::List)?;
-        self.preview(s)?;
+        let stage_message = self.preview(s)?;
         let (k, fg) = status(s, focus);
+        if k == stage_message {
+            return Ok(());
+        }
         self.fill(
             rect(
                 l.status.left,
@@ -168,75 +179,40 @@ impl Painter {
         let active = (s.mask && a == Action::Mask)
             || (a == Action::ToggleCrop
                 && s.step().is_some_and(|t| t.crop_mode == StepCropMode::Focus));
-        let primary = matches!(a, Action::ExportLongPng | Action::PreviewGuide);
-        let (bg, fg, edge) = if !enabled {
-            (0x10151b, 0x65707d, 0x1e2630)
-        } else if primary {
-            (
-                if down {
-                    0xb5d930
-                } else if hot {
-                    0xe5ff7a
-                } else {
-                    SIGNAL
-                },
-                BASE,
-                SIGNAL,
-            )
-        } else if a == Action::DeleteStep {
-            (if hot { 0x3c1724 } else { 0x21131c }, DANGER, 0x532031)
-        } else if active {
-            (if hot { 0x303e22 } else { 0x202918 }, SIGNAL, 0x52632b)
-        } else {
-            (
-                if down {
-                    0x243548
-                } else if hot {
-                    HOVER
-                } else {
-                    CONTROL
-                },
-                TEXT,
-                if hot { 0x49596a } else { LINE },
-            )
+        let role = match a {
+            Action::ExportLongPng | Action::PreviewGuide => Command::Primary,
+            Action::DeleteStep => Command::Destructive,
+            _ if active => Command::Active,
+            _ => Command::Standard,
         };
-        if focus && enabled {
-            self.tile(inset(r, -3.), BASE, SIGNAL, 1.5);
-        }
-        self.tile(r, bg, edge, 1.);
-        let name = caption(a, active);
-        let icon = (r.right - r.left) >= 118. || name.is_empty();
-        if icon {
-            let x = if name.is_empty() {
-                (r.left + r.right) / 2.
-            } else {
-                r.left + 17.
-            };
-            draw_icon(
-                &self.rt,
-                &self.brush,
-                a,
-                x,
-                (r.top + r.bottom) / 2.,
-                color(fg, 1.),
-            );
-        }
-        let narrow = r.right - r.left < 86.;
-        self.label(
-            name,
-            Rect {
-                left: r.left + if icon { 24. } else { 2. },
-                right: r.right - if icon { 5. } else { 2. },
-                ..r
-            },
+        let fg = self.action_face(r, role, chrome_skin::interaction(enabled, hot, down), focus);
+        self.action_label(
+            r,
+            a,
+            caption(a, active),
             fg,
-            if narrow { 12. } else { 13. },
-            primary || active,
-            true,
+            active,
+            role == Command::Primary,
         )
+    }
+
+    pub(super) unsafe fn action_face(
+        &self,
+        r: Rect,
+        role: Command,
+        state: Interaction,
+        focus: bool,
+    ) -> u32 {
+        let style = chrome_skin::command(role, state, focus);
+        if let Some((ring, rim)) = style.focus {
+            self.tile(inset(r, -3.), ring, rim, 1.);
+        }
+        self.tile(r, style.fill, style.edge, 1.);
+        style.ink
     }
     unsafe fn rows(&self, s: &ReviewState, focus: bool) -> Result<()> {
         let l = s.layout;
+        let c = current().colors();
         let _clip = render_frame::Clip::push(&self.rt, &l.list);
         let len = s.doc.steps.len();
         for i in l.visible(len, s.scroll) {
@@ -245,22 +221,32 @@ impl Painter {
             let selected = i == s.selected;
             let hot = matches!(s.hover,Some(Hit::Row(j)|Hit::Arrow(j,_)) if i==j);
             let dropping = hot && s.press.is_some_and(|p| matches!(p.hit,Hit::Row(j) if j!=i));
-            let (bg, fg, sub) = if selected {
-                (0xf3f5f1, 0x20252b, 0x596471)
+            let bg = if selected {
+                c.control
+            } else if hot {
+                c.hot
             } else {
-                (if hot { HOVER } else { PANEL }, TEXT, MUTED)
+                c.rail
             };
-            let ring = if dropping || (focus && selected) {
-                SIGNAL
+            let (edge, stroke) = if dropping || (focus && selected) {
+                (c.accent, 2.)
+            } else if selected {
+                (c.edge, 1.)
             } else {
-                bg
+                (bg, 0.)
             };
-            self.tile(r, bg, ring, 2.);
+            self.tile(r, bg, edge, stroke);
+            if selected {
+                self.fill(
+                    rect(r.left + 1., r.top + 6., r.left + 4., r.bottom - 6.),
+                    c.accent,
+                );
+            }
             let x = r.left;
             self.label(
                 &format!("{:02}", step.number(i)),
-                rect(x + 2., r.top, x + 32., r.bottom),
-                fg,
+                rect(x + 4., r.top, x + 32., r.bottom),
+                if selected { c.accent } else { c.muted },
                 12.,
                 true,
                 true,
@@ -268,7 +254,7 @@ impl Painter {
             let mut start = x + 33.;
             if l.rail >= 248. {
                 let thumb = rect(start, r.top + 11., start + 55., r.bottom - 11.);
-                self.tile(thumb, BASE, LINE, 1.);
+                self.tile(thumb, c.low, c.edge, 1.);
                 if let Some(img) = s.preview.thumbnail(step.id) {
                     self.image(img, fit(inset(thumb, 2.), img.width, img.height), false)?;
                 }
@@ -283,7 +269,7 @@ impl Painter {
             self.label(
                 title,
                 rect(start, r.top + 6., end, r.top + 31.),
-                fg,
+                c.text,
                 13.,
                 true,
                 false,
@@ -296,7 +282,7 @@ impl Painter {
             self.label(
                 details,
                 rect(start, r.top + 30., end, r.bottom - 6.),
-                sub,
+                c.muted,
                 11.5,
                 false,
                 false,
@@ -305,7 +291,7 @@ impl Painter {
                 let hit = Hit::Arrow(i, a);
                 let on = s.enabled(hit);
                 if s.hover == Some(hit) && on {
-                    self.tile(b, if selected { 0xd8ddd6 } else { 0x283645 }, LINE, 0.);
+                    self.tile(b, c.down, c.edge, 0.);
                 }
                 draw_icon(
                     &self.rt,
@@ -313,7 +299,8 @@ impl Painter {
                     a,
                     (b.left + b.right) / 2.,
                     (b.top + b.bottom) / 2.,
-                    color(fg, if on { 0.85 } else { 0.22 }),
+                    color(c.text, if on { 0.85 } else { 0.22 }),
+                    false,
                 );
             }
         }
@@ -321,19 +308,20 @@ impl Painter {
             self.tile(
                 inset(r, 1.),
                 if s.hover == Some(Hit::Thumb) {
-                    MUTED
+                    c.muted
                 } else {
-                    0x45515e
+                    c.scroll
                 },
-                LINE,
+                c.line,
                 0.,
             );
         }
         Ok(())
     }
-    unsafe fn preview(&self, s: &ReviewState) -> Result<()> {
+    unsafe fn preview(&self, s: &ReviewState) -> Result<&'static str> {
         let stage = s.layout.stage;
-        self.tile(stage, 0x06080d, if s.mask { SIGNAL } else { LINE }, 1.);
+        let c = current().colors();
+        self.tile(stage, c.low, if s.mask { c.accent } else { c.line }, 1.);
         let Some((image, dst)) = s.preview.current().zip(s.stage_image()) else {
             let label = if s.step().is_none() {
                 "sop-review-empty"
@@ -344,7 +332,13 @@ impl Painter {
             } else {
                 "sop-review-loading"
             };
-            return self.label(text(label), stage, MUTED, 14., false, true);
+            let tone = if label == "sop-review-load-failed" {
+                Feedback::Danger.ink(current())
+            } else {
+                c.muted
+            };
+            self.label(text(label), stage, tone, 14., false, true)?;
+            return Ok(label);
         };
         let clip = render_frame::Clip::push(&self.rt, &inset(stage, 8.));
         self.image(image, dst, true)?;
@@ -361,9 +355,9 @@ impl Painter {
                 p.start.1.max(p.end.1),
             );
             if s.mask {
-                self.fill(r, BASE);
+                self.fill(r, MASK_INK);
             }
-            self.brush.SetColor(&color(SIGNAL, 1.));
+            self.brush.SetColor(&color(MARKER_INK, 1.));
             self.rt.DrawRectangle(&r, &self.brush, 1.5, None);
         }
         drop(clip);
@@ -386,7 +380,7 @@ impl Painter {
                 stage.left + 173.,
                 stage.bottom + 32.,
             ),
-            MUTED,
+            c.muted,
             12.,
             false,
             false,
@@ -406,48 +400,51 @@ impl Painter {
                 stage.right,
                 stage.bottom + 32.,
             ),
-            if s.mask { SIGNAL } else { MUTED },
+            if s.mask { c.accent } else { c.muted },
             12.,
             false,
             false,
-        )
+        )?;
+        Ok(hint)
     }
 }
 
 fn status(s: &ReviewState, focus: HWND) -> (&'static str, u32) {
+    let t = current();
+    let c = t.colors();
     if !s.busy() {
         if let Some(Hit::Button(a) | Hit::Arrow(_, a)) = s.hover.filter(|h| s.enabled(*h)) {
-            return (a.label_key(), TEXT);
+            return (a.label_key(), c.text);
         }
     }
     if let Some(k) = s.status {
-        let c = match k {
+        let ink = match k {
             "sop-review-failed"
             | "sop-review-field-limit"
             | "sop-review-import-failed"
             | "sop-review-sync-failed"
             | "sop-review-pin-failed"
-            | "sop-review-load-failed" => DANGER,
-            "sop-review-saved" | "sop-review-pin-ready" => GREEN,
-            _ => TEXT,
+            | "sop-review-load-failed" => Feedback::Danger.ink(t),
+            "sop-review-saved" | "sop-review-pin-ready" => Feedback::Success.ink(t),
+            _ => c.text,
         };
-        return (k, c);
+        return (k, ink);
     }
     if focus == s.edits[3] {
-        return ("sop-review-serial-hint", MUTED);
+        return ("sop-review-serial-hint", c.muted);
     }
     if s.mask {
-        return ("sop-review-mask-hint", SIGNAL);
+        return ("sop-review-mask-hint", c.accent);
     }
     if focus == s.hwnd {
         if let Focus::Button(a) = s.focus {
             if s.enabled(Hit::Button(a)) {
-                return (a.label_key(), TEXT);
+                return (a.label_key(), c.text);
             }
         }
     }
     if s.step().is_none() {
-        return ("sop-review-empty", MUTED);
+        return ("sop-review-empty", c.muted);
     }
-    ("sop-review-reorder", MUTED)
+    ("sop-review-reorder", c.muted)
 }

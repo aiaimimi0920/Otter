@@ -7,10 +7,17 @@ use super::*;
 #[path = "export_dialog_button.rs"]
 pub(in crate::desktop) mod button;
 pub(in crate::desktop) const TITLE: u16 = 350;
-pub(in crate::desktop) fn palette(_: HWND) -> neuro_mini_ui::Palette {
-    // Same palette owner as the pin toolbar and targets dialog. Windows'
-    // AppsUseLightTheme is not a request to replace Otter chrome with white.
-    neuro_mini_ui::Palette::default()
+pub(in crate::desktop) fn palette(hwnd: HWND) -> neuro_mini_ui::Palette {
+    let mut p = neuro_mini_ui::Palette::default();
+    if let Some(theme) = unsafe { crate::desktop::modal_shell::theme(hwnd) } {
+        let c = theme.colors();
+        p.surface = c.background;
+        p.control = c.control;
+        p.text = c.text;
+        p.muted = c.muted;
+        p.signal = c.accent;
+    }
+    p
 }
 pub(in crate::desktop) unsafe fn install(h: HWND, combos: &[i32]) -> Result<()> {
     for id in combos {
@@ -28,8 +35,15 @@ pub(in crate::desktop) unsafe fn lossy_warning(item: &DRAWITEMSTRUCT) {
     if saved == 0 {
         return;
     }
-    aa::fill(dc, bounds, BG_CARD);
-    aa::rounded(dc, bounds, px(item.hwndItem, 6), 0x332718, 0x6b4e23);
+    let colors = crate::desktop::modal_shell::theme(item.hwndItem).map(|t| t.colors());
+    aa::fill(dc, bounds, colors.map_or(BG_CARD, |c| c.panel));
+    aa::rounded(
+        dc,
+        bounds,
+        px(item.hwndItem, 6),
+        colors.map_or(0x332718, |c| c.low),
+        colors.map_or(0x6b4e23, |c| c.edge),
+    );
     bounds.left += px(item.hwndItem, 8);
     bounds.right -= px(item.hwndItem, 8);
     let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
@@ -37,7 +51,7 @@ pub(in crate::desktop) unsafe fn lossy_warning(item: &DRAWITEMSTRUCT) {
         SelectObject(dc, HGDIOBJ(font.0 as _));
     }
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, color(0xfbbf24));
+    SetTextColor(dc, color(colors.map_or(0xfbbf24, |c| c.accent)));
     let mut text: Vec<u16> = crate::ui_text::text("export-lsb-lossy-hint")
         .encode_utf16()
         .collect();
@@ -69,8 +83,9 @@ pub(in crate::desktop) unsafe fn preview(
         let dc = item.hDC;
         let stage = inset.rcItem;
         let cell = px(item.hwndItem, 8);
-        aa::fill(dc, stage, 0x181c24);
-        SetDCBrushColor(dc, color(0x202631));
+        let colors = crate::desktop::modal_shell::theme(item.hwndItem).map(|t| t.colors());
+        aa::fill(dc, stage, colors.map_or(0x181c24, |c| c.low));
+        SetDCBrushColor(dc, color(colors.map_or(0x202631, |c| c.line)));
         for (row, y) in (stage.top..stage.bottom).step_by(cell as usize).enumerate() {
             for x in (stage.left + if row % 2 == 0 { cell } else { 0 }..stage.right)
                 .step_by((cell * 2) as usize)
@@ -94,7 +109,7 @@ pub(in crate::desktop) unsafe fn preview(
             right: stage.right + 1,
             bottom: stage.bottom + 1,
         };
-        SetDCBrushColor(dc, color(BORDER_CARD));
+        SetDCBrushColor(dc, color(colors.map_or(BORDER_CARD, |c| c.edge)));
         FrameRect(dc, &frame_rc, brush);
     }
     SetDCBrushColor(item.hDC, previous);
@@ -147,47 +162,43 @@ unsafe extern "system" fn field(
             if GetComboBoxInfo(h, &mut info).is_ok() {
                 let p = palette(h);
                 let saved = SaveDC(dc);
-                let font_msg = SendMessageW(h, WM_GETFONT, None, None);
-                let font = if font_msg.0 != 0 {
-                    HGDIOBJ(font_msg.0 as *mut _)
-                } else {
-                    GetStockObject(DEFAULT_GUI_FONT)
-                };
-                SelectObject(dc, font);
-                let mut outer = RECT::default();
-                let has_outer = GetClientRect(h, &mut outer).is_ok();
-                if has_outer {
-                    let clip = SaveDC(dc);
-                    let _ = ExcludeClipRect(
-                        dc,
-                        info.rcItem.left,
-                        info.rcItem.top,
-                        info.rcItem.right,
-                        info.rcItem.bottom,
-                    );
-                    SetDCBrushColor(dc, color(p.control));
-                    FillRect(dc, &outer, HBRUSH(GetStockObject(DC_BRUSH).0));
-                    let _ = RestoreDC(dc, clip);
-                } else {
-                    SetDCBrushColor(dc, color(p.control));
-                    FillRect(dc, &info.rcButton, HBRUSH(GetStockObject(DC_BRUSH).0));
-                }
-                let mut r = info.rcButton;
-                SetBkMode(dc, TRANSPARENT);
+                use crate::desktop::modal_shell::{aa, px, theme};
                 let enabled = IsWindowEnabled(h).as_bool();
-                SetTextColor(dc, color(if enabled { p.text } else { p.muted }));
-                DrawTextW(
-                    dc,
-                    &mut [0x25be],
-                    &mut r,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-                if has_outer {
-                    let focus = GetFocus();
-                    let focused = enabled && (focus == h || IsChild(h, focus).as_bool());
-                    SetDCBrushColor(dc, color(if focused { p.signal } else { p.muted }));
-                    FrameRect(dc, &outer, HBRUSH(GetStockObject(DC_BRUSH).0));
+                let focus = GetFocus();
+                let focused = enabled && (focus == h || IsChild(h, focus).as_bool());
+                let mut outer = RECT::default();
+                if GetClientRect(h, &mut outer).is_ok() {
+                    let clip = SaveDC(dc);
+                    if clip != 0 {
+                        // Native item text, selection and the editable child keep their original clip.
+                        let r = info.rcItem;
+                        let _ = ExcludeClipRect(dc, r.left, r.top, r.right, r.bottom);
+                        if let Some(t) = theme(h) {
+                            let c = t.colors();
+                            aa::fill(dc, outer, c.panel);
+                            aa::rounded(
+                                dc,
+                                outer,
+                                px(h, 4),
+                                p.control,
+                                if focused { p.signal } else { c.edge },
+                            );
+                        } else {
+                            aa::fill(dc, outer, p.control);
+                            SetDCBrushColor(dc, color(if focused { p.signal } else { p.muted }));
+                            FrameRect(dc, &outer, HBRUSH(GetStockObject(DC_BRUSH).0));
+                        }
+                        let _ = RestoreDC(dc, clip);
+                    }
+                } else {
+                    aa::fill(dc, info.rcButton, p.control);
                 }
+                aa::combo_chevron(
+                    dc,
+                    info.rcButton,
+                    px(h, 12),
+                    if enabled { p.text } else { p.muted },
+                );
                 let _ = RestoreDC(dc, saved);
             }
             if msg == WM_PAINT {

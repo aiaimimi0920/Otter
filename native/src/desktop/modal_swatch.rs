@@ -20,15 +20,21 @@ unsafe fn swatch_frame(
         bottom: (r.top + r.bottom - d) / 2 + d,
     };
     let two = px(item.hwndItem, 2);
+    let colors = theme(item.hwndItem).map(|t| t.colors());
     if active || hot {
-        let rim = if active { accent() } else { 0x6E7A8D };
+        let rim = if active {
+            colors.map_or_else(accent, |c| c.accent)
+        } else {
+            colors.map_or(0x6E7A8D, |c| c.dim)
+        };
         aa::rounded(dc, rc, d / 2, rim, rim);
         let inside = aa::inset(rc, two);
         aa::rounded(dc, inside, d / 2 - two, backdrop, backdrop);
     } else {
         let rim_rc = aa::inset(rc, (two * 2 - 1).max(1));
         let rim_d = rim_rc.right - rim_rc.left;
-        aa::rounded(dc, rim_rc, rim_d / 2, 0x2E3644, 0x2E3644);
+        let edge = colors.map_or(0x2E3644, |c| c.edge);
+        aa::rounded(dc, rim_rc, rim_d / 2, edge, edge);
     }
     aa::inset(rc, two * 2)
 }
@@ -69,7 +75,16 @@ pub(super) unsafe fn paint_algorithm(
 ) {
     let rc = item.rcItem;
     let hwnd = item.hwndItem;
-    let edge = if active {
+    let colors = theme(hwnd).map(|t| t.colors());
+    let edge = if let Some(c) = colors {
+        if active || focused {
+            c.accent
+        } else if hot {
+            c.dim
+        } else {
+            c.edge
+        }
+    } else if active {
         accent()
     } else if hot || focused {
         0x3C4657
@@ -80,7 +95,13 @@ pub(super) unsafe fn paint_algorithm(
         dc,
         rc,
         px(hwnd, 5),
-        if active { 0x252E20 } else { 0x161B23 },
+        colors.map_or(if active { 0x252E20 } else { 0x161B23 }, |c| {
+            if active || hot {
+                c.hot
+            } else {
+                c.low
+            }
+        }),
         edge,
     );
     let font = select_ui_font(dc, hwnd);
@@ -97,9 +118,17 @@ pub(super) unsafe fn paint_algorithm(
         left: row.right - px(hwnd, 64),
         ..row
     };
-    rounded(dc, badge_rect, px(hwnd, 4), 0x111610, 0x111610);
+    let badge_bg = colors.map_or(0x111610, |c| c.panel);
+    let tone = colors.map_or(tone, |c| if active { c.accent } else { c.muted });
+    rounded(dc, badge_rect, px(hwnd, 4), badge_bg, badge_bg);
     let weight = bold(dc);
-    SetTextColor(dc, bgr(if active { accent() } else { text_main() }));
+    SetTextColor(
+        dc,
+        bgr(colors.map_or_else(
+            || if active { accent() } else { text_main() },
+            |c| if active { c.accent } else { c.text },
+        )),
+    );
     DrawTextW(
         dc,
         &mut title[..n],
@@ -117,7 +146,7 @@ pub(super) unsafe fn paint_algorithm(
         &mut { badge_rect },
         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
     );
-    SetTextColor(dc, bgr(0xA8B3C2));
+    SetTextColor(dc, bgr(colors.map_or(0xA8B3C2, |c| c.muted)));
     DrawTextW(
         dc,
         &mut detail.encode_utf16().collect::<Vec<_>>(),

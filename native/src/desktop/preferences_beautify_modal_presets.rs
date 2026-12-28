@@ -177,6 +177,7 @@ pub(super) unsafe fn paint_gradient_rr(
     c0: [u8; 3],
     c1: [u8; 3],
 ) {
+    let _sample = Frame::literal();
     let stops = [
         D2D1_GRADIENT_STOP {
             position: 0.0,
@@ -324,6 +325,7 @@ pub(super) unsafe fn paint_preview_d2d(
         fill_stroke_rr(rt, frame, pxf(dpi, 5.0), CONTROL, LINE, pxf(dpi, 1.0));
         return;
     }
+    let _sample = Frame::literal();
     if tpl.background == "transparent" {
         fill_rr(rt, frame, pxf(dpi, 5.0), 0x1A2029);
         let cell = px(dpi, 10).max(4);

@@ -249,7 +249,7 @@ unsafe fn track_font_popup(
     let sel = fonts.iter().position(|n| *n == cur);
     popup_guard.set(true);
     let _ = neuro_mini_ui::set_property_expanded(panel, FONT, true);
-    let picked = neuro_mini_ui::track_list(panel, anchor, fonts.to_vec(), sel);
+    let picked = crate::desktop::strip_theme::track_list(panel, anchor, fonts.to_vec(), sel);
     let _ = neuro_mini_ui::set_property_expanded(panel, FONT, false);
     popup_guard.set(false);
     if !valid() {
@@ -285,7 +285,7 @@ unsafe fn track_badge_menu(
         .collect();
     let owner = neuro_mini_ui::property_window(panel).unwrap_or(panel);
     popup_guard.set(true);
-    let picked = neuro_mini_ui::track_menu(owner, anchor, entries, false);
+    let picked = crate::desktop::strip_theme::track_menu(owner, anchor, entries, false);
     popup_guard.set(false);
     if !valid() {
         return Ok(());
@@ -350,7 +350,7 @@ unsafe fn track_align_menu(
     };
     let owner = neuro_mini_ui::property_window(panel).unwrap_or(panel);
     popup_guard.set(true);
-    let picked = neuro_mini_ui::track_menu(owner, anchor, entries, false);
+    let picked = crate::desktop::strip_theme::track_menu(owner, anchor, entries, false);
     popup_guard.set(false);
     if !valid() {
         return Ok(());
@@ -420,7 +420,7 @@ unsafe fn track_dash_or_shape_menu(
         .collect();
     popup_guard.set(true);
     let _ = neuro_mini_ui::set_property_expanded(panel, id, true);
-    let picked = neuro_mini_ui::track_menu(panel, anchor, entries, compact);
+    let picked = crate::desktop::strip_theme::track_menu(panel, anchor, entries, compact);
     let _ = neuro_mini_ui::set_property_expanded(panel, id, false);
     popup_guard.set(false);
     if !valid() {

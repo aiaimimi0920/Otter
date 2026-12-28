@@ -40,9 +40,10 @@ pub(super) unsafe fn create(hwnd: HWND, instance: HINSTANCE) -> Result<[HWND; 4]
 
 pub(super) unsafe fn colors(wp: WPARAM) -> LRESULT {
     let dc = HDC(wp.0 as *mut _);
-    let bg = gdi_rgb(paint::CONTROL);
+    let c = crate::desktop::strip_theme::current().colors();
+    let bg = gdi_rgb(c.field);
     SetBkColor(dc, bg);
-    SetTextColor(dc, gdi_rgb(paint::TEXT));
+    SetTextColor(dc, gdi_rgb(c.text));
     SetDCBrushColor(dc, bg);
     LRESULT(GetStockObject(DC_BRUSH).0 as isize)
 }

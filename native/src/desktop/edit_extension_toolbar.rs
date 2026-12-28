@@ -164,14 +164,14 @@ unsafe fn show_options(
                 enabled: item.enabled,
             })
             .collect();
-        match neuro_mini_ui::track_menu(panel, anchor, menu, true) {
+        match crate::desktop::strip_theme::track_menu(panel, anchor, menu, true) {
             Ok(selected) => return Ok(selected.map(|i| i as usize - 1)),
             Err(error) if error.code() == E_BOUNDS => (),
             Err(error) => return Err(error),
         }
     }
     // Retain every item in long menus/small work areas; scroll a fixed same-theme BUTTON pool locally instead of truncating.
-    neuro_mini_ui::track_options(panel, anchor, options)
+    crate::desktop::strip_theme::track_options(panel, anchor, options)
 }
 pub(super) unsafe fn execute_with(
     owner: HWND,

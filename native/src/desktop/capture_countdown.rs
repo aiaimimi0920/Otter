@@ -18,7 +18,6 @@ thread_local! {pub(super) static SECONDS:Cell<u32>=const{Cell::new(3)};}
 const BADGE_SUBCLASS: usize = 0x434442;
 const BORDER_SUBCLASS: usize = 0x434446;
 const SIGNAL: COLORREF = COLORREF(0x38ffd9);
-const PANEL: COLORREF = COLORREF(0x18120e);
 
 struct Pending {
     host: HWND,
@@ -109,9 +108,11 @@ unsafe extern "system" fn badge_proc(
                 let mut client = RECT::default();
                 let _ = GetClientRect(hwnd, &mut client);
                 let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-                SetDCBrushColor(dc, PANEL);
+                let colors = super::strip_theme::current().colors();
+                let accent = super::modal_shell::bgr(colors.accent);
+                SetDCBrushColor(dc, super::modal_shell::bgr(colors.panel));
                 FillRect(dc, &client, brush);
-                SetDCBrushColor(dc, SIGNAL);
+                SetDCBrushColor(dc, accent);
                 FrameRect(dc, &client, brush);
                 let dpi = GetDpiForWindow(hwnd).max(96);
                 let font_h = -crate::capture_loupe_layout::scale(13, dpi).max(12);
@@ -138,7 +139,7 @@ unsafe extern "system" fn badge_proc(
                 };
                 let old = SelectObject(dc, font_obj);
                 SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, SIGNAL);
+                SetTextColor(dc, accent);
                 let mut buf = [0u16; 128];
                 let len = GetWindowTextW(hwnd, &mut buf) as usize;
                 let mut text_rect = client;

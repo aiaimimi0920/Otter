@@ -1,7 +1,7 @@
 //! Double-buffered Direct2D + ClearType recessed status wells (`StatusWell`) for the
 //! 125 DIP PinSettings sidebar: Loom connection lamp (`217`), delivery receipt (`229`),
 //! receive source ID (`219` in receive mode only), and receive policy label (`220`).
-use super::{d2d_color, SURFACE};
+use super::d2d_color;
 use crate::desktop::{
     pin_layer_tree_paint::{gdi_rgb, with_d2d},
     pin_settings::frame::{
@@ -119,6 +119,19 @@ pub(super) unsafe fn paint(viewport: HWND, item: &DRAWITEMSTRUCT, field_id: u16)
     let Some(style) = classify(field_id, status_mask(viewport)) else {
         return false;
     };
+    let (surface, style, shade) = {
+        let c = crate::desktop::strip_theme::current().colors();
+        (
+            c.panel,
+            WellStyle {
+                bg: c.low,
+                fg: c.text,
+                border: c.edge,
+                ..style
+            },
+            c.line,
+        )
+    };
     let w = item.rcItem.right - item.rcItem.left;
     let h = item.rcItem.bottom - item.rcItem.top;
     if w <= 0 || h <= 0 {
@@ -143,7 +156,7 @@ pub(super) unsafe fn paint(viewport: HWND, item: &DRAWITEMSTRUCT, field_id: u16)
     let dpi = GetDpiForWindow(viewport).max(96);
     let s = dpi as f32 / 96.0;
 
-    let bg_brush = CreateSolidBrush(gdi_rgb(SURFACE));
+    let bg_brush = CreateSolidBrush(gdi_rgb(surface));
     FillRect(mem, &local, bg_brush);
     let _ = DeleteObject(HGDIOBJ(bg_brush.0));
 
@@ -151,11 +164,11 @@ pub(super) unsafe fn paint(viewport: HWND, item: &DRAWITEMSTRUCT, field_id: u16)
         if rt.BindDC(mem, &local).is_err() {
             return;
         }
-        let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(SURFACE, 1.0), None) else {
+        let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(surface, 1.0), None) else {
             return;
         };
         rt.BeginDraw();
-        rt.Clear(Some(&d2d_color(SURFACE, 1.0)));
+        rt.Clear(Some(&d2d_color(surface, 1.0)));
         let inset = 0.5 * s;
         let well = D2D_RECT_F {
             left: inset,
@@ -170,7 +183,7 @@ pub(super) unsafe fn paint(viewport: HWND, item: &DRAWITEMSTRUCT, field_id: u16)
         };
         brush.SetColor(&d2d_color(style.bg, 1.0));
         rt.FillRoundedRectangle(&rr, &brush);
-        brush.SetColor(&d2d_color(0x030508, 0.55));
+        brush.SetColor(&d2d_color(shade, 0.55));
         rt.DrawLine(
             D2D_POINT_2F {
                 x: well.left + 2.5 * s,

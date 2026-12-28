@@ -5,10 +5,7 @@ use super::*;
 use crate::desktop::modal_shell::aa;
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
-const BG_SURFACE: u32 = 0x090C11;
-const BORDER_HAIR: u32 = 0x24282E;
-const ACCENT: u32 = 0xD9FF38;
-const TEXT_MAIN: u32 = 0xF7F8EF;
+use crate::desktop::modal_shell::bgr;
 const OUTPUT_BLUE: u32 = 0x2388FF;
 
 // Use the exact same letterbox, envelope origin and rounding for hit testing,
@@ -192,8 +189,10 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
     dc: HDC,
     rc: RECT,
     input: &Input,
+    theme: Graphite,
+    dpi: u32,
 ) {
-    aa::fill(dc, rc, 0x0B0F15);
+    aa::fill(dc, rc, theme.colors().field);
     let Some((dst_rc, active, crop)) = geometry(rc, input) else {
         return;
     };
@@ -253,18 +252,19 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
 
     if mm.sticky_detected {
         let badge = RECT {
-            left: rc.right - 20,
-            top: rc.top + 4,
-            right: rc.right - 4,
-            bottom: rc.top + 20,
+            left: rc.right - px(20, dpi),
+            top: rc.top + px(4, dpi),
+            right: rc.right - px(4, dpi),
+            bottom: rc.top + px(20, dpi),
         };
-        aa::rounded(dc, badge, 3, 0x252E18, ACCENT);
+        let style = theme.style(Face::Segment { selected: true }, Interaction::Idle, false);
+        aa::rounded(dc, badge, px(3, dpi), style.fill, style.ink);
         draw_icon(
             dc,
-            aa::inset(badge, 2),
+            aa::inset(badge, px(2, dpi)),
             SidecarIcon::Sticky,
-            ACCENT,
-            0x252E18,
+            style.ink,
+            style.fill,
         );
     }
     dashed(dc, crop, rc);
@@ -277,15 +277,17 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telem
     rc: RECT,
     input: &Input,
     font: HGDIOBJ,
+    colors: &neuro_mini_ui::theme::Colors,
+    dpi: u32,
 ) {
-    aa::fill(dc, rc, BG_SURFACE);
+    aa::fill(dc, rc, colors.panel);
     aa::fill(
         dc,
         RECT {
             bottom: rc.top + 1,
             ..rc
         },
-        BORDER_HAIR,
+        colors.line,
     );
     let snap = input.job.borrow().snapshot();
     let (w, h, cov, frames) = if let Some(mm) = input.recording.minimap.borrow().as_ref() {
@@ -310,7 +312,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telem
     };
     let old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, crate::desktop::modal_shell::bgr(TEXT_MAIN));
+    SetTextColor(dc, bgr(colors.text));
     let pending = input
         .recording
         .minimap
@@ -319,32 +321,46 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telem
         .is_some_and(|m| m.exposure.pending > 0);
     let flag = if pending { " !" } else { "" };
     let mut left_txt: Vec<u16> = format!("{w}×{h}  {cov}%{flag}").encode_utf16().collect();
+    // The count grows with both the actual dialog font and the number of frames.
+    let mut count_txt: Vec<u16> = format!("{frames}").encode_utf16().collect();
+    let mut size = SIZE::default();
+    let measured = GetTextExtentPoint32W(dc, &count_txt, &mut size).as_bool();
+    let count_width = if measured {
+        size.cx
+    } else {
+        px(9, dpi) * count_txt.len() as i32
+    };
+    let mut rrc = RECT {
+        left: rc.right - px(8, dpi) - count_width.max(px(16, dpi)),
+        right: rc.right - px(8, dpi),
+        ..rc
+    };
+    let end = rrc.left - px(3, dpi);
+    let y = (rc.top + rc.bottom - px(16, dpi)) / 2;
+    let icon_rc = RECT {
+        left: end - px(16, dpi),
+        top: y,
+        right: end,
+        bottom: y + px(16, dpi),
+    };
     let mut lrc = RECT {
-        left: rc.left + 8,
-        top: rc.top + 2,
-        right: rc.right - 46,
-        bottom: rc.bottom,
+        left: rc.left + px(8, dpi),
+        right: icon_rc.left - px(4, dpi),
+        ..rc
     };
     DrawTextW(
         dc,
         &mut left_txt,
         &mut lrc,
-        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
     );
-    let icon_rc = RECT {
-        left: rc.right - 44,
-        top: rc.top + 6,
-        right: rc.right - 28,
-        bottom: rc.bottom - 6,
-    };
-    draw_icon(dc, icon_rc, SidecarIcon::StackFrames, 0x94A3B8, BG_SURFACE);
-    let mut count_txt: Vec<u16> = format!("{frames}").encode_utf16().collect();
-    let mut rrc = RECT {
-        left: rc.right - 26,
-        top: rc.top + 2,
-        right: rc.right - 6,
-        bottom: rc.bottom,
-    };
+    draw_icon(
+        dc,
+        icon_rc,
+        SidecarIcon::StackFrames,
+        colors.muted,
+        colors.panel,
+    );
     DrawTextW(
         dc,
         &mut count_txt,
@@ -365,13 +381,15 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn pa
     edge: i32,
     bottom: i32,
     dpi: u32,
+    theme: Graphite,
     input: &Input,
     image: Option<&Image>,
 ) {
+    let colors = theme.colors();
     let font_obj = HGDIOBJ(SendMessageW(hwnd, WM_GETFONT, None, None).0 as *mut _);
     if input.recording.has_panoramic() {
-        input.recording.nav.zoom.paint(dc, font_obj);
-        paint_minimap(dc, preview_rect, input);
+        input.recording.nav.zoom.paint(dc, font_obj, colors);
+        paint_minimap(dc, preview_rect, input, theme, dpi);
         let strip = RECT {
             left: 0,
             top: bottom + edge,
@@ -386,14 +404,14 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn pa
                 .copied()
                 .eq(tr("long-capture-recording").encode_utf16())
         {
-            paint_telemetry_strip(dc, strip, input, font_obj);
+            paint_telemetry_strip(dc, strip, input, font_obj, colors, dpi);
         } else {
             let old = SelectObject(dc, font_obj);
             SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, COLORREF(0x38FFD9));
+            SetTextColor(dc, bgr(colors.accent));
             let mut rc = RECT {
-                left: 6,
-                right: width - 6,
+                left: px(6, dpi),
+                right: width - px(6, dpi),
                 ..strip
             };
             DrawTextW(
@@ -406,9 +424,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn pa
         }
         return;
     }
-    let palette = neuro_mini_ui::Palette::default();
-    let color = |rgb: u32| COLORREF(((rgb & 255) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 255));
-    SetDCBrushColor(dc, color(palette.control));
+    SetDCBrushColor(dc, bgr(colors.control));
     preview::paint_on(
         &DRAWITEMSTRUCT {
             hDC: dc,
@@ -419,7 +435,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn pa
         HBRUSH(GetStockObject(DC_BRUSH).0),
     );
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, color(palette.text));
+    SetTextColor(dc, bgr(colors.text));
     let old = SelectObject(dc, font_obj);
     let mut text: Vec<u16> = crate::ui_text::text("long-capture-preview-help")
         .encode_utf16()

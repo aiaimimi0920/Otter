@@ -1,4 +1,4 @@
-//! Borderless dark right-angle layout and owner-draw chrome for manual scrolling capture.
+//! Borderless Graphite right-angle layout and owner-draw chrome for manual scrolling capture.
 use crate::desktop::{
     image::Image,
     modal_shell::{self, aa, controls::Style},
@@ -189,13 +189,10 @@ pub(super) unsafe fn handle_modal_theme(
 ) -> Option<isize> {
     if msg == WM_DRAWITEM && wp.0 == 104 && lp.0 != 0 {
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
-        aa::rounded(
-            item.hDC,
-            item.rcItem,
-            0,
-            0x141922,
-            modal_shell::BORDER_FIELD,
-        );
+        let colors = modal_shell::theme(hwnd)
+            .unwrap_or(neuro_mini_ui::theme::Graphite::Dark)
+            .colors();
+        aa::rounded(item.hDC, item.rcItem, 0, colors.field, colors.edge);
         super::preview::paint_pixels(item, preview);
         return Some(1);
     }

@@ -1,5 +1,11 @@
 //! Draw only owned COMBOBOX lists into memory DIBs, without reading desktop or other-application pixels.
 use super::*;
+use crate::desktop::strip_theme;
+use neuro_mini_ui::theme::{Face, Graphite, Interaction, Preference};
+fn bgr(rgb: u32) -> [u8; 3] {
+    let [b, g, r, _] = rgb.to_le_bytes();
+    [b, g, r]
+}
 #[path = "surface_select_declared_color_tests.rs"]
 mod declared;
 #[path = "surface_select_hover_tests.rs"]
@@ -71,27 +77,31 @@ fn surface_select_popup_unselected_rows_use_neuro_control_background() {
             ..Default::default()
         };
         GetComboBoxInfo(hwnd, &mut info).unwrap();
-        let pixels = pixels(info.hwndList, "select-popup.png");
-        let dark = pixels.iter().filter(|p| **p == [0x20, 0x17, 0x11]).count();
-        assert!(
-            dark > pixels.len() / 4,
-            "unselected list rows not themed: {dark}/{}",
-            pixels.len()
-        );
-        assert!(
-            pixels.contains(&[0xef, 0xf8, 0xf7]),
-            "unselected text must use Neuro text color"
-        );
-        let selected = pixels.iter().filter(|p| **p == [0xf1, 0xf5, 0xf3]).count();
-        assert!(
-            selected > pixels.len() / 4,
-            "selected row must use focus surface: {selected}/{}",
-            pixels.len()
-        );
-        assert!(
-            pixels.contains(&[0x2b, 0x25, 0x20]),
-            "selected text must use focus ink"
-        );
+        let list = info.hwndList;
+        let focus = GetFocus();
+        for (mode, theme, name) in [
+            (Preference::Light, Graphite::Light, "select-popup-light.png"),
+            (Preference::Dark, Graphite::Dark, "select-popup.png"),
+        ] {
+            strip_theme::publish(mode);
+            GetComboBoxInfo(hwnd, &mut info).unwrap();
+            assert_eq!(info.hwndList, list);
+            assert_ne!(SendMessageW(hwnd, CB_GETDROPPEDSTATE, None, None).0, 0);
+            assert_eq!(GetFocus(), focus);
+            assert_eq!(index(hwnd), 0);
+            let pixels = pixels(list, name);
+            let c = theme.colors();
+            let selected = theme.style(Face::Primary, Interaction::Idle, false);
+            for (fill, ink) in [(c.control, c.text), (selected.fill, selected.ink)] {
+                let count = pixels.iter().filter(|p| **p == bgr(fill)).count();
+                assert!(
+                    count > pixels.len() / 4,
+                    "{name}: missing row fill {fill:06x} ({count})"
+                );
+                assert!(pixels.contains(&bgr(ink)), "{name}: missing ink {ink:06x}");
+            }
+            crate::desktop::surface_control_colors::save_sample(list, "select-popup", &pixels);
+        }
         SendMessageW(hwnd, CB_SHOWDROPDOWN, Some(WPARAM(0)), None);
     }
     assert!(!window.has_pending_edit());
@@ -104,17 +114,25 @@ fn surface_select_closed_control_uses_readable_neuro_background() {
     let (window, _, hwnd) = mounted();
     window.show().unwrap();
     unsafe {
-        let pixels = pixels(hwnd, "select-closed.png");
-        let dark = pixels.iter().filter(|p| **p == [0x20, 0x17, 0x11]).count();
-        assert!(
-            dark > pixels.len() / 2,
-            "closed field not themed: {dark}/{}",
-            pixels.len()
-        );
-        assert!(
-            pixels.contains(&[0xef, 0xf8, 0xf7]),
-            "closed field text not readable"
-        );
+        for (mode, theme, name) in [
+            (
+                Preference::Light,
+                Graphite::Light,
+                "select-closed-light.png",
+            ),
+            (Preference::Dark, Graphite::Dark, "select-closed.png"),
+        ] {
+            strip_theme::publish(mode);
+            let pixels = pixels(hwnd, name);
+            let c = theme.colors();
+            let count = pixels.iter().filter(|p| **p == bgr(c.control)).count();
+            assert!(
+                count > pixels.len() / 2,
+                "{name}: closed field not themed: {count}"
+            );
+            assert!(pixels.contains(&bgr(c.text)), "{name}: missing field ink");
+            crate::desktop::surface_control_colors::save_sample(hwnd, "select-closed", &pixels);
+        }
     }
     assert!(!window.has_pending_edit());
     assert!(window.take_error().is_none());
@@ -132,16 +150,14 @@ fn surface_select_closed_focus_and_disabled_states_keep_native_policy() {
             hwnd
         );
         let focused = pixels(hwnd, "select-focused.png");
-        assert!(
-            focused.contains(&[0x38, 0xff, 0xd9]),
-            "focus border must use signal yellow"
-        );
+        let c = Graphite::Dark.colors();
+        assert!(focused.contains(&bgr(c.accent)), "missing focus border");
         window.set_input_policy(false, false).unwrap();
         assert!(!windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(hwnd).as_bool());
         let disabled = pixels(hwnd, "select-disabled.png");
-        assert!(!disabled.contains(&[0x38, 0xff, 0xd9]));
+        assert!(!disabled.contains(&bgr(c.accent)));
         assert!(
-            disabled.contains(&[0x9f, 0x9a, 0x92]),
+            disabled.contains(&bgr(c.disabled)),
             "disabled text/arrow must remain readable"
         );
         assert_eq!(index(hwnd), 0);

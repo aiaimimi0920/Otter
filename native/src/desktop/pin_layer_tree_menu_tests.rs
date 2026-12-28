@@ -1,9 +1,53 @@
 //! Slim right-click layer menu, Ctrl/Shift multi-selection, and cross-Pin Shift-drag HWND tests.
 use super::*;
 
+unsafe fn check_live_tree(f: &Fixture, window: HWND, tree: HWND, bounds: RECT) {
+    use crate::desktop::{modal_bitmap_fixture as fixture, modal_shell::aa::mix, strip_theme};
+    use neuro_mini_ui::theme::{Feedback, Graphite, Preference};
+    use windows::Win32::Graphics::Gdi::UpdateWindow;
+
+    let selected = f.state.canvas.borrow().editor.selected_scene_nodes();
+    strip_theme::publish(Preference::Dark);
+    let _ = UpdateWindow(tree);
+    for (mode, theme, suffix) in [
+        (Preference::Light, Graphite::Light, "light"),
+        (Preference::Dark, Graphite::Dark, "dark"),
+    ] {
+        let paints = tree_view::PAINTS.get();
+        strip_theme::publish(mode);
+        let _ = UpdateWindow(tree);
+        assert!(tree_view::PAINTS.get() > paints, "{suffix}: stale tree");
+        assert_eq!(tree_view::tree_window(window), Some(tree));
+        assert_eq!(
+            f.state.canvas.borrow().editor.selected_scene_nodes(),
+            selected
+        );
+        let (r, rgb) = fixture::client_rgb(tree);
+        assert_eq!(r, bounds);
+        let c = theme.colors();
+        let has_fill = |color: u32| {
+            rgb.chunks_exact(3)
+                .filter(|p| *p == &color.to_be_bytes()[1..])
+                .count()
+                >= r.right as usize
+        };
+        assert!(has_fill(c.panel), "{suffix}: panel");
+        for (ink, strength) in [(c.accent, 10), (Feedback::Info.mark(), 11)] {
+            assert!(
+                has_fill(mix(c.panel, ink, strength, 100)) || has_fill(mix(c.panel, ink, 17, 100)),
+                "{suffix}: missing selection {ink:06x}"
+            );
+        }
+        if let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") {
+            fixture::save(&dir, &format!("layers-tree-{suffix}"), c.panel, r, &rgb);
+        }
+    }
+}
+
 #[test]
 fn ctrl_shift_multiselect_right_click_menu_and_cross_pin_shift_drag_dispatch_all_selected_rows() {
     unsafe {
+        let _language = crate::desktop::modal_bitmap_fixture::access_language();
         let f = Fixture::new();
         let (a0, a1, a2) = {
             let mut c = f.state.canvas.borrow_mut();
@@ -86,6 +130,8 @@ fn ctrl_shift_multiselect_right_click_menu_and_cross_pin_shift_drag_dispatch_all
             f.state.canvas.borrow().editor.selected_scene_nodes(),
             vec![a0.clone(), a2.clone()]
         );
+
+        check_live_tree(&f, window, tree, cr);
 
         // Right-clicking an already-selected row preserves the multi-selection.
         SendMessageW(

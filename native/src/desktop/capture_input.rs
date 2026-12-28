@@ -258,10 +258,9 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
                 } else {
                     crate::long_capture::Axis::Horizontal
                 };
-                return long_capture_dialog::show(hwnd, image, origin, axis, &state.capture_active)
-                    .map(|result| {
-                        result.map(|image| Delivery::Long(image, origin, axis, source_size))
-                    });
+                return long_capture_dialog::show(hwnd, image, origin, axis, state).map(|result| {
+                    result.map(|image| Delivery::Long(image, origin, axis, source_size))
+                });
             }
             Ok(None)
         } else {

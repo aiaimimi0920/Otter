@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     capture_color::SdrFrame,
     capture_dynamic::{Backend, Frame, Reason},
-    desktop::Window,
+    desktop::{modal_bitmap_fixture, Window},
 };
 use std::{
     sync::mpsc,
@@ -52,7 +52,7 @@ fn outcome() -> Outcome {
     }
 }
 unsafe fn hidden<T>(input: &Input<T>) -> Window {
-    let template = layout::template();
+    let template = layout::template_for(input.scene);
     let hwnd = CreateDialogIndirectParamW(
         None,
         template.as_ptr().cast(),
@@ -88,6 +88,7 @@ fn hidden_dialog_delivers_one_result_and_does_not_restart_completed_job() {
 }
 #[test]
 fn cancel_keeps_dialog_responsive_until_worker_cleanup_and_discards_success() {
+    let _language = modal_bitmap_fixture::access_language();
     unsafe {
         let (release, wait) = mpsc::sync_channel(1);
         let (ready, entered) = mpsc::sync_channel(1);
@@ -108,6 +109,16 @@ fn cancel_keeps_dialog_responsive_until_worker_cleanup_and_discards_success() {
         assert!(input.result.borrow().is_none());
         assert!(input.job.borrow().is_some());
         assert!(!IsWindowEnabled(GetDlgItem(Some(window.0), 2).unwrap()).as_bool());
+        modal_bitmap_fixture::recording_pair(window.0, "wait-cancelling", true);
+        SendMessageW(window.0, WM_CLOSE, None, None);
+        let mut buf = [0u16; 128];
+        let len = GetWindowTextW(GetDlgItem(Some(window.0), 103).unwrap(), &mut buf);
+        assert_eq!(
+            String::from_utf16_lossy(&buf[..len as usize]),
+            crate::ui_text::text("capture-cancelling")
+        );
+        assert!(!IsWindowEnabled(GetDlgItem(Some(window.0), 2).unwrap()).as_bool());
+        assert!(input.result.borrow().is_none());
         release.send(()).unwrap();
         settle(window.0, &input);
         assert!(matches!(input.take_result(), Some(Ok(None))));
@@ -116,6 +127,7 @@ fn cancel_keeps_dialog_responsive_until_worker_cleanup_and_discards_success() {
 }
 #[test]
 fn direct_record_mp4_wait_ignores_escape_close_and_display_change() {
+    let _language = modal_bitmap_fixture::access_language();
     unsafe {
         let (release, wait) = mpsc::sync_channel(1);
         let mut input = Input::new(
@@ -129,7 +141,9 @@ fn direct_record_mp4_wait_ignores_escape_close_and_display_change() {
             false,
         );
         input.cancellable = false;
+        input.scene = layout::Scene::Video;
         let window = hidden(&input);
+        modal_bitmap_fixture::recording_pair(window.0, "wait-locked", true);
         assert!(!IsWindowEnabled(GetDlgItem(Some(window.0), 2).unwrap()).as_bool());
         for (msg, wparam) in [(WM_COMMAND, 2), (WM_CLOSE, 0), (WM_DISPLAYCHANGE, 0)] {
             SendMessageW(window.0, msg, Some(WPARAM(wparam)), Some(LPARAM(0)));
@@ -268,32 +282,32 @@ fn quiet_wait_escape_still_cancels_and_joins_the_capture_worker() {
 
 #[test]
 fn video_scene_displays_video_processing_copy_while_capture_keeps_screenshot_copy() {
+    let _language = modal_bitmap_fixture::access_language();
     unsafe {
-        for (scene, expected_key, expected_title_key) in [
+        for (scene, expected_key, expected_title_key, sample) in [
             (
                 layout::Scene::Capture,
                 "capture-wait-progress",
                 "capture-wait-title",
+                "wait-capture",
             ),
             (
                 layout::Scene::Video,
                 "record-wait-progress",
                 "record-wait-title",
+                "wait-video",
             ),
         ] {
-            let mut input = Input::new(Box::new(|| CaptureJob::spawn(|_| Ok(outcome()))), false);
+            let mut input = Input::new(Box::new(|| CaptureJob::spawn(|_| Ok(outcome()))), true);
             input.scene = scene;
-            let tpl = layout::template_for(scene);
-            let hwnd = Window(
-                CreateDialogIndirectParamW(
-                    None,
-                    tpl.as_ptr().cast(),
-                    None,
-                    Some(procedure::<Outcome>),
-                    LPARAM(&input.0 as *const Common as isize),
-                )
-                .unwrap(),
-            );
+            let hwnd = hidden(&input);
+            let root = hwnd.0;
+            assert!(strip_theme::modeless::tracks(root));
+            modal_bitmap_fixture::recording_pair(root, sample, true);
+            let mut affinity = 0;
+            GetWindowDisplayAffinity(root, &mut affinity).unwrap();
+            assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+            assert!(IsWindowEnabled(GetDlgItem(Some(root), 2).unwrap()).as_bool());
             let mut status_buf = [0u16; 128];
             let status_ctl = GetDlgItem(Some(hwnd.0), 103).unwrap();
             let len = GetWindowTextW(status_ctl, &mut status_buf) as usize;
@@ -309,6 +323,8 @@ fn video_scene_displays_video_processing_copy_while_capture_keeps_screenshot_cop
                 crate::ui_text::text(expected_title_key)
             );
             settle(hwnd.0, &input);
+            drop(hwnd);
+            assert!(!strip_theme::modeless::tracks(root));
         }
         assert_eq!(
             crate::ui_text::text_for(

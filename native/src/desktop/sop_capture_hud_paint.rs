@@ -23,7 +23,12 @@ use windows::{
     },
 };
 
-const DANGER: u32 = 0xF43F5E;
+use crate::desktop::{
+    chrome_skin::{self, Command},
+    strip_theme::current,
+};
+use neuro_mini_ui::theme::Feedback;
+
 fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
     let component = |shift: u32| ((rgb >> shift) & 255) as f32 / 255.0;
     D2D1_COLOR_F {
@@ -140,7 +145,7 @@ impl Surface {
         GdiFlush().ok()
     }
     unsafe fn header(&self, state: HudSnapshot) {
-        let p = neuro_mini_ui::Palette::default();
+        let p = current().colors();
         let w = self.layout.width as f32;
         let outer = rounded(
             D2D_RECT_F {
@@ -152,9 +157,9 @@ impl Surface {
             10.0,
         );
         let (rt, b) = (&self.target, &self.brush);
-        b.SetColor(&color(p.surface, 0.99));
+        b.SetColor(&color(p.panel, 1.0));
         rt.FillRoundedRectangle(&outer, b);
-        b.SetColor(&color(p.muted, 0.42));
+        b.SetColor(&color(p.edge, 1.0));
         rt.DrawRoundedRectangle(&outer, b, 1.0, None);
         let dot = |x, y, r| {
             rt.FillEllipse(
@@ -173,12 +178,12 @@ impl Surface {
             }
         }
         let tone = match state.phase {
-            Phase::Cancelling => DANGER,
-            Phase::Finishing => 0x06B6D4,
+            Phase::Cancelling => Feedback::Danger.mark(),
+            Phase::Finishing => Feedback::Info.mark(),
             Phase::Recording if state.paused || state.full() || state.unavailable.is_some() => {
-                p.signal
+                p.accent
             }
-            Phase::Recording => 0x22C55E,
+            Phase::Recording => Feedback::Success.mark(),
         };
         let notice = state.notice.filter(|_| state.phase == Phase::Recording);
         b.SetColor(&color(tone, 0.17));
@@ -229,7 +234,7 @@ impl Surface {
             );
             (210.0, 3.0)
         };
-        let hint_tone = if notice.is_some() { p.signal } else { p.muted };
+        let hint_tone = if notice.is_some() { p.accent } else { p.muted };
         label(
             text(state.hint()),
             &self.hint,
@@ -241,63 +246,24 @@ impl Surface {
     }
     unsafe fn button(&self, state: HudSnapshot, btn: HudButton, index: usize) -> Result<()> {
         let (rt, b) = (&self.target, &self.brush);
-        let p = neuro_mini_ui::Palette::default();
         let rc = self.layout.button(index);
         let enabled = state.enabled(btn);
         let hot = enabled && state.hover == Some(btn);
-        let pressed = hot && state.pressed == Some(btn);
-        let primary = enabled && btn == HudButton::Finish;
-        let danger = btn == HudButton::Cancel && hot;
-        let active = enabled
-            && ((btn == HudButton::CropMode && state.crop_mode == StepCropMode::Focus)
-                || (btn == HudButton::AutoMask && state.auto_mask));
-        let bg = match () {
-            _ if primary => color(
-                p.signal,
-                if pressed {
-                    0.68
-                } else if hot {
-                    1.0
-                } else {
-                    0.92
-                },
-            ),
-            _ if danger => color(DANGER, 0.16),
-            _ if active => color(p.signal, if hot { 0.20 } else { 0.09 }),
-            _ if hot => color(0x18222C, 1.0),
-            _ => color(p.control, 1.0),
+        let interaction = chrome_skin::interaction(enabled, hot, hot && state.pressed == Some(btn));
+        let role = match btn {
+            HudButton::Finish => Command::Primary,
+            HudButton::Cancel if hot => Command::Destructive,
+            HudButton::CropMode if state.crop_mode == StepCropMode::Focus => Command::Active,
+            HudButton::AutoMask if state.auto_mask => Command::Active,
+            _ => Command::Standard,
         };
+        let style = chrome_skin::command(role, interaction, false);
         let outline = rounded(rc, 6.0);
-        b.SetColor(&bg);
+        b.SetColor(&color(style.fill, 1.0));
         rt.FillRoundedRectangle(&outline, b);
-        if !primary {
-            b.SetColor(&color(
-                if danger {
-                    DANGER
-                } else if active {
-                    p.signal
-                } else {
-                    p.muted
-                },
-                if pressed {
-                    1.0
-                } else if hot || active || danger {
-                    0.55
-                } else {
-                    0.17
-                },
-            ));
-            rt.DrawRoundedRectangle(&outline, b, 1.0, None);
-        }
-        let ink = if !enabled {
-            color(p.muted, 0.68)
-        } else if primary {
-            color(0x090C11, 1.0)
-        } else if active {
-            color(p.signal, 1.0)
-        } else {
-            color(p.text, 1.0)
-        };
+        b.SetColor(&color(style.edge, 1.0));
+        rt.DrawRoundedRectangle(&outline, b, 1.0, None);
+        let ink = color(style.ink, 1.0);
         let value = HSTRING::from(text(state.label(btn)));
         let mut metrics = DWRITE_TEXT_METRICS::default();
         let layout = self.dw.CreateTextLayout(

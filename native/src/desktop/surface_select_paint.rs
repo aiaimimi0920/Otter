@@ -18,7 +18,8 @@ unsafe fn label(hwnd: HWND) -> Option<Vec<u16>> {
     let index = SendMessageW(hwnd, CB_GETCURSEL, None, None).0;
     text::at(hwnd, index as usize)
 }
-unsafe fn draw(hwnd: HWND, dc: HDC) -> bool {
+use neuro_mini_ui::theme::Graphite;
+unsafe fn draw(hwnd: HWND, dc: HDC, theme: Option<Graphite>) -> bool {
     let saved = SaveDC(dc);
     if saved == 0 {
         return false;
@@ -37,19 +38,22 @@ unsafe fn draw(hwnd: HWND, dc: HDC) -> bool {
     };
     let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
     let enabled = IsWindowEnabled(hwnd).as_bool();
+    let bgr = |rgb: u32| COLORREF(rgb.swap_bytes() >> 8);
+    let palette = theme.map(Graphite::colors);
     let background = if enabled && messages::hovered(hwnd) {
-        colors::HOVER
+        palette.map_or(colors::HOVER, |c| bgr(c.hot))
     } else {
-        colors::BACKGROUND
+        palette.map_or(colors::BACKGROUND, |c| bgr(c.control))
     };
-    SetDCBrushColor(dc, background);
-    FillRect(dc, &rect, brush);
     let focused = GetFocus() == hwnd;
     let ink = if enabled {
-        color::ink(hwnd, background, colors::TEXT)
+        palette.map_or(colors::TEXT, |c| bgr(c.text))
     } else {
-        colors::MUTED
+        palette.map_or(colors::MUTED, |c| bgr(c.disabled))
     };
+    let (background, ink) = color::normal(hwnd, background, ink, enabled);
+    SetDCBrushColor(dc, background);
+    FillRect(dc, &rect, brush);
     SetTextColor(dc, ink);
     SetBkMode(dc, TRANSPARENT);
     let font = SendMessageW(hwnd, WM_GETFONT, None, None).0;
@@ -94,9 +98,9 @@ unsafe fn draw(hwnd: HWND, dc: HDC) -> bool {
     SetDCBrushColor(
         dc,
         if focused && enabled {
-            colors::FOCUS
+            palette.map_or(colors::FOCUS, |c| bgr(c.accent))
         } else {
-            colors::LINE
+            palette.map_or(colors::LINE, |c| bgr(c.edge))
         },
     );
     let thickness = if focused && enabled {
@@ -117,6 +121,19 @@ unsafe fn draw(hwnd: HWND, dc: HDC) -> bool {
     true
 }
 pub(super) unsafe fn message(hwnd: HWND, message: u32, wp: WPARAM) -> Option<LRESULT> {
+    message_for(
+        hwnd,
+        message,
+        wp,
+        Some(crate::desktop::strip_theme::current()),
+    )
+}
+pub(super) unsafe fn message_for(
+    hwnd: HWND,
+    message: u32,
+    wp: WPARAM,
+    theme: Option<Graphite>,
+) -> Option<LRESULT> {
     if !matches!(message, WM_PAINT | WM_PRINTCLIENT | WM_ERASEBKGND) || !colors::enabled() {
         return None;
     }
@@ -124,7 +141,7 @@ pub(super) unsafe fn message(hwnd: HWND, message: u32, wp: WPARAM) -> Option<LRE
         return Some(LRESULT(1));
     }
     if message == WM_PRINTCLIENT {
-        return (wp.0 != 0 && draw(hwnd, HDC(wp.0 as *mut _))).then_some(LRESULT(0));
+        return (wp.0 != 0 && draw(hwnd, HDC(wp.0 as *mut _), theme)).then_some(LRESULT(0));
     }
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
@@ -132,7 +149,7 @@ pub(super) unsafe fn message(hwnd: HWND, message: u32, wp: WPARAM) -> Option<LRE
         return None;
     }
     // Direct painting avoids an initial white system background; on failure, fall back to system drawing on the same acquired DC.
-    if !draw(hwnd, dc) {
+    if !draw(hwnd, dc, theme) {
         DefSubclassProc(
             hwnd,
             WM_PRINTCLIENT,

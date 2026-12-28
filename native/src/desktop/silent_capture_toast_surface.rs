@@ -21,7 +21,7 @@ pub(super) struct Surface {
     size: SIZE,
     dpi: u32,
     action: RECT,
-    painted: bool,
+    painted: Option<neuro_mini_ui::theme::Graphite>,
 }
 
 fn monitor(anchor: POINT) -> HMONITOR {
@@ -52,6 +52,20 @@ unsafe fn bounds(anchor: POINT, dpi: u32) -> (POINT, SIZE) {
 }
 
 impl Surface {
+    pub(super) fn matches_theme(&self) -> bool {
+        self.painted == Some(crate::desktop::strip_theme::current())
+    }
+
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+    pub(super) fn check_panel(&self, name: &str) {
+        use crate::desktop::strip_theme::samples;
+        let pixels = self.bitmap.pixels();
+        let width = self.size.cx as usize;
+        let x = (5 * self.dpi / 96) as usize;
+        samples::check_panel_pixel(name, pixels[width * (self.size.cy as usize / 2) + x]);
+        samples::save_pixels(name, self.bitmap.size, &pixels);
+    }
+
     unsafe fn allocate(size: SIZE, dpi: u32) -> Result<Self> {
         let bitmap = Bitmap::new(D2D_SIZE_U {
             width: size.cx as u32,
@@ -83,14 +97,14 @@ impl Surface {
             size,
             dpi,
             action: RECT::default(),
-            painted: false,
+            painted: None,
         })
     }
 
     unsafe fn repaint(&mut self, spec: &super::paint::DrawSpec<'_>) -> Result<()> {
         self.action = super::paint::draw(&self.target, self.size, self.dpi, spec)?;
         GdiFlush().ok()?;
-        self.painted = true;
+        self.painted = Some(crate::desktop::strip_theme::current());
         Ok(())
     }
 
@@ -132,7 +146,7 @@ unsafe fn present(
             *cached = Some(Surface::allocate(size, dpi)?);
         }
         let surface = cached.as_mut().expect("offscreen surface");
-        if !surface.painted || spec.tone == Tone::Loading {
+        if !surface.matches_theme() || spec.tone == Tone::Loading {
             surface.repaint(spec)?;
         }
         surface.submit(hwnd, pos, spec.alpha)?;

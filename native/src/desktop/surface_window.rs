@@ -164,6 +164,11 @@ impl SurfaceWindow {
             let window = Self { hwnd, state };
             gesture::configure(hwnd)?;
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+            super::strip_theme::modeless::attach_with_refresh(
+                hwnd,
+                super::surface_control_colors::refresh,
+            )?;
+            super::modal_shell::apply_dark_frame(hwnd);
             *window.state.host.borrow_mut() = Some(Host::bind_with_images(hwnd, scene, images)?);
             accessibility_bridge::register(hwnd, &window.state);
             Ok(window)

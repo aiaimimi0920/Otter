@@ -66,7 +66,6 @@ pub(super) unsafe fn create(hwnd: HWND) -> Result<()> {
         None,
     )?;
     SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(256)), None);
-    let _ = SetWindowTheme(edit, w!("DarkMode_Explorer"), None);
     cue(edit, crate::ui_text::current_language());
     position(hwnd);
     Ok(())
@@ -87,9 +86,9 @@ pub(super) unsafe fn position(hwnd: HWND) {
             let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as i32;
             let _ = MoveWindow(
                 edit,
-                16 * dpi / 96,
+                36 * dpi / 96,
                 13 * dpi / 96,
-                (client.right - 32 * dpi / 96).max(1),
+                (client.right - 52 * dpi / 96).max(1),
                 19 * dpi / 96,
                 true,
             );

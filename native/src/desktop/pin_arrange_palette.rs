@@ -207,7 +207,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         for i in 0..ACTIONS.len() {
             btns.push(ACTION_BASE + i as i32);
         }
-        let _ = modal_shell::install(hwnd, &[GAP_EDIT], &[], &btns);
+        let _ = modal_shell::install_live(hwnd, &[GAP_EDIT], &[], &btns);
         if let Ok(edit) = GetDlgItem(Some(hwnd), GAP_EDIT) {
             SendMessageW(edit, 0x00C5, Some(WPARAM(3)), Some(LPARAM(0)));
         }

@@ -41,16 +41,16 @@ pub(super) unsafe fn changed(list: HWND) {
     }
 }
 pub(super) unsafe fn paint(item: &DRAWITEMSTRUCT) {
-    let p = neuro_mini_ui::Palette::default();
-    SetDCBrushColor(item.hDC, color(p.surface));
+    let p = crate::desktop::strip_theme::current().colors();
+    SetDCBrushColor(item.hDC, color(p.background));
     FillRect(item.hDC, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
     if let Some((_, _, thumb, _)) = geometry(item.hwndItem) {
         SetDCBrushColor(
             item.hDC,
             color(if GetCapture() == item.hwndItem {
-                p.signal
+                p.accent
             } else {
-                p.muted
+                p.scroll
             }),
         );
         FillRect(item.hDC, &thumb, HBRUSH(GetStockObject(DC_BRUSH).0));

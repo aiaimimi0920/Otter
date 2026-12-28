@@ -122,8 +122,11 @@ pub(super) unsafe fn paint(h: HWND, dc: HDC, st: &mut ToastState) {
     }
     st.btns = layout_buttons(h, rc, st.animation);
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-        aa::fill(mem, rc, 0x282D37);
-        aa::fill(mem, aa::inset(rc, 1), 0x090C11);
+        use neuro_mini_ui::theme::{Face, Feedback, Interaction};
+        let t = crate::desktop::strip_theme::current();
+        let c = t.colors();
+        aa::fill(mem, rc, c.edge);
+        aa::fill(mem, aa::inset(rc, 1), c.panel);
         let old = select_toast_font(st, mem, h);
         let pad = modal_shell::px(h, 12);
         let name = st
@@ -156,8 +159,8 @@ pub(super) unsafe fn paint(h: HWND, dc: HDC, st: &mut ToastState) {
             right: rc.right - pad,
             bottom: top_rc.bottom,
         };
-        draw_txt(mem, top_rc, &title, 0xF7F8EF, DT_LEFT);
-        draw_txt(mem, sz_rc, &size_str, 0x929A9F, DT_RIGHT);
+        draw_txt(mem, top_rc, &title, c.text, DT_LEFT);
+        draw_txt(mem, sz_rc, &size_str, c.muted, DT_RIGHT);
         let labels = [
             if st.copied {
                 ui_text::text("record-toast-copied")
@@ -172,12 +175,22 @@ pub(super) unsafe fn paint(h: HWND, dc: HDC, st: &mut ToastState) {
             if i == 3 && !st.animation {
                 break;
             }
-            let (bg, bd, fg) = if i == 0 && st.copied {
-                (0x333C27, 0xD9FF38, 0xD9FF38)
-            } else if st.hover == Some(i) {
-                (0x2B313A, 0xD9FF38, 0xF7F8EF)
+            let hot = st.hover == Some(i);
+            let interaction = if hot {
+                Interaction::Hover
             } else {
-                (0x1F242C, 0x292C31, 0xF7F8EF)
+                Interaction::Idle
+            };
+            let style = t.style(Face::Secondary, interaction, false);
+            let (bg, bd, fg) = if i == 0 && st.copied {
+                let ink = Feedback::Success.ink(t);
+                (aa::mix(c.panel, ink, 1, 10), ink, ink)
+            } else {
+                (
+                    style.fill,
+                    if hot { c.accent } else { style.edge },
+                    style.ink,
+                )
             };
             aa::rounded(mem, *brc, modal_shell::px(h, 5), bg, bd);
             draw_txt(mem, *brc, lbl, fg, DT_CENTER);

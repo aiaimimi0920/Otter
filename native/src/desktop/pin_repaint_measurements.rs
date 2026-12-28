@@ -180,9 +180,10 @@ fn parked_frame_reuse_requires_unchanged_pixels_geometry_and_presentation() {
         };
         paint();
         assert_eq!(paint(), (0, 0));
-        for change in 0..7 {
-            if change == 6 {
-                SendMessageW(host, WM_DISPLAYCHANGE, None, None);
+        for change in 0..8 {
+            if change >= 6 {
+                let message = [WM_DISPLAYCHANGE, WM_THEMECHANGED][change - 6];
+                SendMessageW(host, message, None, None);
             } else {
                 let mut c = doc.state.canvas.borrow_mut();
                 match change {

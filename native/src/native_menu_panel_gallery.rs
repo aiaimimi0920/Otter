@@ -17,9 +17,9 @@ pub(super) unsafe fn paint(
         }
         let rect = layout.rect(slot, width);
         let background = if row.focused && row.enabled {
-            0x2c2218
+            skin::bgr(skin::hot())
         } else {
-            0x201711
+            skin::bgr(skin::low())
         };
         fill(dc, &rect, background);
         if let Some(image) = &row.thumbnail {
@@ -34,7 +34,14 @@ pub(super) unsafe fn paint(
                 top: rect.top + padding,
                 bottom: rect.bottom - padding,
             };
-            SetTextColor(dc, COLORREF(if row.enabled { 0xeff8f7 } else { 0x9f9a92 }));
+            SetTextColor(
+                dc,
+                COLORREF(if row.enabled {
+                    skin::bgr(skin::text())
+                } else {
+                    skin::bgr(skin::disabled())
+                }),
+            );
             DrawTextW(
                 dc,
                 &mut content.full,
@@ -62,14 +69,29 @@ pub(super) unsafe fn paint(
                     ..rect
                 },
             ] {
-                fill(dc, &edge, 0x38ffd9);
+                fill(dc, &edge, skin::bgr(skin::accent()));
             }
         }
         if row.deletable && row.enabled {
             let mut button = layout.delete_rect(slot, width);
             let hovered = data.delete_hover.get() == Some(row.key);
-            fill(dc, &button, if hovered { 0x5e3ff4 } else { 0x18120e });
-            SetTextColor(dc, COLORREF(if hovered { 0xffffff } else { 0x5e3ff4 }));
+            fill(
+                dc,
+                &button,
+                if hovered {
+                    skin::bgr(skin::danger())
+                } else {
+                    skin::bgr(skin::panel())
+                },
+            );
+            SetTextColor(
+                dc,
+                COLORREF(if hovered {
+                    0xffffff
+                } else {
+                    skin::bgr(skin::danger())
+                }),
+            );
             let mut glyph = ['×' as u16];
             DrawTextW(
                 dc,
@@ -145,109 +167,117 @@ mod tests {
                 )
                 .unwrap(),
             );
-            for dpi in [96, 120, 144, 192, 288] {
-                let width = font::scaled(248, dpi);
-                let height = font::scaled(80, dpi);
-                let row = Row {
-                    deletable: true,
-                    key: 0,
-                    thumbnail: Some(
-                        crate::image_thumbnail::Thumbnail::from_rgba(1, 1, &[40, 50, 60, 255])
-                            .unwrap(),
-                    ),
-                    accent: None,
-                    label: String::new(),
-                    enabled: true,
-                    checked: false,
-                    submenu: false,
-                    separator: false,
-                    focused: true,
-                    radio: false,
-                    default: false,
-                };
-                let bounds = RECT {
-                    right: width,
-                    bottom: height,
-                    ..Default::default()
-                };
-                let mut panel = Panel::create(owner.0, bounds, height, vec![row]).unwrap();
-                panel.data.dpi = dpi;
-                panel.data.fonts = font::Fonts::new(dpi).unwrap();
-                let buffer = Buffer::new(width, height);
-                SetBkMode(buffer.0, TRANSPARENT);
-                SelectObject(buffer.0, panel.data.fonts.object(false));
-                paint(
-                    buffer.0,
-                    &panel.data,
-                    &mut panel.data.rows.borrow_mut(),
-                    width,
-                );
-                GdiFlush().ok().unwrap();
-                assert!(!panel.data.failed.get());
-                let layout = crate::native_menu::layout::Layout {
-                    columns: 3,
-                    row: height,
-                };
-                let card = layout.rect(0, width);
-                let thickness = font::scaled(2, dpi);
-                for y in card.top..card.bottom {
-                    for x in card.left..card.right {
-                        if x < card.left + thickness
-                            || x >= card.right - thickness
-                            || y < card.top + thickness
-                            || y >= card.bottom - thickness
-                        {
-                            assert_eq!(
-                                GetPixel(buffer.0, x, y),
-                                COLORREF(0x38ffd9),
-                                "dpi={dpi}, x={x}, y={y}"
-                            );
+            use neuro_mini_ui::theme::Preference;
+            let states = [
+                (Preference::Light, 0x1e4933, 0xffffff),
+                (Preference::Dark, 0x38ffd9, 0x2d2622),
+            ];
+            for (_mode, accent, panel_bg) in states {
+                skin::test_mode(_mode);
+                for dpi in [96, 120, 144, 192, 288] {
+                    let width = font::scaled(248, dpi);
+                    let height = font::scaled(80, dpi);
+                    let row = Row {
+                        deletable: true,
+                        key: 0,
+                        thumbnail: Some(
+                            crate::image_thumbnail::Thumbnail::from_rgba(1, 1, &[40, 50, 60, 255])
+                                .unwrap(),
+                        ),
+                        accent: None,
+                        label: String::new(),
+                        enabled: true,
+                        checked: false,
+                        submenu: false,
+                        separator: false,
+                        focused: true,
+                        radio: false,
+                        default: false,
+                    };
+                    let bounds = RECT {
+                        right: width,
+                        bottom: height,
+                        ..Default::default()
+                    };
+                    let mut panel = Panel::create(owner.0, bounds, height, vec![row]).unwrap();
+                    panel.data.dpi = dpi;
+                    panel.data.fonts = font::Fonts::new(dpi).unwrap();
+                    let buffer = Buffer::new(width, height);
+                    SetBkMode(buffer.0, TRANSPARENT);
+                    SelectObject(buffer.0, panel.data.fonts.object(false));
+                    paint(
+                        buffer.0,
+                        &panel.data,
+                        &mut panel.data.rows.borrow_mut(),
+                        width,
+                    );
+                    GdiFlush().ok().unwrap();
+                    assert!(!panel.data.failed.get());
+                    let layout = crate::native_menu::layout::Layout {
+                        columns: 3,
+                        row: height,
+                    };
+                    let card = layout.rect(0, width);
+                    let thickness = font::scaled(2, dpi);
+                    for y in card.top..card.bottom {
+                        for x in card.left..card.right {
+                            if x < card.left + thickness
+                                || x >= card.right - thickness
+                                || y < card.top + thickness
+                                || y >= card.bottom - thickness
+                            {
+                                assert_eq!(
+                                    GetPixel(buffer.0, x, y),
+                                    COLORREF(accent),
+                                    "dpi={dpi}, x={x}, y={y}"
+                                );
+                            }
                         }
                     }
+                    let button = layout.delete_rect(0, width);
+                    assert_eq!(
+                        GetPixel(buffer.0, button.left, button.top),
+                        COLORREF(panel_bg)
+                    );
+                    // At 125%, ClearType may produce no pure foreground-color pixels; visible red glyphs are still required.
+                    let red_pixels = (button.top..button.bottom)
+                        .flat_map(|y| (button.left..button.right).map(move |x| (x, y)))
+                        .filter(|&(x, y)| {
+                            let color = GetPixel(buffer.0, x, y).0;
+                            let red = color & 0xff;
+                            red > ((color >> 8) & 0xff) + 32 && red > ((color >> 16) & 0xff) + 32
+                        })
+                        .count();
+                    assert!(red_pixels >= 4, "dpi={dpi}, red_pixels={red_pixels}");
+                    panel.set_delete_hover(Some(0));
+                    paint(
+                        buffer.0,
+                        &panel.data,
+                        &mut panel.data.rows.borrow_mut(),
+                        width,
+                    );
+                    GdiFlush().ok().unwrap();
+                    assert_eq!(
+                        GetPixel(buffer.0, button.left, button.top),
+                        COLORREF(skin::bgr(skin::danger()))
+                    );
+                    assert_eq!(
+                        GetPixel(buffer.0, card.right - 1, card.top),
+                        COLORREF(accent)
+                    );
+                    panel.set_delete_hover(None);
+                    paint(
+                        buffer.0,
+                        &panel.data,
+                        &mut panel.data.rows.borrow_mut(),
+                        width,
+                    );
+                    GdiFlush().ok().unwrap();
+                    assert_eq!(
+                        GetPixel(buffer.0, button.left, button.top),
+                        COLORREF(panel_bg)
+                    );
                 }
-                let button = layout.delete_rect(0, width);
-                assert_eq!(
-                    GetPixel(buffer.0, button.left, button.top),
-                    COLORREF(0x18120e)
-                );
-                // At 125%, ClearType may produce no pure foreground-color pixels; visible red glyphs are still required.
-                let red_pixels = (button.top..button.bottom)
-                    .flat_map(|y| (button.left..button.right).map(move |x| (x, y)))
-                    .filter(|&(x, y)| {
-                        let color = GetPixel(buffer.0, x, y).0;
-                        let red = color & 0xff;
-                        red > ((color >> 8) & 0xff) + 32 && red > ((color >> 16) & 0xff) + 32
-                    })
-                    .count();
-                assert!(red_pixels >= 4, "dpi={dpi}, red_pixels={red_pixels}");
-                panel.set_delete_hover(Some(0));
-                paint(
-                    buffer.0,
-                    &panel.data,
-                    &mut panel.data.rows.borrow_mut(),
-                    width,
-                );
-                GdiFlush().ok().unwrap();
-                assert_eq!(
-                    GetPixel(buffer.0, button.left, button.top),
-                    COLORREF(0x5e3ff4)
-                );
-                assert_eq!(
-                    GetPixel(buffer.0, card.right - 1, card.top),
-                    COLORREF(0x38ffd9)
-                );
-                panel.set_delete_hover(None);
-                paint(
-                    buffer.0,
-                    &panel.data,
-                    &mut panel.data.rows.borrow_mut(),
-                    width,
-                );
-                GdiFlush().ok().unwrap();
-                assert_eq!(
-                    GetPixel(buffer.0, button.left, button.top),
-                    COLORREF(0x18120e)
-                );
             }
         }
     }

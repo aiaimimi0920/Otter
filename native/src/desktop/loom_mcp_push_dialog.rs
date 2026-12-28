@@ -141,7 +141,7 @@ impl Panel<'_> {
         self.cancel.cancel();
         self.job.take();
         options::disable(hwnd);
-        ui::value(hwnd, ui::STATUS, tr("pin-egress-stale"));
+        ui::failure(hwnd, tr("pin-egress-stale"));
     }
 
     unsafe fn submit(&mut self, hwnd: HWND) -> Result<()> {
@@ -213,7 +213,7 @@ impl ui::Panel for Panel<'_> {
         if id == options::NODE && code == CBN_SELCHANGE as u16 {
             self.selected(hwnd);
         } else if id == ui::ACCEPT && code == 0 && self.submit(hwnd).is_err() {
-            ui::value(hwnd, ui::STATUS, tr("pin-mcp-failure"));
+            ui::failure(hwnd, tr("pin-mcp-failure"));
         }
     }
     unsafe fn tick(&mut self, hwnd: HWND) {
@@ -244,7 +244,7 @@ impl ui::Panel for Panel<'_> {
                 .is_ok();
                 options::handle(hwnd, &handle, copied);
             }
-            _ => ui::value(hwnd, ui::STATUS, tr("pin-mcp-failure")),
+            _ => ui::failure(hwnd, tr("pin-mcp-failure")),
         }
     }
     unsafe fn draw(&self, item: &DRAWITEMSTRUCT) {

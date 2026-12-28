@@ -1,4 +1,4 @@
-//! Protected borderless dark right-angle dialog controls and logical selection summary.
+//! Protected Graphite preview controls and logical selection summary.
 use super::*;
 use crate::desktop::modal_shell::{self, controls::Style};
 use windows::Win32::{System::SystemServices::SS_OWNERDRAW, UI::Controls::DRAWITEMSTRUCT};
@@ -111,6 +111,7 @@ pub(super) unsafe fn install_theme(h: HWND) -> Result<()> {
     for slot in 0..grid::PAGE {
         buttons.push(40 + slot as i32);
     }
+    crate::desktop::strip_theme::modeless::attach(h)?;
     modal_shell::install(h, &[], &[], &buttons)
 }
 
@@ -129,21 +130,24 @@ pub(super) unsafe fn handle_theme(
     if msg == WM_DRAWITEM && lp.0 != 0 {
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
         let id = item.CtlID as usize;
-        let (style, bg) = if (10..=13).contains(&id) || id == 24 {
-            (Style::Primary, modal_shell::bg_modal())
+        let style = if id == 24 {
+            Style::Primary
         } else if (40..40 + grid::PAGE).contains(&id) {
             let sheet = d.sheet.get();
             let col = sheet.offset[1] + id - 40;
             let active = sheet
                 .range
                 .is_some_and(|[_, l, _, e]| l == col && e == col + 1);
-            (Style::Pill { active }, modal_shell::BG_CARD)
-        } else if id == 2 || id == 20 {
-            (Style::Ghost, modal_shell::BG_FOOTER)
+            Style::Pill { active }
         } else {
-            (Style::Ghost, modal_shell::bg_modal())
+            // Export formats are peers, not four competing default actions.
+            Style::Ghost
         };
-        modal_shell::controls::draw(item, style, bg);
+        modal_shell::controls::draw(
+            item,
+            style,
+            crate::desktop::strip_theme::current().colors().panel,
+        );
         return Some(1);
     }
     None

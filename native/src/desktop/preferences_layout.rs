@@ -86,16 +86,26 @@ impl Page {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::desktop) struct GeneralDraft {
+    pub theme: neuro_mini_ui::theme::Preference,
     pub language: DisplayLanguage,
     pub autostart: Option<bool>,
     pub beautify_template: Option<BeautifySavedTemplate>,
     pub beautify_presets: BeautifyPresets,
 }
 
+impl GeneralDraft {
+    pub(in crate::desktop) fn appearance_changed(&self, other: &Self) -> bool {
+        self.theme != other.theme
+            || self.beautify_template != other.beautify_template
+            || self.beautify_presets != other.beautify_presets
+    }
+}
+
 impl Default for GeneralDraft {
     fn default() -> Self {
         Self {
             language: DisplayLanguage::SimplifiedChinese,
+            theme: neuro_mini_ui::theme::Preference::Dark,
             autostart: None,
             beautify_template: None,
             beautify_presets: BeautifyPresets::default(),
@@ -161,6 +171,9 @@ impl Draft {
     ) -> Result<(), String> {
         if self.shortcuts != before.shortcuts {
             document.set_local_shortcuts(self.shortcuts.clone())?;
+        }
+        if self.general.theme != before.general.theme {
+            document.set_ui_theme(self.general.theme)?;
         }
         if self.runtime_prefs != before.runtime_prefs {
             document.set_local_runtime_prefs(self.runtime_prefs.clone())?;
@@ -348,10 +361,26 @@ impl Layout {
     }
 
     pub(super) fn hit_test(&self, x: i32, y: i32) -> Option<Hit> {
-        for &(hit, rc) in self.hits.iter().rev() {
-            if x >= rc.left && x < rc.right && y >= rc.top && y < rc.bottom {
-                return Some(hit);
+        self.hit_at(x, y).map(|(hit, _)| hit)
+    }
+
+    // The visible intersection is also the popup anchor. Keep the header and
+    // footer independent of the scrolling cards beneath them.
+    pub(super) fn hit_at(&self, x: i32, y: i32) -> Option<(Hit, RECT)> {
+        for &(hit, mut rc) in self.hits.iter().rev() {
+            if x < rc.left || x >= rc.right || y < rc.top || y >= rc.bottom {
+                continue;
             }
+            if !self.cards.is_empty()
+                && !matches!(hit, Hit::Tab(_) | Hit::Close | Hit::Apply | Hit::Cancel)
+            {
+                rc.top = rc.top.max(self.sheet.top);
+                rc.bottom = rc.bottom.min(self.sheet.bottom);
+                if y < rc.top || y >= rc.bottom {
+                    continue;
+                }
+            }
+            return Some((hit, rc));
         }
         None
     }

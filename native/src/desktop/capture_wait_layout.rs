@@ -1,5 +1,8 @@
-//! Right-angle dark-glass layout & smart monitor/region placement for capture & video-processing wait dialogs.
-use crate::desktop::modal_shell;
+//! Compact Graphite wait surface shared by capture and video processing.
+use crate::desktop::{
+    modal_shell::{self, aa},
+    strip_theme,
+};
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{
@@ -10,7 +13,6 @@ use windows::Win32::{
     UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
 };
 
-pub(super) const CARDS: [[i32; 4]; 1] = [[10, 28, 192, 36]];
 const SS_OWNERDRAW_STYLE: u32 = 0x0000_000D;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,9 +67,9 @@ pub(super) fn template_for(scene: Scene) -> Vec<u32> {
             103,
             0x82,
             SS_OWNERDRAW_STYLE,
-            16,
-            37,
-            128,
+            12,
+            34,
+            132,
             18,
             crate::ui_text::text(progress_key),
         ),
@@ -76,13 +78,13 @@ pub(super) fn template_for(scene: Scene) -> Vec<u32> {
             0x80,
             btn,
             148,
-            37,
-            48,
+            34,
+            52,
             18,
             crate::ui_text::text("common-cancel"),
         ),
     ];
-    data.extend([items.len() as u16, 0, 0, 212, 74, 0, 0]);
+    data.extend([items.len() as u16, 0, 0, 212, 62, 0, 0]);
     text(&mut data, title);
     data.push(9);
     text(&mut data, "Microsoft YaHei UI");
@@ -106,24 +108,59 @@ pub(super) fn template_for(scene: Scene) -> Vec<u32> {
 
 pub(super) unsafe fn draw_status(modal: HWND, item: &DRAWITEMSTRUCT, cancelling: bool) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        modal_shell::aa::fill(dc, item.rcItem, modal_shell::BG_CARD);
-        let d = modal_shell::px(modal, 6).max(4);
+        let c = strip_theme::current().colors();
+        aa::fill(dc, item.rcItem, c.panel);
+        let d = modal_shell::px(modal, 14);
+        let stroke = modal_shell::px(modal, 2);
         let cy = (item.rcItem.top + item.rcItem.bottom) / 2;
-        let dot_rgb = if cancelling {
-            0xF59E0B
-        } else {
-            modal_shell::accent()
+        let cx = item.rcItem.left + d / 2;
+        let ring = RECT {
+            left: item.rcItem.left,
+            top: cy - d / 2,
+            right: item.rcItem.left + d,
+            bottom: cy + (d + 1) / 2,
         };
-        modal_shell::aa::fill(
+        aa::rounded(dc, ring, d / 2, c.accent, c.accent);
+        aa::rounded(
             dc,
-            RECT {
-                left: item.rcItem.left,
-                top: cy - d / 2,
-                right: item.rcItem.left + d,
-                bottom: cy + (d + 1) / 2,
-            },
-            dot_rgb,
+            aa::inset(ring, stroke),
+            d / 2 - stroke,
+            c.panel,
+            c.panel,
         );
+        // Static open ring while processing; closed clock during non-interruptible cleanup.
+        if cancelling {
+            aa::fill(
+                dc,
+                RECT {
+                    left: cx - stroke / 2,
+                    top: cy - d / 4,
+                    right: cx + (stroke + 1) / 2,
+                    bottom: cy + stroke / 2,
+                },
+                c.accent,
+            );
+            aa::fill(
+                dc,
+                RECT {
+                    left: cx,
+                    top: cy - stroke / 2,
+                    right: cx + d / 4,
+                    bottom: cy + (stroke + 1) / 2,
+                },
+                c.accent,
+            );
+        } else {
+            aa::fill(
+                dc,
+                RECT {
+                    left: cx + stroke,
+                    bottom: cy - stroke,
+                    ..ring
+                },
+                c.panel,
+            );
+        }
         let font = SendMessageW(modal, WM_GETFONT, None, None);
         let old = if font.0 != 0 {
             Some(SelectObject(dc, HGDIOBJ(font.0 as _)))
@@ -131,14 +168,7 @@ pub(super) unsafe fn draw_status(modal: HWND, item: &DRAWITEMSTRUCT, cancelling:
             None
         };
         let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(
-            dc,
-            modal_shell::bgr(if cancelling {
-                modal_shell::text_muted()
-            } else {
-                modal_shell::text_main()
-            }),
-        );
+        let _ = SetTextColor(dc, modal_shell::bgr(c.text));
         let mut buf = [0u16; 128];
         let len = GetWindowTextW(item.hwndItem, &mut buf) as usize;
         let mut trc = RECT {

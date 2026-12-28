@@ -22,7 +22,10 @@ impl Owner {
 impl Shared {
     pub(in crate::desktop) fn install_startup_tool_profiles(&self, document: &Document) {
         let mut owner = self.0.borrow_mut();
+        owner.theme = Some(document.ui_theme().expect("validated theme"));
         owner.project_tool_profiles(document);
+        drop(owner);
+        crate::desktop::strip_theme::publish(self.ui_theme());
     }
 
     /// Synchronizes any newer shared tool-profile snapshot into `c` in O(1) when unchanged.

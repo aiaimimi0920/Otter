@@ -202,7 +202,8 @@ impl Stroke {
                     view,
                     (x, y),
                     (x + layer.size.0 as i32 - 1, y + layer.size.1 as i32 - 1),
-                    0x38c6ff,
+                    neuro_mini_ui::theme::Feedback::Info
+                        .ink(crate::desktop::strip_theme::current()),
                 );
             }
             BOX => {
@@ -214,7 +215,7 @@ impl Stroke {
             tool => {
                 let rgb = match tool {
                     BRUSH => panel.rgb,
-                    ERASE => 0x89929b,
+                    ERASE => crate::desktop::strip_theme::current().colors().dim,
                     _ => accent,
                 };
                 self.draw(dc, view, path, panel.radius, rgb, false);

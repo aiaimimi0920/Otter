@@ -1,20 +1,15 @@
 //! Fixed header, color chips, scroll indicator and footer for the history viewport.
 use super::{
-    card_paint::{draw_text, CardContext, BTN_BORDER, CAPSULE_BG},
+    card_paint::{draw_text, CardContext},
     grid,
     layout::{rect, Metrics},
     *,
 };
-use crate::desktop::modal_shell;
-
-const HEADER_BG: u32 = modal_shell::BG_HEADER;
-const DIVIDER: u32 = modal_shell::BORDER_CARD;
-const SLOT_BORDER: u32 = modal_shell::BORDER_FIELD;
-const SCROLL_THUMB: u32 = 0x363F4E;
-const COPY_BTN_BG: u32 = 0x1D232D;
-const COPY_BTN_HOVER: u32 = 0x262E3B;
-const PIN_BTN_HOVER: u32 = 0xE3FF63;
-const PIN_BTN_INK: u32 = 0x10140C;
+use crate::desktop::{
+    modal_shell::{aa, bgr},
+    strip_theme,
+};
+use neuro_mini_ui::theme::{Face, Feedback, Interaction};
 
 pub(super) unsafe fn draw_colors(
     dc: HDC,
@@ -27,6 +22,7 @@ pub(super) unsafe fn draw_colors(
         return None;
     }
     let radius = ctx.metrics.scale(6);
+    let c = strip_theme::current().colors();
     let mut hovered_tip: Option<(RECT, String)> = None;
     for (rank, &slot) in slots.iter().enumerate() {
         let Some(entry) = data.colors.get(slot) else {
@@ -40,13 +36,13 @@ pub(super) unsafe fn draw_colors(
             (u32::from(entry.rgb.r) << 16) | (u32::from(entry.rgb.g) << 8) | u32::from(entry.rgb.b);
         let hot = ctx.hover == Some(grid::Hit::Color(rank));
         let border = if ctx.focus == grid::Focus::Color(rank) {
-            modal_shell::accent()
+            c.accent
         } else if hot {
-            0xF8FAFC
+            c.text
         } else {
-            modal_shell::BORDER_FIELD
+            c.edge
         };
-        modal_shell::aa::rounded(dc, chip, radius, rgb, border);
+        aa::rounded(dc, chip, radius, rgb, border);
         if hot {
             hovered_tip = Some((chip, entry.hex.to_ascii_uppercase()));
         }
@@ -62,6 +58,7 @@ pub(super) unsafe fn draw_hover_overlay(
     color_tip: Option<(RECT, String)>,
     recap_tip: Option<RECT>,
 ) {
+    let c = strip_theme::current().colors();
     if let Some((chip, hex)) = color_tip {
         let (w, h, gap) = (m.scale(66), m.scale(20), m.scale(4));
         let min = m.margin.min((m.client.right - w).max(0));
@@ -73,52 +70,41 @@ pub(super) unsafe fn draw_hover_overlay(
             chip.bottom.max(m.header_bottom) + gap
         };
         let pill = rect(left, top, left + w, top + h);
-        modal_shell::aa::rounded(dc, pill, h / 2, CAPSULE_BG, BTN_BORDER);
-        draw_text(
-            dc,
-            badge_font,
-            pill,
-            &hex,
-            modal_shell::text_main(),
-            DT_CENTER,
-        );
+        aa::rounded(dc, pill, h / 2, c.panel, c.edge);
+        draw_text(dc, badge_font, pill, &hex, c.text, DT_CENTER);
     } else if let Some(rec) = recap_tip {
         let (tw, th) = (m.scale(104), m.scale(20));
         let min = m.margin.min((m.client.right - tw).max(0));
         let left = (rec.right - tw).clamp(min, (m.client.right - tw - 4).max(min));
         let top = (rec.top - th - m.scale(3)).max(m.scale(2));
         let pill = rect(left, top, left + tw, top + th);
-        modal_shell::aa::rounded(dc, pill, th / 2, CAPSULE_BG, BTN_BORDER);
+        aa::rounded(dc, pill, th / 2, c.panel, c.edge);
         let tip = crate::ui_text::text_for(lang, "capture-history-recapture");
-        draw_text(
-            dc,
-            badge_font,
-            pill,
-            tip,
-            modal_shell::text_main(),
-            DT_CENTER,
-        );
+        draw_text(dc, badge_font, pill, tip, c.text, DT_CENTER);
     }
 }
 
 pub(super) unsafe fn draw_header(dc: HDC, m: &Metrics, search_focused: bool) {
-    modal_shell::aa::fill(dc, rect(0, 0, m.client.right, m.header_bottom), HEADER_BG);
-    let border = if search_focused {
-        modal_shell::accent()
-    } else {
-        SLOT_BORDER
-    };
-    modal_shell::aa::rounded(
-        dc,
-        m.search_slot(),
-        m.scale(6),
-        modal_shell::bg_field(),
-        border,
-    );
-    modal_shell::aa::fill(
+    let c = strip_theme::current().colors();
+    aa::fill(dc, rect(0, 0, m.client.right, m.header_bottom), c.panel);
+    let border = if search_focused { c.accent } else { c.edge };
+    let slot = m.search_slot();
+    aa::rounded(dc, slot, m.scale(6), c.field, border);
+    let x = slot.left + m.scale(12);
+    let y = (slot.top + slot.bottom) / 2 - m.scale(1);
+    let r = m.scale(5);
+    let lens = rect(x - r, y - r, x + r, y + r);
+    aa::rounded(dc, lens, r, c.field, c.muted);
+    let pen = SelectObject(dc, GetStockObject(DC_PEN));
+    let ink = SetDCPenColor(dc, bgr(c.muted));
+    let _ = MoveToEx(dc, x + m.scale(3), y + m.scale(3), None);
+    let _ = LineTo(dc, x + m.scale(8), y + m.scale(8));
+    SetDCPenColor(dc, ink);
+    SelectObject(dc, pen);
+    aa::fill(
         dc,
         rect(0, m.header_bottom - 1, m.client.right, m.header_bottom),
-        DIVIDER,
+        c.line,
     );
 }
 
@@ -128,69 +114,63 @@ pub(super) unsafe fn draw_footer(
     m: &Metrics,
     ui_font: HFONT,
     badge_font: HFONT,
-    selected: usize,
+    selected: &[Arc<()>],
     hover: Option<grid::Hit>,
 ) {
     if m.footer_top >= m.client.bottom {
         return;
     }
-    modal_shell::aa::fill(
+    let t = strip_theme::current();
+    let c = t.colors();
+    aa::fill(
         dc,
         rect(0, m.footer_top, m.client.right, m.client.bottom),
-        modal_shell::BG_FOOTER,
+        c.panel,
     );
-    modal_shell::aa::fill(
+    aa::fill(
         dc,
         rect(0, m.footer_top, m.client.right, m.footer_top + 1),
-        DIVIDER,
+        c.line,
     );
     let lang = state.language.get();
-    if selected >= 2 {
-        let copy_rc = m.footer_button(true);
-        let text_rc = rect(
-            m.margin,
-            m.footer_top,
-            (copy_rc.left - m.scale(8)).max(m.margin),
-            m.client.bottom,
+    if selected.len() >= 2 {
+        let available = grid_nav::batch_ready(state, selected);
+        let summary = crate::ui_text::format_for1(
+            lang,
+            "capture-history-selected-bar",
+            "count",
+            selected.len(),
         );
-        let summary =
-            crate::ui_text::format_for1(lang, "capture-history-selected-bar", "count", selected);
         draw_text(
             dc,
             ui_font,
-            text_rc,
+            m.footer_text(true),
             &summary,
-            modal_shell::text_main(),
-            DT_LEFT,
+            c.text,
+            DT_LEFT | DT_WORDBREAK,
         );
         for (copy, hit, key) in [
             (true, grid::Hit::FooterCopy, "capture-history-copy-files"),
             (false, grid::Hit::FooterPin, "capture-action-pin"),
         ] {
             let button = m.footer_button(copy);
-            let hot = hover == Some(hit);
-            let (bg, border, ink) = if copy {
-                (
-                    if hot { COPY_BTN_HOVER } else { COPY_BTN_BG },
-                    if hot { 0x455064 } else { SLOT_BORDER },
-                    modal_shell::text_main(),
-                )
+            let action = if copy { Face::Secondary } else { Face::Primary };
+            let interaction = if !available {
+                Interaction::Disabled
+            } else if hover == Some(hit) {
+                Interaction::Hover
             } else {
-                let fill = if hot {
-                    PIN_BTN_HOVER
-                } else {
-                    modal_shell::accent()
-                };
-                (fill, fill, PIN_BTN_INK)
+                Interaction::Idle
             };
+            let p = t.style(action, interaction, false);
             if button.left < button.right {
-                modal_shell::aa::rounded(dc, button, m.scale(4), bg, border);
+                aa::rounded(dc, button, m.scale(4), p.fill, p.edge);
                 draw_text(
                     dc,
                     badge_font,
                     button,
                     crate::ui_text::text_for(lang, key),
-                    ink,
+                    p.ink,
                     DT_CENTER,
                 );
             }
@@ -199,13 +179,14 @@ pub(super) unsafe fn draw_footer(
     }
     let status = state.status.borrow().clone();
     if !status.is_empty() {
-        let rc = rect(
-            m.margin,
-            m.footer_top,
-            m.client.right - m.margin,
-            m.client.bottom,
+        draw_text(
+            dc,
+            ui_font,
+            m.footer_text(false),
+            &status,
+            Feedback::Danger.ink(t),
+            DT_CENTER | DT_WORDBREAK,
         );
-        draw_text(dc, ui_font, rc, &status, 0xF87171, DT_CENTER);
     }
 }
 
@@ -217,13 +198,14 @@ pub(super) unsafe fn draw_scrollbar(
     hovered: bool,
 ) {
     if let Some(thumb) = m.scrollbar_thumb(scroll) {
+        let c = strip_theme::current().colors();
         let color = if dragging {
-            0xD9FF38
+            c.accent
         } else if hovered {
-            0x5B6980
+            c.muted
         } else {
-            SCROLL_THUMB
+            c.scroll
         };
-        modal_shell::aa::rounded(dc, thumb, (thumb.right - thumb.left) / 2, color, color);
+        aa::rounded(dc, thumb, (thumb.right - thumb.left) / 2, color, color);
     }
 }

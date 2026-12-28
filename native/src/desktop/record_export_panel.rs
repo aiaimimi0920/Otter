@@ -64,6 +64,7 @@ pub(super) unsafe fn update(h: HWND, s: &State) {
 
 pub(super) unsafe fn init_dialog(h: HWND, s: &State) -> Result<()> {
     // Unlike the live HUD, the editor is ordinary desktop content, including its video.
+    crate::desktop::record_entry::appearance::attach(h)?;
     s.paint
         .set(crate::desktop::buffered_paint::Session::new()?)
         .map_err(|_| fail("record studio paint session already initialized"))?;
@@ -133,7 +134,8 @@ pub(super) unsafe fn init_dialog(h: HWND, s: &State) -> Result<()> {
 
 unsafe fn draw_header_label(item: &DRAWITEMSTRUCT) {
     let (dc, mut rc) = (item.hDC, item.rcItem);
-    modal_shell::aa::fill(dc, rc, modal_shell::BG_HEADER);
+    let c = crate::desktop::strip_theme::current().colors();
+    modal_shell::aa::fill(dc, rc, c.panel);
     let mut buf = [0u16; 160];
     let n = GetWindowTextW(item.hwndItem, &mut buf) as usize;
     if n == 0 {
@@ -149,7 +151,7 @@ unsafe fn draw_header_label(item: &DRAWITEMSTRUCT) {
     }
     SetBkMode(dc, TRANSPARENT);
     let flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-    SetTextColor(dc, modal_shell::bgr(0x9CAEC5));
+    SetTextColor(dc, modal_shell::bgr(c.muted));
     DrawTextW(dc, &mut buf[..n], &mut rc, flags | DT_LEFT);
     let _ = RestoreDC(dc, saved);
 }
@@ -277,14 +279,9 @@ pub(super) unsafe fn compose_preview(
         }
     };
     // Video frames are opaque. Share the exact same letterbox inset with hit-testing.
-    modal_shell::aa::fill(item.hDC, item.rcItem, modal_shell::BG_CARD);
-    modal_shell::aa::rounded(
-        item.hDC,
-        item.rcItem,
-        modal_shell::px(h, 7),
-        0x070A0E,
-        0x292F38,
-    );
+    let c = crate::desktop::strip_theme::current().colors();
+    modal_shell::aa::fill(item.hDC, item.rcItem, c.panel);
+    modal_shell::aa::rounded(item.hDC, item.rcItem, modal_shell::px(h, 7), c.low, c.line);
     if !crate::desktop::thumbnail_display::paint_pixels(&stage, Some(&rendered)) {
         return Err(fail("preview image blit failed"));
     }

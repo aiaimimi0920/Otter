@@ -15,6 +15,7 @@ pub(super) struct Header {
     checks: RefCell<Vec<(u16, bool)>>,
     segments: RefCell<Vec<SegmentGroup>>,
     pub nested_modal: Cell<bool>,
+    pub status_error: Cell<bool>,
     edits: Vec<i32>,
     combos: Vec<i32>,
     buttons: Vec<i32>,
@@ -62,6 +63,7 @@ impl Header {
             checks: RefCell::new(checks),
             segments: RefCell::new(segments),
             nested_modal: Cell::new(false),
+            status_error: Cell::new(false),
             edits,
             combos,
             buttons,
@@ -127,8 +129,9 @@ impl Header {
         }
         entry.ids.clone()
     }
-    pub(super) unsafe fn install(&self, hwnd: HWND) {
-        let _ = modal_shell::install(hwnd, &self.edits, &self.combos, &self.buttons);
+    pub(super) unsafe fn install(&self, hwnd: HWND) -> windows::core::Result<()> {
+        super::strip_theme::modeless::attach(hwnd)?;
+        modal_shell::install(hwnd, &self.edits, &self.combos, &self.buttons)?;
         let groups: Vec<Vec<i32>> = self
             .segments
             .borrow()
@@ -136,7 +139,7 @@ impl Header {
             .map(|g| g.ids.iter().map(|&id| i32::from(id)).collect())
             .collect();
         let refs: Vec<&[i32]> = groups.iter().map(Vec::as_slice).collect();
-        let _ = modal_shell::segments::register(hwnd, &refs);
+        modal_shell::segments::register(hwnd, &refs)
     }
 }
 

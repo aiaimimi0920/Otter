@@ -196,16 +196,31 @@ pub(super) unsafe fn draw_swatch(h: HWND, item: &DRAWITEMSTRUCT, s: &State, id: 
     let active = cfg.enabled && usize::from(cfg.preset) == idx;
     let hot = item.itemState.0 & 0x10 != 0
         || !GetPropW(item.hwndItem, w!("NeuroMini.Button.Hover")).is_invalid();
-    let border = if active {
-        modal_shell::accent()
-    } else if hot {
-        0x94A3B8
+    let c = crate::desktop::strip_theme::current().colors();
+    aa::fill(item.hDC, item.rcItem, c.panel);
+    // Separate the selection ring from the actual gradient, including dark swatches on white.
+    let radius = modal_shell::px(h, 5);
+    let face = if active {
+        let rim = modal_shell::px(h, 2);
+        aa::rounded(item.hDC, item.rcItem, radius + rim, c.accent, c.accent);
+        aa::rounded(
+            item.hDC,
+            aa::inset(item.rcItem, rim),
+            radius,
+            c.panel,
+            c.panel,
+        );
+        aa::inset(item.rcItem, rim + modal_shell::px(h, 1))
     } else {
-        0x2B313B
+        aa::inset(item.rcItem, 1)
     };
-    aa::fill(item.hDC, item.rcItem, modal_shell::BG_CARD);
-    let face = aa::inset(item.rcItem, 1);
-    aa::gradient_tile(item.hDC, face, modal_shell::px(h, 5), colors, border);
+    aa::gradient_tile(
+        item.hDC,
+        face,
+        radius,
+        colors,
+        if hot && !active { c.dim } else { c.edge },
+    );
     true
 }
 

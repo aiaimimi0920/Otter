@@ -179,6 +179,15 @@ unsafe extern "system" fn toast_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        #[cfg(test)]
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            ACTIVE.with_borrow_mut(|slot| {
+                if let Some(s) = slot.as_mut().filter(|s| s.hwnd == h) {
+                    paint(h, HDC(wp.0 as _), s);
+                }
+            });
+            LRESULT(0)
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
@@ -202,6 +211,30 @@ unsafe extern "system" fn toast_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         _ => DefWindowProcW(h, msg, wp, lp),
     }
+}
+
+#[cfg(test)]
+pub(super) fn check_receipt(path: PathBuf) {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(move || unsafe {
+        let owner = super::ux_tests::hidden_owner();
+        show(owner.0, path.clone(), RECT::default()).unwrap();
+        let h = ACTIVE.with_borrow(|slot| slot.as_ref().unwrap().hwnd);
+        let receipt = crate::desktop::Window(h);
+        crate::desktop::modal_bitmap_fixture::recording_pair(h, "record-saved", true);
+        let mut affinity = 0;
+        GetWindowDisplayAffinity(h, &mut affinity).unwrap();
+        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+        ACTIVE.with_borrow(|slot| {
+            let s = slot.as_ref().unwrap();
+            assert_eq!(s.path, path);
+            assert_eq!(s.remaining_ms, HOLD_MS);
+            assert!(!s.copied && s.animation);
+            assert!(s.btns.iter().all(|b| b.right > b.left && b.bottom > b.top));
+        });
+        drop(receipt);
+        assert!(!appearance::tracks(h));
+        assert!(ACTIVE.with_borrow(Option::is_none));
+    });
 }
 
 pub(super) unsafe fn show(owner: HWND, path: PathBuf, anchor: RECT) -> Result<()> {
@@ -234,6 +267,10 @@ pub(super) unsafe fn show(owner: HWND, path: PathBuf, anchor: RECT) -> Result<()
         Some(instance),
         None,
     )?;
+    if let Err(e) = super::appearance::attach(hwnd) {
+        let _ = DestroyWindow(hwnd);
+        return Err(e);
+    }
     modal_shell::apply_dark_frame(hwnd);
     if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
         let _ = DestroyWindow(hwnd);

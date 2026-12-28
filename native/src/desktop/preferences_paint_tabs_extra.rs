@@ -7,7 +7,6 @@ use super::{
 };
 use crate::{
     app_settings_document::{LogLevel, ProxyMode, ProxyProtocol},
-    display_language::DisplayLanguage,
     ui_text::{format1, text},
 };
 use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
@@ -147,8 +146,7 @@ pub(super) unsafe fn paint_about(c: &TabTextCtx<'_>, state: &PrefsState) {
     }
 
     let row0 = rows[0];
-    let en = state.draft.general.language == DisplayLanguage::English;
-    let xs = about_version_xs(row0, c.in_l, en, dpi);
+    let xs = about_version_xs(row0, c.in_l, dpi);
     c.title(row0, text("preferences-about-version"), xs.ver_x);
     let cur_ver = format!("v{}", env!("CARGO_PKG_VERSION"));
     draw_text(

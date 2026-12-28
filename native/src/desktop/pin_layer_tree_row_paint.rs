@@ -1,8 +1,5 @@
 //! Per-row Direct2D capsule, Godot tree branch guides, drop-zone indicators, and ClearType title rendering.
-use super::{
-    gdi_rgb, icons, icons::d2d_color, layout, px, HitPart, Snapshot, CONTROL_ACTIVE, CONTROL_BASE,
-    SIGNAL, TEXT_DISABLED, TEXT_MAIN, TEXT_MUTED, TREE_GUIDE,
-};
+use super::{gdi_rgb, icons, icons::d2d_color, layout, px, skin, HitPart, Snapshot};
 use crate::editor::scene_tree::{DropZone, FlatSceneRow, SceneNodeId, SceneRowKind};
 use windows::Win32::{
     Foundation::RECT,
@@ -12,8 +9,32 @@ use windows::Win32::{
     },
 };
 
-const MULTI_ACTIVE_FILL: u32 = 0x262f22;
-const MULTI_SIGNAL: u32 = 0x9ec430;
+fn selection_ink(_primary: bool) -> u32 {
+    if !_primary {
+        return neuro_mini_ui::theme::Feedback::Info.ink(crate::desktop::strip_theme::current());
+    }
+    skin::accent()
+}
+
+fn selection_face(primary: bool, hovered: bool) -> (u32, u32) {
+    use crate::desktop::{modal_shell::aa::mix, strip_theme};
+    use neuro_mini_ui::theme::Feedback;
+    if primary {
+        let state = skin::interaction(true, hovered, false);
+        let style = skin::command(skin::Command::Active, state, false);
+        (style.fill, style.ink)
+    } else {
+        // Additional selection is independent of link colors and drag targets.
+        let theme = strip_theme::current();
+        let fill = mix(
+            theme.colors().panel,
+            Feedback::Info.mark(),
+            if hovered { 17 } else { 11 },
+            100,
+        );
+        (fill, Feedback::Info.ink(theme))
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn draw_row_d2d(
@@ -41,28 +62,27 @@ pub(super) unsafe fn draw_row_d2d(
         radiusX: 4.0 * s,
         radiusY: 4.0 * s,
     };
-    if drop_inside || (row.selected && row.primary_selected) {
-        brush.SetColor(&d2d_color(CONTROL_ACTIVE, 1.0));
+    if drop_inside || row.selected {
+        let primary = drop_inside || row.primary_selected;
+        let (fill, edge) = selection_face(primary, row_hovered);
+        brush.SetColor(&d2d_color(fill, 1.0));
         rt.FillRoundedRectangle(&face, brush);
-        brush.SetColor(&d2d_color(SIGNAL, 1.0));
-        rt.DrawRoundedRectangle(
-            &face,
-            brush,
-            if drop_inside { 1.4 * s } else { 1.1 * s },
-            None,
-        );
-    } else if row.selected {
-        brush.SetColor(&d2d_color(MULTI_ACTIVE_FILL, 1.0));
-        rt.FillRoundedRectangle(&face, brush);
-        brush.SetColor(&d2d_color(MULTI_SIGNAL, 1.0));
-        rt.DrawRoundedRectangle(&face, brush, s, None);
+        brush.SetColor(&d2d_color(edge, 1.0));
+        let weight = if drop_inside {
+            1.4
+        } else if primary {
+            1.1
+        } else {
+            1.0
+        };
+        rt.DrawRoundedRectangle(&face, brush, weight * s, None);
     } else if let Some(link_rgb) = row.link_color.filter(|_| !row_hovered) {
         brush.SetColor(&d2d_color(link_rgb, 0.12));
         rt.FillRoundedRectangle(&face, brush);
         brush.SetColor(&d2d_color(link_rgb, 0.42));
         rt.DrawRoundedRectangle(&face, brush, s, None);
     } else if row_hovered {
-        brush.SetColor(&d2d_color(CONTROL_BASE, 1.0));
+        brush.SetColor(&d2d_color(skin::control(), 1.0));
         rt.FillRoundedRectangle(&face, brush);
     }
 
@@ -87,7 +107,7 @@ pub(super) unsafe fn draw_row_d2d(
     let cy = (rr.top + rr.bottom) as f32 * 0.5;
 
     if row.depth > 0 {
-        brush.SetColor(&d2d_color(TREE_GUIDE, 1.0));
+        brush.SetColor(&d2d_color(skin::edge(), 1.0));
         // A continuing sibling branch occupies its parent's disclosure column.
         let column = |depth| (layout::row_indent(rr.left, depth, dpi) + px(6, dpi)) as f32 + 0.5;
         for depth in 1..row.depth.min(8) {
@@ -144,7 +164,11 @@ pub(super) unsafe fn draw_row_d2d(
             cy,
             row.expanded,
             s,
-            if row.selected { SIGNAL } else { TEXT_MUTED },
+            if row.selected {
+                selection_ink(row.primary_selected)
+            } else {
+                skin::muted()
+            },
         );
     }
 
@@ -154,7 +178,7 @@ pub(super) unsafe fn draw_row_d2d(
         brush,
         (indent_x + px(18, dpi)) as f32,
         cy,
-        row.kind,
+        row,
         dimmed,
         s,
     );
@@ -175,7 +199,7 @@ pub(super) unsafe fn draw_row_d2d(
             brush,
             eye_cx,
             cy,
-            row.visible,
+            row,
             snap.hover == Some(HitPart::Eye(idx)),
             s,
         );
@@ -199,7 +223,7 @@ pub(super) unsafe fn draw_row_d2d(
                 rr.bottom as f32 + 0.5 * s
             };
             let x0 = (indent_x as f32 + 2.0 * s).min(rr.right as f32 - 4.0 * s);
-            brush.SetColor(&d2d_color(SIGNAL, 1.0));
+            brush.SetColor(&d2d_color(skin::accent(), 1.0));
             rt.DrawLine(
                 D2D_POINT_2F { x: x0, y },
                 D2D_POINT_2F {
@@ -238,23 +262,15 @@ pub(super) unsafe fn draw_row_text(
     } else {
         0
     };
-    let right_limit = if row.id == SceneNodeId::Root {
-        if row.locked || row.link_color.is_some() {
-            rr.right - px(16, dpi) - link_pad
-        } else {
-            rr.right - px(4, dpi)
-        }
-    } else if row.locked {
-        rr.right - px(31, dpi) - link_pad
-    } else {
-        rr.right - px(22, dpi) - link_pad
-    };
+    // The eye and hover-only lock occupy fixed columns even on unlocked rows.
+    let pad = if row.id == SceneNodeId::Root { 16 } else { 31 };
+    let right_limit = rr.right - px(pad, dpi) - link_pad;
     if right_limit <= text_left {
         return;
     }
     let _ = SelectObject(
         hdc,
-        (if row.kind == SceneRowKind::PinRoot {
+        (if row.kind == SceneRowKind::PinRoot || (row.selected && row.primary_selected) {
             bold_font
         } else {
             font
@@ -263,11 +279,11 @@ pub(super) unsafe fn draw_row_text(
     );
     let is_dragging = snap.dragging.as_ref() == Some(&row.id);
     let hex = if !row.effective_visible || is_dragging {
-        TEXT_DISABLED
+        skin::dim()
     } else if row.selected {
-        SIGNAL
+        selection_ink(row.primary_selected)
     } else {
-        TEXT_MAIN
+        skin::text()
     };
     let _ = SetTextColor(hdc, gdi_rgb(hex));
     let mut tr_rect = RECT {

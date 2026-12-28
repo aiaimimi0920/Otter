@@ -1,5 +1,6 @@
 //! Hover reading surfaces consume only prepared bounded pixels/text; no decoding, clipboard access, or business permissions.
 use super::*;
+use crate::desktop::chrome_skin as skin;
 
 #[derive(Clone)]
 pub enum Preview {
@@ -26,7 +27,7 @@ pub(super) unsafe fn paint(dc: HDC, content: &Preview, mut bounds: RECT, data: &
     bounds.bottom -= padding;
     match content {
         Preview::Text(text) => {
-            SetTextColor(dc, COLORREF(0xeff8f7));
+            SetTextColor(dc, COLORREF(skin::bgr(skin::text())));
             let mut units: Vec<u16> = text.encode_utf16().collect();
             DrawTextW(
                 dc,

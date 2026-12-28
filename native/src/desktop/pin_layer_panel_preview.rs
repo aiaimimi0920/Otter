@@ -155,10 +155,11 @@ impl Dialog<'_> {
             return;
         };
         let _ = neuro_mini_ui::paint_batch::control(item.hDC, damage, |dc| {
-            modal_shell::aa::fill(dc, damage, modal_shell::bg_modal());
+            let c = crate::desktop::strip_theme::current().colors();
+            modal_shell::aa::fill(dc, damage, c.low);
             let rect = paint::fit(self.stack.size, item.rcItem);
             if let Some(clip) = intersection(damage, rect) {
-                let accent = modal_shell::accent();
+                let accent = c.accent;
                 if let Ok(mut cache) = self.ink.try_borrow_mut() {
                     cache.paint(self, dc, rect, clip, accent, true);
                 } else {

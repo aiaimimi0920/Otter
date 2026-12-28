@@ -72,6 +72,17 @@ fn surface_slider_mount_drag_coalesces_input_and_preserves_capture_on_identical_
         let (left, right, _, _) = paint::track(hwnd).unwrap();
         mouse(hwnd, WM_LBUTTONDOWN, left);
         assert_eq!(GetCapture(), hwnd);
+        let preview = (*state(hwnd)).value;
+        for mode in [
+            neuro_mini_ui::theme::Preference::Light,
+            neuro_mini_ui::theme::Preference::Dark,
+        ] {
+            crate::desktop::strip_theme::publish(mode);
+            assert_eq!(GetCapture(), hwnd);
+            assert_eq!(GetFocus(), hwnd);
+            assert_eq!((*state(hwnd)).value, preview);
+            assert!((*state(hwnd)).drag.is_some());
+        }
         window.replace(scene(50., "commit")).unwrap();
         assert_eq!(slider(&window), hwnd);
         assert_eq!(GetCapture(), hwnd);

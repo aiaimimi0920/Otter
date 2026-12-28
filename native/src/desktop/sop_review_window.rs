@@ -263,6 +263,10 @@ pub(super) unsafe fn open(doc: SopDocument, temp_dir: PathBuf) -> Option<HWND> {
         None,
     )
     .ok()?;
+    if crate::desktop::strip_theme::modeless::attach(hwnd).is_err() {
+        let _ = DestroyWindow(hwnd);
+        return None;
+    }
     crate::desktop::modal_shell::apply_dark_frame(hwnd);
     let Ok(edits) = fields::create(hwnd, instance) else {
         let _ = DestroyWindow(hwnd);

@@ -38,6 +38,7 @@ impl Mount {
         presentation: &Presentation,
         nodes: &HashMap<&str, &Node>,
         contracts: &HashMap<&str, [u8; 32]>,
+        declarations: &Declarations<'_>,
         dpi: u32,
     ) -> Result<()> {
         let previous_count = self.selects.len();
@@ -119,9 +120,9 @@ impl Mount {
                 .control_font(node.id())
                 .ok_or_else(|| Error::new(E_FAIL, "Missing Select resolved font"))?;
             field.control.set_font(dpi, font)?;
-            field
-                .control
-                .set_color(presentation.select_ink(node.id()))?;
+            let mut palette = declarations[node.id()];
+            palette.foreground = presentation.select_ink(node.id());
+            field.control.set_palette(palette)?;
             field.visible = if changed {
                 surface_edit_geometry::place(
                     field.control.hwnd()?,

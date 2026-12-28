@@ -22,13 +22,66 @@ impl Painter {
             },
             ..Default::default()
         })?;
-        let brush = rt.CreateSolidColorBrush(&color(TEXT, 1.), None)?;
+        let brush = rt.CreateSolidColorBrush(&color(current().colors().text, 1.), None)?;
         Ok(Self {
             rt,
             brush,
             dw: crate::desktop::annotation_text::shared_factory()?,
             cached: RefCell::default(),
         })
+    }
+    // Center icon and caption as one unit. Drop the icon first, then fit long translations
+    // to the compact button; keep the existing ellipsis below the minimum legible size.
+    pub(super) unsafe fn action_label(
+        &self,
+        r: Rect,
+        a: Action,
+        value: &str,
+        ink: u32,
+        active: bool,
+        primary: bool,
+    ) -> Result<()> {
+        let cx = (r.left + r.right) * 0.5;
+        let cy = (r.top + r.bottom) * 0.5;
+        let icon = |x| draw_icon(&self.rt, &self.brush, a, x, cy, color(ink, 1.), active);
+        if value.is_empty() {
+            icon(cx);
+            return Ok(());
+        }
+        let width = r.right - r.left;
+        let size = if width < 86. { 12. } else { 13. };
+        let bold = primary || active;
+        let (layout, measured) = text_layout(
+            &self.dw,
+            value,
+            size,
+            if bold { 600 } else { 400 },
+            (width - 4., r.bottom - r.top),
+            false,
+        )?;
+        if measured > width - 4. {
+            return self.label(
+                value,
+                rect(r.left + 2., r.top, r.right - 2., r.bottom),
+                ink,
+                (size * (width - 6.) / measured).max(11.),
+                bold,
+                true,
+            );
+        }
+        let mut x = cx - measured * 0.5;
+        if measured + 35. <= width {
+            icon(x - 3.);
+            x += 11.;
+        }
+        self.brush.SetColor(&color(ink, 1.));
+        self.rt.DrawTextLayout(
+            D2D_POINT_2F { x, y: r.top },
+            &layout,
+            &self.brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        );
+        Ok(())
     }
     pub(in crate::desktop::sop_review_window) unsafe fn fill(&self, r: Rect, c: u32) {
         self.brush.SetColor(&color(c, 1.));

@@ -17,6 +17,9 @@ pub(super) unsafe fn initialized(hwnd: HWND) {
     }
 }
 unsafe fn run(action: impl FnOnce(HWND) + 'static) -> Option<Visibility> {
+    run_with_extra(0, action)
+}
+unsafe fn run_with_extra(extra: usize, action: impl FnOnce(HWND) + 'static) -> Option<Visibility> {
     let app = super::super::super::tests::app();
     let mut catalog = Catalog::capture(&app.documents, &app.live_sessions, &app.workspace);
     let endpoint = &mut Rc::get_mut(&mut catalog).unwrap().endpoints[0];
@@ -24,6 +27,10 @@ unsafe fn run(action: impl FnOnce(HWND) + 'static) -> Option<Visibility> {
     endpoint.outputs = vec!["same".into()];
     endpoint.input_defaults = vec![false, true];
     endpoint.output_defaults = vec![true];
+    for i in 0..extra {
+        endpoint.outputs.push(format!("channel-{i}"));
+        endpoint.output_defaults.push(true);
+    }
     let model = Model::new(endpoint, Visibility::default());
     READY.with(|s| *s.borrow_mut() = Some(Box::new(action)));
     let result = show(app.documents[0].window.0, model, true);
@@ -87,6 +94,7 @@ fn actual_controls_edit_shared_name_both_directions_reset_and_accept() {
             let hit = pill_bounds(item, 2, list);
             let pt = ((hit.top + hit.bottom) / 2) << 16 | ((hit.left + hit.right) / 2) & 0xffff;
             SendMessageW(list, WM_LBUTTONDOWN, None, Some(LPARAM(pt as isize)));
+            crate::desktop::modal_bitmap_fixture::dialog_pair(hwnd, "port-visibility");
             assert_eq!(selected(hwnd, MODE, CB_GETCURSEL), Some(2));
             SendMessageW(child(hwnd, PORTS), LB_SETCURSEL, Some(WPARAM(2)), None);
             refresh(
@@ -102,6 +110,25 @@ fn actual_controls_edit_shared_name_both_directions_reset_and_accept() {
         .unwrap();
         assert_eq!(result.get("same"), None);
         assert_eq!(result.get("中文🙂"), Some(false));
+    }
+}
+#[test]
+fn port_theme_preserves_scroll_selection_and_uncommitted_visibility() {
+    unsafe {
+        let result = run_with_extra(40, |hwnd| {
+            let list = child(hwnd, PORTS);
+            choose(hwnd, 21, 2);
+            SendMessageW(list, LB_SETTOPINDEX, Some(WPARAM(20)), None);
+            assert_eq!(SendMessageW(list, LB_GETTOPINDEX, None, None).0, 20);
+            crate::desktop::modal_bitmap_fixture::dialog_pair(hwnd, "port-scrolled");
+            assert_eq!(child(hwnd, PORTS), list);
+            assert_eq!(SendMessageW(list, LB_GETTOPINDEX, None, None).0, 20);
+            assert_eq!(selected(hwnd, PORTS, LB_GETCURSEL), Some(21));
+            assert_eq!(selected(hwnd, MODE, CB_GETCURSEL), Some(2));
+            command(hwnd, IDOK.0);
+        })
+        .unwrap();
+        assert_eq!(result.get("channel-18"), Some(false));
     }
 }
 #[test]

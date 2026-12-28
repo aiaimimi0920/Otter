@@ -7,6 +7,7 @@ pub(super) mod layout;
 mod row_paint;
 pub(super) use layout::{compute_layout, hit_test, px, HitPart, Layout, Snapshot};
 
+use super::chrome_skin as skin;
 use icons::d2d_color;
 use std::cell::RefCell;
 use windows::{
@@ -21,17 +22,8 @@ use windows::{
     },
 };
 
-// Exact neuro-mini-ui Palette::default() and derived control tokens.
-pub(super) const SURFACE: u32 = 0x090c11;
-pub(super) const CONTROL_BASE: u32 = 0x1a2028;
-pub(super) const CONTROL_ACTIVE: u32 = 0x313b2a;
-pub(super) const SIGNAL: u32 = 0xd9ff38;
-pub(super) const TEXT_MAIN: u32 = 0xf7f8ef;
-pub(super) const TEXT_MUTED: u32 = 0x929a9f;
-pub(super) const TEXT_DISABLED: u32 = 0x555d65;
-pub(super) const DIVIDER: u32 = 0x26292c;
-pub(super) const TREE_GUIDE: u32 = 0x353c46;
-const SCROLL_THUMB: u32 = 0x43484c;
+// Legacy PropertyPanel fallbacks only. Resolve roles on every paint: the same
+// child HWND and D2D target survive a live appearance switch.
 
 pub(in crate::desktop) const fn gdi_rgb(hex: u32) -> COLORREF {
     COLORREF(((hex & 0xff) << 16) | (hex & 0xff00) | ((hex >> 16) & 0xff))
@@ -123,17 +115,19 @@ pub(super) unsafe fn paint(hdc: HDC, client: RECT, snap: &Snapshot, dpi: u32) {
     let geom = compute_layout(local, dpi);
     let s = dpi.max(96) as f32 / 96.0;
 
-    let drew_d2d = with_d2d(|rt| {
+    let surface = skin::panel();
+    let mut drew_d2d = false;
+    with_d2d(|rt| {
         if rt.BindDC(mem, &local).is_err() {
             return;
         }
-        let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(TEXT_MAIN, 1.0), None) else {
+        let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(skin::text(), 1.0), None) else {
             return;
         };
         rt.BeginDraw();
-        rt.Clear(Some(&d2d_color(SURFACE, 1.0)));
+        rt.Clear(Some(&d2d_color(surface, 1.0)));
 
-        brush.SetColor(&d2d_color(DIVIDER, 1.0));
+        brush.SetColor(&d2d_color(skin::line(), 1.0));
         let y = geom.top_divider_y as f32 + 0.5 * s;
         rt.DrawLine(
             D2D_POINT_2F { x: 0.0, y },
@@ -179,7 +173,7 @@ pub(super) unsafe fn paint(hdc: HDC, client: RECT, snap: &Snapshot, dpi: u32) {
         if let Some((_, thumb, _, _)) =
             layout::scrollbar_metrics(&geom, snap.rows.len(), snap.scroll, dpi)
         {
-            brush.SetColor(&d2d_color(SCROLL_THUMB, 1.0));
+            brush.SetColor(&d2d_color(skin::scroll(), 1.0));
             rt.FillRoundedRectangle(
                 &D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
@@ -195,13 +189,12 @@ pub(super) unsafe fn paint(hdc: HDC, client: RECT, snap: &Snapshot, dpi: u32) {
             );
         }
         rt.PopAxisAlignedClip();
-        let _ = rt.EndDraw(None, None);
+        drew_d2d = rt.EndDraw(None, None).is_ok();
     });
 
     if !drew_d2d {
-        let bg = CreateSolidBrush(gdi_rgb(SURFACE));
-        let _ = FillRect(mem, &local, bg);
-        let _ = DeleteObject(bg.into());
+        SetDCBrushColor(mem, gdi_rgb(surface));
+        FillRect(mem, &local, HBRUSH(GetStockObject(DC_BRUSH).0));
     }
 
     let _ = SetBkMode(mem, TRANSPARENT);

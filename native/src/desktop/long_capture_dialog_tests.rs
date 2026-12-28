@@ -281,6 +281,7 @@ pub(super) fn input() -> Input {
         preview: RefCell::new(None),
         error: RefCell::new(None),
         protect: false,
+        theme: neuro_mini_ui::theme::Preference::Dark,
     }
 }
 pub(super) unsafe fn hidden(input: &Input) -> crate::desktop::Window {
@@ -360,8 +361,12 @@ fn hidden_scroll_button_uses_action_source_and_manual_source_disables_it() {
 #[test]
 fn hidden_controls_capture_and_compose_using_synthetic_source() {
     unsafe {
-        let input = input();
+        let mut input = input();
+        input.theme = neuro_mini_ui::theme::Preference::Light;
         let window = hidden(&input);
+        let light = neuro_mini_ui::theme::Graphite::Light;
+        assert_eq!(crate::desktop::modal_shell::theme(window.0), Some(light));
+        crate::desktop::modal_bitmap_fixture::print(window.0, "long-manual-light");
         handle(window.0, WM_COMMAND, WPARAM(101), LPARAM(0));
         settle(window.0, &input);
         assert_eq!(input.job.borrow().snapshot().frame_count, 2);

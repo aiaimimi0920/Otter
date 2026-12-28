@@ -10,10 +10,15 @@ impl Drop for Observe {
 }
 #[test]
 fn ruler_visibility_popup_buffers_real_paint_and_accepts_keyboard_selection() {
-    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
-        let _apt = crate::desktop::Apartment::new().unwrap();
-        let f = Fixture::with_visibility(true);
-        {
+    use neuro_mini_ui::theme::{Graphite, Preference};
+    for (mode, theme, suffix) in [
+        (Preference::Dark, Graphite::Dark, ""),
+        (Preference::Light, Graphite::Light, "-light"),
+    ] {
+        crate::desktop::workspace_window_fixture::with_private_input_desktop(move || unsafe {
+            let _apt = crate::desktop::Apartment::new().unwrap();
+            crate::desktop::chrome_skin::test_mode(mode);
+            let f = Fixture::with_visibility(true);
             let id = edit_properties::RULER_VISIBILITY;
             let count = 3;
             let rows = edit_properties::rulers::visibility_entries(1).unwrap();
@@ -66,16 +71,36 @@ fn ruler_visibility_popup_buffers_real_paint_and_accepts_keyboard_selection() {
                 SendMessageW(hwnd, WM_PAINT, None, None);
             }
             assert!(frames.borrow().len() >= count + 1);
+            // The DIB stores the low three bytes of RGB in little-endian order.
+            let colors = theme.colors();
+            let panel = colors.panel.to_le_bytes();
+            let hot = colors.hot.to_le_bytes();
+            let mut hovered = [false; 3];
             for (i, (w, h, pixels)) in frames.borrow().iter().enumerate() {
+                let mut visible_ink = [0; 3];
                 for y in 0..*h {
                     let p = &pixels[((y * w + w - 3) * 4) as usize..][..3];
                     assert!(
-                        p == [24, 18, 14] || p == [44, 34, 24],
-                        "menu frame {i} row {y} leaked a non-themed background: {p:?}"
+                        p == &panel[..3] || p == &hot[..3],
+                        "{theme:?} menu frame {i} row {y} leaked a non-themed background: {p:?}"
                     );
+                    let item = (y / row) as usize;
+                    hovered[item] |= p == &hot[..3];
+                    // Sample inside the mark column, excluding the hover stripe and label.
+                    for x in row / 4..row {
+                        let ink = &pixels[((y * w + x) * 4) as usize..][..3];
+                        if ink.iter().zip(p).all(|(a, b)| a.abs_diff(*b) >= 100) {
+                            visible_ink[item] += 1;
+                        }
+                    }
                 }
+                assert!(
+                    visible_ink.iter().all(|&n| n >= 8),
+                    "{theme:?} frame {i}: insufficient ruler icon contrast: {visible_ink:?}"
+                );
                 if let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") {
-                    let path = std::path::Path::new(&dir).join(format!("ruler-menu-{id}-{i}.png"));
+                    let path =
+                        std::path::Path::new(&dir).join(format!("ruler-menu-{id}-{i}{suffix}.png"));
                     let file = std::fs::File::create_new(path).unwrap();
                     let mut png = png::Encoder::new(file, *w as u32, *h as u32);
                     png.set_color(png::ColorType::Rgb);
@@ -86,6 +111,7 @@ fn ruler_visibility_popup_buffers_real_paint_and_accepts_keyboard_selection() {
                     png.write_header().unwrap().write_image_data(&rgb).unwrap();
                 }
             }
+            assert_eq!(hovered, [true; 3], "{theme:?} menu hover");
             for _ in 1..count {
                 menu.key(VK_UP.0 as u32).unwrap();
             }
@@ -93,8 +119,8 @@ fn ruler_visibility_popup_buffers_real_paint_and_accepts_keyboard_selection() {
             assert_eq!(menu.take_command(), Some(1));
             drop(menu);
             assert!(!IsWindow(Some(hwnd)).as_bool());
-        }
-    });
+        });
+    }
 }
 #[test]
 fn ruler_single_toolbar_click_updates_only_current_pin_and_queues_settings() {

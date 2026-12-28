@@ -1,6 +1,17 @@
 //! Two hosts for one parameter transaction owner: a complete local Art panel or multiline children in a port strip.
 use super::*;
 
+impl desktop::strip_theme::Themed for Ui {
+    unsafe fn repaint(&self, _: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        let hwnd = self.hwnd.get();
+        if !self.closed.get()
+            && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == self as *const Ui as isize
+        {
+            RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN).ok()?;
+        }
+        Ok(())
+    }
+}
 impl Ui {
     pub(super) fn capture(&self, state: &State) -> model::Model {
         model::Model::capture(state)
@@ -115,6 +126,7 @@ impl Panel {
         }
         desktop::tool_panel::font::update(hwnd, GetDpiForWindow(hwnd))?;
         controls::rebuild(&panel.ui)?;
+        desktop::strip_theme::watch(&panel.ui)?;
         if panel.ui.state().is_none() || !IsWindow(Some(hwnd)).as_bool() {
             return Err(Error::new(
                 E_HANDLE,

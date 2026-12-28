@@ -3,6 +3,15 @@ use super::*;
 
 struct Keys([u8; 256]);
 impl Keys {
+    unsafe fn ctrl() -> Self {
+        // Focus transitions may update the thread keyboard state. Set it after focus.
+        let keys = Self::held(&[VK_CONTROL]);
+        assert!(GetKeyState(VK_CONTROL.0.into()) < 0);
+        assert!(GetKeyState(VK_SHIFT.0.into()) >= 0);
+        assert!(GetKeyState(VK_MENU.0.into()) >= 0);
+        keys
+    }
+
     unsafe fn held(held: &[VIRTUAL_KEY]) -> Self {
         let mut original = [0; 256];
         GetKeyboardState(&mut original).unwrap();
@@ -354,28 +363,35 @@ fn stale_panel_owner_identity_does_not_toggle_or_consume_foreign_child_input() {
 
 #[test]
 fn ctrl_c_from_toolbar_button_copies_only_its_pin_and_repeat_does_not_start_work() {
-    unsafe {
-        let _keys = Keys::held(&[VK_CONTROL]);
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let f = Fixture::new();
         let other = Fixture::new();
-        f.key(0x45, false);
+        {
+            let _keys = Keys::ctrl();
+            f.key(0x45, false);
+        }
         let button = GetDlgItem(Some(f.panel.0), 0x6101).unwrap();
         SetFocus(Some(button)).unwrap();
+        assert_eq!(GetFocus(), button);
+        let _keys = Keys::ctrl();
         let repeat = f.message(button, 0x43, true);
         assert!(super::super::translate(&f.state, &repeat));
         assert!(f.state.copy_job.borrow().is_none());
         let key = f.message(button, 0x43, false);
         assert!(!super::super::translate(&other.state, &key));
+        assert!(f.state.copy_job.borrow().is_none());
+        assert!(other.state.copy_job.borrow().is_none());
+        assert!(GetKeyState(VK_CONTROL.0.into()) < 0);
         assert!(super::super::translate(&f.state, &key));
         assert!(f.state.copy_job.borrow().is_some());
         assert!(other.state.copy_job.borrow().is_none());
         crate::desktop::copy_job::cancel(&f.state);
-    }
+    });
 }
 
 #[test]
 fn ctrl_c_keeps_edit_text_copy_but_reaches_canvas_after_direct_activation() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let f = Fixture::new();
         {
             let _keys = Keys::held(&[]);
@@ -388,8 +404,9 @@ fn ctrl_c_keeps_edit_text_copy_but_reaches_canvas_after_direct_activation() {
             i32::from(crate::desktop::edit_properties::WIDTH) * 4,
         )
         .unwrap();
-        let _keys = Keys::held(&[VK_CONTROL]);
         SetFocus(Some(edit)).unwrap();
+        assert_eq!(GetFocus(), edit);
+        let keys = Keys::ctrl();
         assert!(!crate::desktop::clipboard_input::translate(
             f.owner.0,
             &f.message(edit, 0x43, false)
@@ -398,6 +415,7 @@ fn ctrl_c_keeps_edit_text_copy_but_reaches_canvas_after_direct_activation() {
             f.state.copy_job.borrow().is_none(),
             "text Ctrl+C must not copy the image"
         );
+        drop(keys);
         for msg in [WM_NCLBUTTONDOWN, WM_NCRBUTTONDOWN] {
             let _ = SetFocus(Some(edit));
             SendMessageW(
@@ -408,10 +426,11 @@ fn ctrl_c_keeps_edit_text_copy_but_reaches_canvas_after_direct_activation() {
             );
             assert_eq!(GetFocus(), f.owner.0);
         }
+        let _keys = Keys::ctrl();
         f.key(0x43, true);
         assert!(f.state.copy_job.borrow().is_none());
         f.key(0x43, false);
         assert!(f.state.copy_job.borrow().is_some());
         crate::desktop::copy_job::cancel(&f.state);
-    }
+    });
 }

@@ -18,6 +18,8 @@ use windows::{
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
 };
+#[path = "tile_terminal_chrome.rs"]
+mod chrome;
 #[path = "tile_manager.rs"]
 mod manager;
 #[path = "tile_output_owner.rs"]
@@ -56,8 +58,9 @@ pub fn run(command: Command) -> Result<()> {
     else {
         unreachable!()
     };
+    // Neither the manager nor its output child initializes a workspace.
     super::settings_startup::resolve_in_profile(None, false, profile.as_deref())?
-        .install_language()?;
+        .install_startup_ui()?;
     let name = format!(
         "Local\\Otter.Native.Tile.{}",
         output.as_deref().unwrap_or("control")

@@ -126,6 +126,7 @@ pub(super) unsafe fn draw_preview_badges(item: &DRAWITEMSTRUCT, dim_txt: String,
         right,
         bottom,
     };
+    let c = crate::desktop::strip_theme::current().colors();
     let mut badges = [
         (
             mk(
@@ -134,7 +135,7 @@ pub(super) unsafe fn draw_preview_badges(item: &DRAWITEMSTRUCT, dim_txt: String,
                 (rect.left + p(10) + dim_w).min(rect.right - p(10)),
                 rect.bottom - p(10),
             ),
-            0xF7F8EF,
+            c.text,
             dim_txt,
         ),
         (
@@ -144,7 +145,7 @@ pub(super) unsafe fn draw_preview_badges(item: &DRAWITEMSTRUCT, dim_txt: String,
                 rect.right - p(10),
                 rect.bottom - p(10),
             ),
-            0xD9FF38,
+            c.accent,
             tag.to_owned(),
         ),
     ];
@@ -152,7 +153,7 @@ pub(super) unsafe fn draw_preview_badges(item: &DRAWITEMSTRUCT, dim_txt: String,
         if label.is_empty() {
             continue;
         }
-        modal_shell::aa::rounded(dc, *badge_rc, p(6), 0x090C11, 0x292C31);
+        modal_shell::aa::rounded(dc, *badge_rc, p(6), c.low, c.line);
         SetTextColor(dc, modal_shell::bgr(*fg));
         let mut wide: Vec<_> = label.encode_utf16().collect();
         DrawTextW(

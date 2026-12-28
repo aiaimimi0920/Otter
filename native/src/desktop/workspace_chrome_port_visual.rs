@@ -173,6 +173,19 @@ pub(super) fn label_hit(ui: &Ui, port: Port, point: Point) -> bool {
             && !side.action_contains(port.index, &layout, point)
     })
 }
+// Both port rows and their group backgrounds share this lazy, UI-thread painter.
+pub(super) fn painter(ui: &Ui) -> Result<std::cell::RefMut<'_, neuro_mini_ui::CapsulePainter>> {
+    let mut slot = ui.port_painter.borrow_mut();
+    if slot.is_none() {
+        *slot = Some(neuro_mini_ui::CapsulePainter::new()?);
+    }
+    if let Some(p) = slot.as_mut() {
+        p.set_theme(desktop::strip_theme::current());
+    }
+    Ok(std::cell::RefMut::map(slot, |p| {
+        p.as_mut().expect("initialized capsule painter")
+    }))
+}
 pub(super) unsafe fn paint(hwnd: HWND, ui: &Ui, dc: HDC, origin: POINT) -> Result<()> {
     let binding = ui
         .input_windows
@@ -196,11 +209,7 @@ pub(super) unsafe fn paint(hwnd: HWND, ui: &Ui, dc: HDC, origin: POINT) -> Resul
         Side::Input => &entry.input_presentation,
         Side::Output => &entry.output_presentation,
     };
-    if ui.port_painter.borrow().is_none() {
-        *ui.port_painter.borrow_mut() = Some(neuro_mini_ui::CapsulePainter::new()?);
-    }
-    let mut painter = ui.port_painter.borrow_mut();
-    let painter = painter.as_mut().expect("port painter was prepared");
+    let mut painter = painter(ui)?;
     let geometry = SideGeometry::new(ui, &node, side);
     for (index, appearance) in appearances.iter().enumerate() {
         let port = geometry.port(index);
@@ -257,7 +266,7 @@ pub(super) unsafe fn paint(hwnd: HWND, ui: &Ui, dc: HDC, origin: POINT) -> Resul
     }
     if side == Side::Input && parameter_rail::active(ui, &node) {
         if let Some(rail) = geometry.rail {
-            rail.paint_scrollbar(dc, (origin.x, origin.y));
+            rail.paint_scrollbar_themed(dc, (origin.x, origin.y), desktop::strip_theme::current());
         }
     }
     Ok(())

@@ -99,69 +99,80 @@ pub(super) unsafe fn install(h: HWND, d: &Dialog<'_>) -> Result<()> {
     )
     .ok()
 }
-unsafe fn paint(h: HWND, d: &Dialog<'_>, bounds: RECT, current: bool) {
-    use crate::desktop::modal_shell;
-    let mut ps = PAINTSTRUCT::default();
-    let dc = BeginPaint(h, &mut ps);
-    if !dc.is_invalid() {
-        let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-        SetDCBrushColor(dc, modal_shell::bgr(0x141922));
-        FillRect(dc, &bounds, brush);
-        if current {
-            if let Block::Table(g) = &d.blocks[d.index.get()] {
-                let sheet = d.sheet.get();
-                let (rows, cols) = g.size();
-                let font = SendMessageW(h, WM_GETFONT, None, None);
-                let old = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
-                let _ = SetBkMode(dc, TRANSPARENT);
-                for ([r, c], rect) in sheet.slots([rows, cols], bounds) {
-                    let selected = sheet
-                        .range
-                        .is_some_and(|[t, l, b, e]| (t..b).contains(&r) && (l..e).contains(&c));
-                    let (bg_rgb, border_rgb, fg_rgb) = if selected {
-                        (0x2B3620, modal_shell::accent(), modal_shell::accent())
-                    } else {
-                        (
-                            modal_shell::BG_CARD,
-                            modal_shell::BORDER_FIELD,
-                            modal_shell::text_main(),
-                        )
-                    };
-                    SetDCBrushColor(dc, modal_shell::bgr(bg_rgb));
+unsafe fn draw(h: HWND, d: &Dialog<'_>, bounds: RECT, current: bool, dc: HDC) {
+    use crate::desktop::modal_shell::{aa::mix, bgr, px};
+    let saved = SaveDC(dc);
+    if saved == 0 {
+        return;
+    }
+    let colors = crate::desktop::strip_theme::current().colors();
+    let tint = mix(colors.panel, colors.accent, 14, 100);
+    let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
+    SetDCBrushColor(dc, bgr(colors.panel));
+    FillRect(dc, &bounds, brush);
+    let mut selection = None;
+    if current {
+        if let Block::Table(g) = &d.blocks[d.index.get()] {
+            let sheet = d.sheet.get();
+            let (rows, cols) = g.size();
+            let padding = px(h, 4);
+            let font = SendMessageW(h, WM_GETFONT, None, None);
+            SelectObject(dc, HGDIOBJ(font.0 as *mut _));
+            let _ = SetBkMode(dc, TRANSPARENT);
+            let _ = SetTextColor(dc, bgr(colors.text));
+            for ([r, c], rect) in sheet.slots([rows, cols], bounds) {
+                if sheet
+                    .range
+                    .is_some_and(|[t, l, b, e]| (t..b).contains(&r) && (l..e).contains(&c))
+                {
+                    // Slots are row-major: outline the visible intersection once, not every cell.
+                    let area = selection.get_or_insert(rect);
+                    area.right = rect.right;
+                    area.bottom = rect.bottom;
+                    SetDCBrushColor(dc, bgr(tint));
                     FillRect(dc, &rect, brush);
-                    SetDCBrushColor(dc, modal_shell::bgr(border_rgb));
-                    FrameRect(dc, &rect, brush);
-                    let _ = SetTextColor(dc, modal_shell::bgr(fg_rgb));
-                    let mut body = RECT {
-                        left: rect.left + 3,
-                        right: rect.right - 3,
-                        ..rect
-                    };
-                    let mut label = g
-                        .at(r, c)
-                        .unwrap()
-                        .chars()
-                        .take(64)
-                        .map(|v| if v.is_control() { ' ' } else { v })
-                        .collect::<String>()
-                        .encode_utf16()
-                        .collect::<Vec<_>>();
-                    DrawTextW(
-                        dc,
-                        &mut label,
-                        &mut body,
-                        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-                    );
                 }
-                if !old.is_invalid() {
-                    SelectObject(dc, old);
-                }
+                SetDCBrushColor(dc, bgr(colors.line));
+                FrameRect(dc, &rect, brush);
+                let mut body = RECT {
+                    left: rect.left + padding,
+                    right: rect.right - padding,
+                    ..rect
+                };
+                // Empty slots still get their fill and frame, but have no UTF-16 buffer
+                // to pass to DrawTextW.
+                let Some(value) = g.at(r, c).filter(|v| !v.is_empty()) else {
+                    continue;
+                };
+                let mut label = value
+                    .chars()
+                    .take(64)
+                    .map(|v| if v.is_control() { ' ' } else { v })
+                    .collect::<String>()
+                    .encode_utf16()
+                    .collect::<Vec<_>>();
+                DrawTextW(
+                    dc,
+                    &mut label,
+                    &mut body,
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
             }
         }
-        SetDCBrushColor(dc, modal_shell::bgr(modal_shell::BORDER_FIELD));
-        FrameRect(dc, &bounds, brush);
     }
-    let _ = EndPaint(h, &ps);
+    SetDCBrushColor(dc, bgr(colors.edge));
+    FrameRect(dc, &bounds, brush);
+    if let Some(mut area) = selection {
+        SetDCBrushColor(dc, bgr(colors.accent));
+        for _ in 0..px(h, 2) {
+            FrameRect(dc, &area, brush);
+            area.left += 1;
+            area.top += 1;
+            area.right -= 1;
+            area.bottom -= 1;
+        }
+    }
+    let _ = RestoreDC(dc, saved);
 }
 unsafe extern "system" fn proc(
     h: HWND,
@@ -177,6 +188,20 @@ unsafe extern "system" fn proc(
     }
     if msg == WM_NCHITTEST {
         return LRESULT(HTCLIENT as isize);
+    }
+    // Only synthetic fixtures may paint into an external DC. The product keeps its
+    // protected WM_PAINT-only path even when a caller asks to print the grid.
+    #[cfg(test)]
+    if matches!(msg, WM_PRINT | WM_PRINTCLIENT) && wp.0 != 0 {
+        let d = &*(data as *const Dialog);
+        let mut bounds = RECT::default();
+        if GetClientRect(h, &mut bounds).is_ok()
+            && GetParent(h).is_ok_and(|parent| protected(parent).is_ok())
+            && (d.current)()
+        {
+            draw(h, d, bounds, true, HDC(wp.0 as _));
+        }
+        return LRESULT(0);
     }
     if !matches!(
         msg,
@@ -194,7 +219,12 @@ unsafe extern "system" fn proc(
     }
     let current = (d.current)();
     if msg == WM_PAINT {
-        paint(h, d, bounds, current);
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(h, &mut ps);
+        if !dc.is_invalid() {
+            draw(h, d, bounds, current, dc);
+        }
+        let _ = EndPaint(h, &ps);
     }
     if !current {
         if let Ok(parent) = GetParent(h) {

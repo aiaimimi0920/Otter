@@ -79,7 +79,7 @@ fn naming_vault_rows_and_general_ai_vision_row_fit_and_toggle_cleanly() {
     state.page = Page::General;
     state.scroll = 320;
     let glay = compute_layout(&state, client, 96);
-    assert_eq!(glay.rows.len(), 14);
+    assert_eq!(glay.rows.len(), 15);
     for hit in [
         Hit::AiEdgeOriginal,
         Hit::AiEdgeOptimal1568,

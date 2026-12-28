@@ -74,6 +74,79 @@ fn select_menu_owns_real_items_checks_source_and_escapes_remote_control_text() {
     drop(m);
     assert!(!unsafe { IsMenu(handle) }.as_bool());
 }
+
+#[test]
+fn tile_graphite_value_menu_paints_the_checked_source_and_esc_does_not_submit() {
+    use crate::{
+        desktop::strip_theme,
+        native_menu::{cascade::Cascade, panel::PAINT_OBSERVER},
+    };
+    use neuro_mini_ui::theme::Preference;
+    use std::{cell::RefCell, rc::Rc};
+    use windows::Win32::Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*};
+    struct Observe;
+    impl Drop for Observe {
+        fn drop(&mut self) {
+            PAINT_OBSERVER.with_borrow_mut(|slot| *slot = None);
+        }
+    }
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _com = Apartment::new();
+        let mut scene = select();
+        scene["props"]["options"] = serde_json::json!([
+            {"value":"a","label":"自然"}, {"value":"b","label":"冷调"},
+            {"value":"c","label":"暖调"}, {"value":"d","label":"黑白"}
+        ]);
+        let f = fixture(scene);
+        let w = window(&f);
+        let field = crate::tile_surface_value::tests::field(&f);
+        let Control::Select(options) = field.control else {
+            panic!()
+        };
+        let m = menu(&options, field.selection).unwrap();
+        let rows = crate::native_menu::snapshot(m.0).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].command, 1);
+        assert!(rows[0].checked && rows[1..].iter().all(|row| !row.checked));
+        let mut cascade = Cascade::test_open_slim(w.hwnd, rows, POINT { x: 100, y: 100 }).unwrap();
+        let h = cascade.test_root().unwrap();
+        let frame = Rc::new(RefCell::new(None));
+        let saved = frame.clone();
+        let _guard = Observe;
+        PAINT_OBSERVER.with_borrow_mut(|slot| {
+            *slot = Some(Box::new(move |dc, r| {
+                // Only the backing buffer from this private menu's WM_PAINT.
+                let size = D2D_SIZE_U {
+                    width: r.right as u32,
+                    height: r.bottom as u32,
+                };
+                let dib = crate::software_dib::Bitmap::new(size).unwrap();
+                BitBlt(dib.dc(), 0, 0, r.right, r.bottom, Some(dc), 0, 0, SRCCOPY).unwrap();
+                *saved.borrow_mut() = Some((size, dib));
+            }));
+        });
+        for (mode, suffix) in [(Preference::Light, "light"), (Preference::Dark, "dark")] {
+            strip_theme::publish(mode);
+            InvalidateRect(Some(h), None, true).ok().unwrap();
+            SendMessageW(h, WM_PAINT, None, None);
+            let (size, dib) = frame.borrow_mut().take().unwrap();
+            let mut bytes = vec![0; (size.width * size.height * 4) as usize];
+            dib.copy_into(&mut bytes).unwrap();
+            let panel = strip_theme::current().colors().panel.to_le_bytes();
+            let pixels: Vec<[u8; 4]> = bytes
+                .chunks_exact(4)
+                .map(|p| p.try_into().unwrap())
+                .collect();
+            assert!(pixels.iter().filter(|p| p[..3] == panel[..3]).count() > pixels.len() / 4);
+            strip_theme::samples::save_pixels(&format!("tile-values-{suffix}"), size, &pixels);
+        }
+        cascade.key(27).unwrap();
+        assert!(cascade.take_command().is_none());
+        drop(cascade);
+        assert!(!IsWindow(Some(h)).as_bool());
+        assert!(!queued(&f));
+    });
+}
 #[test]
 fn changed_paint_focus_loss_and_cancel_mode_retire_the_pressed_field() {
     let _com = Apartment::new();

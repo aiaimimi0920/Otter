@@ -1,9 +1,9 @@
-//! Direct2D + ClearType offscreen painter and dark owner-drawn menus (`+` and `预设流程`)
-//! for the top-level solid `#181e29` AI dialog composer capsule.
+//! AI composer chrome and compact neuro-mini menus.
 use super::super::{
     layout::{compute_composer_layout, preset_label, ComposerHit},
-    ComposerRoute, BORDER_FOCUS,
+    ComposerRoute,
 };
+use crate::desktop::chrome_skin as skin;
 use crate::{
     ai_flow_contract::PresetFlow,
     desktop::{
@@ -16,22 +16,13 @@ use crate::{
 use windows::Win32::{
     Foundation::*,
     Graphics::{Direct2D::Common::*, Direct2D::*, Gdi::*},
-    UI::{
-        Controls::{DRAWITEMSTRUCT, ODS_SELECTED},
-        HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::SetFocus,
-        WindowsAndMessaging::*,
-    },
+    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
 };
 
 pub(super) struct MenuItemSpec {
     pub id: usize,
     pub label: String,
     pub checked: bool,
-}
-
-thread_local! {
-    static ACTIVE_MENU_ITEMS: std::cell::RefCell<Vec<MenuItemSpec>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn d2d_rc(r: RECT) -> D2D_RECT_F {
@@ -80,12 +71,13 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
     let mem = CreateCompatibleDC(Some(hdc));
     let bmp = CreateCompatibleBitmap(hdc, w, h);
     let old = SelectObject(mem, bmp.into());
-    FillRect(mem, &rc, route.bg_brush);
+    SetDCBrushColor(mem, gdi_rgb(skin::panel()));
+    FillRect(mem, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
 
     let _ = with_d2d(|rt| {
         if rt.BindDC(mem, &rc).is_ok() {
             rt.BeginDraw();
-            if let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(BORDER_FOCUS, 1.0), None) {
+            if let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(skin::accent(), 1.0), None) {
                 let rad = 13.0 * s;
                 rt.DrawRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
@@ -110,9 +102,19 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
                         radiusX: 4.0 * s,
                         radiusY: 4.0 * s,
                     };
-                    brush.SetColor(&d2d_color(if chip_hot { 0x242114 } else { 0x111722 }, 1.0));
+                    brush.SetColor(&d2d_color(
+                        if chip_hot { skin::hot() } else { skin::low() },
+                        1.0,
+                    ));
                     rt.FillRoundedRectangle(&rr, &brush);
-                    brush.SetColor(&d2d_color(if chip_hot { 0xffd438 } else { 0x2c3a4f }, 1.0));
+                    brush.SetColor(&d2d_color(
+                        if chip_hot {
+                            skin::accent()
+                        } else {
+                            skin::edge()
+                        },
+                        1.0,
+                    ));
                     rt.DrawRoundedRectangle(&rr, &brush, 1.1 * s, None);
                 }
 
@@ -132,16 +134,20 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
                     radiusY: 12.0 * s,
                 };
                 let flow_bg = if flow_hot {
-                    0x2b374a
+                    skin::hot()
                 } else if flow_active {
-                    0x1f2a18
+                    skin::down()
                 } else {
-                    0x222b3a
+                    skin::control()
                 };
                 brush.SetColor(&d2d_color(flow_bg, 1.0));
                 rt.FillRoundedRectangle(&flow_rr, &brush);
                 brush.SetColor(&d2d_color(
-                    if flow_active { 0x7ea320 } else { 0x334257 },
+                    if flow_active {
+                        skin::accent()
+                    } else {
+                        skin::edge()
+                    },
                     1.0,
                 ));
                 rt.DrawRoundedRectangle(&flow_rr, &brush, 1.0 * s, None);
@@ -152,9 +158,9 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
                         radiusX: 12.0 * s,
                         radiusY: 12.0 * s,
                     };
-                    brush.SetColor(&d2d_color(0x141b26, 1.0));
+                    brush.SetColor(&d2d_color(skin::field(), 1.0));
                     rt.FillRoundedRectangle(&st_rr, &brush);
-                    brush.SetColor(&d2d_color(0x334257, 1.0));
+                    brush.SetColor(&d2d_color(skin::edge(), 1.0));
                     rt.DrawRoundedRectangle(&st_rr, &brush, 1.0 * s, None);
                 }
 
@@ -187,7 +193,7 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
             bottom: uid_rc.bottom,
         };
         let _ = SelectObject(mem, mono.into());
-        draw_txt(mem, uid, uid_box, 0xffd438, DT_LEFT);
+        draw_txt(mem, uid, uid_box, skin::accent(), DT_LEFT);
         let _ = SelectObject(mem, font.into());
         let lbl_box = RECT {
             left: (uid_box.right + dip_px(2, dpi)).min(c.insert.right),
@@ -195,13 +201,19 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
             right: c.insert.right,
             bottom: c.insert.bottom,
         };
-        draw_txt(mem, label, lbl_box, 0x9fb1c7, DT_LEFT | DT_END_ELLIPSIS);
+        draw_txt(
+            mem,
+            label,
+            lbl_box,
+            skin::muted(),
+            DT_LEFT | DT_END_ELLIPSIS,
+        );
         let rm_hot = hover == Some(ComposerHit::ChipRemove(c.index));
         draw_txt(
             mem,
             "×",
             c.remove,
-            if rm_hot { 0xffffff } else { 0x6f7e91 },
+            if rm_hot { skin::text() } else { skin::dim() },
             DT_CENTER,
         );
     }
@@ -215,9 +227,9 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
         &flow_txt,
         fb,
         if preset != PresetFlow::None {
-            0xe9ff8a
+            skin::accent()
         } else {
-            0xdce6f4
+            skin::text()
         },
         DT_CENTER | DT_END_ELLIPSIS,
     );
@@ -226,14 +238,14 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
         (lay.stepper_box, preset)
     {
         let m_fg = if hover == Some(ComposerHit::LayerMinus) {
-            0xffffff
+            skin::text()
         } else {
-            0x9fb1c7
+            skin::muted()
         };
         let p_fg = if hover == Some(ComposerHit::LayerPlus) {
-            0xffffff
+            skin::text()
         } else {
-            0x9fb1c7
+            skin::muted()
         };
         draw_txt(mem, "−", minus, m_fg, DT_CENTER);
         draw_txt(mem, "+", plus, p_fg, DT_CENTER);
@@ -244,7 +256,7 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
             bottom: pill.bottom,
         };
         let cnt_txt = ui_text::format1("pin-ai-layer-count", "count", u64::from(count));
-        draw_txt(mem, &cnt_txt, mid, 0xe9ff8a, DT_CENTER);
+        draw_txt(mem, &cnt_txt, mid, skin::accent(), DT_CENTER);
     }
     let hint = route.mask_hint.get();
     if hint {
@@ -260,7 +272,7 @@ pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
             mem,
             ui_text::text("pin-ai-mask-send"),
             rc,
-            0x9fb1c7,
+            skin::muted(),
             DT_CENTER,
         );
     }
@@ -288,11 +300,14 @@ unsafe fn paint_plus_circle(
         radiusX: cr,
         radiusY: cr,
     };
-    brush.SetColor(&d2d_color(if hot { 0x2d394d } else { 0x222b3a }, 1.0));
+    brush.SetColor(&d2d_color(
+        if hot { skin::hot() } else { skin::control() },
+        1.0,
+    ));
     rt.FillEllipse(&el, brush);
-    brush.SetColor(&d2d_color(0x334257, 1.0));
+    brush.SetColor(&d2d_color(skin::edge(), 1.0));
     rt.DrawEllipse(&el, brush, 1.0 * s, None);
-    brush.SetColor(&d2d_color(0xdce6f4, 1.0));
+    brush.SetColor(&d2d_color(skin::text(), 1.0));
     let arm = 4.2 * s;
     rt.DrawLine(
         D2D_POINT_2F { x: cx - arm, y: cy },
@@ -322,11 +337,11 @@ unsafe fn paint_submit_circle(
     let cy = (rc.top + rc.bottom) as f32 * 0.5;
     let cr = (rc.right - rc.left) as f32 * 0.5;
     let bg = if !has_text {
-        0x252e3d
+        skin::control()
     } else if hot {
-        0xffffff
+        skin::accent()
     } else {
-        0xe5edf8
+        skin::switch_on()
     };
     brush.SetColor(&d2d_color(bg, 1.0));
     rt.FillEllipse(
@@ -337,7 +352,14 @@ unsafe fn paint_submit_circle(
         },
         brush,
     );
-    brush.SetColor(&d2d_color(if has_text { 0x0b1017 } else { 0x637286 }, 1.0));
+    brush.SetColor(&d2d_color(
+        if has_text {
+            skin::thumb_on()
+        } else {
+            skin::disabled()
+        },
+        1.0,
+    ));
     let aw = 4.5 * s;
     rt.DrawLine(
         D2D_POINT_2F { x: cx - aw, y: cy },
@@ -368,81 +390,76 @@ unsafe fn paint_submit_circle(
     );
 }
 
-pub(super) unsafe fn show_dark_menu(
+pub(super) unsafe fn show_menu(
     hwnd: HWND,
     route: &ComposerRoute,
     anchor: RECT,
     items: Vec<MenuItemSpec>,
 ) -> Option<usize> {
-    let Ok(menu) = CreatePopupMenu() else {
-        return None;
+    use super::super::{
+        ACT_PICK_FILE, ACT_PICK_LAYER, ACT_PICK_PIN, ACT_PRESET_EXTRACT, ACT_PRESET_FILL,
+        ACT_PRESET_MASK, ACT_PRESET_NONE, ACT_PRESET_SPLIT,
     };
-    let bg_brush = CreateSolidBrush(gdi_rgb(0x111722));
-    let info = MENUINFO {
-        cbSize: size_of::<MENUINFO>() as u32,
-        fMask: MIM_BACKGROUND | MIM_APPLYTOSUBMENUS,
-        hbrBack: bg_brush,
-        ..Default::default()
-    };
-    let _ = SetMenuInfo(menu, &info);
-    ACTIVE_MENU_ITEMS.with(|slot| *slot.borrow_mut() = items);
-    ACTIVE_MENU_ITEMS.with(|slot| {
-        for (idx, item) in slot.borrow().iter().enumerate() {
-            let _ = AppendMenuW(
-                menu,
-                MF_OWNERDRAW,
-                item.id,
-                windows::core::PCWSTR(idx as *const u16),
-            );
-        }
-    });
-    let mut pt = POINT {
+    let mut top = POINT {
         x: anchor.left,
-        y: anchor.bottom + 4,
+        y: anchor.top,
     };
-    let _ = ClientToScreen(hwnd, &mut pt);
+    let mut bottom = POINT {
+        x: anchor.right,
+        y: anchor.bottom,
+    };
+    if !ClientToScreen(hwnd, &mut top).as_bool() || !ClientToScreen(hwnd, &mut bottom).as_bool() {
+        return None;
+    }
+    let anchor = RECT {
+        left: top.x,
+        top: top.y,
+        right: bottom.x,
+        bottom: bottom.y,
+    };
+    let entries = items
+        .into_iter()
+        .map(|item| {
+            let path = match item.id {
+                ACT_PICK_PIN => "M8 3H16L15 10L19 14H5L9 10ZM12 14V21",
+                ACT_PICK_LAYER => "M3 8L12 3L21 8L12 13ZM3 12L12 17L21 12M3 16L12 21L21 16",
+                ACT_PICK_FILE => "M3 4H21V20H3ZM3 17L9 11L13 15L16 12L21 17M15 8H17",
+                ACT_PRESET_NONE => "M5 5H19V19H5ZM5 19L19 5",
+                ACT_PRESET_SPLIT => "M3 4H10V20H3ZM14 4H21V20H14Z",
+                ACT_PRESET_FILL => "M4 12L13 3L21 11L12 20ZM6 14H18M6 4L12 10",
+                ACT_PRESET_EXTRACT => "M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15M8 8H16V16H8Z",
+                ACT_PRESET_MASK => "M4 20L5 15L16 4L20 8L9 19ZM13 7L17 11M14 20H21",
+                _ => return None,
+            };
+            Some(neuro_mini_ui::MenuItem {
+                id: u16::try_from(item.id).ok()?,
+                label: item.label,
+                shortcut: String::new(),
+                icon: neuro_mini_ui::Icon::stroke(path),
+                selected: item.checked,
+                enabled: true,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
     route.in_menu.set(true);
-    let chosen = TrackPopupMenuEx(
-        menu,
-        (TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON).0,
-        pt.x,
-        pt.y,
-        hwnd,
-        None,
-    );
+    let result = crate::desktop::strip_theme::track_menu(hwnd, anchor, entries, false);
     route.in_menu.set(false);
-    let _ = DestroyMenu(menu);
-    let _ = DeleteObject(bg_brush.into());
-    ACTIVE_MENU_ITEMS.with(|slot| slot.borrow_mut().clear());
+    // Never reactivate a retired editor or take focus back after an application switch.
     let edit = route.edit.get();
-    if !edit.is_invalid() && IsWindowVisible(hwnd).as_bool() {
+    if route.hwnd.get() == hwnd
+        && IsWindowVisible(hwnd).as_bool()
+        && GetForegroundWindow() == hwnd
+        && !edit.is_invalid()
+        && IsChild(hwnd, edit).as_bool()
+    {
         let _ = SetFocus(Some(edit));
     }
-    (chosen.0 != 0).then_some(chosen.0 as usize)
-}
-
-pub(super) unsafe fn draw_menu_item(hwnd: HWND, route: &ComposerRoute, dis: &DRAWITEMSTRUCT) {
-    let idx = dis.itemData;
-    let selected = (dis.itemState.0 & ODS_SELECTED.0) != 0;
-    let bg = CreateSolidBrush(gdi_rgb(if selected { 0x1e2838 } else { 0x111722 }));
-    FillRect(dis.hDC, &dis.rcItem, bg);
-    let _ = DeleteObject(bg.into());
-    ACTIVE_MENU_ITEMS.with(|slot| {
-        if let Some(item) = slot.borrow().get(idx) {
-            SetBkMode(dis.hDC, TRANSPARENT);
-            let old_f = SelectObject(dis.hDC, route.font.get().into());
-            let dpi = GetDpiForWindow(hwnd).max(96);
-            let mut rc = dis.rcItem;
-            rc.left += dip_px(10, dpi);
-            rc.right -= dip_px(8, dpi);
-            let fg = if item.checked { 0xd9ff38 } else { 0xdce6f4 };
-            let text = if item.checked {
-                format!("✓ {}", item.label)
-            } else {
-                item.label.clone()
-            };
-            draw_txt(dis.hDC, &text, rc, fg, DT_LEFT | DT_END_ELLIPSIS);
-            let _ = SelectObject(dis.hDC, old_f);
+    match result {
+        Ok(id) if route.hwnd.get() == hwnd => id.map(usize::from),
+        Ok(_) => None,
+        Err(err) => {
+            eprintln!("composer-menu: {err}");
+            None
         }
-    });
+    }
 }

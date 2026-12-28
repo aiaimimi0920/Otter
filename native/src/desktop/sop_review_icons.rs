@@ -71,6 +71,7 @@ pub(super) unsafe fn draw_icon(
     cx: f32,
     cy: f32,
     color: D2D1_COLOR_F,
+    active: bool,
 ) {
     brush.SetColor(&color);
     let pt = |dx: f32, dy: f32| D2D_POINT_2F {
@@ -119,57 +120,27 @@ pub(super) unsafe fn draw_icon(
             );
         }
         ReviewAction::ToggleCrop => {
-            target.DrawRectangle(
-                &D2D_RECT_F {
-                    left: cx - 5.5,
-                    top: cy - 4.5,
-                    right: cx + 5.5,
-                    bottom: cy + 4.5,
-                },
-                brush,
-                1.35,
-                None,
-            );
-            target.FillRectangle(
-                &D2D_RECT_F {
-                    left: cx - 2.5,
-                    top: cy - 2.0,
-                    right: cx + 2.5,
-                    bottom: cy + 2.0,
-                },
-                brush,
-            );
+            super::sop_capture_icons::crop_icon(target, brush, cx, cy, active)
         }
         ReviewAction::ClearMasks => {
-            target.DrawLine(pt(-6.0, -5.0), pt(-3.0, -5.0), brush, 1.4, None);
-            target.DrawLine(pt(-6.0, -5.0), pt(-6.0, -2.0), brush, 1.4, None);
-            target.DrawLine(pt(6.0, 5.0), pt(3.0, 5.0), brush, 1.4, None);
-            target.DrawLine(pt(6.0, 5.0), pt(6.0, 2.0), brush, 1.4, None);
-            target.FillRectangle(
-                &D2D_RECT_F {
-                    left: cx - 5.0,
-                    top: cy - 2.0,
-                    right: cx + 5.0,
-                    bottom: cy + 2.0,
-                },
-                brush,
-            );
+            target.DrawLine(pt(-6., -4.), pt(3., -4.), brush, 1.5, None);
+            target.DrawLine(pt(-6., -1.), pt(1., -1.), brush, 1.5, None);
+            target.DrawLine(pt(-6., 2.), pt(-1., 2.), brush, 1.5, None);
+            target.DrawLine(pt(1., 1.), pt(6., 6.), brush, 1.5, None);
+            target.DrawLine(pt(6., 1.), pt(1., 6.), brush, 1.5, None);
         }
         ReviewAction::OpenInPin => {
-            target.DrawRectangle(
-                &D2D_RECT_F {
-                    left: cx - 5.5,
-                    top: cy - 4.5,
-                    right: cx + 5.5,
-                    bottom: cy + 4.5,
-                },
-                brush,
-                1.3,
-                None,
-            );
-            target.DrawLine(pt(-1.0, 1.0), pt(4.5, -4.5), brush, 1.4, None);
-            target.DrawLine(pt(1.5, -4.5), pt(4.5, -4.5), brush, 1.4, None);
-            target.DrawLine(pt(4.5, -4.5), pt(4.5, -1.5), brush, 1.4, None);
+            for (a, b) in [
+                ((1., -6.), (6., -1.)),
+                ((2., -5.), (-2., -2.)),
+                ((5., -2.), (2., 2.)),
+                ((-2., -2.), (-5., -2.)),
+                ((2., 2.), (2., 5.)),
+                ((-5., -2.), (2., 5.)),
+                ((-1.5, 1.5), (-6., 6.)),
+            ] {
+                target.DrawLine(pt(a.0, a.1), pt(b.0, b.1), brush, 1.5, None);
+            }
         }
         ReviewAction::DeepEdit => {
             for (a, b) in [
@@ -195,8 +166,16 @@ pub(super) unsafe fn draw_icon(
                 1.3,
                 None,
             );
-            target.DrawLine(pt(-4., 2.), pt(4., 2.), brush, 1.5, None);
-            target.DrawLine(pt(-4., -1.), pt(0., -1.), brush, 1.5, None);
+            target.DrawLine(pt(-5.5, 3.), pt(-1., -1.5), brush, 1.4, None);
+            target.DrawLine(pt(-1., -1.5), pt(5.5, 4.), brush, 1.4, None);
+            target.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: pt(2.5, -2.),
+                    radiusX: 1.2,
+                    radiusY: 1.2,
+                },
+                brush,
+            );
         }
         ReviewAction::DeleteStep => {
             target.DrawLine(pt(-5.0, -4.0), pt(5.0, -4.0), brush, 1.35, None);
@@ -212,14 +191,37 @@ pub(super) unsafe fn draw_icon(
                 None,
             );
             target.DrawLine(pt(-2.0, -6.0), pt(2.0, -6.0), brush, 1.3, None);
+            for dx in [-1.4, 1.4] {
+                target.DrawLine(pt(dx, -2.), pt(dx, 3.5), brush, 1.2, None);
+            }
         }
-        ReviewAction::PreviewInline | ReviewAction::PreviewGuide | ReviewAction::MoveUp => {
-            target.DrawLine(pt(-4.0, 2.0), pt(0.0, -2.5), brush, 1.5, None);
-            target.DrawLine(pt(0.0, -2.5), pt(4.0, 2.0), brush, 1.5, None);
+        ReviewAction::PreviewInline | ReviewAction::PreviewGuide => {
+            let eye = D2D1_ELLIPSE {
+                point: pt(0., 0.),
+                radiusX: 6.6,
+                radiusY: 4.5,
+            };
+            target.DrawEllipse(&eye, brush, 1.5, None);
+            target.FillEllipse(
+                &D2D1_ELLIPSE {
+                    radiusX: 2.,
+                    radiusY: 2.,
+                    ..eye
+                },
+                brush,
+            );
         }
-        ReviewAction::MoveDown => {
-            target.DrawLine(pt(-4.0, -2.0), pt(0.0, 2.5), brush, 1.5, None);
-            target.DrawLine(pt(0.0, 2.5), pt(4.0, -2.0), brush, 1.5, None);
+        ReviewAction::MoveUp | ReviewAction::MoveDown => {
+            let dir = if action == ReviewAction::MoveUp {
+                -1.
+            } else {
+                1.
+            };
+            let tip = pt(0., dir * 5.);
+            target.DrawLine(pt(0., -dir * 5.), tip, brush, 1.4, None);
+            for dx in [-4., 4.] {
+                target.DrawLine(tip, pt(dx, dir), brush, 1.4, None);
+            }
         }
         ReviewAction::ExportLongPng => {
             target.DrawRectangle(
@@ -242,12 +244,16 @@ pub(super) unsafe fn draw_icon(
             target.DrawLine(pt(-2.0, 0.5), pt(1.5, -4.0), brush, 1.4, None);
             target.DrawLine(pt(1.5, -4.0), pt(1.5, 4.0), brush, 1.4, None);
             target.DrawLine(pt(4.5, -3.5), pt(4.5, 3.5), brush, 1.4, None);
+            for dx in [2., 7.] {
+                target.DrawLine(pt(4.5, 3.5), pt(dx, 1.), brush, 1.3, None);
+            }
         }
         ReviewAction::ExportHtml => {
             target.DrawLine(pt(-2.5, -4.0), pt(-6.0, 0.0), brush, 1.4, None);
             target.DrawLine(pt(-6.0, 0.0), pt(-2.5, 4.0), brush, 1.4, None);
             target.DrawLine(pt(2.5, -4.0), pt(6.0, 0.0), brush, 1.4, None);
             target.DrawLine(pt(6.0, 0.0), pt(2.5, 4.0), brush, 1.4, None);
+            target.DrawLine(pt(-1.5, 5.), pt(1.5, -5.), brush, 1.3, None);
         }
         ReviewAction::ExportPrint => {
             target.DrawRectangle(

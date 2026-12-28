@@ -48,8 +48,24 @@ impl Image {
         assert!(GdiFlush().as_bool());
         image
     }
-    unsafe fn readable(&self, background: [u8; 3], name: &str) {
-        self.readable_with_ink(background, [0xef, 0xf8, 0xf7], name);
+    unsafe fn readable(&self, _: [u8; 3], name: &str) {
+        use neuro_mini_ui::theme::{Face, Graphite, Interaction};
+        let theme = Graphite::Dark;
+        let c = theme.colors();
+        let (background, ink) = match name {
+            "title" | "setting:0" | "enabled:boolean" => (c.panel, c.text),
+            "run" | "stop" | "reload" => {
+                let face = if name == "run" {
+                    Face::Primary
+                } else {
+                    Face::Secondary
+                };
+                let style = theme.style(face, Interaction::Idle, false);
+                (style.fill, style.ink)
+            }
+            _ => (c.control, c.text),
+        };
+        self.readable_with_ink(bgr(background), bgr(ink), name);
     }
     unsafe fn readable_with_ink(&self, background: [u8; 3], ink: [u8; 3], name: &str) {
         let pixels = std::slice::from_raw_parts(self.bits, self.length);
@@ -132,6 +148,10 @@ fn ordinary_edit_and_combo_paint_readable_text_without_a_focus_redraw() {
     }
 }
 
+fn bgr(rgb: u32) -> [u8; 3] {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    [b, g, r]
+}
 #[test]
 fn option_items_keep_readable_selected_disabled_and_distinct_system_strings() {
     unsafe {
@@ -146,16 +166,25 @@ fn option_items_keep_readable_selected_disabled_and_distinct_system_strings() {
             std::slice::from_raw_parts(other.bits, other.length),
             "option labels were collapsed"
         );
+        let (selected, active, normal, disabled) = {
+            let c = neuro_mini_ui::theme::Graphite::Dark.colors();
+            (
+                bgr(c.switch_on),
+                bgr(c.thumb_on),
+                bgr(c.control),
+                bgr(c.disabled),
+            )
+        };
         Image::option(
             f.panel.handle(),
             combo,
             1,
             ODS_FLAGS(ODS_SELECTED.0 | ODS_FOCUS.0),
         )
-        .readable_with_ink([0xf1, 0xf5, 0xf3], [0x2b, 0x25, 0x20], "selected option");
+        .readable_with_ink(selected, active, "selected option");
         Image::option(f.panel.handle(), combo, 1, ODS_DISABLED).readable_with_ink(
-            [0x20, 0x17, 0x11],
-            [0x9f, 0x9a, 0x92],
+            normal,
+            disabled,
             "disabled option",
         );
         assert_eq!(SendMessageW(combo, CB_GETCURSEL, None, None).0, 0);
@@ -210,11 +239,31 @@ fn option_labels_are_bounded_without_changing_indices_values_or_dpi_owner() {
 fn shown_panel_dispatches_initial_paint_for_every_child_without_focusing_each_one() {
     unsafe {
         let f = Fixture::new();
-        let _ = ShowWindow(f.host.0, SW_SHOWNOACTIVATE);
         f.panel.show();
         let mut client = RECT::default();
         GetClientRect(f.panel.handle(), &mut client).unwrap();
         let dpi = GetDpiForWindow(f.panel.handle());
+        {
+            let mut monitor = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            GetMonitorInfoW(
+                MonitorFromWindow(f.panel.handle(), MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            )
+            .ok()
+            .unwrap();
+            let mut outer = RECT::default();
+            GetWindowRect(f.panel.handle(), &mut outer).unwrap();
+            let work = monitor.rcWork;
+            if outer.right - outer.left < work.right - work.left {
+                assert!(
+                    client.right >= (440 * dpi / 96) as i32,
+                    "default panel clips the right margin: {client:?}"
+                );
+            }
+        }
         // A field entirely outside the scrolling client area has no visible invalid region yet; early painting is not required.
         let children: Vec<_> = f
             .panel
@@ -255,5 +304,9 @@ fn shown_panel_dispatches_initial_paint_for_every_child_without_focusing_each_on
                 GetDlgCtrlID(child)
             );
         }
+        crate::desktop::strip_theme::samples::check(f.panel.handle(), "parameters", || {
+            assert_eq!(f.value("mode"), "fast");
+            assert!(f.panel.ui.pending.borrow().is_empty());
+        });
     }
 }

@@ -55,6 +55,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     let d = &*ptr;
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_SETTINGCHANGE | WM_THEMECHANGED if d.theme().is_some() => {
+            let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        #[cfg(test)]
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            if let Err(e) = paint::shell(d, HDC(wp.0 as _)) {
+                *d.error.borrow_mut() = Some(e);
+                d.closed.set(true);
+            }
+            LRESULT(0)
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);
@@ -74,9 +86,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_CTLCOLOREDIT => {
             let dc = HDC(wp.0 as *mut _);
-            SetTextColor(dc, paint::color_ref(0xf7f8ef));
-            SetBkColor(dc, paint::color_ref(0x1f242c));
-            LRESULT(d.edit_brush.0 as isize)
+            let chrome = d.chrome();
+            let bg = paint::color_ref(chrome.control);
+            SetTextColor(dc, paint::color_ref(chrome.text));
+            SetBkColor(dc, bg);
+            SetDCBrushColor(dc, bg);
+            LRESULT(GetStockObject(DC_BRUSH).0 as isize)
         }
         WM_COMMAND => {
             let (id, ev) = ((wp.0 & 0xffff) as i32, (wp.0 >> 16) as u16);
@@ -88,6 +103,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     | controls::ID_B
                     | controls::ID_PERCENT
             ) {
+                if matches!(ev as u32, EN_SETFOCUS | EN_KILLFOCUS) {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
                 controls::on_edit_change(hwnd, d, id, ev);
             } else if ev == BN_CLICKED as u16 {
                 match id {
@@ -171,7 +189,12 @@ unsafe fn in_family(owner: HWND, popup: HWND, fg: HWND) -> bool {
             || GetAncestor(owner, GA_ROOTOWNER) == GetAncestor(fg, GA_ROOTOWNER))
 }
 
-pub(super) unsafe fn track(owner: HWND, anchor: RECT, options: Options) -> Result<ColorResult> {
+pub(super) unsafe fn track(
+    owner: HWND,
+    anchor: RECT,
+    options: Options,
+    draft_form: Option<neuro_mini_ui::form::Form>,
+) -> Result<ColorResult> {
     if options.palette.len() > 4096 {
         return Err(Error::new(E_BOUNDS, "Color palette exceeds 4096 entries"));
     }
@@ -206,18 +229,14 @@ pub(super) unsafe fn track(owner: HWND, anchor: RECT, options: Options) -> Resul
             return Err(e);
         }
     };
-    let edit_brush = CreateSolidBrush(paint::color_ref(0x1f242c));
-    if edit_brush.is_invalid() {
-        let _ = DeleteObject(HGDIOBJ(font.0));
-        let _ = DeleteObject(HGDIOBJ(small_font.0));
-        return Err(Error::from_win32());
-    }
     let initial = if options.allow_alpha {
         options.initial
     } else {
         Rgba::rgb(options.initial.r, options.initial.g, options.initial.b)
     };
     let data = Box::new(Data {
+        modal_owner: owner,
+        draft_form,
         initial,
         value: Cell::new(Hsva::from_rgba(initial)),
         mode: Cell::new(CodeMode::Hex),
@@ -236,7 +255,6 @@ pub(super) unsafe fn track(owner: HWND, anchor: RECT, options: Options) -> Resul
         renderer,
         font,
         small_font,
-        edit_brush,
     });
     let inst = HINSTANCE(GetModuleHandleW(None)?.0);
     let class = w!("Otter.Native.ModernColorPicker");
@@ -297,6 +315,10 @@ pub(super) unsafe fn track(owner: HWND, anchor: RECT, options: Options) -> Resul
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         )?;
         let _ = SetFocus(Some(child(popup.hwnd, controls::ID_HEX)));
+        #[cfg(test)]
+        if let Some(observe) = super::ON_OPEN.take() {
+            observe(popup.hwnd);
+        }
         if SetTimer(Some(popup.hwnd), TIMER_ID, 50, None) == 0 {
             return Err(Error::from_win32());
         }

@@ -1,4 +1,5 @@
-//! Win32 window procedure and multiline edit subclass for the solid `#181e29` AI dialog composer capsule.
+//! Window procedure and multiline edit subclass for the AI composer.
+use crate::desktop::chrome_skin as skin;
 #[path = "pin_ai_composer_paint.rs"]
 mod paint;
 
@@ -6,25 +7,23 @@ use super::{
     layout::{compute_composer_layout, hit_test_composer, ComposerHit, ComposerLayout},
     ComposerRoute, ACT_LAYER_MINUS, ACT_LAYER_PLUS, ACT_PICK_FILE, ACT_PICK_LAYER, ACT_PICK_PIN,
     ACT_PRESET_EXTRACT, ACT_PRESET_FILL, ACT_PRESET_MASK, ACT_PRESET_NONE, ACT_PRESET_SPLIT,
-    ACT_REMOVE_REF_BASE, BG_SOLID, TEXT_FG,
+    ACT_REMOVE_REF_BASE,
 };
 use crate::{
     ai_flow_contract::PresetFlow,
     desktop::{
-        pin_ai_spatial::{
-            target::dip_px, WM_AI_COMPOSER_ACTION, WM_AI_COMPOSER_SUBMIT, WM_AI_REF_HOVER,
-        },
+        pin_ai_spatial::{WM_AI_COMPOSER_ACTION, WM_AI_COMPOSER_SUBMIT, WM_AI_REF_HOVER},
         pin_layer_tree_paint::gdi_rgb,
     },
     ui_text::text as tr,
 };
-use paint::{draw_menu_item, paint_composer, show_dark_menu, MenuItemSpec};
+use paint::{paint_composer, show_menu, MenuItemSpec};
 use std::rc::Rc;
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     UI::{
-        Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, WM_MOUSELEAVE},
+        Controls::WM_MOUSELEAVE,
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{
             GetKeyState, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
@@ -96,22 +95,13 @@ pub(super) unsafe extern "system" fn composer_proc(
             paint_composer(hwnd, route);
             LRESULT(0)
         }
-        WM_MEASUREITEM => {
-            let mis = &mut *(lp.0 as *mut MEASUREITEMSTRUCT);
-            let dpi = GetDpiForWindow(hwnd).max(96);
-            mis.itemWidth = dip_px(108, dpi) as u32;
-            mis.itemHeight = dip_px(24, dpi) as u32;
-            LRESULT(1)
-        }
-        WM_DRAWITEM => {
-            draw_menu_item(hwnd, route, &*(lp.0 as *const DRAWITEMSTRUCT));
-            LRESULT(1)
-        }
         WM_CTLCOLOREDIT => {
             let hdc = HDC(wp.0 as *mut core::ffi::c_void);
-            SetTextColor(hdc, gdi_rgb(TEXT_FG));
-            SetBkColor(hdc, gdi_rgb(BG_SOLID));
-            LRESULT(route.bg_brush.0 as isize)
+            let bg = gdi_rgb(skin::panel());
+            SetTextColor(hdc, gdi_rgb(skin::text()));
+            SetBkColor(hdc, bg);
+            SetDCBrushColor(hdc, bg);
+            LRESULT(GetStockObject(DC_BRUSH).0 as isize)
         }
         WM_COMMAND => {
             if ((wp.0 >> 16) & 0xffff) as u32 == EN_CHANGE {
@@ -274,7 +264,7 @@ unsafe fn handle_composer_click(hwnd: HWND, route: &ComposerRoute, lp: LPARAM) {
                     checked: false,
                 },
             ];
-            if let Some(act) = show_dark_menu(hwnd, route, lay.plus_btn, items) {
+            if let Some(act) = show_menu(hwnd, route, lay.plus_btn, items) {
                 let _ = PostMessageW(Some(owner), WM_AI_COMPOSER_ACTION, WPARAM(act), LPARAM(0));
             }
         }
@@ -307,7 +297,7 @@ unsafe fn handle_composer_click(hwnd: HWND, route: &ComposerRoute, lp: LPARAM) {
                     checked: cur == PresetFlow::MaskRedraw,
                 },
             ];
-            if let Some(act) = show_dark_menu(hwnd, route, lay.flow_btn, items) {
+            if let Some(act) = show_menu(hwnd, route, lay.flow_btn, items) {
                 let _ = PostMessageW(Some(owner), WM_AI_COMPOSER_ACTION, WPARAM(act), LPARAM(0));
             }
         }

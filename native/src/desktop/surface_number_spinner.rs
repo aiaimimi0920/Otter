@@ -9,6 +9,8 @@ use windows::{
     },
 };
 const OWNER: windows::core::PCWSTR = w!("Otter.Surface.Number.Spinner.Owner");
+#[path = "surface_number_spinner_paint.rs"]
+mod paint;
 pub struct Spinner {
     hwnd: HWND,
     marker: Box<u8>,
@@ -59,6 +61,7 @@ impl Spinner {
                 marker,
                 _thread: PhantomData,
             };
+            paint::install(hwnd)?;
             SendMessageW(
                 hwnd,
                 UDM_SETRANGE32,

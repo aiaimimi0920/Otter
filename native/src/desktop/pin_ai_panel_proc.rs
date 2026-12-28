@@ -1,10 +1,11 @@
 //! Win32 window procedures (`panel_proc` and `inline_edit_proc`) for the Alt+E Bottom AI Panel.
 use super::PanelRoute;
+use crate::desktop::chrome_skin as skin;
 use crate::desktop::{
     pin_ai_spatial::{
         model::TaskStatus,
         panel_layout::{compute_layout, hit_test, primary_slot, tooltip_for_hit, PrimarySlot},
-        panel_paint::{paint_panel, PaintState, PANEL_BG},
+        panel_paint::{paint_panel, PaintState},
     },
     pin_layer_tree_paint::gdi_rgb,
     State,
@@ -23,9 +24,6 @@ use windows::Win32::{
         WindowsAndMessaging::*,
     },
 };
-
-const EDIT_BG: u32 = 0x181e29;
-const EDIT_FG: u32 = 0xeef4fc;
 
 pub(super) unsafe extern "system" fn inline_edit_proc(
     hwnd: HWND,
@@ -93,9 +91,11 @@ pub(super) unsafe extern "system" fn panel_proc(
         WM_ERASEBKGND => LRESULT(1),
         WM_CTLCOLOREDIT => {
             let hdc = HDC(wp.0 as *mut core::ffi::c_void);
-            SetTextColor(hdc, gdi_rgb(EDIT_FG));
-            SetBkColor(hdc, gdi_rgb(EDIT_BG));
-            LRESULT(route.edit_brush.0 as isize)
+            let bg = gdi_rgb(skin::field());
+            SetTextColor(hdc, gdi_rgb(skin::text()));
+            SetBkColor(hdc, bg);
+            SetDCBrushColor(hdc, bg);
+            LRESULT(GetStockObject(DC_BRUSH).0 as isize)
         }
         WM_COMMAND => {
             if ((wp.0 >> 16) & 0xffff) as u32 == EN_CHANGE {
@@ -169,9 +169,8 @@ pub(super) unsafe extern "system" fn panel_proc(
                         .set(paint_panel(hdc, rc, &layout, &pstate, dpi));
                 }
             } else {
-                let b = CreateSolidBrush(gdi_rgb(PANEL_BG));
-                FillRect(hdc, &rc, b);
-                let _ = DeleteObject(b.into());
+                SetDCBrushColor(hdc, gdi_rgb(skin::panel()));
+                FillRect(hdc, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
             }
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)

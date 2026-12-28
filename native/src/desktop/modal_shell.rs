@@ -1,4 +1,4 @@
-//! Unified borderless dark-glass modal shell (#12161D + #D9FF38) for secondary dialogs.
+//! Window-scoped Graphite chrome and the original legacy shell for secondary dialogs.
 //! Applies right-angle borderless chrome, atomic offscreen surface/tab presentation, and owner-draw button locks.
 use crate::desktop::dialog_controls;
 use windows::{
@@ -33,6 +33,53 @@ pub(in crate::desktop) use present::{present_atomic, set_child_visible_quiet};
 #[path = "modal_segments.rs"]
 pub(in crate::desktop) mod segments;
 
+pub(in crate::desktop) use crate::desktop::strip_theme::modeless::install_live;
+// Profile-bound dialogs store a small value, never a borrowed Form pointer:
+// a nested dialog can pump paints for unrelated owners on the same thread.
+use neuro_mini_ui::theme::{Graphite, Preference};
+const PROFILE_THEME: windows::core::PCWSTR = windows::core::w!("Otter.Profile.Graphite");
+const DARK: usize = 1;
+const LIGHT: usize = 2;
+const SYSTEM: usize = 4;
+const LIVE: usize = 8;
+pub(in crate::desktop) unsafe fn bind_live(hwnd: HWND) -> Result<()> {
+    SetPropW(hwnd, PROFILE_THEME, Some(HANDLE(LIVE as _)))
+}
+pub(in crate::desktop) unsafe fn bind_profile(hwnd: HWND, mode: Preference) -> Result<()> {
+    let light = crate::desktop::preferences_dialog::graphite::resolve(mode) == Graphite::Light;
+    let value = if light { LIGHT } else { DARK }
+        | if mode == Preference::System {
+            SYSTEM
+        } else {
+            0
+        };
+    SetPropW(hwnd, PROFILE_THEME, Some(HANDLE(value as _)))
+}
+pub(in crate::desktop) unsafe fn unbind_profile(hwnd: HWND) {
+    let _ = RemovePropW(hwnd, PROFILE_THEME);
+}
+pub(in crate::desktop) unsafe fn inherit_export(hwnd: HWND) -> Result<()> {
+    let Ok(owner) = GetWindow(hwnd, GW_OWNER) else {
+        return Ok(());
+    };
+    let value = GetPropW(owner, PROFILE_THEME);
+    if !value.is_invalid() {
+        SetPropW(hwnd, PROFILE_THEME, Some(value))?;
+    }
+    Ok(())
+}
+pub(in crate::desktop) unsafe fn theme(hwnd: HWND) -> Option<Graphite> {
+    let root = GetAncestor(hwnd, GA_ROOT);
+    if root.is_invalid() {
+        return None;
+    }
+    match (GetPropW(root, PROFILE_THEME).0 as usize) & !SYSTEM {
+        LIGHT => Some(Graphite::Light),
+        DARK => Some(Graphite::Dark),
+        LIVE => Some(crate::desktop::strip_theme::current()),
+        _ => None,
+    }
+}
 pub(in crate::desktop) const TITLE_ID: u16 = 350;
 pub(in crate::desktop) const CLOSE_ID: u16 = 359;
 
@@ -71,11 +118,17 @@ pub(in crate::desktop) fn px(hwnd: HWND, dip: i32) -> i32 {
 
 /// Apply right-angle DWM corner preference, immersive dark titlebar, and dark outer border/caption attributes.
 pub(in crate::desktop) unsafe fn apply_dark_frame(hwnd: HWND) {
-    let dark: BOOL = true.into();
-    let corner = DWMWCP_DONOTROUND.0 as u32;
-    let border = bgr(BORDER_OUTER).0;
-    let caption = bgr(BG_HEADER).0;
     let _ = SetWindowRgn(hwnd, None, false);
+    refresh_frame(hwnd);
+}
+
+/// Recolor without discarding a custom hit-test/clip region set after installation.
+pub(in crate::desktop) unsafe fn refresh_frame(hwnd: HWND) {
+    let t = theme(hwnd);
+    let dark: BOOL = (t != Some(Graphite::Light)).into();
+    let corner = DWMWCP_DONOTROUND.0 as u32;
+    let border = bgr(t.map_or(BORDER_OUTER, |t| t.colors().edge)).0;
+    let caption = bgr(t.map_or(BG_HEADER, |t| t.colors().panel)).0;
     let _ = DwmSetWindowAttribute(
         hwnd,
         DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -143,12 +196,33 @@ pub(in crate::desktop) unsafe fn paint_surface_with_dividers(
     dividers_dlu: &[[i32; 3]],
     footer_dlu_y: Option<i32>,
 ) {
+    paint_surface_with_footer(
+        hwnd,
+        dc,
+        cards_dlu,
+        dividers_dlu,
+        footer_dlu_y,
+        (BG_FOOTER, BORDER_CARD),
+    );
+}
+
+pub(in crate::desktop) unsafe fn paint_surface_with_footer(
+    hwnd: HWND,
+    dc: HDC,
+    cards_dlu: &[[i32; 4]],
+    dividers_dlu: &[[i32; 3]],
+    footer_dlu_y: Option<i32>,
+    (footer_bg, footer_line): (u32, u32),
+) {
     let mut rc = RECT::default();
     if GetClientRect(hwnd, &mut rc).is_err() || rc.right <= 0 || rc.bottom <= 0 {
         return;
     }
+    let c = theme(hwnd).map(|t| t.colors());
+    let (card, line) = c.map_or((BG_CARD, BORDER_CARD), |c| (c.panel, c.line));
+    let (footer_bg, footer_line) = c.map_or((footer_bg, footer_line), |c| (c.panel, c.line));
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-        aa::fill(mem, rc, bg_modal());
+        aa::fill(mem, rc, c.map_or_else(bg_modal, |c| c.background));
         if GetDlgItem(Some(hwnd), TITLE_ID as i32).is_ok() {
             let mut hdr = RECT {
                 left: 0,
@@ -167,7 +241,7 @@ pub(in crate::desktop) unsafe fn paint_surface_with_dividers(
                     bottom: hdr_bottom,
                     ..rc
                 },
-                BG_HEADER,
+                c.map_or(BG_HEADER, |c| c.panel),
             );
             aa::fill(
                 mem,
@@ -176,7 +250,7 @@ pub(in crate::desktop) unsafe fn paint_surface_with_dividers(
                     bottom: hdr_bottom,
                     ..rc
                 },
-                BORDER_CARD,
+                c.map_or(BORDER_CARD, |c| c.line),
             );
         }
 
@@ -194,12 +268,12 @@ pub(in crate::desktop) unsafe fn paint_surface_with_dividers(
                 right: rc.right,
                 bottom: rc.bottom,
             };
-            aa::fill(mem, footer, BG_FOOTER);
+            aa::fill(mem, footer, footer_bg);
             let line = RECT {
                 bottom: m.top + 1,
                 ..footer
             };
-            aa::fill(mem, line, BORDER_CARD);
+            aa::fill(mem, line, footer_line);
         }
 
         for &[x, y, w, h] in cards_dlu {
@@ -213,14 +287,14 @@ pub(in crate::desktop) unsafe fn paint_surface_with_dividers(
                 bottom: y + h,
             };
             if MapDialogRect(hwnd, &mut c).is_ok() {
-                aa::rounded(mem, c, px(hwnd, 6), BG_CARD, BORDER_CARD);
+                aa::rounded(mem, c, px(hwnd, 6), card, line);
             }
         }
         paint_dividers(hwnd, mem, dividers_dlu);
         segments::paint(hwnd, mem);
 
         let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-        let old = SetDCBrushColor(mem, bgr(BORDER_OUTER));
+        let old = SetDCBrushColor(mem, bgr(c.map_or(BORDER_OUTER, |c| c.edge)));
         FrameRect(mem, &rc, brush);
         SetDCBrushColor(mem, old);
         Ok(())
@@ -243,7 +317,7 @@ pub(in crate::desktop) unsafe fn paint_dividers(hwnd: HWND, dc: HDC, lines_dlu: 
                     bottom: r.top + 1,
                     ..r
                 },
-                BORDER_CARD,
+                theme(hwnd).map_or(BORDER_CARD, |t| t.colors().line),
             );
         }
     }
@@ -258,6 +332,21 @@ pub(in crate::desktop) unsafe fn handle_chrome(
     cards_dlu: &[[i32; 4]],
     footer_dlu_y: Option<i32>,
 ) -> Option<isize> {
+    if msg == WM_NCDESTROY {
+        unbind_profile(hwnd);
+    } else if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED)
+        && GetPropW(hwnd, PROFILE_THEME).0 as usize & SYSTEM != 0
+    {
+        if bind_profile(hwnd, Preference::System).is_ok() {
+            refresh_frame(hwnd);
+            let _ = RedrawWindow(
+                Some(hwnd),
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+            );
+        }
+    }
     if msg == WM_ERASEBKGND && wp.0 != 0 {
         paint_surface(hwnd, HDC(wp.0 as *mut _), cards_dlu, footer_dlu_y);
         return Some(1);
@@ -328,8 +417,23 @@ pub(in crate::desktop) unsafe fn handle_chrome(
         };
         let cls = String::from_utf16_lossy(&class[..len]);
         let is_edit = msg == WM_CTLCOLOREDIT || cls.eq_ignore_ascii_case("Edit");
-        let in_card = !is_edit && !child.is_invalid() && child_inside_card(hwnd, child, cards_dlu);
-        let bg = bgr(if field::installed(child) {
+        let colors = theme(hwnd).map(|t| t.colors());
+        let header_label = colors.is_some()
+            && msg == WM_CTLCOLORSTATIC
+            && GetDlgItem(Some(hwnd), TITLE_ID as i32).is_ok()
+            && child_inside_card(hwnd, child, &[[0, 0, 4096, 24]]);
+        let in_card = !is_edit
+            && !child.is_invalid()
+            && (header_label || child_inside_card(hwnd, child, cards_dlu));
+        let bg = bgr(if let Some(c) = colors {
+            if is_edit {
+                field::background(child)
+            } else if in_card || footer_dlu_y.is_some_and(|fy| child_in_footer(hwnd, child, fy)) {
+                c.panel
+            } else {
+                c.background
+            }
+        } else if field::installed(child) {
             field::background(child)
         } else if is_edit {
             bg_field()
@@ -343,7 +447,15 @@ pub(in crate::desktop) unsafe fn handle_chrome(
         let muted = !child.is_invalid() && !IsWindowEnabled(child).as_bool();
         let _ = SetTextColor(
             dc,
-            bgr(if muted {
+            bgr(if let Some(c) = colors {
+                if muted {
+                    c.muted
+                } else if field::terminal(child) {
+                    c.accent
+                } else {
+                    c.text
+                }
+            } else if muted {
                 text_muted()
             } else if field::terminal(child) {
                 accent()

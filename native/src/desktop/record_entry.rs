@@ -27,6 +27,8 @@ use windows::{
     Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
 };
 
+#[path = "record_appearance.rs"]
+pub(super) mod appearance;
 #[path = "record_burnin_hook.rs"]
 mod burnin_hook;
 #[path = "record_export_codec.rs"]

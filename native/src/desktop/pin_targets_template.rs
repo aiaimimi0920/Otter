@@ -113,14 +113,14 @@ pub(super) unsafe fn draw(m: &Model, item: &windows::Win32::UI::Controls::DRAWIT
         crate::desktop::dialog_controls::draw_action_button(item);
         return;
     }
-    let palette = neuro_mini_ui::Palette::default();
+    let palette = crate::desktop::strip_theme::current().colors();
     let row = m.rows.borrow().get(item.itemID as usize).cloned();
     let hovered = m.hover.get() == Some(item.itemID as usize);
     let active = item.itemState.0 & (ODS_SELECTED.0 | ODS_FOCUS.0) != 0 || hovered;
     let bg = if active {
         palette.control
     } else {
-        palette.surface
+        palette.background
     };
     SetDCBrushColor(item.hDC, color(bg));
     FillRect(item.hDC, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
@@ -146,7 +146,7 @@ pub(super) unsafe fn draw(m: &Model, item: &windows::Win32::UI::Controls::DRAWIT
         SetDCBrushColor(
             item.hDC,
             color(if row.checked && enabled {
-                palette.signal
+                palette.accent
             } else if enabled {
                 palette.text
             } else {
@@ -158,7 +158,7 @@ pub(super) unsafe fn draw(m: &Model, item: &windows::Win32::UI::Controls::DRAWIT
             let _ = SetTextColor(
                 item.hDC,
                 color(if enabled {
-                    palette.signal
+                    palette.accent
                 } else {
                     palette.muted
                 }),

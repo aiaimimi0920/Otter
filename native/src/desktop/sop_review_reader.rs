@@ -78,6 +78,8 @@ impl Reader {
     }
     pub(super) unsafe fn paint(&self, p: &paint::Painter, s: &ReviewState) -> Result<()> {
         let l = s.layout;
+        use crate::desktop::chrome_skin::{self, Command};
+        let c = crate::desktop::strip_theme::current().colors();
         let locked = s.modal || s.work.is_some();
         let stale = s.transfer.pending();
         let r = page(l);
@@ -100,16 +102,16 @@ impl Reader {
             p.tile(
                 thumb,
                 if self.hover == Some(Part::Thumb) {
-                    0xd9ff38
+                    c.accent
                 } else {
-                    0x798a9c
+                    c.scroll
                 },
                 0,
                 0.,
             );
         }
-        p.fill(rect(0., 0., l.w, 56.), 0x0e1218);
-        p.fill(rect(0., 55., l.w, 56.), 0x29313b);
+        p.fill(rect(0., 0., l.w, 56.), c.panel);
+        p.fill(rect(0., 55., l.w, 56.), c.line);
         let title = text(if self.action == Action::ExportInlinePng {
             "sop-export-inline-short"
         } else {
@@ -118,7 +120,7 @@ impl Reader {
         p.label(
             &format!("{title}    {} × {}", img.width, img.height),
             rect(144., 0., l.w - 272., 56.),
-            paint::TEXT,
+            c.text,
             14.,
             true,
             false,
@@ -130,20 +132,20 @@ impl Reader {
                 Part::Fit => "sop-preview-fit",
                 _ => "sop-preview-save",
             };
+            let enabled = !locked && !(stale && part == Part::Save);
             let hot = self.hover == Some(part);
-            let (bg, fg) = if locked || (stale && part == Part::Save) {
-                (paint::CONTROL, 0x728090)
-            } else if part == Part::Save {
-                (if hot { 0xe5ff7a } else { 0xd9ff38 }, 0x090c11)
+            let down = hot && self.drag.is_some_and(|(v, _)| v == part);
+            let role = if part == Part::Save {
+                Command::Primary
             } else {
-                (if hot { 0x243548 } else { paint::CONTROL }, paint::TEXT)
+                Command::Standard
             };
-            let edge = if self.focus == Some(part) {
-                0xd9ff38
-            } else {
-                0x394451
-            };
-            p.tile(b, bg, edge, 1.);
+            let fg = p.action_face(
+                b,
+                role,
+                chrome_skin::interaction(enabled, hot, down),
+                self.focus == Some(part),
+            );
             p.label(text(key), b, fg, 13., true, true)?;
         }
         let hint = if locked {
@@ -156,7 +158,7 @@ impl Reader {
         p.label(
             text(hint),
             rect(16., l.h - 40., l.w - 16., l.h),
-            if stale { 0xd9ff38 } else { 0xb6c2ce },
+            if stale { c.accent } else { c.muted },
             13.,
             false,
             true,

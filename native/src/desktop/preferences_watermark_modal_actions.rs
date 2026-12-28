@@ -315,7 +315,9 @@ impl ModalHost {
                     ((rgb >> 8) & 0xff) as u8,
                     (rgb & 0xff) as u8,
                 );
-                if let Some(Color(cr, cg, cb)) = color_dialog::choose(hwnd, cur) {
+                if let Some(Color(cr, cg, cb)) =
+                    color_dialog::choose_for_form(hwnd, cur, &self.skin.form)
+                {
                     self.mark.rgb = (u32::from(cr) << 16) | (u32::from(cg) << 8) | u32::from(cb);
                 }
             }

@@ -1,20 +1,14 @@
-//! Modern dark rounded card, compact color swatch, and hover/focus micro-button rendering.
+//! Graphite history cards and actions. Keep preview pixels independent of the chrome palette.
 use super::{
     grid,
     layout::{rect, Metrics},
     *,
 };
-use crate::desktop::modal_shell;
-
-const CARD_HOVER: u32 = 0x202631;
-const CARD_SELECTED_BG: u32 = 0x1F261D;
-const CARD_HOVER_BORDER: u32 = 0x3E485B;
-const BTN_DARK: u32 = 0x141820;
-const BTN_DELETE_HOVER: u32 = 0x381D22;
-const BTN_DELETE_BORDER: u32 = 0x7A3A45;
-const BTN_RECAP_HOVER: u32 = 0x2F3925;
-pub(super) const BTN_BORDER: u32 = 0x2D3440;
-pub(super) const CAPSULE_BG: u32 = 0x090C11;
+use crate::desktop::{
+    modal_shell::{self, aa},
+    strip_theme,
+};
+use neuro_mini_ui::theme::{Face, Feedback, Interaction};
 
 pub(super) struct CardContext<'a> {
     pub metrics: &'a Metrics,
@@ -33,16 +27,24 @@ pub(super) unsafe fn draw_text(
     rgb: u32,
     align: DRAW_TEXT_FORMAT,
 ) {
+    if rc.right <= rc.left || rc.bottom <= rc.top {
+        return;
+    }
     let old = SelectObject(dc, font.into());
     let _ = SetBkMode(dc, TRANSPARENT);
     let _ = SetTextColor(dc, modal_shell::bgr(rgb));
     let mut units: Vec<u16> = text.encode_utf16().collect();
-    DrawTextW(
-        dc,
-        &mut units,
-        &mut rc,
-        align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-    );
+    let flags = if align.0 & DT_WORDBREAK.0 != 0 {
+        // DT_VCENTER only handles single lines. Center wrapped hints using this DC's font.
+        let flags = align | DT_EDITCONTROL | DT_NOPREFIX;
+        let mut measured = rc;
+        DrawTextW(dc, &mut units, &mut measured, flags | DT_CALCRECT);
+        rc.top += (rc.bottom - rc.top - (measured.bottom - measured.top)).max(0) / 2;
+        flags
+    } else {
+        align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX
+    };
+    DrawTextW(dc, &mut units, &mut rc, flags | DT_END_ELLIPSIS);
     let _ = SelectObject(dc, old);
 }
 
@@ -69,22 +71,23 @@ pub(super) unsafe fn draw_shot_card(
         Some(grid::Hit::Card(r) | grid::Hit::CardDelete(r) | grid::Hit::CardRecapture(r)) if r == rank
     );
     let focused = ctx.focus == grid::Focus::Card(rank);
-    let ac = modal_shell::accent();
+    let t = strip_theme::current();
+    let c = t.colors();
     let body = if order.is_some() {
-        CARD_SELECTED_BG
+        aa::mix(c.panel, c.accent, 9, 100)
     } else if hot {
-        CARD_HOVER
+        c.hot
     } else {
-        modal_shell::BG_CARD
+        c.panel
     };
     let border = if order.is_some() || focused {
-        ac
+        c.accent
     } else if hot {
-        CARD_HOVER_BORDER
+        c.edge
     } else {
-        modal_shell::BORDER_CARD
+        c.line
     };
-    modal_shell::aa::rounded(dc, card, m.scale(6), body, border);
+    aa::rounded(dc, card, m.scale(6), body, border);
     let pad = m.scale(5);
     let thumb = rect(
         card.left + pad,
@@ -94,6 +97,23 @@ pub(super) unsafe fn draw_shot_card(
     );
     if let Some(p) = preview {
         let _ = crate::image_thumbnail::draw::draw(dc, thumb, &p.small, modal_shell::bgr(body).0);
+    } else {
+        // A preview may still be decoding; only the owning worker can declare failure.
+        aa::rounded(dc, thumb, m.scale(4), c.empty, c.line);
+        let (cx, cy) = (
+            (thumb.left + thumb.right) / 2,
+            (thumb.top + thumb.bottom) / 2,
+        );
+        let r = m.scale(2);
+        for x in [cx - 4 * r, cx, cx + 4 * r] {
+            aa::rounded(
+                dc,
+                rect(x - r, cy - r, x + r, cy + r),
+                r,
+                c.disabled,
+                c.disabled,
+            );
+        }
     }
     let caption = rect(
         card.left + pad,
@@ -102,9 +122,9 @@ pub(super) unsafe fn draw_shot_card(
         card.bottom - m.scale(2),
     );
     let fg = if preview.is_some() {
-        modal_shell::text_main()
+        c.text
     } else {
-        modal_shell::text_muted()
+        c.disabled
     };
     draw_text(
         dc,
@@ -123,7 +143,7 @@ pub(super) unsafe fn draw_shot_card(
             card.left + pad + m.scale(2) + dot,
             cy - dot / 2 + dot,
         );
-        modal_shell::aa::rounded(dc, mark, dot / 2, ac, ac);
+        aa::rounded(dc, mark, dot / 2, c.accent, c.accent);
     }
     if let Some(num) = order {
         let badge = m.scale(18);
@@ -133,37 +153,32 @@ pub(super) unsafe fn draw_shot_card(
             card.left + pad + badge,
             card.top + pad + badge,
         );
-        modal_shell::aa::rounded(dc, pill, badge / 2, ac, ac);
-        draw_text(
-            dc,
-            ctx.badge_font,
-            pill,
-            &num.to_string(),
-            0x10140C,
-            DT_CENTER,
-        );
+        let p = t.style(Face::Primary, Interaction::Idle, false);
+        aa::rounded(dc, pill, badge / 2, p.fill, p.edge);
+        draw_text(dc, ctx.badge_font, pill, &num.to_string(), p.ink, DT_CENTER);
     }
     let mut recap_tip = None;
     if hot || focused {
         let del = m.delete_rect(card);
         let del_hot = ctx.hover == Some(grid::Hit::CardDelete(rank));
+        let danger = Feedback::Danger.ink(t);
         let (del_bg, del_bd) = if del_hot {
-            (BTN_DELETE_HOVER, BTN_DELETE_BORDER)
+            (aa::mix(c.panel, danger, 16, 100), danger)
         } else {
-            (BTN_DARK, BTN_BORDER)
+            (c.panel, c.edge)
         };
-        modal_shell::aa::rounded(dc, del, m.scale(4), del_bg, del_bd);
-        draw_cross(dc, del, if del_hot { 0xFCA5A5 } else { 0xF87171 });
+        aa::rounded(dc, del, m.scale(4), del_bg, del_bd);
+        draw_cross(dc, del, danger);
         if shot.region.is_some() {
             let rec = m.recapture_rect(card);
             let rec_hot = ctx.hover == Some(grid::Hit::CardRecapture(rank));
             let (rec_bg, rec_bd) = if rec_hot {
-                (BTN_RECAP_HOVER, ac)
+                (aa::mix(c.panel, c.accent, 16, 100), c.accent)
             } else {
-                (BTN_DARK, BTN_BORDER)
+                (c.panel, c.edge)
             };
-            modal_shell::aa::rounded(dc, rec, m.scale(4), rec_bg, rec_bd);
-            draw_crosshair(dc, rec, if rec_hot { ac } else { 0xC3C8CE });
+            aa::rounded(dc, rec, m.scale(4), rec_bg, rec_bd);
+            draw_crosshair(dc, rec, if rec_hot { c.accent } else { c.text });
             if rec_hot {
                 recap_tip = Some(rec);
             }

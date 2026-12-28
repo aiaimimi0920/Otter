@@ -9,7 +9,7 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Notices {
     entries: Vec<Entry>,
-    stack: Option<neuro_mini_ui::NoticeStack>,
+    stack: Option<std::rc::Rc<neuro_mini_ui::NoticeStack>>,
 }
 #[cfg(test)]
 impl Notices {
@@ -27,6 +27,14 @@ impl Notices {
             .count()
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Info,
+    ImageCopied,
+    Success,
+    Warning,
+    Error,
+}
 pub(super) unsafe fn show(
     hwnd: HWND,
     state: &State,
@@ -34,7 +42,7 @@ pub(super) unsafe fn show(
     title: &str,
     message: &str,
 ) -> Result<()> {
-    show_kind(hwnd, state, scope, title, message, false)
+    show_kind(hwnd, state, scope, title, message, Kind::Info)
 }
 // This is an acknowledgement of a completed operation, never a prediction
 // that an in-flight worker will win clipboard ownership.
@@ -46,7 +54,7 @@ pub(super) unsafe fn copied_image(hwnd: HWND, state: &State) -> Result<()> {
         None,
         crate::ui_text::text("pin-image-copy-confirmed"),
         crate::ui_text::text("pin-image-copy-published"),
-        true,
+        Kind::ImageCopied,
     )
 }
 pub(super) fn clear_image_receipt(state: &State) {
@@ -56,14 +64,15 @@ pub(super) fn clear_image_receipt(state: &State) {
         .entries
         .retain(|n| !n.image_copy);
 }
-unsafe fn show_kind(
+pub(super) unsafe fn show_kind(
     hwnd: HWND,
     state: &State,
     scope: Option<&str>,
     title: &str,
     message: &str,
-    image_copy: bool,
+    kind: Kind,
 ) -> Result<()> {
+    let image_copy = kind == Kind::ImageCopied;
     let title: String = title
         .chars()
         .scan(0, |n, c| {
@@ -85,12 +94,17 @@ unsafe fn show_kind(
         .is_none_or(|stack| stack.window().is_none())
     {
         notices.entries.clear();
-        notices.stack = Some(neuro_mini_ui::NoticeStack::new(hwnd)?);
+        notices.stack = Some(crate::desktop::chrome_skin::notices(hwnd)?);
     }
-    let notice = notices.stack.as_ref().unwrap().push(
+    let notice = notices.stack.as_ref().unwrap().push_feedback(
+        match kind {
+            Kind::Info => neuro_mini_ui::NoticeKind::Info,
+            Kind::ImageCopied | Kind::Success => neuro_mini_ui::NoticeKind::Success,
+            Kind::Warning => neuro_mini_ui::NoticeKind::Warning,
+            Kind::Error => neuro_mini_ui::NoticeKind::Error,
+        },
         &title,
         &message,
-        crate::ui_text::text("integration-acknowledge"),
     )?;
     if notices.entries.len() >= 8 {
         notices.entries.pop();

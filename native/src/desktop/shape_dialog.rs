@@ -1,5 +1,11 @@
-//! Borderless dark-glass single-field input modal; lends state only during synchronous DialogBox calls without Canvas borrows.
-use crate::desktop::modal_shell::{self, controls::Style};
+//! Single-field Graphite modals; lend state only during synchronous DialogBox calls without Canvas borrows.
+#[path = "shape_dialog_form.rs"]
+pub(super) mod form;
+use self::form::Form::Group;
+use crate::desktop::{
+    modal_shell::{self, controls::Style},
+    strip_theme::modeless,
+};
 use windows::{
     core::HSTRING,
     Win32::{
@@ -36,6 +42,7 @@ struct InputState {
     value: String,
     mode: Mode,
     result: Option<String>,
+    invalid: bool,
 }
 
 pub(super) unsafe fn show(owner: HWND, value: String, ratio: bool) -> Option<String> {
@@ -69,6 +76,7 @@ unsafe fn show_input(owner: HWND, value: String, mode: Mode) -> Option<String> {
         value,
         mode,
         result: None,
+        invalid: false,
     };
     let template = template(mode);
     let result = DialogBoxIndirectParamW(
@@ -111,17 +119,29 @@ unsafe extern "system" fn procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> isize {
-    let ptr_peek = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_USER)) as *const InputState;
-    let extra = if !ptr_peek.is_null() && is_multiline((*ptr_peek).mode) {
-        100
+    let pointer = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_USER)) as *mut InputState;
+    let group = !pointer.is_null() && (*pointer).mode == Mode::GroupName;
+    let chrome = if group {
+        Group.chrome(hwnd, message, wparam, lparam, &[(*pointer).invalid])
     } else {
-        0
+        let extra = if !pointer.is_null() && is_multiline((*pointer).mode) {
+            100
+        } else {
+            0
+        };
+        modal_shell::handle_chrome(
+            hwnd,
+            message,
+            wparam,
+            lparam,
+            &[[10, 28, 320, 74 + extra]],
+            Some(108 + extra),
+        )
     };
-    let card = [[10, 28, 320, 74 + extra]];
-    let footer_y = 108 + extra;
-    if let Some(r) =
-        modal_shell::handle_chrome(hwnd, message, wparam, lparam, &card, Some(footer_y))
-    {
+    if let Some(r) = chrome {
+        if message == WM_CTLCOLORSTATIC && !group && !pointer.is_null() && (*pointer).invalid {
+            modal_shell::controls::danger_label(hwnd, wparam, lparam, ERROR);
+        }
         return r;
     }
     if message == WM_INITDIALOG {
@@ -135,7 +155,11 @@ unsafe extern "system" fn procedure(
             }
         }
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_USER), lparam.0);
-        let _ = modal_shell::install(hwnd, &[INPUT], &[], &[IDOK.0, IDCANCEL.0]);
+        if let Err(error) = modeless::install_live(hwnd, &[INPUT], &[], &[IDOK.0, IDCANCEL.0]) {
+            eprintln!("native-shape-dialog: control initialization failed: {error}");
+            let _ = EndDialog(hwnd, 0);
+            return 0;
+        }
         SendMessageW(hwnd, DM_SETDEFID, Some(WPARAM(IDOK.0 as usize)), None);
         let _ = SetDlgItemTextW(hwnd, INPUT, &HSTRING::from(&state.value));
         if let Ok(edit) = GetDlgItem(Some(hwnd), INPUT) {
@@ -187,23 +211,32 @@ unsafe extern "system" fn procedure(
         let _ = EndDialog(hwnd, 0);
         return 1;
     }
-    if command != IDOK.0 as usize {
-        return 0;
-    }
-    let pointer = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_USER)) as *mut InputState;
     if pointer.is_null() {
         return 0;
     }
-    let state = &mut *pointer;
+    let mode = (*pointer).mode;
+    if command == INPUT as usize && wparam.0 >> 16 == EN_CHANGE as usize && (*pointer).invalid {
+        (*pointer).invalid = false;
+        if group {
+            Group.feedback(hwnd, &[false], false);
+        } else {
+            let _ = SetDlgItemTextW(hwnd, ERROR, &HSTRING::from(help_for(mode)));
+        }
+        return 1;
+    }
+    if command != IDOK.0 as usize {
+        return 0;
+    }
     let mut buffer = vec![
         0u16;
-        if matches!(state.mode, Mode::Trigger | Mode::LocalTrigger) {
+        if matches!(mode, Mode::Trigger | Mode::LocalTrigger) {
             crate::live_relay_trigger_command::MAX_TEXT + 1
-        } else if state.mode == Mode::Parameters {
+        } else if mode == Mode::Parameters {
             super::capability_parameters::MAX_TEXT + 1
-        } else if state.mode == Mode::GroupName {
-            257
-        } else if state.mode == Mode::Text {
+        } else if group {
+            // WM_SETTEXT can bypass EM_SETLIMITTEXT. Read one extra unit to reject truncation.
+            258
+        } else if mode == Mode::Text {
             crate::text_annotation::MAX_TEXT_UNITS + 1
         } else {
             33
@@ -211,47 +244,50 @@ unsafe extern "system" fn procedure(
     ];
     let count = GetDlgItemTextW(hwnd, INPUT, &mut buffer) as usize;
     let text = String::from_utf16_lossy(&buffer[..count]);
-    let valid = if state.mode == Mode::Trigger {
+    let valid = if mode == Mode::Trigger {
         crate::live_relay_trigger_command::Command::parse(&text).is_ok()
-    } else if state.mode == Mode::LocalTrigger {
+    } else if mode == Mode::LocalTrigger {
         serde_json::from_str::<crate::live_relay_trigger_registration::Condition>(&text).is_ok_and(
             |condition| {
                 condition.validate().is_ok()
                     && condition.revision <= crate::live_input::MAX_SEQUENCE
             },
         )
-    } else if state.mode == Mode::Parameters {
+    } else if mode == Mode::Parameters {
         super::capability_parameters::parse(&text).is_some()
-    } else if state.mode == Mode::GroupName {
+    } else if group {
         !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control)
-    } else if let Mode::Numeric(kind) = state.mode {
+    } else if let Mode::Numeric(kind) = mode {
         kind.parse(&text).is_some()
-    } else if state.mode == Mode::Text {
+    } else if mode == Mode::Text {
         crate::text_annotation::TextAnnotation::restored(&text, "微软雅黑", 16.0, false).is_some()
-    } else if state.mode == Mode::Ratio {
+    } else if mode == Mode::Ratio {
         crate::shape_value::ratio(&text).is_some()
-    } else if state.mode == Mode::SerialRadius {
+    } else if mode == Mode::SerialRadius {
         crate::shape_value::step(&text).is_some_and(|value| (8..=999).contains(&value))
     } else {
         crate::shape_value::step(&text).is_some()
     };
     if valid {
-        state.result = Some(text);
+        (*pointer).result = Some(text);
         let _ = EndDialog(hwnd, 1);
     } else {
-        let message = if matches!(state.mode, Mode::Trigger | Mode::LocalTrigger) {
+        (*pointer).invalid = true;
+        if group {
+            Group.feedback(hwnd, &[true], true);
+            return 1;
+        }
+        let message = if matches!(mode, Mode::Trigger | Mode::LocalTrigger) {
             crate::ui_text::text("shape-trigger-invalid")
-        } else if state.mode == Mode::Parameters {
+        } else if mode == Mode::Parameters {
             crate::ui_text::text("shape-json-invalid")
-        } else if state.mode == Mode::GroupName {
-            crate::ui_text::text("shape-name-invalid")
-        } else if let Mode::Numeric(kind) = state.mode {
+        } else if let Mode::Numeric(kind) = mode {
             kind.hint()
-        } else if state.mode == Mode::Text {
+        } else if mode == Mode::Text {
             crate::ui_text::text("shape-text-invalid")
-        } else if state.mode == Mode::Ratio {
+        } else if mode == Mode::Ratio {
             crate::ui_text::text("shape-ratio-invalid")
-        } else if state.mode == Mode::SerialRadius {
+        } else if mode == Mode::SerialRadius {
             crate::ui_text::text("shape-radius-invalid")
         } else {
             crate::ui_text::text("shape-step-invalid")
@@ -268,8 +304,6 @@ fn title_for(mode: Mode) -> &'static str {
         crate::ui_text::text("shape-trigger-title")
     } else if mode == Mode::Parameters {
         crate::ui_text::text("shape-parameters-title")
-    } else if mode == Mode::GroupName {
-        crate::ui_text::text("shape-group-title")
     } else if let Mode::Numeric(kind) = mode {
         kind.title()
     } else if is_multiline(mode) {
@@ -290,8 +324,6 @@ fn help_for(mode: Mode) -> &'static str {
         crate::ui_text::text("shape-trigger-help")
     } else if mode == Mode::Parameters {
         crate::ui_text::text("shape-parameters-help")
-    } else if mode == Mode::GroupName {
-        crate::ui_text::text("shape-group-title")
     } else if let Mode::Numeric(kind) = mode {
         kind.hint()
     } else if is_multiline(mode) {
@@ -306,18 +338,13 @@ fn help_for(mode: Mode) -> &'static str {
 }
 
 fn template(mode: Mode) -> Vec<u32> {
+    if mode == Mode::GroupName {
+        return Group.template();
+    }
     let text_input = is_multiline(mode);
     let extra = if text_input { 100u16 } else { 0u16 };
     let title = title_for(mode);
     let help = help_for(mode);
-    let mut data = Vec::<u16>::new();
-    let string = |d: &mut Vec<u16>, t: &str| d.extend(t.encode_utf16().chain([0]));
-    let dword = |d: &mut Vec<u16>, v: u32| d.extend([v as u16, (v >> 16) as u16]);
-    dword(
-        &mut data,
-        WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
-    );
-    dword(&mut data, 0);
     let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
     let fy = 108 + extra;
     let items = [
@@ -368,26 +395,7 @@ fn template(mode: Mode) -> Vec<u32> {
             },
         ),
     ];
-    data.extend([items.len() as u16, 0, 0, 340, fy + 28, 0, 0]);
-    string(&mut data, title);
-    data.push(9);
-    string(&mut data, "Microsoft YaHei UI");
-    for (id, class, style, x, y, width, height, text) in items {
-        if data.len() % 2 != 0 {
-            data.push(0);
-        }
-        dword(&mut data, WS_CHILD.0 | WS_VISIBLE.0 | style);
-        dword(&mut data, 0);
-        data.extend([x, y, width, height, id, 0xffff, class]);
-        string(&mut data, text);
-        data.push(0);
-    }
-    if data.len() % 2 != 0 {
-        data.push(0);
-    }
-    data.chunks_exact(2)
-        .map(|words| words[0] as u32 | ((words[1] as u32) << 16))
-        .collect()
+    form::encode(title, 340, fy + 28, &items)
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]

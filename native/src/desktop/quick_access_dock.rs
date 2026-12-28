@@ -412,7 +412,7 @@ pub(super) fn toast_position(
 
 #[path = "quick_access_present.rs"]
 mod present;
-pub(super) use present::sync_windows;
+pub(super) use present::{refresh_theme, sync_windows};
 
 pub(super) fn saved_path(hwnd: HWND) -> Option<std::path::PathBuf> {
     DOCK.with_borrow(|d| d.cards.iter().find_map(|c| c.saved_path(hwnd)))

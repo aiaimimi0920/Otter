@@ -1,4 +1,4 @@
-//! Dynamic DPI-aware layout and crisp right-angle dark surface rendering for `modal_message`.
+//! Dynamic DPI-aware layout and painting for decision and details windows.
 use super::{State, BODY_EDIT_ID};
 use crate::desktop::modal_shell::{self, aa, px};
 use windows::{
@@ -6,10 +6,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        UI::{
-            Controls::{SetWindowTheme, EM_SETLIMITTEXT},
-            WindowsAndMessaging::*,
-        },
+        UI::{Controls::EM_SETLIMITTEXT, WindowsAndMessaging::*},
     },
 };
 
@@ -270,7 +267,6 @@ pub(super) unsafe fn populate(hwnd: HWND, state: &State) -> Result<()> {
             .max(32768);
         SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(limit)), None);
         SetWindowTextW(edit, &HSTRING::from(state.spec.body.as_str()))?;
-        let _ = SetWindowTheme(edit, w!("DarkMode_Explorer"), None);
         edits.push(BODY_EDIT_ID);
     }
 
@@ -302,7 +298,7 @@ pub(super) unsafe fn populate(hwnd: HWND, state: &State) -> Result<()> {
         right = left - gap;
     }
 
-    modal_shell::install(hwnd, &edits, &[], &button_ids)?;
+    modal_shell::install_live(hwnd, &edits, &[], &button_ids)?;
     Ok(())
 }
 
@@ -312,7 +308,8 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC, state: &State) {
         return;
     }
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-        aa::fill(mem, rc, modal_shell::bg_modal());
+        let c = crate::desktop::strip_theme::current().colors();
+        aa::fill(mem, rc, c.background);
         let header_h = px(hwnd, 38);
         aa::fill(
             mem,
@@ -320,7 +317,7 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC, state: &State) {
                 bottom: header_h,
                 ..rc
             },
-            modal_shell::BG_HEADER,
+            c.panel,
         );
         aa::fill(
             mem,
@@ -329,7 +326,7 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC, state: &State) {
                 bottom: header_h,
                 ..rc
             },
-            modal_shell::BORDER_CARD,
+            c.line,
         );
 
         let footer_top = state.footer_top.get();
@@ -338,21 +335,21 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC, state: &State) {
                 top: footer_top,
                 ..rc
             };
-            aa::fill(mem, footer, modal_shell::BG_FOOTER);
+            aa::fill(mem, footer, c.panel);
             aa::fill(
                 mem,
                 RECT {
                     bottom: footer_top + 1,
                     ..footer
                 },
-                modal_shell::BORDER_CARD,
+                c.line,
             );
         }
 
         let card = state.card_rc.get();
         if card.right > card.left && card.bottom > card.top {
             // Crisp right-angle card (0px radius) with left severity signal bar.
-            aa::rounded(mem, card, 0, modal_shell::BG_CARD, modal_shell::BORDER_CARD);
+            aa::rounded(mem, card, 0, c.panel, c.line);
             let bar_w = px(hwnd, 3).max(2);
             aa::fill(
                 mem,
@@ -366,7 +363,7 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC, state: &State) {
             );
         }
 
-        if !state.scrollable.get() {
+        if !state.scrollable.get() && !state.spec.body.is_empty() {
             let font = state.font.get();
             let old = if !font.is_invalid() {
                 SelectObject(mem, HGDIOBJ(font.0))
@@ -374,7 +371,7 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC, state: &State) {
                 SelectObject(mem, GetStockObject(DEFAULT_GUI_FONT))
             };
             let _ = SetBkMode(mem, TRANSPARENT);
-            let _ = SetTextColor(mem, modal_shell::bgr(modal_shell::text_main()));
+            let _ = SetTextColor(mem, modal_shell::bgr(c.text));
             let mut units: Vec<u16> = state.spec.body.encode_utf16().collect();
             let mut trc = state.text_rc.get();
             DrawTextW(
@@ -387,7 +384,7 @@ pub(super) unsafe fn paint(hwnd: HWND, dc: HDC, state: &State) {
         }
 
         let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-        let old = SetDCBrushColor(mem, modal_shell::bgr(modal_shell::BORDER_OUTER));
+        let old = SetDCBrushColor(mem, modal_shell::bgr(c.edge));
         FrameRect(mem, &rc, brush);
         SetDCBrushColor(mem, old);
         Ok(())

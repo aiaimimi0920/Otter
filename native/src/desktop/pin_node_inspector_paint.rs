@@ -1,19 +1,18 @@
-//! Double-buffered Direct2D + ClearType painter for PinSettings Tab 3 (`节点`), sharing Scheme B primitives.
+//! PinSettings Tab 3 (`节点`): the D2D controls, ClearType text and live EDIT share the same roles.
 #[path = "pin_node_inspector_icons.rs"]
 mod icons;
 #[path = "pin_node_inspector_text.rs"]
 mod text;
 
 use super::{
-    button_visual_scheme::{
-        d2d_color, draw_toggle_cell, draw_trigger_pill, SIGNAL, SURFACE, TOGGLE_HOT_FG,
-        TOGGLE_OFF_FG,
-    },
-    pin_layer_tree_paint::with_d2d,
+    button_visual_scheme::d2d_color,
+    chrome_skin as skin,
+    pin_layer_tree_paint::{gdi_rgb, with_d2d},
     pin_node_inspector_layout::{compute_layout, px, row_rect, HitPart},
     pin_node_inspector_model::{NodeSnapshot, RowControl, TopSlot},
 };
 use icons::{draw_eye_icon, draw_top_icon};
+use neuro_mini_ui::theme::Interaction;
 use text::paint_row_text;
 use windows::{
     core::w,
@@ -26,13 +25,70 @@ use windows::{
     },
 };
 
-const FIELD_BG: u32 = 0x111720;
-const FIELD_BORDER: u32 = 0x242a32;
-const FIELD_HOT_BORDER: u32 = 0x36414f;
-const DIVIDER: u32 = 0x26292c;
-const TEXT_MAIN: u32 = 0xf7f8ef;
-const TEXT_DISABLED: u32 = 0x555d65;
-const SCROLL_THUMB: u32 = 0x43484c;
+pub(super) fn field_rgb() -> u32 {
+    skin::field()
+}
+
+pub(super) fn text_rgb() -> u32 {
+    skin::text()
+}
+
+enum Key {
+    Toggle(bool),
+    Trigger,
+    Run,
+}
+
+/// Keep the status light on latching keys and the capsule on one-shot actions.
+/// Return the ink paired with the actual face, especially for Run on light panels.
+unsafe fn draw_key(
+    rt: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    rect: D2D_RECT_F,
+    s: f32,
+    key: Key,
+    state: Interaction,
+) -> u32 {
+    let enabled = state != Interaction::Disabled;
+    let role = match key {
+        Key::Run => skin::Command::Primary,
+        Key::Toggle(true) => skin::Command::Active,
+        Key::Toggle(false) | Key::Trigger => skin::Command::Standard,
+    };
+    let style = skin::command(role, state, false);
+    let radius = if matches!(key, Key::Toggle(_)) {
+        4.0 * s
+    } else {
+        (rect.bottom - rect.top) * 0.5
+    };
+    let shape = D2D1_ROUNDED_RECT {
+        rect,
+        radiusX: radius,
+        radiusY: radius,
+    };
+    brush.SetColor(&d2d_color(style.fill, 1.0));
+    rt.FillRoundedRectangle(&shape, brush);
+    brush.SetColor(&d2d_color(style.edge, 1.0));
+    rt.DrawRoundedRectangle(&shape, brush, s, None);
+    if let Key::Toggle(active) = key {
+        let dot = D2D1_ELLIPSE {
+            point: D2D_POINT_2F {
+                x: rect.right - 4.4 * s,
+                y: rect.top + 4.4 * s,
+            },
+            radiusX: 1.85 * s,
+            radiusY: 1.85 * s,
+        };
+        if active {
+            brush.SetColor(&d2d_color(style.ink, 1.0));
+            rt.FillEllipse(&dot, brush);
+        } else {
+            brush.SetColor(&d2d_color(skin::dim(), if enabled { 1.0 } else { 0.5 }));
+            rt.DrawEllipse(&dot, brush, s, None);
+        }
+    }
+    style.ink
+}
 
 unsafe fn ui_font(dpi: u32, size: i32) -> HFONT {
     CreateFontW(
@@ -84,17 +140,19 @@ pub(in crate::desktop) unsafe fn paint(
     let layout = compute_layout(local, snap.rows.len(), dpi);
     let s = dpi.max(96) as f32 / 96.0;
 
-    let _ = with_d2d(|rt| {
+    let surface = skin::panel();
+    let mut drawn = false;
+    with_d2d(|rt| {
         if rt.BindDC(mem, &local).is_err() {
             return;
         }
-        let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(TEXT_MAIN, 1.0), None) else {
+        let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(text_rgb(), 1.0), None) else {
             return;
         };
         rt.BeginDraw();
-        rt.Clear(Some(&d2d_color(SURFACE, 1.0)));
+        rt.Clear(Some(&d2d_color(surface, 1.0)));
 
-        brush.SetColor(&d2d_color(DIVIDER, 1.0));
+        brush.SetColor(&d2d_color(skin::line(), 1.0));
         for y_px in [layout.top_divider_y, layout.mid_divider_y] {
             let y = y_px as f32 + 0.5 * s;
             rt.DrawLine(
@@ -116,32 +174,16 @@ pub(in crate::desktop) unsafe fn paint(
             };
             let hot = hover == Some(HitPart::Top(cell.slot));
             let down = pressed == Some(HitPart::Top(cell.slot));
-            if cell.slot == TopSlot::Run {
-                draw_trigger_pill(rt, &brush, f, s, true, hot, down, cell.enabled);
-                let dy = if down && cell.enabled { 1.0 * s } else { 0.0 };
-                draw_top_icon(
-                    rt,
-                    &brush,
-                    f,
-                    s,
-                    cell.slot,
-                    false,
-                    if cell.enabled { SURFACE } else { TEXT_DISABLED },
-                    dy,
-                );
+            let run = cell.slot == TopSlot::Run;
+            let key = if run {
+                Key::Run
             } else {
-                draw_toggle_cell(rt, &brush, f, s, cell.active, hot, cell.enabled);
-                let fg = if cell.active {
-                    SIGNAL
-                } else if !cell.enabled {
-                    TEXT_DISABLED
-                } else if hot {
-                    TOGGLE_HOT_FG
-                } else {
-                    TOGGLE_OFF_FG
-                };
-                draw_top_icon(rt, &brush, f, s, cell.slot, cell.active, fg, 0.0);
-            }
+                Key::Toggle(cell.active)
+            };
+            let state = skin::interaction(cell.enabled, hot, down);
+            let fg = draw_key(rt, &brush, f, s, key, state);
+            let dy = if run && down && cell.enabled { s } else { 0.0 };
+            draw_top_icon(rt, &brush, f, s, cell.slot, cell.active, fg, dy);
         }
 
         rt.PushAxisAlignedClip(
@@ -169,7 +211,7 @@ pub(in crate::desktop) unsafe fn paint(
                 hover,
                 Some(HitPart::RowBody(h) | HitPart::RowStepUp(h) | HitPart::RowStepDown(h)) if h == idx
             );
-            brush.SetColor(&d2d_color(FIELD_BG, 1.0));
+            brush.SetColor(&d2d_color(field_rgb(), 1.0));
             rt.FillRoundedRectangle(
                 &D2D1_ROUNDED_RECT {
                     rect: rf,
@@ -185,7 +227,7 @@ pub(in crate::desktop) unsafe fn paint(
             {
                 let fill_w = ((rf.right - rf.left) * rng.ratio()).clamp(0.0, rf.right - rf.left);
                 if fill_w > 1.0 {
-                    brush.SetColor(&d2d_color(SIGNAL, 0.13));
+                    brush.SetColor(&d2d_color(skin::accent(), 0.13));
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: D2D_RECT_F {
@@ -201,11 +243,11 @@ pub(in crate::desktop) unsafe fn paint(
             }
 
             let border_col = if editing_row == Some(idx) {
-                SIGNAL
+                skin::accent()
             } else if row_hot {
-                FIELD_HOT_BORDER
+                skin::dim()
             } else {
-                FIELD_BORDER
+                skin::edge()
             };
             brush.SetColor(&d2d_color(border_col, 1.0));
             rt.DrawRoundedRectangle(
@@ -243,7 +285,15 @@ pub(in crate::desktop) unsafe fn paint(
                         right: rf.right - 2.5 * s,
                         bottom: rf.bottom - 2.5 * s,
                     };
-                    draw_toggle_cell(rt, &brush, sub, s, *checked, row_hot, *enabled);
+                    let down = pressed == Some(HitPart::RowBody(idx));
+                    draw_key(
+                        rt,
+                        &brush,
+                        sub,
+                        s,
+                        Key::Toggle(*checked),
+                        skin::interaction(*enabled, row_hot, down),
+                    );
                 }
                 RowControl::StickerImage { enabled, .. } | RowControl::Trigger { enabled, .. } => {
                     let sub = D2D_RECT_F {
@@ -253,7 +303,14 @@ pub(in crate::desktop) unsafe fn paint(
                         bottom: rf.bottom - 2.5 * s,
                     };
                     let down = pressed == Some(HitPart::RowBody(idx));
-                    draw_trigger_pill(rt, &brush, sub, s, false, row_hot, down, *enabled);
+                    draw_key(
+                        rt,
+                        &brush,
+                        sub,
+                        s,
+                        Key::Trigger,
+                        skin::interaction(*enabled, row_hot, down),
+                    );
                 }
                 _ => {}
             }
@@ -265,7 +322,7 @@ pub(in crate::desktop) unsafe fn paint(
             scroll,
             dpi,
         ) {
-            brush.SetColor(&d2d_color(SCROLL_THUMB, 0.92));
+            brush.SetColor(&d2d_color(skin::scroll(), 0.92));
             rt.FillRoundedRectangle(
                 &D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
@@ -282,8 +339,12 @@ pub(in crate::desktop) unsafe fn paint(
         }
 
         rt.PopAxisAlignedClip();
-        let _ = rt.EndDraw(None, None);
+        drawn = rt.EndDraw(None, None).is_ok();
     });
+    if !drawn {
+        SetDCBrushColor(mem, gdi_rgb(surface));
+        FillRect(mem, &local, HBRUSH(GetStockObject(DC_BRUSH).0));
+    }
     let _ = GdiFlush();
 
     let font = ui_font(dpi, 11);

@@ -77,8 +77,7 @@ unsafe fn paint(hwnd: HWND, dc: HDC, hint: &Hint) {
         SelectObject(dc, HGDIOBJ(font.0 as *mut _));
     }
     SetBkMode(dc, TRANSPARENT);
-    // Neuro textMuted #929a9f. This hint is not a disabled value; disabled state must not reduce it to unreadable contrast.
-    SetTextColor(dc, COLORREF(0x9f9a92));
+    SetTextColor(dc, super::colors::hint(hwnd));
     // DrawTextW's mutable slice API requires an independent buffer; paint only empty fields, with size bounded by field budgets.
     let mut text = hint.text.clone();
     DrawTextW(

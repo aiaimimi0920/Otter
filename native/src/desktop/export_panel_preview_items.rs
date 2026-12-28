@@ -65,24 +65,13 @@ pub(super) fn items(
             "",
         ),
         (
-            FOOTER_NOTE as u16,
-            0x82,
-            0,
-            8,
-            footer_y + 8,
-            232,
-            12,
-            tr("export-footer-note"),
-        ),
-        // Footer: Status + Cancel + Export
-        (
             STATUS_LABEL_ID as u16,
             0x82,
-            0x4002,
-            270,
-            footer_y - 20,
-            98,
-            12,
+            0x4200, // SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS
+            8,
+            footer_y + 5,
+            232,
+            18,
             "",
         ),
         (
@@ -132,6 +121,16 @@ mod tests {
             }
             assert_eq!(controls[0].0, modal_shell::TITLE_ID);
             assert_eq!(controls[1].0, modal_shell::CLOSE_ID);
+            let status = controls
+                .iter()
+                .find(|item| item.0 == STATUS_LABEL_ID as u16)
+                .unwrap();
+            let cancel = controls
+                .iter()
+                .find(|item| item.0 == IDCANCEL.0 as u16)
+                .unwrap();
+            assert_eq!((status.4, status.6), (cancel.4, cancel.6));
+            assert!(status.3 + status.5 < cancel.3);
             assert_eq!(controls.last().unwrap().0, IDOK.0 as u16);
         }
     }

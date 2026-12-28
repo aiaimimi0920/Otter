@@ -1,9 +1,8 @@
-//! Level-2 Direct2D Loom-obsidian 3-tab Watermark configurator (`Otter.PrefsWatermarkModal`):
+//! Watermark configurator using the Preferences draft theme:
 //! Visible watermark (live preview, 6 positions, color presets + picker, tile geometry),
 //! Invisible blind watermark (DCT/DWT/LSB, strength, payload, passkey), and live blind Detector.
 use super::{
-    pin_layer_tree_paint::gdi_rgb,
-    preferences_beautify_modal_layout::apply_dwm,
+    graphite::SheetTheme,
     preferences_theme::*,
     preferences_watermark_modal_layout::{WHit, WLayout, WSlot, WM_H, WM_W},
     preferences_watermark_modal_paint::{self as paint, DetectView},
@@ -33,7 +32,7 @@ pub(super) struct ModalHost {
     pub(super) hover: Option<WHit>,
     pub(super) focused: Option<WSlot>,
     pub(super) edits: [HWND; WSlot::COUNT],
-    pub(super) edit_bg: HBRUSH,
+    pub(super) skin: SheetTheme,
     pub(super) fonts: Fonts,
     pub(super) det_job: Option<watermark_detector::Job>,
     pub(super) det_selecting: bool,
@@ -44,16 +43,6 @@ pub(super) struct ModalHost {
     pub(super) error: String,
     pub(super) result: Option<Mark>,
     pub(super) done: bool,
-}
-
-impl Drop for ModalHost {
-    fn drop(&mut self) {
-        unsafe {
-            if !self.edit_bg.is_invalid() {
-                let _ = DeleteObject(HGDIOBJ(self.edit_bg.0));
-            }
-        }
-    }
 }
 
 fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
@@ -73,7 +62,11 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
-    pub(super) unsafe fn open(owner: HWND, current: &Mark) -> Option<Self> {
+    pub(super) unsafe fn open(
+        owner: HWND,
+        current: &Mark,
+        mode: neuro_mini_ui::theme::Preference,
+    ) -> Option<Self> {
         REGISTER.call_once(|| {
             let wc = WNDCLASSW {
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -93,7 +86,7 @@ impl Sheet {
             hover: None,
             focused: None,
             edits: [HWND::default(); WSlot::COUNT],
-            edit_bg: CreateSolidBrush(gdi_rgb(CONTROL)),
+            skin: SheetTheme::new(mode, dpi).ok()?,
             fonts,
             det_job: None,
             det_selecting: false,
@@ -122,7 +115,7 @@ impl Sheet {
             return None;
         };
         // Keep Settings modals capturable (WDA_NONE) alongside PreferencesWindow.
-        apply_dwm(hwnd);
+        host.skin.install(hwnd);
         host.init_edits(hwnd);
         if host.edits.iter().any(|ctl| ctl.is_invalid()) {
             let _ = DestroyWindow(hwnd);
@@ -217,6 +210,7 @@ impl ModalHost {
             (rc.right - rc.left).max(1),
             (rc.bottom - rc.top).max(1),
         );
+        let _scope = Frame::enter(self.skin.form.theme());
         let lay = WLayout::compute(self.tab, &self.mark, local, self.dpi);
         let view = DetectView {
             busy: self.det_job.is_some() || self.det_selecting,
@@ -252,6 +246,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     }
     let host = &mut *ptr;
     match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED => host.skin.refresh(hwnd),
         WM_DPICHANGED => {
             if let Some(resize) = super::preferences_dpi::Resize::suggested(wp, lp, WM_W, WM_H) {
                 host.hover = None;
@@ -289,11 +284,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             host.poll_detect(hwnd);
             return LRESULT(0);
         }
-        WM_CTLCOLOREDIT => {
-            let dc = HDC(wp.0 as _);
-            SetBkColor(dc, gdi_rgb(CONTROL));
-            SetTextColor(dc, gdi_rgb(TEXT));
-            return LRESULT(host.edit_bg.0 as isize);
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC
+            if lp.0 != 0 && host.edits.contains(&HWND(lp.0 as _)) =>
+        {
+            return host.skin.form.edit_color(HWND(lp.0 as _), HDC(wp.0 as _));
         }
         WM_COMMAND => {
             let id = (wp.0 & 0xffff) as i32;

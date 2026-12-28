@@ -16,17 +16,54 @@ use windows::{
 
 #[path = "color_picker_paint_controls.rs"]
 mod controls_paint;
+use crate::desktop::chrome_skin as skin;
 pub(super) use controls_paint::control;
-
-pub(super) const BG_SHELL: u32 = 0x090c11;
-pub(super) const BG_CTRL: u32 = 0x1f242c;
-pub(super) const BG_CTRL_HOT: u32 = 0x2b313a;
-pub(super) const BG_APPLY: u32 = 0x28321f;
-pub(super) const BORDER_SUBTLE: u32 = 0x2a2f38;
-pub(super) const INK_TEXT: u32 = 0xf7f8ef;
-pub(super) const INK_MUTED: u32 = 0x929a9f;
-pub(super) const INK_SIGNAL: u32 = 0xd9ff38;
-pub(super) const INK_DANGER: u32 = 0xf43f5e;
+// A preferences picker borrows only the sheet's colors. Do not publish its draft
+// into the application: the nested pump can also paint unrelated windows.
+pub(super) struct Chrome {
+    panel: u32,
+    pub(super) control: u32,
+    hot: u32,
+    edge: u32,
+    pub(super) text: u32,
+    muted: u32,
+    accent: u32,
+    danger: u32,
+}
+impl Data {
+    pub(super) fn theme(&self) -> Option<neuro_mini_ui::theme::Graphite> {
+        self.draft_form
+            .as_ref()
+            .map(|f| f.theme())
+            .or_else(|| unsafe { crate::desktop::modal_shell::theme(self.modal_owner) })
+    }
+    pub(super) fn chrome(&self) -> Chrome {
+        if let Some(theme) = self.theme() {
+            let c = theme.colors();
+            Chrome {
+                panel: c.panel,
+                control: c.control,
+                hot: c.hot,
+                edge: c.edge,
+                text: c.text,
+                muted: c.muted,
+                accent: c.accent,
+                danger: neuro_mini_ui::theme::Feedback::Danger.ink(theme),
+            }
+        } else {
+            Chrome {
+                panel: skin::panel(),
+                control: skin::control(),
+                hot: skin::hot(),
+                edge: skin::edge(),
+                text: skin::text(),
+                muted: skin::muted(),
+                accent: skin::accent(),
+                danger: skin::danger(),
+            }
+        }
+    }
+}
 
 pub(super) fn color_ref(c: u32) -> COLORREF {
     COLORREF(((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff))
@@ -189,6 +226,7 @@ pub(super) fn rrect(r: RECT, rad: f32) -> D2D1_ROUNDED_RECT {
 }
 
 pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
+    let chrome = d.chrome();
     let lay: Layout = d.layout;
     let (w, h) = (
         lay.screen.right - lay.screen.left,
@@ -207,11 +245,11 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
 
     d.renderer.target.BindDC(out, &full)?;
     d.renderer.target.BeginDraw();
-    d.renderer.target.Clear(Some(&d2d_color(BG_SHELL, 1.0)));
+    d.renderer.target.Clear(Some(&d2d_color(chrome.panel, 1.0)));
     let brush = d
         .renderer
         .target
-        .CreateSolidColorBrush(&d2d_color(BORDER_SUBTLE, 1.0), None)?;
+        .CreateSolidColorBrush(&d2d_color(chrome.edge, 1.0), None)?;
     let body_top = if lay.above { 0.5 * s } else { 6.0 * s };
     let body_bot = if lay.above {
         h as f32 - 6.0 * s
@@ -237,7 +275,7 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
     } else {
         (body_top, 0.5 * s)
     };
-    brush.SetColor(&d2d_color(BG_SHELL, 1.0));
+    brush.SetColor(&d2d_color(chrome.panel, 1.0));
     d.renderer.target.DrawLine(
         D2D_POINT_2F {
             x: px_ptr - 4.5 * s,
@@ -251,7 +289,7 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
         2.0 * s,
         None,
     );
-    brush.SetColor(&d2d_color(BORDER_SUBTLE, 1.0));
+    brush.SetColor(&d2d_color(chrome.edge, 1.0));
     for (ax, ay, bx, by) in [
         (px_ptr - 5.0 * s, tip_base_y, px_ptr, tip_apex_y),
         (px_ptr, tip_apex_y, px_ptr + 5.0 * s, tip_base_y),
@@ -265,19 +303,40 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
         );
     }
 
+    use super::controls::{ID_B, ID_G, ID_HEX, ID_PERCENT, ID_R};
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::GetDlgCtrlID,
+    };
+    let focus = GetFocus();
+    let focused = if focus.is_invalid() {
+        0
+    } else {
+        GetDlgCtrlID(focus)
+    };
     let mut frames = Vec::new();
     match d.mode.get() {
-        super::value::CodeMode::Hex => frames.push(lay.to_px(lay.hex_frame())),
-        super::value::CodeMode::Rgb => frames.extend(lay.rgb_frames().map(|f| lay.to_px(f))),
+        super::value::CodeMode::Hex => frames.push((ID_HEX, lay.to_px(lay.hex_frame()))),
+        super::value::CodeMode::Rgb => frames.extend(
+            [ID_R, ID_G, ID_B]
+                .into_iter()
+                .zip(lay.rgb_frames().map(|f| lay.to_px(f))),
+        ),
     }
     if let Some(pf) = lay.percent_frame() {
-        frames.push(lay.to_px(pf));
+        frames.push((ID_PERCENT, lay.to_px(pf)));
     }
-    for fr in frames {
+    for (id, fr) in frames {
         let rr = rrect(fr, 4.0 * s);
-        brush.SetColor(&d2d_color(BG_CTRL, 1.0));
+        brush.SetColor(&d2d_color(chrome.control, 1.0));
         d.renderer.target.FillRoundedRectangle(&rr, &brush);
-        brush.SetColor(&d2d_color(BORDER_SUBTLE, 1.0));
+        brush.SetColor(&d2d_color(
+            if focused == id {
+                chrome.accent
+            } else {
+                chrome.edge
+            },
+            1.0,
+        ));
         d.renderer.target.DrawRoundedRectangle(&rr, &brush, s, None);
     }
     let div_y = px(lay.body_top() + 184, lay.dpi) as f32 + 0.5;
@@ -344,7 +403,7 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
     let brush = d
         .renderer
         .target
-        .CreateSolidColorBrush(&d2d_color(BORDER_SUBTLE, 1.0), None)?;
+        .CreateSolidColorBrush(&d2d_color(chrome.edge, 1.0), None)?;
     d.renderer
         .target
         .DrawRoundedRectangle(&rrect(sv_px, 4.0 * s), &brush, s, None);
@@ -405,7 +464,7 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
     if let Some(pf) = lay.percent_frame() {
         let mut unit_rc = lay.to_px(pf);
         unit_rc.left = unit_rc.right - px(16, lay.dpi);
-        draw_gdi_text(out, d.small_font, unit_rc, "%", INK_MUTED);
+        draw_gdi_text(out, d.small_font, unit_rc, "%", chrome.muted);
     }
     BitBlt(dc, 0, 0, w, h, Some(out), 0, 0, SRCCOPY)?;
     Ok(())

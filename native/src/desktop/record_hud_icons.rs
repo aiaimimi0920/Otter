@@ -31,6 +31,7 @@ pub(super) enum HudIcon {
 
 struct D2dIconTarget {
     target: ID2D1DCRenderTarget,
+    factory: ID2D1Factory,
     stroke: ID2D1StrokeStyle,
 }
 
@@ -51,6 +52,9 @@ unsafe fn ensure_target() -> Option<D2dIconTarget> {
     let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
     let mut props = D2D1_RENDER_TARGET_PROPERTIES::default();
     props.r#type = D2D1_RENDER_TARGET_TYPE_SOFTWARE;
+    // The slot is already in physical pixels. Do not apply the desktop DPI twice.
+    props.dpiX = 96.;
+    props.dpiY = 96.;
     props.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
     props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
     let target = factory.CreateDCRenderTarget(&props).ok()?;
@@ -60,7 +64,11 @@ unsafe fn ensure_target() -> Option<D2dIconTarget> {
     sp.lineJoin = D2D1_LINE_JOIN_ROUND;
     sp.miterLimit = 3.0;
     let stroke = factory.CreateStrokeStyle(&sp, None).ok()?;
-    Some(D2dIconTarget { target, stroke })
+    Some(D2dIconTarget {
+        target,
+        stroke,
+        factory,
+    })
 }
 
 pub(super) unsafe fn draw_icon(dc: HDC, box_rc: RECT, icon: HudIcon, rgb: u32, bg: u32) -> bool {
@@ -82,7 +90,7 @@ pub(super) unsafe fn draw_icon(dc: HDC, box_rc: RECT, icon: HudIcon, rgb: u32, b
         let Ok(brush) = d2d.target.CreateSolidColorBrush(&d2d_color(rgb), None) else {
             return false;
         };
-        let s = (bw.min(bh) as f32 * 0.76) / 24.0;
+        let s = (bw.min(bh) as f32 * 0.94) / 24.0;
         let (ox, oy) = ((bw as f32 - 24.0 * s) * 0.5, (bh as f32 - 24.0 * s) * 0.5);
         let sw = (1.75 * s).max(1.15);
         let pt = |x: f32, y: f32| D2D_POINT_2F {
@@ -238,12 +246,24 @@ pub(super) unsafe fn draw_icon(dc: HDC, box_rc: RECT, icon: HudIcon, rgb: u32, b
                 line(13.5, 7.3, 16.7, 10.5);
             }
             HudIcon::Pause => {
-                for (l, r) in [(7.6, 10.4), (13.6, 16.4)] {
+                for (l, r) in [(5.5, 10.), (14., 18.5)] {
                     d2d.target
-                        .FillRoundedRectangle(&rr(l, 6.2, r, 17.8, 1.0), &brush);
+                        .FillRoundedRectangle(&rr(l, 4., r, 20., 1.), &brush);
                 }
             }
-            HudIcon::Play => poly(&[8.2, 6.2, 17.5, 12.0, 8.2, 17.8], true),
+            HudIcon::Play => {
+                if let Ok(path) = d2d.factory.CreatePathGeometry() {
+                    if let Ok(sink) = path.Open() {
+                        sink.BeginFigure(pt(6., 3.5), D2D1_FIGURE_BEGIN_FILLED);
+                        sink.AddLine(pt(20., 12.));
+                        sink.AddLine(pt(6., 20.5));
+                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        if sink.Close().is_ok() {
+                            d2d.target.FillGeometry(&path, &brush, None);
+                        }
+                    }
+                }
+            }
             HudIcon::Close => {
                 line(7.2, 7.2, 16.8, 16.8);
                 line(16.8, 7.2, 7.2, 16.8);

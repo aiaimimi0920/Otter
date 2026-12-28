@@ -15,9 +15,7 @@ use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{
         Foundation::*,
-        Graphics::Gdi::{
-            CreateFontW, CreateSolidBrush, InvalidateRect, ScreenToClient, HBRUSH, HFONT,
-        },
+        Graphics::Gdi::{CreateFontW, InvalidateRect, ScreenToClient, HFONT},
         UI::{
             Controls::{
                 TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
@@ -60,7 +58,6 @@ pub(super) struct NodeHost {
     pub owner: Cell<HWND>,
     pub state_ptr: Cell<*const State>,
     pub edit: Cell<HWND>,
-    pub edit_brush: Cell<HBRUSH>,
     pub edit_font: Cell<HFONT>,
     pub tooltip: Cell<HWND>,
     pub scroll: Cell<i32>,
@@ -216,7 +213,6 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
             owner: Cell::new(owner),
             state_ptr: Cell::new(state as *const State),
             edit: Cell::new(edit),
-            edit_brush: Cell::new(CreateSolidBrush(COLORREF(0x0020_1711))),
             edit_font: Cell::new(font),
             tooltip: Cell::new(tip),
             scroll: Cell::new(0),

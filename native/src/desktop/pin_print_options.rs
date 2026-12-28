@@ -150,7 +150,7 @@ pub(super) unsafe fn stale(hwnd: HWND) {
     editable(hwnd, false);
     nav(hwnd, 0, 0);
     ui::enable(hwnd, ui::ACCEPT, false);
-    ui::value(hwnd, ui::STATUS, tr("pin-egress-stale"));
+    ui::failure(hwnd, tr("pin-egress-stale"));
 }
 
 pub(super) unsafe fn failed(
@@ -164,7 +164,7 @@ pub(super) unsafe fn failed(
     if let Some((first, total)) = page_nav {
         nav(hwnd, first, total);
     }
-    ui::value(hwnd, ui::STATUS, tr("pin-print-failure"));
+    ui::failure(hwnd, tr("pin-print-failure"));
 }
 
 pub(super) unsafe fn save_pdf_if_needed(

@@ -177,7 +177,7 @@ pub(in super::super) fn choices(model: &model::Model, state: Option<&State>) -> 
 }
 impl neuro_mini_ui::CardPreview for crate::image_thumbnail::Thumbnail {
     unsafe fn paint(&self, dc: HDC, rect: RECT) {
-        crate::image_thumbnail::draw::draw_cover(dc, rect, self, 0x110c09);
+        crate::image_thumbnail::draw::draw_cover(dc, rect, self, theme::panel().empty);
     }
 }
 pub(in super::super) unsafe fn draw(ui: &Ui, item: &DRAWITEMSTRUCT) -> bool {
@@ -195,7 +195,8 @@ pub(in super::super) unsafe fn draw(ui: &Ui, item: &DRAWITEMSTRUCT) -> bool {
         return false;
     };
     let candidate = &choice.set.items[choice.item];
-    let background = 0x201711;
+    let paint = theme::panel();
+    let background = paint.control;
     theme::fill(item.hDC, &item.rcItem, background);
     let scale = GetDpiForWindow(ui.hwnd.get()).max(96) as i32;
     let mut thumb = item.rcItem;
@@ -214,9 +215,9 @@ pub(in super::super) unsafe fn draw(ui: &Ui, item: &DRAWITEMSTRUCT) -> bool {
     SetTextColor(
         item.hDC,
         COLORREF(if item.itemState.0 & ODS_DISABLED.0 != 0 {
-            0x9f9a92
+            paint.muted
         } else {
-            0xeff8f7
+            paint.text
         }),
     );
     let mut rect = item.rcItem;
@@ -232,7 +233,7 @@ pub(in super::super) unsafe fn draw(ui: &Ui, item: &DRAWITEMSTRUCT) -> bool {
         DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS,
     );
     if choice.selected || item.itemState.0 & ODS_FOCUS.0 != 0 {
-        SetDCBrushColor(item.hDC, COLORREF(0x38ffd9));
+        SetDCBrushColor(item.hDC, COLORREF(paint.accent));
         FrameRect(item.hDC, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
     }
     SelectObject(item.hDC, old);

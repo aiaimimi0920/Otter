@@ -49,15 +49,17 @@ pub(in crate::desktop) unsafe fn draw(item: &DRAWITEMSTRUCT) {
     }
     let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
     let disabled = item.itemState.0 & ODS_DISABLED.0 != 0;
-    let background = if selected { 0xf1f5f3 } else { CONTROL };
-    let ink = if selected && disabled {
-        0x726b65
-    } else if selected {
-        0x2b2520
-    } else if disabled {
-        MUTED
-    } else {
-        TEXT
+    let p = panel();
+    let background = match (selected, disabled) {
+        (true, true) => p.disabled_selection,
+        (true, false) => p.selected,
+        _ => p.control,
+    };
+    let ink = match (selected, disabled) {
+        (true, true) => p.selection_muted,
+        (true, false) => p.selection_text,
+        (false, true) => p.muted,
+        (false, false) => p.text,
     };
     fill(item.hDC, &item.rcItem, background);
     SetTextColor(item.hDC, COLORREF(ink));
@@ -92,7 +94,10 @@ pub(in crate::desktop) unsafe fn draw(item: &DRAWITEMSTRUCT) {
         }
     }
     if item.itemState.0 & ODS_FOCUS.0 != 0 && item.itemState.0 & ODS_NOFOCUSRECT.0 == 0 {
-        SetDCBrushColor(item.hDC, COLORREF(YELLOW));
+        SetDCBrushColor(
+            item.hDC,
+            COLORREF(if selected { p.selection_text } else { p.accent }),
+        );
         FrameRect(item.hDC, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
     }
     let _ = RestoreDC(item.hDC, saved);

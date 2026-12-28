@@ -1,5 +1,4 @@
-//! DPI-cached GDI `HFONT` pool, dark excluded Win32 tooltip controller,
-//! Pin-Strip-aligned (`neuro_mini_ui` `#090C11` + `#D9FF38`) palette, and 3-bar VU meter.
+//! DPI-cached GDI fonts, capture-protected tooltip and live microphone meter.
 use super::*;
 use crate::desktop::modal_shell::{self, aa};
 use std::cell::{Cell, RefCell};
@@ -12,24 +11,7 @@ use windows::Win32::UI::{
     HiDpi::GetDpiForWindow,
 };
 
-pub(super) const BG_DOCK: u32 = 0x090C11;
-pub(super) const BORDER_DOCK: u32 = 0x292C31;
-pub(super) const PILL_BG: u32 = 0x1F242C;
-pub(super) const PILL_HOVER: u32 = 0x2B313A;
-pub(super) const ACTIVE_BG: u32 = 0x333C27;
-pub(super) const ACTIVE_BORDER: u32 = 0xD9FF38;
-pub(super) const ICON_IDLE: u32 = 0xC3C5BF;
-pub(super) const PRIMARY_CTA: u32 = 0xD9FF38;
-pub(super) const PRIMARY_HOVER: u32 = 0xE5FF6B;
-pub(super) const PRIMARY_PRESSED: u32 = 0xC2E826;
-pub(super) const PRIMARY_INK: u32 = 0x10140C;
-pub(super) const REC_RED: u32 = 0xFF4D5E;
-pub(super) const STOP_BG: u32 = 0x2B171D;
-pub(super) const STOP_HOVER: u32 = 0x3C1E26;
-pub(super) const VU_GREEN: u32 = 0xD9FF38;
-pub(super) const TEXT_MAIN: u32 = 0xF7F8EF;
-pub(super) const TEXT_MUTED: u32 = 0x929A9F;
-pub(super) const DIVIDER: u32 = 0x292C31;
+use neuro_mini_ui::theme::{Feedback, Graphite};
 
 #[derive(Default)]
 pub(super) struct FontPool {
@@ -38,6 +20,7 @@ pub(super) struct FontPool {
     bold: Cell<HFONT>,
     mono: Cell<HFONT>,
     tooltip: Cell<HWND>,
+    tooltip_theme: Cell<Option<Graphite>>,
     tips: RefCell<Vec<(HWND, HSTRING)>>,
 }
 
@@ -80,6 +63,23 @@ unsafe fn tool_info(owner: HWND, child: HWND, text: &HSTRING) -> TTTOOLINFOW {
 }
 
 impl FontPool {
+    pub(super) unsafe fn sync_tooltip(&self) {
+        let tip = self.tooltip.get();
+        let t = appearance::current();
+        if tip.is_invalid() || self.tooltip_theme.replace(Some(t)) == Some(t) {
+            return;
+        }
+        let c = t.colors();
+        for (msg, rgb) in [(TTM_SETTIPBKCOLOR, c.panel), (TTM_SETTIPTEXTCOLOR, c.text)] {
+            SendMessageW(
+                tip,
+                msg,
+                Some(WPARAM(modal_shell::bgr(rgb).0 as usize)),
+                None,
+            );
+        }
+    }
+
     pub(super) unsafe fn sync_dpi(&self, hwnd: HWND) {
         let dpi = GetDpiForWindow(hwnd).max(96);
         if self.dpi.get() == dpi && !self.regular.get().is_invalid() {
@@ -128,10 +128,9 @@ impl FontPool {
                     let _ = DestroyWindow(tip);
                     return;
                 }
-                SendMessageW(tip, TTM_SETTIPBKCOLOR, Some(WPARAM(0x110C09)), None);
-                SendMessageW(tip, TTM_SETTIPTEXTCOLOR, Some(WPARAM(0xEFF8F7)), None);
                 SendMessageW(tip, TTM_SETMAXTIPWIDTH, None, Some(LPARAM(360)));
                 self.tooltip.set(tip);
+                self.sync_tooltip();
             }
         }
         let tip = self.tooltip.get();
@@ -203,6 +202,7 @@ impl FontPool {
     pub(super) unsafe fn clear(&self) {
         self.clear_fonts();
         let tip = self.tooltip.replace(HWND::default());
+        self.tooltip_theme.set(None);
         if !tip.is_invalid() && IsWindow(Some(tip)).as_bool() {
             let _ = DestroyWindow(tip);
         }
@@ -285,16 +285,17 @@ pub(super) unsafe fn draw_vu_bars(
     let thresholds = [40u16, 260, 620];
     let total_w = bw * 3 + gap * 2;
     let x0 = right_edge - total_w;
+    let t = appearance::current();
     for (i, thresh) in thresholds.into_iter().enumerate() {
         let full_h = max_h * (i as i32 + 2) / 4;
         let lit = active && !muted && vu >= thresh;
         let h_px = if lit { full_h } else { (full_h / 3).max(2) };
         let color = if !active || muted {
-            0x4A5158
+            t.colors().dim
         } else if lit {
-            VU_GREEN
+            Feedback::Success.ink(t)
         } else {
-            0x2E343C
+            t.colors().scroll
         };
         let bx = x0 + i as i32 * (bw + gap);
         let top = cy + max_h / 2 - h_px;

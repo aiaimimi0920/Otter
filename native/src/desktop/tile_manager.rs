@@ -3,11 +3,14 @@ use super::*;
 use std::{cell::Cell, sync::OnceLock};
 use windows::{
     core::{w, HRESULT, PCWSTR},
-    Win32::System::LibraryLoader::GetModuleHandleW,
+    Win32::{Graphics::Gdi::InvalidateRect, System::LibraryLoader::GetModuleHandleW},
 };
+#[path = "tile_manager_menu.rs"]
+mod menu;
 struct State {
     action: Cell<u32>,
     closed: Cell<bool>,
+    bar: menu::Bar,
 }
 struct Window {
     hwnd: HWND,
@@ -121,6 +124,9 @@ fn title(window: &Window, s: &str) {
     let text: Vec<_> = s.encode_utf16().chain(Some(0)).collect();
     unsafe {
         let _ = SetWindowTextW(window.hwnd, PCWSTR(text.as_ptr()));
+        if !window.state.closed.get() {
+            let _ = InvalidateRect(Some(window.hwnd), None, false);
+        }
     }
 }
 unsafe fn create(outputs: &[crate::tile_outputs::TileOutput]) -> Result<Window> {
@@ -146,6 +152,7 @@ unsafe fn create(outputs: &[crate::tile_outputs::TileOutput]) -> Result<Window> 
     let state = Box::new(State {
         action: Cell::new(0),
         closed: Cell::new(false),
+        bar: menu::Bar::new(outputs),
     });
     let hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW,
@@ -154,52 +161,17 @@ unsafe fn create(outputs: &[crate::tile_outputs::TileOutput]) -> Result<Window> 
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        760,
-        320,
+        640,
+        120,
         None,
         None,
         Some(HINSTANCE(GetModuleHandleW(None)?.0)),
         Some((&*state as *const State).cast()),
     )?;
     let window = Window { hwnd, state };
-    struct Menu(HMENU, bool);
-    impl Drop for Menu {
-        fn drop(&mut self) {
-            if self.1 {
-                unsafe {
-                    let _ = DestroyMenu(self.0);
-                }
-            }
-        }
-    }
-    let mut menu_owner = Menu(CreateMenu()?, true);
-    let menu = menu_owner.0;
-    for (id, text) in [
-        (1, crate::ui_text::text("integration-request-pairing")),
-        (2, crate::ui_text::text("integration-wait-approval")),
-        (3, crate::ui_text::text("integration-renew-authorization")),
-    ] {
-        let wide: Vec<_> = text.encode_utf16().chain(Some(0)).collect();
-        AppendMenuW(menu, MF_STRING, id, PCWSTR(wide.as_ptr()))?;
-    }
-    let mut submenu_owner = Menu(CreatePopupMenu()?, true);
-    let submenu = submenu_owner.0;
-    for (index, output) in outputs.iter().enumerate() {
-        let text: Vec<_> = format!("{} · {}×{}", output.name, output.width, output.height)
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
-        AppendMenuW(submenu, MF_STRING, index + 100, PCWSTR(text.as_ptr()))?;
-    }
-    AppendMenuW(
-        menu,
-        MF_POPUP,
-        submenu.0 as usize,
-        &windows::core::HSTRING::from(crate::ui_text::text("integration-start-output")),
-    )?;
-    submenu_owner.1 = false;
-    SetMenu(hwnd, Some(menu))?;
-    menu_owner.1 = false;
+    chrome::attach(hwnd, menu::refresh)?;
+    window.state.bar.install(hwnd)?;
+    chrome::size(hwnd, 640, 56, true)?;
     Ok(window)
 }
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -214,6 +186,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         return DefWindowProcW(hwnd, msg, wp, lp);
     };
     match msg {
+        WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR if lp.0 != 0 => state
+            .bar
+            .message(hwnd, msg, wp, lp)
+            .unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)),
+        WM_DPICHANGED if lp.0 != 0 => {
+            if let Err(error) =
+                chrome::dpi_changed(hwnd, &*(lp.0 as *const RECT)).and_then(|()| DrawMenuBar(hwnd))
+            {
+                eprintln!("tile-manager-dpi: {error}");
+            }
+            LRESULT(0)
+        }
         WM_COMMAND => {
             state.action.set((wp.0 & 0xffff) as u32);
             LRESULT(0)
@@ -222,11 +206,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             state.closed.set(true);
             LRESULT(0)
         }
-        WM_NCDESTROY => {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            DefWindowProcW(hwnd, msg, wp, lp)
-        }
-        _ => DefWindowProcW(hwnd, msg, wp, lp),
+        _ => chrome::message(hwnd, msg, wp, lp, false),
     }
 }
 

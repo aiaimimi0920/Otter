@@ -1,10 +1,7 @@
 //! Exercise real native controls and output on a private desktop, never the user's screen.
 use super::*;
 use crate::{
-    desktop::{
-        modal_bitmap_fixture::print_with_surface,
-        workspace_window_fixture::with_private_input_desktop,
-    },
+    desktop::workspace_window_fixture::with_private_input_desktop,
     ui_text::{set_language, DisplayLanguage},
 };
 use std::{
@@ -229,7 +226,7 @@ unsafe fn inspect_detail(hwnd: HWND) {
             && s.doc.title == doc.title
     })
     .unwrap());
-    print_with_surface(hwnd, "sop-review-detail", 0x090c11);
+    reader_tests::theme_pair(hwnd, "sop-review-detail");
     export_sample();
     button(hwnd, Action::OpenInPin);
     let image = take_pending_pin().unwrap().image;
@@ -277,7 +274,7 @@ fn review_native_fields_drag_and_undo_keep_current_step_and_exported_preview() {
             0
         );
         settle(hwnd);
-        print_with_surface(hwnd, "sop-review-zh", 0x090c11);
+        reader_tests::theme_pair(hwnd, "sop-review-zh");
         inspect_detail(hwnd);
         let l = read(|s| s.layout).unwrap();
         press(hwnd, WM_LBUTTONDOWN, (40., l.row(0, 0.).top + 20.));
@@ -317,7 +314,7 @@ fn review_native_fields_drag_and_undo_keep_current_step_and_exported_preview() {
         assert_eq!(fields::get(doc), "导出第一份截图教程");
         assert!(fields::get(note).contains("\n下一步"));
         settle(hwnd);
-        print_with_surface(hwnd, "sop-review-compact-en", 0x090c11);
+        reader_tests::theme_pair(hwnd, "sop-review-compact-en");
         let key = MSG {
             hwnd,
             message: WM_KEYDOWN,
@@ -413,6 +410,9 @@ fn sop_masks_survive_pin_transfer_and_remain_undoable_after_export() {
         settle(hwnd);
         button(hwnd, Action::Mask);
         press(hwnd, WM_LBUTTONDOWN, a);
+        press(hwnd, WM_MOUSEMOVE, b);
+        reader_tests::theme_pair(hwnd, "sop-review-mask-drag");
+        assert_eq!(GetCapture(), hwnd);
         press(hwnd, WM_LBUTTONUP, b);
         settle(hwnd);
         let count = || read(|s| s.step().unwrap().masks.len()).unwrap();
@@ -444,7 +444,7 @@ fn sop_masks_survive_pin_transfer_and_remain_undoable_after_export() {
         button(hwnd, Action::Undo);
         settle(hwnd);
         assert_eq!(count(), 1);
-        print_with_surface(hwnd, "sop-review-layers", 0x090c11);
+        reader_tests::theme_pair(hwnd, "sop-review-layers");
         let out = path.join("guide.html");
         // Cancelling between staging and publication must still discard the staged file.
         assert!(!session_end_ready());
@@ -475,7 +475,7 @@ fn sop_masks_survive_pin_transfer_and_remain_undoable_after_export() {
         assert!(!read(|s| s.history.exported).unwrap());
         button(hwnd, Action::DeleteStep);
         assert!(!read(|s| s.enabled(Hit::Button(Action::ExportHtml))).unwrap());
-        print_with_surface(hwnd, "sop-review-empty", 0x090c11);
+        reader_tests::theme_pair(hwnd, "sop-review-empty");
         button(hwnd, Action::Undo);
         settle(hwnd);
         assert!(

@@ -35,6 +35,7 @@ unsafe fn alive(hwnd: HWND) -> bool {
     IsWindow(Some(hwnd)).as_bool() && !GetPropW(hwnd, OWNER).is_invalid() && !state(hwnd).is_null()
 }
 unsafe fn take_state(hwnd: HWND) {
+    super::surface_control_color::clear(hwnd);
     if let Ok(value) = RemovePropW(hwnd, STATE) {
         if !value.is_invalid() {
             drop(Box::from_raw(value.0.cast::<State>()));

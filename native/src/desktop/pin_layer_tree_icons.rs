@@ -1,5 +1,9 @@
 //! Anti-aliased Direct2D vector glyphs for the full-panel Godot-style SceneTree (matching neuro-mini-ui crispness).
-use crate::editor::{scene_tree::SceneRowKind, Tool};
+use super::skin;
+use crate::editor::{
+    scene_tree::{FlatSceneRow, SceneRowKind},
+    Tool,
+};
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 
 pub(super) fn d2d_color(hex: u32, alpha: f32) -> D2D1_COLOR_F {
@@ -84,14 +88,18 @@ pub(super) unsafe fn draw_node_icon(
     brush: &ID2D1SolidColorBrush,
     cx: f32,
     cy: f32,
-    kind: SceneRowKind,
+    row: &FlatSceneRow,
     dimmed: bool,
     s: f32,
 ) {
-    let alpha = if dimmed { 0.42 } else { 1.0 };
-    match kind {
+    let ink = if row.selected && row.primary_selected {
+        skin::accent()
+    } else {
+        skin::muted()
+    };
+    brush.SetColor(&d2d_color(ink, if dimmed { 0.42 } else { 1.0 }));
+    match row.kind {
         SceneRowKind::PinRoot => {
-            brush.SetColor(&d2d_color(0xd9ff38, alpha));
             rt.DrawEllipse(
                 &D2D1_ELLIPSE {
                     point: D2D_POINT_2F { x: cx, y: cy },
@@ -112,7 +120,6 @@ pub(super) unsafe fn draw_node_icon(
             );
         }
         SceneRowKind::RasterLayer => {
-            brush.SetColor(&d2d_color(0x38bdf8, alpha));
             for dy in [-1.6 * s, 1.8 * s] {
                 let top = D2D_POINT_2F {
                     x: cx,
@@ -137,7 +144,6 @@ pub(super) unsafe fn draw_node_icon(
         }
         SceneRowKind::Annotation(tool) => match tool {
             Tool::Ellipse | Tool::SpotEllipse => {
-                brush.SetColor(&d2d_color(0xf87171, alpha));
                 rt.DrawEllipse(
                     &D2D1_ELLIPSE {
                         point: D2D_POINT_2F { x: cx, y: cy },
@@ -155,7 +161,6 @@ pub(super) unsafe fn draw_node_icon(
             | Tool::Polygon
             | Tool::SpotRect
             | Tool::SpotRounded => {
-                brush.SetColor(&d2d_color(0xf87171, alpha));
                 rt.DrawRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
@@ -173,7 +178,6 @@ pub(super) unsafe fn draw_node_icon(
                 );
             }
             Tool::Arrow | Tool::Line => {
-                brush.SetColor(&d2d_color(0xfbbf24, alpha));
                 let a = D2D_POINT_2F {
                     x: cx - 3.5 * s,
                     y: cy + 3.2 * s,
@@ -205,7 +209,6 @@ pub(super) unsafe fn draw_node_icon(
                 );
             }
             Tool::Text | Tool::Serial => {
-                brush.SetColor(&d2d_color(0xd9ff38, alpha));
                 rt.DrawLine(
                     D2D_POINT_2F {
                         x: cx - 3.5 * s,
@@ -234,7 +237,6 @@ pub(super) unsafe fn draw_node_icon(
                 );
             }
             Tool::Mosaic | Tool::Blur | Tool::Magnifier => {
-                brush.SetColor(&d2d_color(0x94a3b8, alpha));
                 for (dx, dy) in [(-2.2, -2.2), (0.6, -2.2), (-2.2, 0.6), (0.6, 0.6)] {
                     rt.FillRectangle(
                         &D2D_RECT_F {
@@ -248,7 +250,6 @@ pub(super) unsafe fn draw_node_icon(
                 }
             }
             _ => {
-                brush.SetColor(&d2d_color(0xfb923c, alpha));
                 let p0 = D2D_POINT_2F {
                     x: cx - 3.6 * s,
                     y: cy + 2.6 * s,
@@ -278,18 +279,20 @@ pub(super) unsafe fn draw_eye(
     brush: &ID2D1SolidColorBrush,
     cx: f32,
     cy: f32,
-    visible: bool,
+    row: &FlatSceneRow,
     hovered: bool,
     s: f32,
 ) {
-    let hex = if visible {
+    let hex = if row.visible {
         if hovered {
-            0xf7f8ef
+            skin::text()
+        } else if row.selected && row.primary_selected {
+            skin::accent()
         } else {
-            0x929a9f
+            skin::muted()
         }
     } else {
-        0x4b535b
+        skin::dim()
     };
     brush.SetColor(&d2d_color(hex, 1.0));
     rt.DrawEllipse(
@@ -302,7 +305,7 @@ pub(super) unsafe fn draw_eye(
         1.15 * s,
         None,
     );
-    if visible {
+    if row.visible {
         rt.FillEllipse(
             &D2D1_ELLIPSE {
                 point: D2D_POINT_2F { x: cx, y: cy },
@@ -342,11 +345,11 @@ pub(super) unsafe fn draw_lock(
         return;
     }
     let hex = if locked {
-        0xd9ff38
+        skin::accent()
     } else if lock_hovered {
-        0xf7f8ef
+        skin::text()
     } else {
-        0x646d75
+        skin::dim()
     };
     brush.SetColor(&d2d_color(hex, 1.0));
     rt.DrawRoundedRectangle(

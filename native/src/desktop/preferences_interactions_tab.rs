@@ -92,7 +92,7 @@ pub(super) fn layout_general_extras(
     let esw = rect(in_r - sw_w, cy(r_edge, sw_h), in_r, cy(r_edge, sw_h) + sw_h);
     hits.push((Hit::EdgeHideToggle, esw));
     if extras.edge_hide.enabled {
-        let ch_w = px(dpi, 38);
+        let ch_w = px(dpi, 54);
         let ch_h = px(dpi, 24);
         let ch_t = cy(r_edge, ch_h);
         let mut right = esw.left - px(dpi, 12);
@@ -302,7 +302,7 @@ pub(super) unsafe fn paint_general_extras_text(
     c.title(
         rows[base],
         text("preferences-edge-hide-title"),
-        in_r - px(dpi, 250),
+        in_r - px(dpi, 296),
     );
     for (hit, key, active) in [
         (

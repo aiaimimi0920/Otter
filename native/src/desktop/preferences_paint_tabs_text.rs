@@ -84,7 +84,11 @@ pub(super) unsafe fn paint_text(dc: HDC, fonts: &Fonts, state: &PrefsState, lay:
 }
 
 unsafe fn paint_general(c: &TabTextCtx<'_>, state: &PrefsState) {
-    let (dpi, rows, in_r) = (c.dpi, &c.lay.rows, c.in_r);
+    let Some((theme, rows)) = c.lay.rows.split_first() else {
+        return;
+    };
+    let (dpi, in_r) = (c.dpi, c.in_r);
+    c.title(*theme, text("preferences-theme"), in_r - px(dpi, 266));
     if rows.len() >= 9 {
         c.title(rows[0], text("preferences-lang-short"), in_r - px(dpi, 224));
         let lang = match state.draft.general.language {
@@ -123,7 +127,7 @@ unsafe fn paint_general(c: &TabTextCtx<'_>, state: &PrefsState) {
         c.title(
             rows[6],
             text("preferences-ruler-defaults"),
-            in_r - px(dpi, 350),
+            in_r - px(dpi, 450),
         );
         let kind_k = match state.draft.interactions.rulers.kind {
             Kind::Line => "preferences-ruler-line",
@@ -138,7 +142,7 @@ unsafe fn paint_general(c: &TabTextCtx<'_>, state: &PrefsState) {
         c.sel(Hit::RulerVisSelect, text(vis_k));
         if let Some(sw) = c.lay.rect_of(Hit::RulerSingleToggle) {
             let rc = rect(
-                sw.left - px(dpi, 92),
+                sw.left - px(dpi, 126),
                 rows[6].top,
                 sw.left - px(dpi, 8),
                 rows[6].bottom,

@@ -169,6 +169,7 @@ fn account_receive_panel_exposes_unlink_for_existing_binding() {
 fn share_dialog_tabs_preserve_input_and_parse_never_queues_network() {
     unsafe {
         let f = Fixture::new(true, false);
+        crate::desktop::modal_bitmap_fixture::dialog_pair(f.hwnd(), "projection-receive");
         let binding = invitation();
         let text = binding.envelope().link().unwrap();
         // WM_SETTEXT on multiline EDIT does not produce EN_CHANGE; real typing/paste notifies by replacing the selection.
@@ -181,8 +182,10 @@ fn share_dialog_tabs_preserve_input_and_parse_never_queues_network() {
         );
         assert!(f.popup.model.account_envelope.borrow().is_some());
         assert!(f.view.borrow().request.is_none());
+        crate::desktop::strip_theme::publish(neuro_mini_ui::theme::Preference::Light);
         f.command(105);
         assert_eq!(f.text(), text);
+        crate::desktop::strip_theme::publish(neuro_mini_ui::theme::Preference::Dark);
         assert!(f.popup.model.account_envelope.borrow().is_some());
         f.command(104);
         assert_eq!(f.text(), text);
@@ -192,18 +195,16 @@ fn share_dialog_tabs_preserve_input_and_parse_never_queues_network() {
         assert!(f.view.borrow().request.is_none());
         f.command(105);
         assert_eq!(f.text(), text);
-        assert!(
-            windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(
-                GetDlgItem(Some(f.hwnd()), 1).unwrap()
-            )
-            .as_bool()
-        );
+        assert!(IsWindowEnabled(GetDlgItem(Some(f.hwnd()), 1).unwrap()).as_bool());
     }
 }
 #[test]
 fn share_dialog_removed_or_wrong_origin_binding_clears_output_and_blocks_copy() {
     unsafe {
         let f = Fixture::new(false, false);
+        f.popup.model.set_status("Preparing link…");
+        crate::desktop::modal_bitmap_fixture::dialog_pair(f.hwnd(), "projection-send");
+        assert!(f.view.borrow().request.is_none());
         f.view.borrow_mut().account.bindings.push(invitation());
         f.popup.refresh();
         assert!(f.popup.model.output_current());

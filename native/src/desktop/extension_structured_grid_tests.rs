@@ -4,6 +4,16 @@ use super::*;
 mod cross_page;
 #[path = "extension_structured_header_tests.rs"]
 mod headers;
+struct Window(HWND);
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            if IsWindow(Some(self.0)).as_bool() {
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+}
 #[test]
 fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
@@ -25,14 +35,6 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
             LPARAM(&d as *const _ as isize),
         )
         .unwrap();
-        struct Window(HWND);
-        impl Drop for Window {
-            fn drop(&mut self) {
-                unsafe {
-                    let _ = DestroyWindow(self.0);
-                }
-            }
-        }
         let _window = Window(h);
         assert!(d.error.take().is_none());
         let child = GetDlgItem(Some(h), 33).unwrap();
@@ -48,7 +50,8 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
             )
             .as_bool()
         };
-        for (w, height) in [(137, 79), (253, 149)] {
+        use neuro_mini_ui::theme::Preference;
+        for (w, height, mode) in [(137, 79, Preference::Light), (253, 149, Preference::Dark)] {
             SetWindowPos(
                 child,
                 None,
@@ -62,6 +65,9 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
             let (x, y) = ((w - 1) as isize, (height - 1) as isize);
             send(WM_LBUTTONDOWN, 1, x, y);
             assert!(!enabled());
+            crate::desktop::strip_theme::publish(mode);
+            assert!(!enabled() && !d.sheet.get().ready());
+            assert_eq!(d.sheet.get().range, Some([5, 5, 6, 6]));
             send(WM_MOUSEMOVE, 1, 0, 0);
             send(WM_LBUTTONUP, 0, 0, 0);
             assert_eq!(d.sheet.get().range, Some([0, 0, 6, 6]));
@@ -118,6 +124,8 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
 #[test]
 fn protected_private_preview_displays_literal_source_and_rejects_revoked_export() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        use crate::desktop::modal_bitmap_fixture;
+        let _language = modal_bitmap_fixture::access_language();
         let block = [
             Block::Formula("$A&B=合成$".into()),
             Block::Plain("=合成&text".into()),
@@ -139,6 +147,7 @@ fn protected_private_preview_displays_literal_source_and_rejects_revoked_export(
             LPARAM(&d as *const _ as isize),
         )
         .unwrap();
+        let _window = Window(h);
         assert!(
             d.error.take().is_none(),
             "private preview must confirm display affinity"
@@ -146,6 +155,9 @@ fn protected_private_preview_displays_literal_source_and_rejects_revoked_export(
         let mut affinity = 0;
         GetWindowDisplayAffinity(h, &mut affinity).unwrap();
         assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+        let _ = ShowWindow(h, SW_SHOWNA);
+        modal_bitmap_fixture::dialog_pair(h, "structured-formula");
+        protected(h).unwrap();
         let mut buf = [0; 64];
         let n = GetDlgItemTextW(h, 32, &mut buf);
         assert_eq!(
@@ -159,6 +171,8 @@ fn protected_private_preview_displays_literal_source_and_rejects_revoked_export(
             .as_bool()
         );
         SendMessageW(GetDlgItem(Some(h), 20).unwrap(), BM_CLICK, None, None);
+        modal_bitmap_fixture::dialog_pair(h, "structured-plain");
+        protected(h).unwrap();
         let n = GetDlgItemTextW(h, 32, &mut buf);
         assert_eq!(
             String::from_utf16(&buf[..n as usize]).unwrap(),
@@ -190,8 +204,8 @@ fn protected_private_preview_displays_literal_source_and_rejects_revoked_export(
         allowed.set(false);
         SendMessageW(h, WM_COMMAND, Some(WPARAM(10)), None);
         assert_eq!(d.error.take().unwrap().code(), E_ABORT);
-        if IsWindow(Some(h)).as_bool() {
-            DestroyWindow(h).unwrap();
-        }
+        drop(_window);
+        assert!(!IsWindow(Some(h)).as_bool());
+        assert!(!crate::desktop::strip_theme::modeless::tracks(h));
     })
 }

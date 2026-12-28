@@ -116,6 +116,7 @@ impl Mount {
         presentation: &Presentation,
         nodes: &HashMap<&str, &Node>,
         contracts: &HashMap<&str, [u8; 32]>,
+        declarations: &Declarations<'_>,
         dpi: u32,
     ) -> Result<()> {
         let old = self.sliders.len();
@@ -183,6 +184,12 @@ impl Mount {
                 self.fields_changed = true;
             }
             let field = self.sliders.get_mut(node.id()).unwrap();
+            let hwnd = field.control.hwnd()?;
+            if color::update(hwnd, declarations[node.id()])? {
+                unsafe {
+                    windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false).ok()?
+                };
+            }
             if source != field.source {
                 field.control.set_value(source)?;
                 field.source = source;

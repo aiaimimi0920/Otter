@@ -44,6 +44,7 @@ pub(in crate::desktop) use session::Recorder;
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
 const TIMER: usize = 0x4f65;
 struct Input {
+    theme: neuro_mini_ui::theme::Preference,
     modeless: Cell<bool>,
     finish: finish::State,
     outline: RefCell<Option<outline::Outline>>,
@@ -88,6 +89,7 @@ impl Input {
             preview: RefCell::new(None),
             error: RefCell::new(None),
             protect: true,
+            theme: neuro_mini_ui::theme::Preference::Dark,
         }
     }
 }
@@ -98,7 +100,7 @@ pub(super) unsafe fn show(
     image: Image,
     origin: POINT,
     axis: Axis,
-    capture_owner: &std::rc::Rc<Cell<bool>>,
+    state: &crate::desktop::State,
 ) -> Result<Option<Image>> {
     let length = match axis {
         Axis::Vertical => image.height,
@@ -118,7 +120,8 @@ pub(super) unsafe fn show(
     let job = long_capture_source::start_scrollable(region, image.pixels.clone(), axis, options)
         .or_else(|_| long_capture_source::start(region, image.pixels, axis, options))
         .map_err(|error| Error::new(E_FAIL, error))?;
-    let input = Input::new(job, region, axis, capture_owner, None);
+    let mut input = Input::new(job, region, axis, &state.capture_active, None);
+    input.theme = state.appearance.ui_theme();
     run(owner, &input)
 }
 unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {

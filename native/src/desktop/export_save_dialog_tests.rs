@@ -1,4 +1,7 @@
 //! Private-desktop regression for the streamlined dark-glass Export & Collapsible Beautify modal.
+
+#[path = "export_footer_tests.rs"]
+mod footer;
 use super::*;
 use crate::desktop::image::Image;
 use windows::core::w;

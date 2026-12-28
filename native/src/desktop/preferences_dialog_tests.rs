@@ -217,11 +217,11 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         // General tab splits basic and special preferences into two cards.
         assert_eq!(lay.cards.len(), 2);
         assert_eq!(lay.cards[0].top, lay.rows[0].top);
-        assert_eq!(lay.cards[0].bottom, lay.rows[3].bottom);
+        assert_eq!(lay.cards[0].bottom, lay.rows[4].bottom);
         assert!(lay.cards[1].top > lay.cards[0].bottom);
-        assert_eq!(lay.cards[1].top, lay.rows[4].top);
-        assert_eq!(lay.cards[1].bottom, lay.rows[13].bottom);
-        // The 12 DIP gap between Basic and Special cards must reveal SURFACE (#090C11) obsidian canvas.
+        assert_eq!(lay.cards[1].top, lay.rows[5].top);
+        assert_eq!(lay.cards[1].bottom, lay.rows[14].bottom);
+        // The gap between Basic and Special cards reveals the window surface.
         let gap_y = (lay.cards[0].bottom + lay.cards[1].top) / 2;
         assert_eq!(
             px_rgb(&pixels, lay.cards[0].left + 24, gap_y),
@@ -257,7 +257,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         let wm_lay = compute_layout(&(*host).state, client, host.dpi);
         assert!(wm_lay.scroll_thumb.is_some());
         assert!(wm_lay.edits.is_empty());
-        assert_eq!(wm_lay.rows.len(), 14);
+        assert_eq!(wm_lay.rows.len(), 15);
         (*host).state.draft.watermark.pattern = "Internal {date}".into();
         (*host).state.draft.watermark.position = 0;
         // Toggle Beautify switch OFF: keeps saved template fields intact while setting enabled=false.

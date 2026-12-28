@@ -1,5 +1,7 @@
 //! CaptureHistory Win32 class registration and message routing.
 use super::{drag, draw, grid, grid_nav, layout, search, State};
+use crate::desktop::{modal_shell, strip_theme};
+use neuro_mini_ui::theme::Graphite;
 use std::sync::OnceLock;
 use windows::{
     core::{w, Error, Result, HRESULT},
@@ -15,10 +17,23 @@ use windows::{
     },
 };
 
+unsafe fn refresh_theme(hwnd: HWND) {
+    let scheme = match strip_theme::current() {
+        Graphite::Dark => w!("DarkMode_Explorer"),
+        Graphite::Light => w!("Explorer"),
+    };
+    // Changing the optional system skin must not re-create the EDIT, resend its
+    // text, or run EN_CHANGE (which is the user's explicit filter reset).
+    let _ = SetWindowTheme(hwnd, scheme, None);
+    if let Ok(edit) = GetDlgItem(Some(hwnd), search::ID as i32) {
+        let _ = SetWindowTheme(edit, scheme, None);
+    }
+}
+
 pub(super) unsafe fn style_frame(hwnd: HWND) -> Result<()> {
     // Keep Capture History capturable so users can screenshot Otter's own workspace UI.
-    crate::desktop::modal_shell::apply_dark_frame(hwnd);
-    let _ = SetWindowTheme(hwnd, w!("DarkMode_Explorer"), None);
+    strip_theme::modeless::attach_with_refresh(hwnd, refresh_theme)?;
+    modal_shell::apply_dark_frame(hwnd);
     let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), None);
     let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), None);
     let _ = SetWindowPos(
@@ -111,16 +126,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }
         WM_PAINT => draw::paint(hwnd, state),
+        WM_PRINTCLIENT if wp.0 != 0 => draw::render_to_dc(hwnd, state, HDC(wp.0 as _)),
         WM_ERASEBKGND => return LRESULT(1),
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
-            use crate::desktop::modal_shell;
-            let dc = HDC(wp.0 as *mut _);
-            let bg = modal_shell::bgr(modal_shell::bg_field());
-            let _ = SetTextColor(dc, modal_shell::bgr(modal_shell::text_main()));
-            let _ = SetBkColor(dc, bg);
-            let _ = SetBkMode(dc, OPAQUE);
-            SetDCBrushColor(dc, bg);
-            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
+            if let Some(brush) = modal_shell::handle_chrome(hwnd, msg, wp, lp, &[], None) {
+                return LRESULT(brush);
+            }
         }
         WM_COMMAND => {
             let id = wp.0 & 0xffff;
@@ -129,6 +140,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if id == search::ID && GetDlgItem(Some(hwnd), id as i32).ok() == Some(child) {
                 if code == EN_SETFOCUS {
                     state.grid.borrow_mut().focus = grid::Focus::Search;
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                } else if code == EN_KILLFOCUS {
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 } else if code == EN_CHANGE {
                     search::refresh(hwnd, state);

@@ -1,4 +1,4 @@
-//! Borderless dark right-angle dialog template and owner-draw chrome for local Art confirmation.
+//! Graphite chrome for trusted local Art confirmation.
 //! Preserves modeless `SW_SHOWNOACTIVATE` focus non-interference and fail-closed thumbnail drawing.
 use super::State;
 use crate::desktop::modal_shell::{self, aa, controls::Style};
@@ -24,11 +24,19 @@ fn footer_y(has_images: bool) -> i32 {
 }
 
 pub(super) unsafe fn install(hwnd: HWND) -> windows::core::Result<()> {
-    modal_shell::install(hwnd, &[101], &[], &[1, 2])?;
+    crate::desktop::strip_theme::modeless::attach_with_refresh(hwnd, scroll_theme)?;
+    modal_shell::install(hwnd, &[], &[], &[1, 2])?;
+    modal_shell::field::install_document(GetDlgItem(Some(hwnd), 101)?)
+}
+
+unsafe fn scroll_theme(hwnd: HWND) {
     if let Ok(edit) = GetDlgItem(Some(hwnd), 101) {
-        let _ = SetWindowTheme(edit, w!("DarkMode_Explorer"), None);
+        let scheme = match crate::desktop::strip_theme::current() {
+            neuro_mini_ui::theme::Graphite::Light => w!("Explorer"),
+            neuro_mini_ui::theme::Graphite::Dark => w!("DarkMode_Explorer"),
+        };
+        let _ = SetWindowTheme(edit, scheme, None);
     }
-    Ok(())
 }
 
 pub(super) unsafe fn handle_chrome(
@@ -54,14 +62,10 @@ pub(super) unsafe fn handle_chrome(
             .checked_sub(201)
             .and_then(|i| state.ticket.images.get(i as usize))
         {
+            let c = crate::desktop::strip_theme::current().colors();
+            aa::rounded(item.hDC, item.rcItem, 0, c.low, c.edge);
+            // Keep the original matte behind translucent ticket pixels in either theme.
             let bg_bgr = modal_shell::bgr(0x141922).0;
-            aa::rounded(
-                item.hDC,
-                item.rcItem,
-                0,
-                0x141922,
-                modal_shell::BORDER_FIELD,
-            );
             if !crate::image_thumbnail::draw::draw(item.hDC, item.rcItem, &image.image, bg_bgr) {
                 state.failed.set(true);
                 deny();

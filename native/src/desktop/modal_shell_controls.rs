@@ -1,10 +1,22 @@
 //! Buffered owner-drawn modern controls (header, close, segmented pill, toggle switch,
-//! primary/ghost CTA buttons, color swatch, and variable insertion chip) for dark modals.
+//! primary/ghost CTA buttons, color swatch, and variable insertion chip) for modals.
 use super::*;
 use windows::{core::w, Win32::UI::Controls::*};
 #[path = "modal_swatch.rs"]
 mod swatch;
 use swatch::{paint_adaptive_swatch, paint_algorithm, paint_swatch};
+
+/// Apply validation ink after the shell selects the correct card/footer brush.
+pub(in crate::desktop) unsafe fn danger_label(hwnd: HWND, wp: WPARAM, lp: LPARAM, id: i32) {
+    if lp.0 != 0 && GetDlgCtrlID(HWND(lp.0 as _)) == id {
+        if let Some(t) = theme(hwnd) {
+            let _ = SetTextColor(
+                HDC(wp.0 as _),
+                bgr(neuro_mini_ui::theme::Feedback::Danger.ink(t)),
+            );
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(in crate::desktop) enum Style {
@@ -93,99 +105,9 @@ unsafe fn restore_bold(dc: HDC, font: Option<(HFONT, HGDIOBJ)>) {
     }
 }
 
-pub(in crate::desktop) unsafe fn draw_header(modal: HWND, item: &DRAWITEMSTRUCT) {
-    let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        let rc = item.rcItem;
-        let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-        SetDCBrushColor(dc, bgr(BG_HEADER));
-        FillRect(dc, &rc, brush);
-
-        let dot = px(modal, 7);
-        let left_pad = px(modal, 10);
-        let cy = (rc.top + rc.bottom) / 2;
-        rounded(
-            dc,
-            RECT {
-                left: rc.left + left_pad,
-                top: cy - dot / 2,
-                right: rc.left + left_pad + dot,
-                bottom: cy + (dot + 1) / 2,
-            },
-            dot / 2,
-            accent(),
-            accent(),
-        );
-
-        let old_font = select_ui_font(dc, modal);
-        let weight = bold(dc);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(dc, bgr(text_main()));
-        let mut buf = [0u16; 160];
-        let mut n = GetWindowTextW(item.hwndItem, &mut buf) as usize;
-        if n == 0 {
-            n = GetWindowTextW(modal, &mut buf) as usize;
-        }
-        let mut text_rc = rc;
-        text_rc.left += left_pad + dot + px(modal, 8);
-        text_rc.right -= px(modal, 6);
-        DrawTextW(
-            dc,
-            &mut buf[..n],
-            &mut text_rc,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
-        restore_bold(dc, weight);
-        let _ = SelectObject(dc, old_font);
-        Ok(())
-    });
-}
-
-pub(in crate::desktop) unsafe fn draw_close(item: &DRAWITEMSTRUCT) {
-    let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        let rc = item.rcItem;
-        let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-        SetDCBrushColor(dc, bgr(BG_HEADER));
-        FillRect(dc, &rc, brush);
-        let hot = is_hot(item);
-        let pressed = item.itemState.0 & ODS_SELECTED.0 != 0;
-        if hot || pressed {
-            let r = px(item.hwndItem, 4);
-            let fill = if pressed { 0x4A1D24 } else { 0x2A2229 };
-            rounded(
-                dc,
-                RECT {
-                    left: rc.left + 2,
-                    top: rc.top + 2,
-                    right: rc.right - 2,
-                    bottom: rc.bottom - 2,
-                },
-                r,
-                fill,
-                fill,
-            );
-        }
-        let old_font = select_ui_font(dc, item.hwndItem);
-        let _ = SetBkMode(dc, TRANSPARENT);
-        let _ = SetTextColor(
-            dc,
-            bgr(if hot || pressed {
-                0xFF8A8A
-            } else {
-                text_muted()
-            }),
-        );
-        let mut glyph = [0x2715u16]; // '✕'
-        let mut b = rc;
-        DrawTextW(
-            dc,
-            &mut glyph,
-            &mut b,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
-        let _ = SelectObject(dc, old_font);
-        Ok(())
-    });
-}
+#[path = "modal_shell_header.rs"]
+mod header;
+pub(in crate::desktop) use header::{draw_close, draw_header};
 
 pub(in crate::desktop) unsafe fn draw(item: &DRAWITEMSTRUCT, style: Style, bg_hint: u32) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
@@ -196,11 +118,14 @@ pub(in crate::desktop) unsafe fn draw(item: &DRAWITEMSTRUCT, style: Style, bg_hi
 
 unsafe fn paint_styled(dc: HDC, item: &DRAWITEMSTRUCT, style: Style, bg_hint: u32) {
     let rc = item.rcItem;
+    use neuro_mini_ui::theme::{Face, Feedback, Interaction};
+    let theme = theme(item.hwndItem);
+    let bg_hint = theme.map_or(bg_hint, |t| t.colors().panel);
     let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
     SetDCBrushColor(
         dc,
         bgr(if matches!(style, Style::Segment { .. }) {
-            segments::TRACK
+            theme.map_or(segments::TRACK, |t| t.colors().low)
         } else {
             bg_hint
         }),
@@ -211,12 +136,21 @@ unsafe fn paint_styled(dc: HDC, item: &DRAWITEMSTRUCT, style: Style, bg_hint: u3
     let hot = is_hot(item);
     let pressed = !disabled && item.itemState.0 & ODS_SELECTED.0 != 0;
     let focused = !disabled && item.itemState.0 & ODS_FOCUS.0 != 0;
+    let state = if disabled {
+        Interaction::Disabled
+    } else if pressed {
+        Interaction::Pressed
+    } else if hot {
+        Interaction::Hover
+    } else {
+        Interaction::Idle
+    };
     let r4 = px(item.hwndItem, 4);
     let r5 = px(item.hwndItem, 4);
 
     let ac = accent();
-    let tm = text_main();
-    let mu = text_muted();
+    let tm = theme.map_or_else(text_main, |t| t.colors().text);
+    let mu = theme.map_or_else(text_muted, |t| t.colors().muted);
     let ctrl_bg = neuro_mini_ui::Palette::default().control;
     match style {
         Style::Swatch { rgb, active } => {
@@ -256,7 +190,10 @@ unsafe fn paint_styled(dc: HDC, item: &DRAWITEMSTRUCT, style: Style, bg_hint: u3
                 right: x + sw_w,
                 bottom: cy + (sw_h + 1) / 2,
             };
-            let (t_fill, t_border, knob_rgb) = if disabled {
+            let (t_fill, t_border, knob_rgb) = if let Some(t) = theme {
+                let p = t.style(Face::Switch { on }, state, focused);
+                (p.fill, p.focus.map_or(p.edge, |f| f.0), p.ink)
+            } else if disabled {
                 (ctrl_bg, BORDER_FIELD, mu)
             } else if on {
                 (0x354226, ac, ac)
@@ -439,12 +376,31 @@ unsafe fn paint_styled(dc: HDC, item: &DRAWITEMSTRUCT, style: Style, bg_hint: u3
         _ => unreachable!(),
     };
 
+    let themed = theme.is_some();
+    let (fill, border, ink) = if let Some(t) = theme {
+        let face = match style {
+            Style::Primary => Face::Primary,
+            Style::Segment { active } | Style::Pill { active } => {
+                Face::Segment { selected: active }
+            }
+            _ => Face::Secondary,
+        };
+        let p = t.style(face, state, focused);
+        let ink = match style {
+            Style::Danger if !disabled => Feedback::Danger.ink(t),
+            Style::Chip if !disabled => t.colors().accent,
+            _ => p.ink,
+        };
+        (p.fill, p.focus.map_or(p.edge, |ring| ring.0), ink)
+    } else {
+        (fill, border, ink)
+    };
     rounded(dc, rc, rad, fill, border);
-    if disabled && matches!(style, Style::Ghost) && rc.right - rc.left > 2 {
+    if !themed && disabled && matches!(style, Style::Ghost) && rc.right - rc.left > 2 {
         // Preserve the established DRAWITEM disabled sampling contract.
         let _ = SetPixelV(dc, rc.left + 2, rc.top + 1, bgr(ctrl_bg));
     }
-    if focused && matches!(style, Style::Ghost) {
+    if !themed && focused && matches!(style, Style::Ghost) {
         let _ = SetPixelV(dc, rc.left, rc.top + 1, bgr(0x526079));
     }
     let old_font = select_ui_font(dc, item.hwndItem);

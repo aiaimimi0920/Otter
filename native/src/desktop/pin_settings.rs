@@ -156,7 +156,11 @@ unsafe fn open(owner: HWND, state: &State, initial: Option<Tab>) -> Result<()> {
     let panel = state.pin_settings.borrow().panel.clone();
     let panel = match panel {
         Some(p) if p.window().is_some() => p,
-        _ => Rc::new(PropertyPanel::new(state.tool_panel.get(), 125)?),
+        _ => {
+            let panel = Rc::new(PropertyPanel::new(state.tool_panel.get(), 125)?);
+            super::strip_theme::watch(&panel)?;
+            panel
+        }
     };
     super::application::chrome::collapse_for_settings(state, owner)?;
     {

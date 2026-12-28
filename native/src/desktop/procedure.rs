@@ -51,6 +51,11 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
         // Default creation saves the initial window title; successful binding does not permit skipping system initialization.
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
+    if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED) {
+        // Refresh can reenter the host. Read state afterwards and still dispatch
+        // WM_THEMECHANGED to retained pin frames even without visible chrome.
+        super::strip_theme::system_changed();
+    }
     let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
     if pointer.is_null() || !(*pointer).lifetime.owns(hwnd) {
         return DefWindowProcW(hwnd, msg, wp, lp);

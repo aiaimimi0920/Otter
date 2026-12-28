@@ -34,7 +34,6 @@ pub(super) const FORMAT_LABEL: i32 = 352;
 pub(super) const FORMAT_TAG: i32 = 353;
 pub(super) const QUALITY_VALUE: i32 = 354;
 pub(super) const PREVIEW_EXTENT: i32 = 355;
-pub(super) const FOOTER_NOTE: i32 = 356;
 
 pub(super) const MODAL_W: i32 = 384;
 
@@ -175,9 +174,8 @@ pub(super) unsafe fn apply_accordion(
     }
     let fy = geom.footer_y;
     place_dlu(hwnd, PREVIEW_ID, 226, 52, 142, fy - 76, true);
-    place_dlu(hwnd, PREVIEW_EXTENT, 226, fy - 20, 42, 12, true);
-    place_dlu(hwnd, STATUS_LABEL_ID, 270, fy - 20, 98, 12, true);
-    place_dlu(hwnd, FOOTER_NOTE, 8, fy + 8, 232, 12, true);
+    place_dlu(hwnd, PREVIEW_EXTENT, 226, fy - 20, 142, 12, true);
+    place_dlu(hwnd, STATUS_LABEL_ID, 8, fy + 5, 232, 18, true);
     place_dlu(hwnd, IDCANCEL.0, 246, fy + 5, 56, 18, true);
     place_dlu(hwnd, IDOK.0, 308, fy + 5, 68, 18, true);
     let mut desired = RECT {
@@ -276,6 +274,7 @@ pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result
     use crate::desktop::modal_shell;
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+    panel.footer.bind(hwnd)?;
     panel.zoom.create(hwnd)?;
     let buttons: Vec<i32> = [
         FMT_PNG,

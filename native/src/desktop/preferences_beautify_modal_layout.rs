@@ -1,9 +1,5 @@
-//! Unified single-sheet Loom-obsidian layout geometry, hit targets, and localized labels for
-//! `Otter.PrefsBeautifyModal` (`580 × 504` DIP, matching `Otter.PreferencesWindow` chrome 1:1).
-use super::{
-    pin_layer_tree_paint::gdi_rgb,
-    preferences_theme::{px, LINE},
-};
+//! Geometry, hit targets and labels for the Preferences Beautify sheet.
+use super::preferences_theme::px;
 use crate::{
     app_settings_document::{
         BeautifyPresets, BeautifySavedTemplate, SavedHeader, SavedRatio, BACKGROUNDS,
@@ -11,16 +7,7 @@ use crate::{
     },
     ui_text::text,
 };
-use windows::{
-    core::BOOL,
-    Win32::{
-        Foundation::{HWND, RECT},
-        Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-        },
-    },
-};
+use windows::Win32::Foundation::RECT;
 
 pub(super) const MOD_W: i32 = 580;
 pub(super) const MOD_H: i32 = 546;
@@ -33,30 +20,6 @@ pub(super) const RATIOS: [SavedRatio; 5] = [
 ];
 pub(super) const HEADERS: [SavedHeader; 3] =
     [SavedHeader::None, SavedHeader::Mac, SavedHeader::Windows];
-
-pub(super) unsafe fn apply_dwm(hwnd: HWND) {
-    let dark: BOOL = true.into();
-    let corner = DWMWCP_ROUND.0 as u32;
-    let border = gdi_rgb(LINE).0;
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_USE_IMMERSIVE_DARK_MODE,
-        (&dark as *const BOOL).cast(),
-        size_of::<BOOL>() as u32,
-    );
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_WINDOW_CORNER_PREFERENCE,
-        (&corner as *const u32).cast(),
-        size_of::<u32>() as u32,
-    );
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_BORDER_COLOR,
-        (&border as *const u32).cast(),
-        size_of::<u32>() as u32,
-    );
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MHit {
@@ -145,6 +108,7 @@ fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     }
 }
 
+pub(super) const GEOMETRY_LABEL_DIP: i32 = 154;
 impl MLayout {
     pub(super) fn compute(
         tpl: &BeautifySavedTemplate,
@@ -163,7 +127,14 @@ impl MLayout {
 
         let pill_h = px(dpi, 28);
         let pill_y = (hdr_h - pill_h) / 2;
-        let title_pill = r(pad_x, pill_y, pad_x + px(dpi, 118), pill_y + pill_h);
+        let title_width = if crate::ui_text::current_language()
+            == crate::display_language::DisplayLanguage::English
+        {
+            160
+        } else {
+            118
+        };
+        let title_pill = r(pad_x, pill_y, pad_x + px(dpi, title_width), pill_y + pill_h);
 
         let sh_t = hdr_h + pad_y;
         let bar_h = px(dpi, 42);

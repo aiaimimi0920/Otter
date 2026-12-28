@@ -94,6 +94,16 @@ fn inline_controls_share_one_owner_clip_actual_values_and_preserve_drafts_while_
         let mut after = RECT::default();
         GetWindowRect(edit, &mut after).unwrap();
         assert_eq!(after.top, before.top - 13);
+        {
+            let pending = f.panel.ui.pending.borrow().len();
+            crate::desktop::strip_theme::publish(neuro_mini_ui::theme::Preference::Light);
+            let mut themed = RECT::default();
+            GetWindowRect(edit, &mut themed).unwrap();
+            assert_eq!(themed, after);
+            assert_eq!(f.binding("text:edit").hwnd, edit);
+            assert_eq!(controls::text(edit).unwrap(), "未提交🙂");
+            assert_eq!(f.panel.ui.pending.borrow().len(), pending);
+        }
         let region = CreateRectRgn(0, 0, 0, 0);
         assert_ne!(GetWindowRgn(f.panel.handle(), region), RGN_ERROR);
         assert!(

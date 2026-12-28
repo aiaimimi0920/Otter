@@ -1,4 +1,5 @@
 //! Surface field-mount owner; at most 64 fields, coalescing input into one local draft per field, with no networking in message callbacks.
+use super::surface_control_color::{self as color, Declarations};
 use super::{surface_edit_geometry, surface_edit_messages, surface_edit_session::Session};
 use crate::{
     surface_click_event::ClickEvent,
@@ -71,18 +72,7 @@ pub struct Mount {
     intents: intents::Queue,
 }
 fn collect<'a>(node: &'a Node, out: &mut HashMap<&'a str, &'a Node>) {
-    if !node.visible() {
-        return;
-    }
-    if matches!(
-        node.kind(),
-        Kind::Input | Kind::Textarea | Kind::Number | Kind::Switch | Kind::Select | Kind::Slider
-    ) {
-        out.insert(node.id(), node);
-    }
-    for child in node.visible_children() {
-        collect(child, out);
-    }
+    color::collect(node, out, None, None);
 }
 impl Mount {
     pub fn bind(&mut self, binding: &Binding) {
@@ -105,7 +95,13 @@ impl Mount {
             return Ok(());
         };
         let mut nodes = HashMap::new();
-        collect(presentation.scene().root(), &mut nodes);
+        let mut declarations = Declarations::new();
+        color::collect(
+            presentation.scene().root(),
+            &mut nodes,
+            Some(&mut declarations),
+            None,
+        );
         if nodes.len() > 64 {
             return Err(Error::new(
                 E_INVALIDARG,
@@ -130,8 +126,8 @@ impl Mount {
                 })
         });
         self.fields_changed |= self.fields.len() != previous_count;
-        self.sync_sliders(parent, presentation, &nodes, &contracts, dpi)?;
-        self.sync_selects(parent, presentation, &nodes, &contracts, dpi)?;
+        self.sync_sliders(parent, presentation, &nodes, &contracts, &declarations, dpi)?;
+        self.sync_selects(parent, presentation, &nodes, &contracts, &declarations, dpi)?;
         self.sync_switches(presentation, &nodes, &contracts)?;
         self.intents.retain(|id| {
             self.fields.contains_key(id)
@@ -167,6 +163,11 @@ impl Mount {
                     session.control().hwnd()?,
                     node.kind() == Kind::Number,
                 )?;
+                session.control().frame_if_room(
+                    geometry.size(),
+                    presentation.control_font(node.id()),
+                    declarations[node.id()],
+                )?;
                 self.values.update(node.id(), session.form_value());
                 self.fields.insert(
                     geometry.id().to_owned(),
@@ -198,9 +199,12 @@ impl Mount {
             }
             field.disabled = node.props().get("disabled") == Some(&serde_json::Value::Bool(true));
             let hwnd = field.session.control().hwnd()?;
-            if let Some(colors) = presentation.edit_colors(node.id()) {
-                field.session.control().set_colors(colors)?;
+            let mut palette = declarations[node.id()];
+            if let Some([text, fill]) = presentation.edit_colors(node.id()) {
+                palette.foreground = palette.foreground.map(|_| text);
+                palette.background = palette.background.map(|_| fill);
             }
+            field.session.control().set_palette(palette)?;
             if field.kind == Kind::Textarea {
                 field
                     .session

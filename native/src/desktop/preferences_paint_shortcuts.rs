@@ -264,7 +264,7 @@ pub(super) unsafe fn paint(
     if let Some((thumb, _, _)) = lay.scroll_thumb {
         let hot = state.hover == Some(Hit::Scrollbar) || state.thumb_drag.is_some();
         let col = if state.thumb_drag.is_some() {
-            SIGNAL
+            focus_color()
         } else if hot {
             SCROLL_THUMB_HOT
         } else {
@@ -373,7 +373,7 @@ unsafe fn collect_cell(
             },
             text: txt.into(),
             fill: SIGNAL_SOFT,
-            border: SIGNAL,
+            border: focus_color(),
             bevel: None,
             fg: SIGNAL,
             dashed: false,
@@ -416,7 +416,7 @@ unsafe fn collect_cell(
                         fill: if hot { CONTROL_HOVER } else { CONTROL },
                         border: if hot { LINE_HOT } else { LINE },
                         bevel: Some(KBD_BEVEL),
-                        fg: if entry.editable() { TEXT } else { 0xD2DAE4 },
+                        fg: if entry.editable() { TEXT } else { MUTED },
                         dashed: false,
                     });
                     right = left - px(dpi, 3);
@@ -459,6 +459,6 @@ unsafe fn collect_cell(
             bottom: rc.bottom,
         },
         text(entry.label_key),
-        if entry.editable() { TEXT } else { 0xCFD6DF },
+        if entry.editable() { TEXT } else { MUTED },
     ));
 }

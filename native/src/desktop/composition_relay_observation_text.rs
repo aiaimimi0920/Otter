@@ -4,6 +4,7 @@ use crate::{
     live_relay_trigger_audit::Outcome,
     live_relay_viewer_business::Business,
 };
+use neuro_mini_ui::theme::Feedback;
 use std::fmt::Write;
 pub(super) const MAX_TEXT: usize = 128 * 1024;
 fn end() -> String {
@@ -90,25 +91,30 @@ fn confidence(value: Confidence) -> &'static str {
         Confidence::Low => crate::ui_text::text("integration-risk-low"),
     }
 }
-pub(super) fn render(business: Option<&Business>) -> String {
+// Keep the summary in the same selectable document. Only its semantic role leaves the
+// projection for the frame; never cache or parse an extra copy of remote text there.
+pub(super) fn render(business: Option<&Business>) -> (String, Option<Feedback>) {
     let Some(b) = business else {
-        return format!(
-            "{}\r\n",
-            crate::ui_text::text("integration-await-observation")
+        return (
+            format!(
+                "{}\r\n",
+                crate::ui_text::text("integration-await-observation")
+            ),
+            None,
         );
     };
     let mut text = Text::default();
-    let summary = match b.capabilities().summarize(b.observations()) {
-        Summary::Unsupported => crate::ui_text::text("integration-unsupported"),
-        Summary::Error(_) => crate::ui_text::text("integration-error"),
-        Summary::Observing => crate::ui_text::text("integration-observing"),
-        Summary::Stable => crate::ui_text::text("integration-stable"),
-        Summary::Stale => crate::ui_text::text("integration-stale"),
+    let (summary, role) = match b.capabilities().summarize(b.observations()) {
+        Summary::Unsupported => ("integration-unsupported", None),
+        Summary::Error(_) => ("integration-error", Some(Feedback::Danger)),
+        Summary::Observing => ("integration-observing", Some(Feedback::Info)),
+        Summary::Stable => ("integration-stable", Some(Feedback::Success)),
+        Summary::Stale => ("integration-stale", None),
     };
     text.line(&crate::ui_text::format3(
         "integration-observation-summary",
         "summary",
-        summary,
+        crate::ui_text::text(summary),
         "count",
         b.observations().iter().count(),
         "registrations",
@@ -264,7 +270,7 @@ pub(super) fn render(business: Option<&Business>) -> String {
     if text.truncated {
         text.value.push_str(&end());
     }
-    text.value
+    (text.value, role)
 }
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_relay_observation_text_tests.rs"]

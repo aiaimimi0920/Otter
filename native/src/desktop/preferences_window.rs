@@ -2,12 +2,12 @@
 //! modal loop, hover/scroll/drag routing, and keyboard dispatch. EDIT hosting & hit actions live
 //! in `preferences_window_edits`.
 use super::{
-    pin_layer_tree_paint::gdi_rgb,
+    graphite,
     preferences_actions::{self, CacheCleanup, UpdateEvent, CACHE_TIMER, UPDATE_TIMER},
     preferences_geometry::compute_layout,
     preferences_layout::{initial_bounds, Draft, EditSlot, Hit, Page, PrefsState, HEADER_H},
     preferences_paint,
-    preferences_theme::{px, Fonts, CONTROL, LINE, TEXT},
+    preferences_theme::{px, Fonts},
 };
 use crate::{
     shortcut_policy::{ALT, CTRL, SHIFT},
@@ -18,14 +18,11 @@ use std::sync::{
     Arc, Once,
 };
 use windows::{
-    core::{w, BOOL, HSTRING},
+    core::{w, HSTRING},
     Win32::{
         Foundation::*,
         Graphics::{
-            Dwm::{
-                DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-            },
+            Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
             Gdi::*,
         },
         UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
@@ -45,14 +42,22 @@ pub(super) struct WindowHost {
     pub(super) syncing_naming: bool,
     pub(super) pending_popup: Option<(Hit, RECT)>,
     pub(super) menu: Option<std::rc::Rc<std::cell::Cell<bool>>>,
-    edit_bg: HBRUSH,
+    pub(super) form: neuro_mini_ui::form::Form,
+    pub(super) picker: [HWND; 3],
     pub(super) fonts: Fonts,
 }
 
 impl WindowHost {
-    unsafe fn new(page: Page, initial: Draft, dpi: u32) -> Self {
+    unsafe fn new(page: Page, initial: Draft, dpi: u32) -> Option<Self> {
         let fonts = Fonts::create(dpi);
-        Self {
+        Some(Self {
+            form: neuro_mini_ui::form::Form::new(
+                graphite::resolve(initial.general.theme),
+                neuro_mini_ui::theme::Density::Normal,
+                dpi,
+            )
+            .ok()?,
+            picker: [HWND::default(); 3],
             state: PrefsState::new(page, initial),
             dpi,
             edits: [HWND::default(); EditSlot::COUNT],
@@ -62,19 +67,8 @@ impl WindowHost {
             syncing_naming: false,
             pending_popup: None,
             menu: None,
-            edit_bg: CreateSolidBrush(gdi_rgb(CONTROL)),
             fonts,
-        }
-    }
-}
-
-impl Drop for WindowHost {
-    fn drop(&mut self) {
-        unsafe {
-            if !self.edit_bg.is_invalid() {
-                let _ = DeleteObject(HGDIOBJ(self.edit_bg.0));
-            }
-        }
+        })
     }
 }
 
@@ -91,7 +85,7 @@ pub(super) unsafe fn create_window(
         super::preferences_layout::WIN_W,
         super::preferences_layout::WIN_H,
     );
-    let mut host = Box::new(WindowHost::new(page, initial, dpi));
+    let mut host = Box::new(WindowHost::new(page, initial, dpi)?);
     let Ok(hwnd) = CreateWindowExW(
         WS_EX_APPWINDOW,
         CLASS,
@@ -109,27 +103,18 @@ pub(super) unsafe fn create_window(
         return None;
     };
     // Keep Preferences capturable (WDA_NONE) so users can screenshot Otter's own settings pages.
-    let dark: BOOL = true.into();
+    host.update_frame(hwnd);
     let corner = DWMWCP_ROUND.0 as u32;
-    let border = gdi_rgb(LINE).0;
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_USE_IMMERSIVE_DARK_MODE,
-        (&dark as *const BOOL).cast(),
-        size_of::<BOOL>() as u32,
-    );
     let _ = DwmSetWindowAttribute(
         hwnd,
         DWMWA_WINDOW_CORNER_PREFERENCE,
         (&corner as *const u32).cast(),
         size_of::<u32>() as u32,
     );
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_BORDER_COLOR,
-        (&border as *const u32).cast(),
-        size_of::<u32>() as u32,
-    );
+    if host.create_picker(hwnd).is_err() {
+        let _ = DestroyWindow(hwnd);
+        return None;
+    }
     host.init_edits(hwnd);
     if host.edits.iter().any(|ctl| ctl.is_invalid()) {
         let _ = DestroyWindow(hwnd);
@@ -175,6 +160,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
     }
     match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            host.refresh_theme(hwnd, graphite::resolve(host.state.draft.general.theme));
+        }
         WM_DPICHANGED => {
             if let Some(resize) = super::preferences_dpi::Resize::suggested(
                 wp,
@@ -188,6 +176,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
                 host.state.hover = None;
                 host.dpi = resize.dpi;
+                if let Err(err) = host.form.set_dpi(host.dpi) {
+                    eprintln!("preferences-dpi: {err}");
+                }
                 resize.apply(hwnd, &host.edits, &mut host.fonts);
                 let mut rc = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rc);
@@ -230,22 +221,26 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
+            let _scope = super::preferences_theme::Frame::enter(host.form.theme());
             preferences_paint::paint(hwnd, &host.state, host.dpi);
             return LRESULT(0);
         }
         WM_PRINTCLIENT if wp.0 != 0 => {
+            let _scope = super::preferences_theme::Frame::enter(host.form.theme());
             preferences_paint::paint_to_dc(hwnd, &host.state, host.dpi, HDC(wp.0 as _));
             return LRESULT(0);
         }
-        WM_CTLCOLOREDIT => {
-            let dc = HDC(wp.0 as _);
-            SetBkColor(dc, gdi_rgb(CONTROL));
-            SetTextColor(dc, gdi_rgb(TEXT));
-            return LRESULT(host.edit_bg.0 as isize);
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC
+            if lp.0 != 0 && host.edits.contains(&HWND(lp.0 as _)) =>
+        {
+            return host.form.edit_color(HWND(lp.0 as _), HDC(wp.0 as _));
         }
         WM_COMMAND => {
             let id = (wp.0 & 0xffff) as i32;
             let notify = ((wp.0 >> 16) & 0xffff) as u32;
+            if notify == BN_CLICKED && host.pick(hwnd, id, lp) {
+                return LRESULT(0);
+            }
             if let Some(slot) = EditSlot::from_id(id) {
                 match notify {
                     EN_SETFOCUS => {
@@ -326,13 +321,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let mut rc = RECT::default();
             let _ = GetClientRect(hwnd, &mut rc);
             let lay = compute_layout(&host.state, rc, host.dpi);
-            if let Some(hit) = lay.hit_test(x, y) {
+            if let Some((hit, hit_rc)) = lay.hit_at(x, y) {
                 if hit == Hit::Scrollbar {
                     host.state.thumb_drag = Some((y, host.state.scroll));
                     SetCapture(hwnd);
                     return LRESULT(0);
                 }
-                let hit_rc = lay.rect_of(hit).unwrap_or_default();
                 host.handle_hit(hwnd, hit, hit_rc);
                 return LRESULT(0);
             }

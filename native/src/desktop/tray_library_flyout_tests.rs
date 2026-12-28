@@ -156,6 +156,135 @@ fn flyout_hwnd_neither_takes_focus_nor_capture() {
 }
 
 #[test]
+fn favorite_theme_repaints_in_place_without_losing_filtered_selection_or_thumbnails() {
+    use crate::desktop::{modal_bitmap_fixture, strip_theme, workspace_window_fixture};
+    use neuro_mini_ui::theme::{Graphite, Preference};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetFocus};
+
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _language = modal_bitmap_fixture::access_language();
+        let _session = desktop::buffered_paint::Session::new().unwrap();
+        let input = || (GetForegroundWindow(), GetFocus(), GetCapture());
+        let before = input();
+        let anchor = RECT {
+            left: 40,
+            top: 40,
+            right: 240,
+            bottom: 68,
+        };
+        let win = Window::new(anchor, 2, Default::default()).unwrap();
+        let h = win.handle();
+        let bounds = || {
+            let mut rc = RECT::default();
+            GetWindowRect(h, &mut rc).unwrap();
+            rc
+        };
+        let original = bounds();
+        {
+            let mut m = win.model.borrow_mut();
+            for i in 0..31 {
+                let label = if i == 0 {
+                    "Hidden".to_owned()
+                } else {
+                    format!("Study {i:02}")
+                };
+                m.entries.push(index::Entry {
+                    id: format!("entry-{i}"),
+                    source_unit: String::new(),
+                    keywords: otter_core::library_search_filter::IndexText::favorite(
+                        &label, "", "", "",
+                    ),
+                    label,
+                });
+                let rgba = [50 + i as u8 * 4, 101, 152, 255];
+                m.thumbs
+                    .push((i, Thumbnail::from_rgba(2, 1, &rgba.repeat(2)).unwrap()));
+            }
+            for ch in "Study".encode_utf16() {
+                m.input(WM_CHAR, ch as usize, POINT::default(), false);
+            }
+            m.apply_wheel(-120);
+            m.selected = vec![5, 4];
+            m.hot = Some(Hit::Card(6));
+        }
+        win.redraw();
+        for (mode, theme, suffix) in [
+            (Preference::Light, Graphite::Light, "light"),
+            (Preference::Dark, Graphite::Dark, "dark"),
+        ] {
+            let _ = UpdateWindow(h);
+            assert!(!GetUpdateRect(h, None, false).as_bool());
+            strip_theme::publish(mode);
+            assert!(
+                GetUpdateRect(h, None, false).as_bool(),
+                "{suffix}: missing invalidation"
+            );
+            let _ = UpdateWindow(h);
+            assert_eq!(desktop::modal_shell::theme(h), Some(theme));
+            assert_eq!(bounds(), original);
+            assert_eq!(input(), before);
+            let mut affinity = 99;
+            GetWindowDisplayAffinity(h, &mut affinity).unwrap();
+            assert_eq!(affinity, WDA_NONE.0);
+            let m = win.model.borrow();
+            assert!(m.focus && m.query == "Study");
+            assert_eq!((m.scroll, m.hot), (75, Some(Hit::Card(6))));
+            assert_eq!(m.slots, (1..31).collect::<Vec<_>>());
+            let ids: Vec<_> = m
+                .selected
+                .iter()
+                .map(|&i| m.entries[i].id.as_str())
+                .collect();
+            assert_eq!(ids, ["entry-5", "entry-4"]);
+            check_favorite_paint(&m, theme, suffix);
+        }
+        assert_eq!(
+            win.model
+                .borrow_mut()
+                .input(WM_KEYDOWN, 13, POINT::default(), false),
+            Some(Hit::Paste)
+        );
+        drop(win);
+        assert!(!strip_theme::modeless::tracks(h));
+        assert!(!IsWindow(Some(h)).as_bool());
+    });
+}
+
+// Render the same snapshot as WM_PAINT to an owned DIB. Never sample an on-screen tray or document.
+unsafe fn check_favorite_paint(m: &Model, theme: neuro_mini_ui::theme::Graphite, suffix: &str) {
+    let size = windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
+        width: m.px(356) as u32,
+        height: m.px(390) as u32,
+    };
+    let dib = crate::software_dib::Bitmap::new(size).unwrap();
+    paint::paint(dib.dc(), m);
+    GdiFlush().ok().unwrap();
+    let pixels = dib.pixels();
+    let pixel = |x: i32, y: i32| {
+        let [b, g, r, _] = pixels[(y as u32 * size.width + x as u32) as usize];
+        u32::from_be_bytes([0, r, g, b])
+    };
+    let c = theme.colors();
+    assert_eq!(pixel(m.px(4), m.px(20)), c.panel, "{suffix} shell");
+    assert_eq!(pixel(m.px(230), m.px(20)), c.background, "{suffix} search");
+    assert_eq!(pixel(m.px(4), m.px(370)), c.background, "{suffix} footer");
+    let (_, card) = m.grid().find(|(hit, _)| *hit == Hit::Card(4)).unwrap();
+    let y = card.top + m.px(38);
+    assert_eq!(pixel(card.left, y), c.accent, "{suffix} selected edge");
+    assert_eq!(
+        pixel(card.left + m.px(55), y),
+        0x426598,
+        "{suffix} thumbnail"
+    );
+    let bar = m.scrollbar().unwrap().thumb;
+    assert_eq!(
+        pixel((bar.left + bar.right) / 2, (bar.top + bar.bottom) / 2),
+        c.scroll
+    );
+    desktop::strip_theme::samples::save_pixels(&format!("tray-favorites-{suffix}"), size, &pixels);
+}
+
+#[test]
 fn scrollbar_track_click_thumb_drag_and_parent_wheel_scroll_flyout() {
     let mut m = Model::default();
     m.lib = 2;

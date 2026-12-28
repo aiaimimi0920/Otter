@@ -347,7 +347,12 @@ impl State {
         true
     }
 
-    pub(super) unsafe fn paint(&self, dc: HDC, font: HGDIOBJ) {
+    pub(super) unsafe fn paint(
+        &self,
+        dc: HDC,
+        font: HGDIOBJ,
+        colors: &neuro_mini_ui::theme::Colors,
+    ) {
         use crate::desktop::modal_shell::{aa, bgr};
         let r = self.strip();
         let dpi = self.dpi.get();
@@ -362,7 +367,7 @@ impl State {
         } else {
             a + ((b - a) * value.saturating_sub(fit) as i32) / (100 - fit as i32).max(1)
         };
-        aa::fill(dc, r, 0x090C11);
+        aa::fill(dc, r, colors.panel);
         let half = px(2, dpi);
         let rail = RECT {
             left: a,
@@ -370,7 +375,7 @@ impl State {
             right: b,
             bottom: y + half,
         };
-        aa::fill(dc, rail, 0x39434F);
+        aa::fill(dc, rail, colors.edge);
         if thumb > a {
             aa::fill(
                 dc,
@@ -378,7 +383,7 @@ impl State {
                     right: thumb,
                     ..rail
                 },
-                0xD9FF38,
+                colors.accent,
             );
         }
         let radius = px(if self.drag.get().is_some() { 7 } else { 6 }, dpi);
@@ -391,12 +396,12 @@ impl State {
                 bottom: y + radius,
             },
             radius,
-            0xD9FF38,
-            0xD9FF38,
+            colors.accent,
+            colors.accent,
         );
         let old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, bgr(0xF7F8EF));
+        SetTextColor(dc, bgr(colors.text));
         let label = if value == 0 && fit == 0 {
             "<1%".to_string()
         } else {

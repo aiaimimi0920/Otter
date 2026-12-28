@@ -95,7 +95,7 @@ pub(super) unsafe fn execute(
         };
         let _popup = state.modals.enter_popup(&state.file_dialog);
         neuro_mini_ui::set_property_expanded(panel, id, true)?;
-        let result = neuro_mini_ui::track_menu(panel, anchor, entries, compact);
+        let result = crate::desktop::strip_theme::track_menu(panel, anchor, entries, compact);
         if neuro_mini_ui::is_toolbar(panel) {
             neuro_mini_ui::set_property_expanded(panel, id, false)?;
         }

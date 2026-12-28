@@ -189,8 +189,11 @@ unsafe fn paint_zoom_track(bar: HWND, out_dc: HDC, dialog: HWND, s: &State) {
     let mut rc = RECT::default();
     let _ = GetClientRect(bar, &mut rc);
     let _ = neuro_mini_ui::paint_batch::control(out_dc, rc, |dc| {
-        aa::fill(dc, rc, modal_shell::BG_CARD);
-        aa::rounded(dc, rc, modal_shell::px(bar, 4), 0x090C11, 0x24282E);
+        let t = crate::desktop::strip_theme::current();
+        let c = t.colors();
+        let ink = neuro_mini_ui::theme::Feedback::Info.ink(t);
+        aa::fill(dc, rc, c.panel);
+        aa::rounded(dc, rc, modal_shell::px(bar, 4), c.low, c.line);
         let dur = s.preview.duration.max(1);
         let font = SendMessageW(dialog, WM_GETFONT, None, None);
         if font.0 != 0 {
@@ -211,11 +214,8 @@ unsafe fn paint_zoom_track(bar: HWND, out_dc: HDC, dialog: HWND, s: &State) {
                 bottom: rc.bottom - modal_shell::px(bar, 5),
             };
             let is_sel = sel == Some(i);
-            let (fill, border, ink) = if is_sel {
-                (0x36441E, 0xF7F8EF, 0xF7F8EF)
-            } else {
-                (0x232D16, 0xD9FF38, 0xD9FF38)
-            };
+            let fill = aa::mix(c.panel, ink, if is_sel { 14 } else { 7 }, 100);
+            let border = if is_sel { c.text } else { ink };
             layout::draw_clip(dc, bar, cap_rc, fill, border, is_sel);
             if cap_rc.right - cap_rc.left >= modal_shell::px(bar, 24) {
                 SetTextColor(dc, modal_shell::bgr(ink));
@@ -242,7 +242,7 @@ unsafe fn paint_zoom_track(bar: HWND, out_dc: HDC, dialog: HWND, s: &State) {
                     right: xp + 1,
                     bottom: rc.bottom - 1,
                 },
-                0xF7F8EF,
+                c.text,
             );
         }
         Ok(())

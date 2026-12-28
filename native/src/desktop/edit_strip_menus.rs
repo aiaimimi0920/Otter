@@ -8,6 +8,7 @@ unsafe fn show_group(owner: HWND, state: &State, id: u16) -> Result<usize> {
     let Some(available) = Availability::capture(state) else {
         return Ok(0);
     };
+    let line_faces = icons::LineFaces::read(&state.canvas.borrow());
     let entries = catalog::choices(id)
         .iter()
         .map(|command| {
@@ -20,7 +21,7 @@ unsafe fn show_group(owner: HWND, state: &State, id: u16) -> Result<usize> {
                     .find(|entry| entry.id == *command)
                     .and_then(|entry| entry.shortcut(state))
                     .unwrap_or_default(),
-                icon: catalog::icon(*command),
+                icon: line_faces.icon(*command),
                 selected: choice(panel, id) == *command,
                 enabled: allowed(state, available, *command),
             }
@@ -34,7 +35,7 @@ unsafe fn show_group(owner: HWND, state: &State, id: u16) -> Result<usize> {
             return Ok(0);
         };
         let _popup = state.modals.enter_popup(&state.file_dialog);
-        neuro_mini_ui::track_menu(panel, anchor, entries, false)?
+        crate::desktop::strip_theme::track_menu(panel, anchor, entries, false)?
     };
     Ok(
         if state.lifetime.owns(owner)

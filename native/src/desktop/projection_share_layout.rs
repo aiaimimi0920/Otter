@@ -118,6 +118,7 @@ pub(super) unsafe fn arrange(hwnd: HWND, m: &Model, dpi: u32) {
     let width = bounds.right * 96 / dpi as i32;
     let height = bounds.bottom * 96 / dpi as i32;
     let inner = (width - 16).max(1);
+    let status_inset = if !m.receive && !m.qr.get() { 10 } else { 0 };
     let qr_side = inner.min((height - 120).max(1));
     let account_linked = m.public.get()
         && m.view.upgrade().is_some_and(|view| {
@@ -144,13 +145,13 @@ pub(super) unsafe fn arrange(hwnd: HWND, m: &Model, dpi: u32) {
         ),
         (
             102,
-            8,
+            8 + status_inset,
             if !m.receive && !m.qr.get() {
                 106
             } else {
                 height - 68
             },
-            inner,
+            inner - 2 * status_inset,
             28,
             !m.status.borrow().is_empty(),
         ),

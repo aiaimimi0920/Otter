@@ -134,7 +134,7 @@ unsafe fn menu(state: &State, panel: HWND, id: u16) -> Result<Option<u16>> {
             enabled: state.appearance.available(),
         })
         .collect();
-    neuro_mini_ui::track_menu(panel, anchor, entries, true)
+    crate::desktop::strip_theme::track_menu(panel, anchor, entries, true)
 }
 
 pub(super) unsafe fn apply(owner: HWND, state: &State, i: usize) -> Result<()> {

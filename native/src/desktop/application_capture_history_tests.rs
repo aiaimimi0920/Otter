@@ -309,14 +309,49 @@ fn failed_staging_ordinary_import_and_stale_origin_never_add_history_or_windows(
         app.add_prepared(vec![prepared(false)], false).unwrap();
         assert!(app.capture_history.view.borrow().last_region.is_none());
         assert!(app.capture_history.view.borrow().captures.is_empty());
-        let mut origin = crate::desktop::capture_history_ui::origin(&app.documents[0].state);
-        origin.lifetime = Default::default();
-        app.apply_history(
-            &origin,
-            Action::Reuse(Default::default(), prepared(false).image),
-        )
-        .unwrap();
+        let view = app.capture_history.view.clone();
+        assert!(view.borrow().data.screenshots.is_empty());
+        let shot =
+            crate::capture_history::image::capture("fixture".into(), &prepared(false).image, 1)
+                .unwrap();
+        let key = shot.key.clone();
+        let preview = shot.preview.as_ref().unwrap().image.clone();
+        view.borrow_mut().screenshot(shot);
+        let before = view.borrow().data.clone();
+
+        let current = crate::desktop::capture_history_ui::origin(&app.documents[0].state);
+        let mut stale = current.clone();
+        stale.lifetime = Default::default();
+        app.apply_history(&stale, Action::Reuse(key, preview.clone()))
+            .unwrap();
+        let missing = Action::Reuse(Default::default(), preview);
+        let error = app.apply_history(&current, missing).unwrap_err();
+        assert_eq!(error.code(), E_FAIL);
+        assert_eq!(
+            error.message(),
+            crate::ui_text::text("app-history-preview-unavailable")
+        );
+        // Reuse starts asynchronously; counting published windows alone would miss a queued restore.
+        assert!(app
+            .documents
+            .iter()
+            .all(|d| d.state.open_job.borrow().is_none() && d.state.new_pin.borrow().is_none()));
+        assert!(std::sync::Arc::ptr_eq(&before, &view.borrow().data));
+        assert!(view.borrow().captures.is_empty());
         assert_eq!(app.documents.len(), 2);
+
+        // A retired HWND still in the collection must not redirect to the other live document.
+        let mut departed = current.clone();
+        departed.unit = crate::workspace_id::UnitId::parse("departed").unwrap();
+        let window = std::mem::replace(
+            &mut app.documents[0].window,
+            crate::desktop::Window(HWND::default()),
+        );
+        let rejected = app.history_source(&current).is_none();
+        let fallback = app.history_source(&departed).map(|d| d.window.0);
+        app.documents[0].window = window;
+        assert!(rejected);
+        assert_eq!(fallback, Some(app.documents[1].window.0));
         app.shutdown();
     }
 }

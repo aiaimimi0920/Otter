@@ -98,6 +98,8 @@ fn sop_capture_hud_is_non_activating_and_capture_excluded() {
     super::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut hud =
             sop_capture_hud::create_hud(StepCaptureScope::Window, StepCropMode::Focus).unwrap();
+        #[cfg(any(not(feature = "scoped-tests"), feature = "test-capture"))]
+        sop_capture_hud::tests::check_live_theme(&mut hud);
         let ex = GetWindowLongPtrW(hud.hwnd, GWL_EXSTYLE) as u32;
         assert_ne!(ex & WS_EX_NOACTIVATE.0, 0);
         assert_ne!(ex & WS_EX_TOOLWINDOW.0, 0);
@@ -173,8 +175,10 @@ fn sop_review_window_cleans_up_temp_directory_on_close() {
         );
         unsafe {
             let hwnd = sop_review_window::open(doc, dir.clone());
-            assert!(hwnd.is_some());
+            let hwnd = hwnd.unwrap();
+            assert!(super::strip_theme::modeless::tracks(hwnd));
             sop_review_window::shutdown();
+            assert!(!super::strip_theme::modeless::tracks(hwnd));
         }
         assert!(!dir.exists(), "SOP temp directory must be removed on close");
     });

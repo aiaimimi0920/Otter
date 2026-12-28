@@ -51,6 +51,31 @@ fn parse_string(raw: &RawValue) -> Option<String> {
 }
 
 impl Document {
+    /// Existing profiles keep the original dark appearance until explicitly changed.
+    pub fn ui_theme(&self) -> Result<neuro_mini_ui::theme::Preference, String> {
+        use neuro_mini_ui::theme::Preference;
+        let Some(raw) = self.root.get("uiTheme") else {
+            return Ok(Preference::Dark);
+        };
+        match parse_string(raw).as_deref() {
+            Some("system") => Ok(Preference::System),
+            Some("dark") => Ok(Preference::Dark),
+            Some("light") => Ok(Preference::Light),
+            _ => Err("Invalid uiTheme".into()),
+        }
+    }
+
+    pub fn set_ui_theme(&mut self, mode: neuro_mini_ui::theme::Preference) -> Result<(), String> {
+        use neuro_mini_ui::theme::Preference;
+        let value = match mode {
+            Preference::System => "system",
+            Preference::Light => "light",
+            Preference::Dark => "dark",
+        };
+        otter_core::btree::raw_put(&mut self.root, "uiTheme", raw_value(value)?);
+        Ok(())
+    }
+
     /// OCR translation targets are independent from the application's display language.
     pub fn translation_options(&self) -> (&str, &str) {
         let language = match self
@@ -98,6 +123,7 @@ impl Document {
             .map_err(|e| format!("Invalid fileNaming: {e:?}"))?;
         let document = Self { root, naming };
         document.display_language()?;
+        document.ui_theme()?;
         document.display_language_revision()?;
         document.last_display_language_request()?;
         document.last_display_language_receipt()?;

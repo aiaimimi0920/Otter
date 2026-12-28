@@ -20,11 +20,62 @@ pub(in crate::desktop::capture_input::long_capture_dialog) const SIDECAR_BTNS: [
 mod sidecar_minimap;
 pub(super) use sidecar_minimap::{geometry, hit_rect, paint_content};
 
-const BG_SURFACE: u32 = 0x090C11;
-const BG_CARD: u32 = 0x0E1218;
-const BORDER_HAIR: u32 = 0x24282E;
-const ACCENT: u32 = 0xD9FF38;
-const TEXT_MAIN: u32 = 0xF7F8EF;
+use neuro_mini_ui::theme::{Face, Graphite, Interaction};
+use windows::Win32::UI::Controls::{ODS_DISABLED, ODS_HOTLIGHT, ODS_SELECTED};
+
+pub(super) unsafe fn theme(hwnd: HWND) -> Graphite {
+    crate::desktop::modal_shell::theme(hwnd).unwrap_or(Graphite::Dark)
+}
+
+pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn button_background(
+    hwnd: HWND,
+    wp: WPARAM,
+) -> isize {
+    let dc = HDC(wp.0 as _);
+    SetDCBrushColor(
+        dc,
+        crate::desktop::modal_shell::bgr(theme(hwnd).colors().panel),
+    );
+    GetStockObject(DC_BRUSH).0 as isize
+}
+
+unsafe fn paint_button(
+    item: &DRAWITEMSTRUCT,
+    face: Face,
+    icon: SidecarIcon,
+    disabled: bool,
+) -> bool {
+    let flags = item.itemState.0;
+    let state = if disabled || flags & ODS_DISABLED.0 != 0 {
+        Interaction::Disabled
+    } else if flags & ODS_SELECTED.0 != 0 {
+        Interaction::Pressed
+    } else if flags & ODS_HOTLIGHT.0 != 0
+        || !GetPropW(item.hwndItem, w!("NeuroMini.Button.Hover")).is_invalid()
+    {
+        Interaction::Hover
+    } else {
+        Interaction::Idle
+    };
+    let theme = theme(item.hwndItem);
+    let style = theme.style(face, state, false);
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(item.hwndItem).max(96);
+    aa::fill(item.hDC, item.rcItem, theme.colors().panel);
+    let rect = aa::inset(item.rcItem, px(1, dpi));
+    aa::rounded(item.hDC, rect, px(5, dpi), style.fill, style.edge);
+    let pad = if matches!(icon, SidecarIcon::Arrow(_)) {
+        2
+    } else {
+        3
+    };
+    draw_icon(
+        item.hDC,
+        aa::inset(rect, px(pad, dpi)),
+        icon,
+        style.ink,
+        style.fill,
+    )
+}
 
 fn crop_tooltip_key(mode: PanoramicCropMode) -> &'static str {
     match mode {
@@ -52,7 +103,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn create_tool
         return Ok(None);
     }
     for id in [ID_SC_1D, ID_SC_2D, ID_SC_STICKY, ID_SC_CROP] {
-        let _ = CreateWindowExW(
+        let button = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             w!("BUTTON"),
             w!(""),
@@ -66,6 +117,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn create_tool
             None,
             None,
         )?;
+        neuro_mini_ui::prepare_button(button)?;
     }
     // Reuse existing Finish (1) and Cancel (2) controls as pure-icon owner-draw buttons.
     for id in [1, 2] {
@@ -75,6 +127,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn create_tool
                 GWL_STYLE,
                 (WS_CHILD | WS_VISIBLE | WINDOW_STYLE(BS_OWNERDRAW as u32)).0 as isize,
             );
+            neuro_mini_ui::prepare_button(ctl)?;
             let _ = ShowWindow(ctl, SW_SHOWNOACTIVATE);
         }
     }
@@ -250,8 +303,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn draw_button
         return false;
     }
     let prefs = input.recording.panoramic_prefs();
-    let disabled = item.itemState.0 & 0x0004 != 0
-        || (id == ID_SC_CROP && prefs.last_mode != LongCaptureMode::Panoramic2D);
+    let disabled = id == ID_SC_CROP && prefs.last_mode != LongCaptureMode::Panoramic2D;
     let (icon, active, primary) = match id {
         ID_SC_1D => (
             SidecarIcon::Mode1D,
@@ -268,19 +320,14 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn draw_button
         1 => (SidecarIcon::FinishCheck, true, true),
         _ => (SidecarIcon::CancelX, false, false),
     };
-    let (fill, border, ink) = if disabled {
-        (0x11151B, BORDER_HAIR, 0x4A515B)
-    } else if primary {
-        (ACCENT, ACCENT, BG_SURFACE)
+    let face = if primary {
+        Face::Primary
     } else if active {
-        (0x252E18, ACCENT, ACCENT)
+        Face::Segment { selected: true }
     } else {
-        (BG_CARD, BORDER_HAIR, TEXT_MAIN)
+        Face::Secondary
     };
-    aa::fill(item.hDC, item.rcItem, BG_SURFACE);
-    let face = aa::inset(item.rcItem, 1);
-    aa::rounded(item.hDC, face, 4, fill, border);
-    draw_icon(item.hDC, aa::inset(face, 3), icon, ink, fill);
+    paint_button(item, face, icon, disabled);
     true
 }
 
@@ -323,33 +370,14 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn handle_draw
     let item = &*(lp.0 as *const DRAWITEMSTRUCT);
     if (108..=111).contains(&wp.0) {
         if input.recording.has_panoramic() {
-            let pressed = item.itemState.0 & 1 != 0;
-            let disabled = item.itemState.0 & 4 != 0;
-            let hot = pressed || item.itemState.0 & 0x40 != 0;
-            let fill = if pressed { 0x33421A } else { 0x171F29 };
-            let ink = if disabled {
-                0x8393A8
-            } else if hot {
-                ACCENT
-            } else {
-                0xC3CEDF
-            };
-            aa::fill(item.hDC, item.rcItem, BG_SURFACE);
-            let mut face = aa::inset(item.rcItem, 1);
-            aa::rounded(
-                item.hDC,
-                face,
-                6,
-                fill,
-                if hot { ACCENT } else { BORDER_HAIR },
-            );
-            if !draw_icon(
-                item.hDC,
-                aa::inset(face, 2),
-                SidecarIcon::Arrow(wp.0),
-                ink,
-                fill,
-            ) {
+            if !paint_button(item, Face::Secondary, SidecarIcon::Arrow(wp.0), false) {
+                let mut face = item.rcItem;
+                let colors = theme(item.hwndItem).colors();
+                let ink = if item.itemState.0 & ODS_DISABLED.0 != 0 {
+                    colors.disabled
+                } else {
+                    colors.text
+                };
                 // Preserve the direction even if Direct2D loses its DC target.
                 let mut glyph = [0u16; 4];
                 let n = GetWindowTextW(item.hwndItem, &mut glyph) as usize;
@@ -378,3 +406,6 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn handle_draw
 #[cfg(test)]
 #[path = "long_capture_panoramic_ui_tests.rs"]
 mod panoramic_ui_tests;
+#[cfg(test)]
+#[path = "long_capture_sidecar_samples.rs"]
+pub(in crate::desktop::capture_input::long_capture_dialog) mod samples;

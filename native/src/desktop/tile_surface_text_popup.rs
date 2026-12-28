@@ -1,5 +1,6 @@
 //! Tile native edit layer: owned popup above DComp, forwarding only owned EDIT notifications without raw Rust-session pointers.
 use super::DISMISS;
+use crate::desktop::{modal_shell, strip_theme, surface_control_color, surface_control_colors};
 use windows::{
     core::{w, Error, Result, HRESULT},
     Win32::{
@@ -11,6 +12,23 @@ use windows::{
 };
 const MARKER: windows::core::PCWSTR = w!("Otter.Tile.Text.Owner");
 const EPOCH: windows::core::PCWSTR = w!("Otter.Tile.Text.Epoch");
+
+// Reuse Surface's declaration rules, including inherited textarea color. Only
+// look these up when a new scene is mounted, never during redraw or input.
+pub(in crate::desktop::tile_window) fn palette(
+    scene: &crate::surface_scene::Scene,
+    id: &str,
+) -> surface_control_color::Palette {
+    let mut declarations = surface_control_color::Declarations::new();
+    surface_control_color::collect(
+        scene.root(),
+        &mut Default::default(),
+        Some(&mut declarations),
+        None,
+    );
+    declarations.get(id).copied().unwrap_or_default()
+}
+
 pub(in crate::desktop::tile_window) struct Popup {
     hwnd: HWND,
     marker: Box<u8>,
@@ -28,9 +46,6 @@ impl Popup {
                             lpfnWndProc: Some(procedure),
                             hInstance: HINSTANCE(GetModuleHandleW(None)?.0),
                             hCursor: LoadCursorW(None, IDC_IBEAM)?,
-                            hbrBackground: CreateSolidBrush(crate::desktop::modal_shell::bgr(
-                                crate::desktop::modal_shell::bg_field(),
-                            )),
                             lpszClassName: w!("Otter.Native.Tile.Edit"),
                             ..Default::default()
                         }) == 0
@@ -75,6 +90,7 @@ impl Popup {
                 let _ = DestroyWindow(hwnd);
                 return Err(error);
             }
+            strip_theme::modeless::attach_with_refresh(hwnd, surface_control_colors::refresh)?;
         }
         Ok(popup)
     }
@@ -212,6 +228,18 @@ unsafe extern "system" fn key(
     result
 }
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_ERASEBKGND | WM_PRINTCLIENT) && wp.0 != 0 {
+        let mut r = RECT::default();
+        if GetClientRect(hwnd, &mut r).is_ok() {
+            let dc = HDC(wp.0 as _);
+            if surface_control_colors::enabled() {
+                modal_shell::aa::fill(dc, r, strip_theme::current().colors().field);
+            } else {
+                FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
+            }
+            return LRESULT(1);
+        }
+    }
     let owner = HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut _);
     if !owner.0.is_null() {
         let edit = super::messages::COMPOSITION_START..=super::messages::ENTER_KEY;

@@ -4,7 +4,15 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 pub(super) const SOURCE: &str = include_str!("../../tests/fixtures/javascript-batch.js");
 
-pub(super) fn foreground_gate(mode: u8) -> (Option<Sender<()>>, Option<Receiver<()>>) {
+#[derive(Debug, PartialEq)]
+pub(super) enum InputPhase {
+    Mounted,
+    Ready,
+}
+
+pub(super) fn foreground_gate(
+    mode: u8,
+) -> (Option<Sender<InputPhase>>, Option<Receiver<InputPhase>>) {
     if matches!(mode, 18 | 19) {
         let (ready, wait) = mpsc::channel();
         (Some(ready), Some(wait))
@@ -14,11 +22,20 @@ pub(super) fn foreground_gate(mode: u8) -> (Option<Sender<()>>, Option<Receiver<
     }
 }
 
+pub(super) fn authorize_input(tx: Sender<InputPhase>) {
+    // Wait for the launcher immediately before focus, never during a TLS request.
+    tx.send(InputPhase::Mounted)
+        .expect("input peer lost before mount");
+    crate::surface_javascript::fixture::foreground_startup();
+    tx.send(InputPhase::Ready)
+        .expect("input peer lost during foreground authorization");
+}
+
 pub(super) fn serve(
     listener: std::net::TcpListener,
     server: std::sync::Arc<rustls::ServerConfig>,
     mode: u8,
-    mut wait_for_input: Option<Receiver<()>>,
+    mut wait_for_input: Option<Receiver<InputPhase>>,
 ) -> std::net::TcpListener {
     let source = if mode == 20 {
         include_str!("../../tests/fixtures/javascript-hover-batch.js")
@@ -76,11 +93,20 @@ pub(super) fn serve(
     for stage in 0..(6 + rounds * 4) {
         if stage == 5 {
             if let Some(ready) = wait_for_input.take() {
-                // Active ACK was sent. Give the user a bounded window to authorize
-                // foreground before starting the ordinary per-request TLS deadline.
-                ready
-                    .recv_timeout(std::time::Duration::from_secs(20))
-                    .expect("foreground readiness timed out or fixture was dropped");
+                // Bound mount separately from interactive authorization. The latter
+                // cannot outlive the original script lease or renew it on user input.
+                assert_eq!(
+                    ready.recv_timeout(std::time::Duration::from_secs(20)),
+                    Ok(InputPhase::Mounted)
+                );
+                let now = crate::desktop::surface_windows::now_ms().unwrap();
+                let remaining = expiry
+                    .checked_sub(now)
+                    .expect("script lease expired before focus");
+                assert_eq!(
+                    ready.recv_timeout(std::time::Duration::from_millis(remaining)),
+                    Ok(InputPhase::Ready)
+                );
             }
         }
         let mut stream = StreamOwned::new(

@@ -12,6 +12,11 @@ fn wait(owner: &Window, index: usize) {
         .wait_handles()
         .map(|handle| HANDLE(handle.as_raw_handle()))
         .collect();
+    assert!(
+        index < handles.len(),
+        "missing wait handle {index} of {}",
+        handles.len()
+    );
     assert_eq!(
         unsafe { WaitForMultipleObjects(&handles, false, 8000) }.0,
         WAIT_OBJECT_0.0 + index as u32
@@ -32,7 +37,10 @@ fn initial_frame_builds_real_hidden_window_then_host_removal_stops_original_chil
     .as_bool());
     owner.poll(|| false, false).unwrap();
     assert!(!owner.window.as_ref().unwrap().is_alive());
-    wait(&owner, 0);
+    // The shutdown poll can also reap the worker and retire its wait handles.
+    if !owner.finished() {
+        wait(&owner, 0);
+    }
     owner.poll(|| false, false).unwrap();
     assert!(owner.finished());
     assert!(probe.recv_timeout(Duration::from_secs(5)).unwrap().exited());

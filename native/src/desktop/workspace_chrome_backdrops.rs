@@ -8,6 +8,8 @@ struct Group {
     frame: Frame,
     dpi: u32,
     endpoint: usize,
+    // Layered pixels are cached by color as well as position.
+    theme: neuro_mini_ui::theme::Graphite,
 }
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(in super::super) struct Backdrops {
@@ -33,13 +35,14 @@ pub(in super::super) fn collect(ui: &Ui) -> Backdrops {
                     .then(|| geometry.layout(index, true))
                     .flatten()
                     .filter(|layout| layout.expanded)
-                    .map(|layout| {
+                    .and_then(|layout| {
                         let rect = geometry.rect(index, &layout);
-                        Frame {
+                        let frame = layout.group_frame(rect.bottom)?;
+                        Some(Frame {
                             y: rect.top,
                             height: rect.bottom - rect.top,
-                            ..layout.frame
-                        }
+                            ..frame
+                        })
                     });
                 if let Some(row) = row.filter(|row| row.height > 0) {
                     if let Some(group) = &mut run {
@@ -50,6 +53,7 @@ pub(in super::super) fn collect(ui: &Ui) -> Backdrops {
                             frame: row,
                             dpi: node.dpi,
                             endpoint: node.endpoint,
+                            theme: desktop::strip_theme::current(),
                         });
                     }
                     length += 1;
@@ -131,9 +135,7 @@ impl Backdrops {
         if self.groups.is_empty() {
             return Ok(());
         }
-        if ui.port_painter.borrow().is_none() {
-            *ui.port_painter.borrow_mut() = Some(neuro_mini_ui::CapsulePainter::new()?);
-        }
+        let mut painter = port_visual::painter(ui)?;
         let saved = SaveDC(dc);
         if saved == 0 {
             return Err(Error::from_win32());
@@ -148,8 +150,6 @@ impl Backdrops {
             );
         }
         let result = (|| {
-            let mut painter = ui.port_painter.borrow_mut();
-            let painter = painter.as_mut().expect("prepared capsule painter");
             for group in &self.groups {
                 painter.backdrop(
                     dc,

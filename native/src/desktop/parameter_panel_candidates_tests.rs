@@ -385,15 +385,28 @@ fn candidate_owner_draw_uses_prepared_pixels() {
             },
             ..Default::default()
         };
-        let drawn = controls::candidates::draw(&f.panel.ui, &item);
-        let flushed = GdiFlush().as_bool();
-        let has_preview = std::slice::from_raw_parts(bits as *const u8, 202 * 80 * 4)
-            .chunks_exact(4)
-            .any(|p| p[..3] == [0, 0, 255]);
+        let paint = || {
+            let drawn = controls::candidates::draw(&f.panel.ui, &item);
+            let flushed = GdiFlush().as_bool();
+            let red = std::slice::from_raw_parts(bits as *const u8, 202 * 80 * 4)
+                .chunks_exact(4)
+                .filter(|p| p[..3] == [0, 0, 255])
+                .count();
+            (drawn, flushed, red)
+        };
+        let first = paint();
+        let light = {
+            crate::desktop::strip_theme::publish(neuro_mini_ui::theme::Preference::Light);
+            paint()
+        };
         SelectObject(dc, old);
         let bitmap_deleted = DeleteObject(HGDIOBJ(bitmap.0)).as_bool();
         let dc_deleted = DeleteDC(dc).as_bool();
-        assert!(drawn && flushed && has_preview);
+        assert!(first.0 && first.1 && first.2 > 0);
+        assert_eq!(
+            first, light,
+            "switching themes changed the prepared thumbnail"
+        );
         assert!(bitmap_deleted && dc_deleted);
     }
 }

@@ -14,7 +14,8 @@ pub(super) struct Loaded {
     pub default_target: Option<std::path::PathBuf>,
 }
 impl Loaded {
-    pub(super) fn install_language(&self) -> Result<()> {
+    /// Early selection and independent Tile windows do not yet have a workspace State.
+    pub(super) fn install_startup_ui(&self) -> Result<()> {
         let language = match &self.source {
             Some(source) => source
                 .document()
@@ -22,7 +23,15 @@ impl Loaded {
                 .map_err(|error| Error::new(E_INVALIDARG, error))?,
             None => crate::display_language::DisplayLanguage::English,
         };
+        let theme = match &self.source {
+            Some(source) => source
+                .document()
+                .ui_theme()
+                .map_err(|e| Error::new(E_INVALIDARG, e))?,
+            None => neuro_mini_ui::theme::Preference::Dark,
+        };
         crate::ui_text::set_language(language);
+        super::strip_theme::publish(theme);
         Ok(())
     }
     pub(super) fn install(&self, state: &super::State) -> Result<()> {

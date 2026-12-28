@@ -1,5 +1,4 @@
-//! Pin-Strip-aligned (`#090C11` + `#D9FF38` + Direct2D vector icons) owner-draw renderer
-//! for Region Recording 2.0 (`Hud`), matching Otter's Pin Editing Bar (`钉图编辑栏`).
+//! Recording controls, timer and collapsed pill use the applied Graphite theme.
 #[path = "record_hud_buttons.rs"]
 mod hud_buttons;
 #[path = "record_hud_icons.rs"]
@@ -9,18 +8,20 @@ use icons::{draw_icon, HudIcon};
 use super::{layout::*, *};
 use crate::desktop::modal_shell::{self, aa};
 use hud_buttons::{
-    draw_close_btn, draw_fps_chip, draw_grip, draw_icon_btn, draw_icon_btn_tone, draw_label,
-    draw_mic_btn, draw_record_cta, draw_stop_cta,
+    draw_close_btn, draw_fps_chip, draw_grip, draw_icon_btn, draw_label, draw_mic_btn,
+    draw_record_cta, draw_stop_cta,
 };
-use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_HOTLIGHT, ODS_SELECTED};
+use neuro_mini_ui::theme::Feedback;
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED};
 
 unsafe fn draw_rec_dot(h: HWND, dc: HDC, left: i32, cy: i32, ms: u64, paused: bool) -> i32 {
+    let t = appearance::current();
     let dot_rgb = if paused {
-        0xF59E0B
+        appearance::paused()
     } else if (ms / 500) % 2 == 0 {
-        theme::REC_RED
+        Feedback::Danger.mark()
     } else {
-        0x6E1D27
+        aa::mix(t.colors().panel, Feedback::Danger.ink(t), 3, 5)
     };
     let d = modal_shell::px(h, 7).max(5);
     aa::rounded(
@@ -48,8 +49,8 @@ pub(super) unsafe fn paint_backdrop(h: HWND, dc: HDC, s: &Hud) {
         return;
     }
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-        aa::fill(mem, rc, theme::BORDER_DOCK);
-        aa::fill(mem, aa::inset(rc, 1), theme::BG_DOCK);
+        aa::fill(mem, rc, appearance::current().colors().edge);
+        aa::fill(mem, aa::inset(rc, 1), appearance::current().colors().panel);
         for dx in STRIP_DIVIDERS {
             let cx = modal_shell::px(h, dx);
             let y0 = modal_shell::px(h, 11);
@@ -61,7 +62,7 @@ pub(super) unsafe fn paint_backdrop(h: HWND, dc: HDC, s: &Hud) {
                     right: cx + 1,
                     bottom: (rc.bottom - y0).max(y0 + 2),
                 },
-                theme::DIVIDER,
+                appearance::current().colors().line,
             );
         }
         Ok(())
@@ -75,27 +76,33 @@ unsafe fn draw_collapsed_mic(mem: HDC, cx: i32, cy: i32, sz: i32, on: bool, ink:
         right: cx + (sz + 1) / 2,
         bottom: cy + (sz + 1) / 2,
     };
-    let _ = draw_icon(mem, ibox, HudIcon::Mic { on }, ink, theme::BG_DOCK);
+    let _ = draw_icon(
+        mem,
+        ibox,
+        HudIcon::Mic { on },
+        ink,
+        appearance::current().colors().panel,
+    );
 }
 
 unsafe fn paint_collapsed_pill(h: HWND, dc: HDC, rc: RECT, s: &Hud) {
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
         let paused = s.flags.pause.load(Ordering::Acquire);
         let border = if paused {
-            0xF59E0B
+            appearance::paused()
         } else {
-            theme::ACTIVE_BORDER
+            appearance::current().colors().accent
         };
         aa::fill(mem, rc, border);
-        aa::fill(mem, aa::inset(rc, 1), theme::BG_DOCK);
+        aa::fill(mem, aa::inset(rc, 1), appearance::current().colors().panel);
         let ms = s.flags.elapsed.load(Ordering::Acquire);
         let time_str = format!("{:02}:{:02}", ms / 60_000, (ms / 1000) % 60);
         let has_mic = s.flags.effective_audio_sources().microphone;
         let mic_on = has_mic && !s.flags.live_mix.is_mic_muted();
         let mic_ink = if mic_on {
-            theme::ACTIVE_BORDER
+            appearance::current().colors().accent
         } else {
-            theme::TEXT_MUTED
+            appearance::current().colors().muted
         };
         let vertical = (rc.bottom - rc.top) > modal_shell::px(h, 30);
         let old = s.ui.theme.select_mono(mem, h);
@@ -109,7 +116,13 @@ unsafe fn paint_collapsed_pill(h: HWND, dc: HDC, rc: RECT, s: &Hud) {
                 bottom: mid,
                 ..rc
             };
-            draw_label(mem, trc, &time_str, theme::TEXT_MAIN, DT_LEFT);
+            draw_label(
+                mem,
+                trc,
+                &time_str,
+                appearance::current().colors().text,
+                DT_LEFT,
+            );
             draw_collapsed_mic(
                 mem,
                 (rc.left + rc.right) / 2,
@@ -127,7 +140,13 @@ unsafe fn paint_collapsed_pill(h: HWND, dc: HDC, rc: RECT, s: &Hud) {
                 right: (rc.right - r_pad).max(pad + d + 8),
                 ..rc
             };
-            draw_label(mem, trc, &time_str, theme::TEXT_MAIN, DT_LEFT);
+            draw_label(
+                mem,
+                trc,
+                &time_str,
+                appearance::current().colors().text,
+                DT_LEFT,
+            );
             if has_mic {
                 let sz = modal_shell::px(h, 16);
                 draw_collapsed_mic(mem, rc.right - pad - sz / 2, cy, sz, mic_on, mic_ink);
@@ -160,12 +179,7 @@ pub(super) unsafe fn draw_item(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) -> bool 
         ID_FOLLOW_CURSOR => {
             let enabled = s.flags.follow_enabled.load(Ordering::Acquire);
             let locked = enabled && s.flags.follow_locked.load(Ordering::Acquire);
-            let tone = match (enabled, locked) {
-                (_, true) => Some((0x3A2A14, 0xF59E0B)),
-                (true, false) => Some((theme::ACTIVE_BG, theme::ACTIVE_BORDER)),
-                _ => None,
-            };
-            draw_icon_btn_tone(h, item, HudIcon::FollowCursor { locked }, tone);
+            draw_icon_btn(h, item, HudIcon::FollowCursor { locked }, enabled);
         }
         ID_AUDIO_SYS => draw_icon_btn(
             h,
@@ -224,7 +238,7 @@ pub(super) unsafe fn draw_item(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) -> bool 
 
 unsafe fn draw_active_readout(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, theme::BG_DOCK);
+        aa::fill(dc, item.rcItem, appearance::current().colors().panel);
         let rc = item.rcItem;
         let ms = s.flags.elapsed.load(Ordering::Acquire);
         let d = draw_rec_dot(
@@ -245,7 +259,7 @@ unsafe fn draw_active_readout(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
                 ..rc
             },
             &label,
-            theme::TEXT_MAIN,
+            appearance::current().colors().text,
             DT_LEFT,
         );
         let _ = SelectObject(dc, old);

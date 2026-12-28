@@ -1,5 +1,12 @@
 //! Viewer-owned read-only text window; no network/timers/threads, and sensitive text is destroyed on closure/revocation.
-use crate::live_relay_viewer_business::Business;
+use crate::{
+    desktop::{
+        modal_shell::{self, aa, px},
+        strip_theme,
+    },
+    live_relay_viewer_business::Business,
+};
+use neuro_mini_ui::theme::{Feedback, Graphite};
 use std::{
     cell::Cell,
     sync::{Arc, OnceLock},
@@ -23,9 +30,11 @@ use windows::{
 mod text;
 struct State {
     edit: Cell<HWND>,
+    role: Cell<Option<Feedback>>,
 }
 pub(crate) struct Window {
     hwnd: HWND,
+    font: HFONT,
     state: Box<State>,
     shown: Option<Arc<Business>>,
     initialized: bool,
@@ -37,6 +46,7 @@ impl Window {
             register()?;
             let state = Box::new(State {
                 edit: Cell::new(HWND::default()),
+                role: Cell::new(None),
             });
             let mut rect = RECT::default();
             GetWindowRect(owner, &mut rect)?;
@@ -46,25 +56,33 @@ impl Window {
                 &windows::core::HSTRING::from(crate::ui_text::text(
                     "integration-observations-title",
                 )),
-                WS_OVERLAPPEDWINDOW,
-                rect.left.saturating_add(24),
-                rect.top.saturating_add(24),
-                720,
-                560,
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                rect.left.saturating_add(px(owner, 24)),
+                rect.top.saturating_add(px(owner, 24)),
+                px(owner, 720),
+                px(owner, 560),
                 Some(owner),
                 None,
                 Some(HINSTANCE(GetModuleHandleW(None)?.0)),
                 Some((&*state as *const State).cast()),
             )?;
-            let window = Self {
+            let mut window = Self {
                 hwnd,
+                font: HFONT::default(),
                 state,
                 shown: None,
                 initialized: false,
                 language: crate::ui_text::current_language(),
             };
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
-            crate::desktop::modal_shell::apply_dark_frame(hwnd);
+            let mut affinity = 0;
+            GetWindowDisplayAffinity(hwnd, &mut affinity)?;
+            if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
+                return Err(Error::new(
+                    E_FAIL,
+                    "Observation window capture exclusion was not applied",
+                ));
+            }
             let edit = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 w!("EDIT"),
@@ -86,14 +104,31 @@ impl Window {
                 None,
             )?;
             window.state.edit.set(edit);
-            let _ = SetWindowTheme(edit, w!("DarkMode_Explorer"), None);
-            let font = GetStockObject(DEFAULT_GUI_FONT);
-            SendMessageW(
-                edit,
-                WM_SETFONT,
-                Some(WPARAM(font.0 as usize)),
-                Some(LPARAM(0)),
+            strip_theme::modeless::attach_with_refresh(hwnd, refresh_scrollbars)?;
+            modal_shell::apply_dark_frame(hwnd);
+            modal_shell::field::install_document(edit)?;
+            window.font = CreateFontW(
+                -px(edit, 14),
+                0,
+                0,
+                0,
+                FW_NORMAL.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                FIXED_PITCH.0 as u32 | FF_MODERN.0 as u32,
+                w!("Consolas"),
             );
+            let font = if window.font.is_invalid() {
+                GetStockObject(DEFAULT_GUI_FONT).0
+            } else {
+                window.font.0
+            };
+            SendMessageW(edit, WM_SETFONT, Some(WPARAM(font as usize)), None);
             SendMessageW(
                 edit,
                 EM_SETLIMITTEXT,
@@ -127,7 +162,8 @@ impl Window {
         {
             return Ok(());
         }
-        let value = HSTRING::from(text::render(business.as_deref()));
+        let (document, role) = text::render(business.as_deref());
+        let value = HSTRING::from(document);
         // Standard EDIT sends synchronous notifications; hold no Relay/Host/panel RefCell borrow across reentrancy.
         unsafe {
             if self.language != language {
@@ -159,6 +195,9 @@ impl Window {
             // SETTEXT may synchronously destroy owner; restore selection/reading position only after confirming the same window, never writing potentially reused HWNDs.
             if self.handle().is_none() {
                 return Ok(());
+            }
+            if self.state.role.replace(role) != role {
+                let _ = InvalidateRect(Some(hwnd), None, true);
             }
             SendMessageW(
                 edit,
@@ -205,7 +244,24 @@ impl Drop for Window {
             if self.handle().is_some() {
                 let _ = DestroyWindow(self.hwnd);
             }
+            if !self.font.is_invalid() {
+                let _ = DeleteObject(self.font.into());
+            }
         }
+    }
+}
+unsafe fn refresh_scrollbars(hwnd: HWND) {
+    let Some(state) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State).as_ref() else {
+        return;
+    };
+    let edit = state.edit.get();
+    if IsChild(hwnd, edit).as_bool() {
+        let scheme = match strip_theme::current() {
+            Graphite::Dark => w!("DarkMode_Explorer"),
+            Graphite::Light => w!("Explorer"),
+        };
+        // The native scheme is optional; never replace the EDIT or reset its reading position.
+        let _ = SetWindowTheme(edit, scheme, None);
     }
 }
 unsafe fn layout(hwnd: HWND, state: &State) -> Result<()> {
@@ -214,7 +270,7 @@ unsafe fn layout(hwnd: HWND, state: &State) -> Result<()> {
     }
     let mut rect = RECT::default();
     GetClientRect(hwnd, &mut rect)?;
-    let pad = crate::desktop::modal_shell::px(hwnd, 8);
+    let pad = px(hwnd, 10);
     MoveWindow(
         state.edit.get(),
         pad,
@@ -263,38 +319,28 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         }
     }
     if message == WM_ERASEBKGND && wp.0 != 0 {
-        use crate::desktop::modal_shell::{self, aa, px};
         let dc = HDC(wp.0 as *mut _);
         let mut rc = RECT::default();
         if GetClientRect(hwnd, &mut rc).is_ok() {
-            aa::fill(dc, rc, modal_shell::bg_modal());
-            let pad = px(hwnd, 7);
-            if rc.right > pad * 2 && rc.bottom > pad * 2 {
-                aa::rounded(
-                    dc,
-                    RECT {
-                        left: pad,
-                        top: pad,
-                        right: rc.right - pad,
-                        bottom: rc.bottom - pad,
-                    },
-                    0,
-                    modal_shell::BG_CARD,
-                    modal_shell::BORDER_CARD,
-                );
+            let t = strip_theme::current();
+            aa::fill(dc, rc, t.colors().background);
+            let state = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State).as_ref();
+            if let Some(role) = state.and_then(|s| s.role.get()) {
+                let mark = RECT {
+                    left: px(hwnd, 3),
+                    right: px(hwnd, 6),
+                    top: px(hwnd, 18),
+                    bottom: px(hwnd, 36),
+                };
+                aa::fill(dc, mark, role.ink(t));
             }
         }
         return LRESULT(1);
     }
     if matches!(message, WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT) {
-        use crate::desktop::modal_shell;
-        let dc = HDC(wp.0 as *mut _);
-        let bg = modal_shell::bgr(modal_shell::BG_CARD);
-        let _ = SetTextColor(dc, modal_shell::bgr(modal_shell::text_main()));
-        let _ = SetBkColor(dc, bg);
-        let _ = SetBkMode(dc, OPAQUE);
-        SetDCBrushColor(dc, bg);
-        return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
+        if let Some(brush) = modal_shell::handle_chrome(hwnd, message, wp, lp, &[], None) {
+            return LRESULT(brush);
+        }
     }
     DefWindowProcW(hwnd, message, wp, lp)
 }

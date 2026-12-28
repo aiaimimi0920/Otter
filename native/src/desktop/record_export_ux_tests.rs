@@ -97,6 +97,9 @@ fn recording_archive_reserves_unique_names_and_hidden_cancel_needs_no_confirmati
     .unwrap();
     assert!(out1.starts_with(profile.0.join("saved")) && out1.is_file());
     assert!(out2.starts_with(profile.0.join("saved")) && out2.is_file() && out2 != out1);
+    let saved = std::fs::read(&out1).unwrap();
+    direct_toast::check_receipt(out1.clone());
+    assert_eq!(std::fs::read(&out1).unwrap(), saved);
     let (_, p) = preview::prepare(two_color_recording(&profile.0, &stop), &stop).unwrap();
     let s = export_dialog::State::new(p);
     unsafe {

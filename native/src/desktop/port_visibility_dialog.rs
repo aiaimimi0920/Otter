@@ -1,4 +1,4 @@
-//! Dark-glass Port Visibility modal with one-click inline `[默认 | 显示 | 隐藏]` pills per row.
+//! Themed port visibility modal with one-click inline [默认 | 显示 | 隐藏] pills per row.
 //! Holds an isolated draft only; neither borrows Application nor mutates Workspace inside callbacks.
 use super::*;
 use crate::desktop::modal_shell::{self, controls::Style};
@@ -186,7 +186,10 @@ unsafe fn draw_port_row(item: &DRAWITEMSTRUCT, dialog: &Dialog) {
     let hwnd = item.hwndItem;
     let px = |n| modal_shell::px(hwnd, n);
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, rc, |dc| {
-        modal_shell::aa::fill(dc, rc, modal_shell::bg_modal());
+        use neuro_mini_ui::theme::{Face, Interaction};
+        let theme = crate::desktop::strip_theme::current();
+        let c = theme.colors();
+        modal_shell::aa::fill(dc, rc, c.background);
         if item.itemID != u32::MAX {
             let idx = item.itemID as usize;
             let info = {
@@ -205,12 +208,8 @@ unsafe fn draw_port_row(item: &DRAWITEMSTRUCT, dialog: &Dialog) {
                     dc,
                     card,
                     px(10),
-                    modal_shell::BG_CARD,
-                    if selected_row {
-                        0x405063
-                    } else {
-                        modal_shell::BORDER_CARD
-                    },
+                    c.panel,
+                    if selected_row { c.accent } else { c.line },
                 );
                 let first = pill_bounds(rc, 0, hwnd);
                 let last = pill_bounds(rc, 2, hwnd);
@@ -242,7 +241,7 @@ unsafe fn draw_port_row(item: &DRAWITEMSTRUCT, dialog: &Dialog) {
                     },
                 );
                 let _ = SetBkMode(dc, TRANSPARENT);
-                let _ = SetTextColor(dc, modal_shell::bgr(modal_shell::text_main()));
+                let _ = SetTextColor(dc, modal_shell::bgr(c.text));
                 let first_pill = pill_bounds(rc, 0, item.hwndItem);
                 let mut text_rc = rc;
                 text_rc.left += modal_shell::px(item.hwndItem, 8);
@@ -262,17 +261,12 @@ unsafe fn draw_port_row(item: &DRAWITEMSTRUCT, dialog: &Dialog) {
                 for (m, key) in keys.into_iter().enumerate() {
                     let mut pr = pill_bounds(rc, m, item.hwndItem);
                     let on = active_mode == m;
+                    let style =
+                        theme.style(Face::Segment { selected: on }, Interaction::Idle, false);
                     if on {
-                        modal_shell::aa::rounded(dc, pr, px(7), 0x313B27, modal_shell::accent());
+                        modal_shell::aa::rounded(dc, pr, px(7), style.fill, style.edge);
                     }
-                    let _ = SetTextColor(
-                        dc,
-                        modal_shell::bgr(if on {
-                            modal_shell::accent()
-                        } else {
-                            modal_shell::text_muted()
-                        }),
-                    );
+                    let _ = SetTextColor(dc, modal_shell::bgr(style.ink));
                     let mut ptxt: Vec<u16> = crate::ui_text::text(key).encode_utf16().collect();
                     DrawTextW(
                         dc,
@@ -297,6 +291,10 @@ unsafe fn init(hwnd: HWND, dialog: &Dialog) -> Result<()> {
             WDA_NONE
         },
     )?;
+    use crate::desktop::strip_theme::modeless;
+    modeless::attach_with_refresh(hwnd, |root| {
+        crate::desktop::surface_control_colors::scrollbar(child(root, PORTS));
+    })?;
     modal_shell::install(hwnd, &[], &[MODE as i32], &[IDOK.0, IDCANCEL.0])?;
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd);
     crate::desktop::tool_panel::font::update(hwnd, dpi)?;

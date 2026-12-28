@@ -48,6 +48,7 @@ unsafe fn sync_slider_labels(h: HWND, s: &Mark) {
 
 unsafe fn init(h: HWND, session: &mut Session<'_>) -> Result<()> {
     SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)?;
+    modal_shell::inherit_export(h)?;
     let buttons: Vec<i32> = [
         TAB_VIS,
         TAB_INV,

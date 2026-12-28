@@ -85,9 +85,13 @@ pub(super) unsafe fn draw(
     let dw = super::super::annotation_text::shared_factory()?;
     let s = |v: f32| v * dpi as f32 / 96.0;
     let (w, h) = (size.cx as f32, size.cy as f32);
-    let accent = spec.accent.unwrap_or(match spec.tone {
-        Tone::Loading | Tone::Success => 0xD9FF38,
-        Tone::Warning => 0xF5C451,
+    use neuro_mini_ui::theme::Feedback;
+    let theme = crate::desktop::strip_theme::current();
+    let c = theme.colors();
+    let accent = spec.accent.unwrap_or_else(|| match spec.tone {
+        Tone::Loading => Feedback::Info.ink(theme),
+        Tone::Success => Feedback::Success.ink(theme),
+        Tone::Warning => c.accent,
     });
     let mut btn_rc = RECT::default();
     let btn_layout = spec
@@ -126,7 +130,7 @@ pub(super) unsafe fn draw(
             text_layout(&dw, spec.subtitle, s(11.0), 400, (text_w, s(16.0)), false).map(|(l, _)| l)
         })
         .transpose()?;
-    let brush = target.CreateSolidColorBrush(&rgba(0x090C11, 0.96), None)?;
+    let brush = target.CreateSolidColorBrush(&rgba(c.panel, 0.96), None)?;
     let draw_text = |l: &IDWriteTextLayout, x: f32, y: f32, hex: u32, a: f32| {
         brush.SetColor(&rgba(hex, a));
         target.DrawTextLayout(
@@ -139,9 +143,9 @@ pub(super) unsafe fn draw(
     super::super::render_frame::draw(target, || {
         target.Clear(Some(&D2D1_COLOR_F::default()));
         let card = rrect(0.5, 0.5, w - 0.5, h - 0.5, s(6.0));
-        brush.SetColor(&rgba(0x090C11, 0.96));
+        brush.SetColor(&rgba(c.panel, 0.96));
         target.FillRoundedRectangle(&card, &brush);
-        brush.SetColor(&rgba(0x282D37, 0.98));
+        brush.SetColor(&rgba(c.edge, 0.98));
         target.DrawRoundedRectangle(&card, &brush, s(1.0).max(1.0), None);
         brush.SetColor(&rgba(accent, 0.96));
         target.FillRoundedRectangle(
@@ -163,9 +167,9 @@ pub(super) unsafe fn draw(
                 &brush,
             );
         }
-        draw_text(&title_layout, text_left, title_y, 0xF7F8EF, 0.98);
+        draw_text(&title_layout, text_left, title_y, c.text, 0.98);
         if let Some(sub) = &sub_layout {
-            draw_text(sub, text_left, s(28.0), 0x8E98A8, 0.95);
+            draw_text(sub, text_left, s(28.0), c.muted, 0.95);
         }
         if let Some(btn) = &btn_layout {
             let pill = rrect(
@@ -176,22 +180,18 @@ pub(super) unsafe fn draw(
                 s(5.0),
             );
             brush.SetColor(&rgba(
-                if spec.hover_button {
-                    0x2B313A
-                } else {
-                    0x1F242C
-                },
+                if spec.hover_button { c.hot } else { c.control },
                 0.98,
             ));
             target.FillRoundedRectangle(&pill, &brush);
             let (stroke, sa) = if spec.hover_button {
                 (accent, 0.95)
             } else {
-                (0x2D3440, 0.95)
+                (c.edge, 0.95)
             };
             brush.SetColor(&rgba(stroke, sa));
             target.DrawRoundedRectangle(&pill, &brush, 1.0, None);
-            draw_text(btn, btn_rc.left as f32, btn_rc.top as f32, 0xF7F8EF, 1.0);
+            draw_text(btn, btn_rc.left as f32, btn_rc.top as f32, c.text, 1.0);
         }
         Ok(())
     })?;

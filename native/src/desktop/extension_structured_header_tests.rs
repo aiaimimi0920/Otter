@@ -1,6 +1,6 @@
 //! Drive only owned controls on a private desktop; no input injection or screen readback.
 use super::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetFocus, VK_SPACE};
 
 unsafe fn label(h: HWND, id: i32) -> String {
     let mut buf = [0; 160];
@@ -12,18 +12,63 @@ unsafe fn box_of(h: HWND) -> RECT {
     GetWindowRect(h, &mut r).unwrap();
     r
 }
-struct Window(HWND);
-impl Drop for Window {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.0);
-        }
+unsafe fn verify_theme(h: HWND, d: &Dialog<'_>, header: HWND) {
+    use crate::desktop::{modal_bitmap_fixture, modal_shell, strip_theme};
+    use neuro_mini_ui::theme::{Graphite, Preference};
+    let grid = GetDlgItem(Some(h), 33).unwrap();
+    let bounds = box_of(grid);
+    let _ = SetFocus(Some(header));
+    assert_eq!(GetFocus(), header);
+    for (preference, theme, suffix) in [
+        (Preference::Light, Graphite::Light, "light"),
+        (Preference::Dark, Graphite::Dark, "dark"),
+    ] {
+        strip_theme::publish(preference);
+        protected(h).unwrap();
+        assert_eq!(modal_shell::theme(grid), Some(theme));
+        assert_eq!(GetFocus(), header);
+        assert_eq!(box_of(grid), bounds);
+        assert_eq!(d.sheet.get().range, Some([0, 1, 7, 2]));
+        assert!((10..=13).all(|id| IsWindowEnabled(GetDlgItem(Some(h), id).unwrap()).as_bool()));
+        let c = theme.colors();
+        let (r, rgb) = modal_bitmap_fixture::client_rgb(grid);
+        let count = |color: u32| {
+            rgb.chunks_exact(3)
+                .filter(|p| *p == &color.to_be_bytes()[1..])
+                .count()
+        };
+        assert!(count(c.panel) > rgb.len() / 6, "{suffix}: unselected cells");
+        assert!(
+            count(c.accent) >= 2 * r.bottom as usize,
+            "{suffix}: range outline"
+        );
+        let tint = modal_shell::aa::mix(c.panel, c.accent, 14, 100);
+        assert!(count(tint) > rgb.len() / 36, "{suffix}: selected column");
+        modal_bitmap_fixture::print(h, &format!("structured-table-{suffix}"));
     }
 }
 #[test]
 fn logical_headers_select_exact_column_by_mouse_and_space_without_page_bleed() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _language = crate::desktop::modal_bitmap_fixture::access_language();
         let mut g = crate::structured_ocr_export::Grid::new(7, 8).unwrap();
+        for (r, row) in [
+            ["项目", "数量", "单位", "单价", "金额", "备注"],
+            ["Paper", "10", "包", "12.00", "120.00", "A4"],
+            ["Pencil", "8", "支", "2.50", "20.00", "B&W"],
+            ["Folder", "5", "个", "5.00", "25.00", "蓝色"],
+            ["Tape", "2", "卷", "7.50", "15.00", "透明"],
+            ["Total", "25", "", "", "180.00", "合成"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (c, text) in row.into_iter().enumerate() {
+                if !text.is_empty() {
+                    g.place(r, c, 1, 1, text).unwrap();
+                }
+            }
+        }
         g.place(0, 7, 1, 1, "=Synthetic").unwrap();
         g.place(6, 7, 1, 1, "合成").unwrap();
         let blocks = [Block::Table(g), Block::Formula("$$x$$".into())];
@@ -66,6 +111,7 @@ fn logical_headers_select_exact_column_by_mouse_and_space_without_page_bleed() {
         SendMessageW(b, WM_LBUTTONUP, None, Some(LPARAM(0x30003)));
         assert_eq!(d.sheet.get().range, Some([0, 1, 7, 2]));
         assert!(label(h, 34).contains("1–7 × 2–2"));
+        verify_theme(h, &d, b);
         for id in 20..=23 {
             for sender in [None, Some(LPARAM(b.0 as isize))] {
                 SendMessageW(h, WM_COMMAND, Some(WPARAM(id)), sender);

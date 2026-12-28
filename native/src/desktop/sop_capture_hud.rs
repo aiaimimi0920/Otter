@@ -96,6 +96,7 @@ pub(super) struct HudWindow {
 }
 
 thread_local! {
+    static ACTIVE: Cell<Option<HWND>> = const {Cell::new(None)};
     static PENDING: Cell<Option<HudAction>> = const {Cell::new(None)};
     static LIVE: Cell<HudSnapshot> = Cell::new(HudSnapshot::default());
     static LAYOUT: Cell<Layout> = const {Cell::new(Layout {width: WIDTH_DIP, dpi:96})};
@@ -206,7 +207,16 @@ pub(super) unsafe fn create_hud(
         destroy_hud(&mut hud);
         return Err(e);
     }
+    ACTIVE.set(Some(hwnd));
     Ok(hud)
+}
+
+// Layered windows have no WM_PAINT path. Re-present the same snapshot without touching
+// capture, drag state or pending actions when the committed appearance changes.
+pub(super) fn refresh_theme() {
+    if let Some(hwnd) = ACTIVE.get() {
+        unsafe { repaint(hwnd) };
+    }
 }
 
 pub(super) unsafe fn available(hwnd: HWND) -> bool {
@@ -383,6 +393,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_CLOSE => PENDING.set(Some(HudAction::Close)),
         WM_NCDESTROY => {
+            if ACTIVE.get() == Some(hwnd) {
+                ACTIVE.set(None);
+            }
             FAILED.set(true);
             DRAG.set(None);
             return DefWindowProcW(hwnd, msg, wp, lp);
@@ -394,4 +407,4 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "sop_capture_hud_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -7,10 +7,7 @@ use super::{
     panel_layout::{compute_layout, compute_panel_size, place_below_pin, primary_slot, HitPart},
     target::{dip_px, sync_popup_z_above_owner, topmost_ex_style},
 };
-use crate::{
-    desktop::{pin_layer_tree_paint::gdi_rgb, State},
-    ui_text::text as tr,
-};
+use crate::{desktop::State, ui_text::text as tr};
 use proc::{inline_edit_proc, panel_proc};
 use std::{cell::Cell, rc::Rc, sync::OnceLock};
 use windows::{
@@ -32,14 +29,11 @@ use windows::{
     },
 };
 
-const EDIT_BG: u32 = 0x181e29;
-
 pub(super) struct PanelRoute {
     pub hwnd: Cell<HWND>,
     pub owner: Cell<HWND>,
     pub inline_edit: Cell<HWND>,
     pub tooltip: Cell<HWND>,
-    pub edit_brush: HBRUSH,
     pub edit_font: Cell<HFONT>,
     font_dpi: Cell<u32>,
     region_key: Cell<(i32, i32, u32)>,
@@ -112,13 +106,11 @@ impl BottomAiPanel {
             })
             .map_err(Error::from)?;
 
-        let edit_brush = CreateSolidBrush(gdi_rgb(EDIT_BG));
         let route = Rc::new(PanelRoute {
             hwnd: Cell::new(HWND::default()),
             owner: Cell::new(owner),
             inline_edit: Cell::new(HWND::default()),
             tooltip: Cell::new(HWND::default()),
-            edit_brush,
             edit_font: Cell::new(HFONT::default()),
             font_dpi: Cell::new(0),
             region_key: Cell::default(),
@@ -204,7 +196,9 @@ impl BottomAiPanel {
         let _ = SendMessageW(inline_edit, 0x00c5, Some(WPARAM(4000)), Some(LPARAM(0)));
         let _ = SetWindowSubclass(inline_edit, Some(inline_edit_proc), 1, hwnd.0 as usize);
 
-        Ok(Self { route })
+        let panel = Self { route };
+        crate::desktop::strip_theme::watch(&panel.route)?;
+        Ok(panel)
     }
 
     pub(in crate::desktop) fn hwnd(&self) -> HWND {
@@ -459,10 +453,10 @@ impl Drop for BottomAiPanel {
                 let _ = DeleteObject(f.into());
             }
         }
-        if !self.route.edit_brush.is_invalid() {
-            unsafe {
-                let _ = DeleteObject(self.route.edit_brush.into());
-            }
-        }
+    }
+}
+impl crate::desktop::strip_theme::Themed for PanelRoute {
+    unsafe fn repaint(&self, _: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        crate::desktop::chrome_skin::repaint_editor(self, self.hwnd.get(), self.inline_edit.get())
     }
 }

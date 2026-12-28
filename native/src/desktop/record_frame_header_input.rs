@@ -1,15 +1,9 @@
-//! Frame-header painting (Pin-strip dark palette `#090C11` + `#D9FF38`), preset popup and drag input routing.
+//! Graphite frame-header painting, preset popup and drag input routing.
 use super::*;
 use windows::Win32::UI::{
     Controls::WM_MOUSELEAVE,
     Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
 };
-
-const BG_PILL: u32 = 0x090C11;
-const BORDER_IDLE: u32 = 0x292C31;
-const SIGNAL_LIME: u32 = 0xD9FF38;
-const TEXT_WARM: u32 = 0xF7F8EF;
-const MUTED_GRIP: u32 = 0x929A9F;
 
 unsafe fn show_preset_menu(h: HWND, identity: *const HeaderState, frame: HWND) {
     let presets = [
@@ -69,8 +63,9 @@ unsafe fn paint(h: HWND, dc: HDC, st: &HeaderState) {
         return;
     }
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
+        let c = crate::desktop::strip_theme::current().colors();
         let hot = st.hot.get();
-        let border = if hot { SIGNAL_LIME } else { BORDER_IDLE };
+        let border = if hot { c.accent } else { c.edge };
         let mk = |l, t, r, b| RECT {
             left: l,
             top: t,
@@ -78,7 +73,7 @@ unsafe fn paint(h: HWND, dc: HDC, st: &HeaderState) {
             bottom: b,
         };
         modal_shell::aa::fill(mem, rc, border);
-        modal_shell::aa::fill(mem, modal_shell::aa::inset(rc, 1), BG_PILL);
+        modal_shell::aa::fill(mem, modal_shell::aa::inset(rc, 1), c.panel);
         let (cy, dot, step, gx) = (
             (rc.top + rc.bottom) / 2,
             modal_shell::px(h, 2).max(2),
@@ -88,20 +83,16 @@ unsafe fn paint(h: HWND, dc: HDC, st: &HeaderState) {
         for row in -1..=1 {
             for col in 0..=1 {
                 let (x, y) = (gx + col * step, cy + row * step - dot / 2);
-                modal_shell::aa::fill(mem, mk(x, y, x + dot, y + dot), MUTED_GRIP);
+                modal_shell::aa::fill(mem, mk(x, y, x + dot, y + dot), c.dim);
             }
         }
         let drop_w = modal_shell::px(h, 24);
         let div_x = (rc.right - drop_w).max(gx + step * 2);
         let vpad = modal_shell::px(h, 5);
         let div_bot = (rc.bottom - vpad).max(rc.top + vpad + 1);
-        modal_shell::aa::fill(
-            mem,
-            mk(div_x, rc.top + vpad, div_x + 1, div_bot),
-            BORDER_IDLE,
-        );
+        modal_shell::aa::fill(mem, mk(div_x, rc.top + vpad, div_x + 1, div_bot), c.edge);
         let chev_x = div_x + drop_w / 2;
-        let chev_rgb = if hot { SIGNAL_LIME } else { MUTED_GRIP };
+        let chev_rgb = if hot { c.accent } else { c.dim };
         let ch_half = modal_shell::px(h, 3).max(2);
         for row in 0..=ch_half {
             let (span, y) = (ch_half - row, cy - ch_half / 2 + row);
@@ -120,7 +111,7 @@ unsafe fn paint(h: HWND, dc: HDC, st: &HeaderState) {
         let mut wide: Vec<u16> = label.encode_utf16().collect();
         let old = st.select_font(mem, h);
         let _ = SetBkMode(mem, TRANSPARENT);
-        let _ = SetTextColor(mem, modal_shell::bgr(TEXT_WARM));
+        let _ = SetTextColor(mem, modal_shell::bgr(c.text));
         let mut trc = RECT {
             left: gx + step * 2 + modal_shell::px(h, 4),
             right: div_x - modal_shell::px(h, 4),
@@ -155,6 +146,11 @@ pub(super) unsafe extern "system" fn header_proc(
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => LRESULT(1),
+        #[cfg(test)]
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            paint(h, HDC(wp.0 as _), st);
+            LRESULT(0)
+        }
         WM_SETCURSOR => {
             let (mut pt, mut rc) = (POINT::default(), RECT::default());
             let in_drop = GetCursorPos(&mut pt).is_ok()

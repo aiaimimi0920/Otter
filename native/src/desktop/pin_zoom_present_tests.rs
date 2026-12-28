@@ -159,8 +159,9 @@ fn software_zoom_submits_new_pixels_and_position_without_moving_old_bitmap() {
 
 #[test]
 fn fine_wheel_position_only_changes_keep_the_fractional_geometry() {
-    let _apartment = Apartment::new().unwrap();
-    unsafe {
+    // Only the controlled wheel stream should reach this topmost fixture.
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = Apartment::new().unwrap();
         let fixture = Fixture::with_renderer(None);
         let original = fixture.rect();
         let pointer = (135, 147);
@@ -175,19 +176,24 @@ fn fine_wheel_position_only_changes_keep_the_fractional_geometry() {
                 && before.width == expected.width
                 && before.height == expected.height;
             fixture.send_wheel_at(delta, pointer);
+            assert!(
+                fixture.state.error.borrow().is_none(),
+                "packet {index} delta {delta} from {before:?}: {:?}",
+                fixture.state.error.borrow()
+            );
             assert_eq!(
                 fixture.rect(),
                 expected,
-                "position-only commits must not reset fractional zoom"
+                "packet {index} delta {delta} from {before:?}: position-only commits must not reset fractional zoom"
             );
             // Exercise an idle transition after a position-only commit and at
             // the reversal, not after every subpixel wheel packet.
             if (moved_only && position_only == 0) || index == 239 {
                 animation::settle(fixture.window.0, &fixture.state);
                 assert_eq!(fixture.rect(), expected);
+                assert!(fixture.state.error.borrow().is_none());
             }
             position_only += u32::from(moved_only);
-            assert!(fixture.state.error.borrow().is_none());
         }
         assert!(
             position_only > 0,
@@ -195,5 +201,6 @@ fn fine_wheel_position_only_changes_keep_the_fractional_geometry() {
         );
         animation::settle(fixture.window.0, &fixture.state);
         assert_eq!(fixture.rect(), original);
-    }
+        assert!(fixture.state.error.borrow().is_none());
+    });
 }

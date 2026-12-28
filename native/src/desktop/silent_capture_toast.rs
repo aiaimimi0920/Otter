@@ -80,7 +80,8 @@ impl Controller {
     }
     pub(super) fn step_timer(&mut self, hovered: bool) -> (bool, bool) {
         let now = Instant::now();
-        let mut paint = self.tone == Tone::Loading;
+        let mut paint =
+            self.tone == Tone::Loading || self.cached.as_ref().is_some_and(|s| !s.matches_theme());
         if hovered {
             self.hover_start.get_or_insert(now);
             if self.alpha != 255 || self.fade_start.is_some() {
@@ -104,6 +105,16 @@ impl Controller {
         }
         (paint, false)
     }
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+pub(super) unsafe fn test_palette(hwnd: HWND, name: &str) -> RECT {
+    window::on_timer_with_hover(hwnd, true);
+    TOAST.with_borrow(|c| {
+        assert_eq!(c.hwnd, hwnd);
+        c.cached.as_ref().unwrap().check_panel(name);
+        c.action_rect
+    })
 }
 
 thread_local! {

@@ -29,7 +29,13 @@ mod paint;
 mod text;
 /// The parameter panel reuses the same standard-COMBOBOX pixel layer without Surface-field or action state.
 pub(super) unsafe fn paint_standard(hwnd: HWND, message: u32, wp: WPARAM) -> Option<LRESULT> {
-    paint::message(hwnd, message, wp)
+    let theme = Some(super::strip_theme::current());
+    paint::message_for(hwnd, message, wp, theme)
+}
+pub(super) unsafe fn refresh_list(hwnd: HWND) {
+    if !GetPropW(hwnd, OWNER).is_invalid() {
+        color::redraw_list(hwnd, true);
+    }
 }
 pub struct Control {
     hwnd: HWND,
@@ -100,6 +106,7 @@ impl Control {
                 _thread: PhantomData,
             };
             messages::install(hwnd)?;
+            refresh_list(hwnd);
             SendMessageW(
                 hwnd,
                 WM_SETFONT,
@@ -224,6 +231,12 @@ impl Control {
         Ok(())
     }
     pub fn set_color(&self, value: Option<crate::surface_color::Color>) -> Result<()> {
+        self.set_palette(super::surface_control_color::Palette {
+            foreground: value,
+            background: None,
+        })
+    }
+    pub(super) fn set_palette(&self, value: super::surface_control_color::Palette) -> Result<()> {
         color::update(self.hwnd()?, value)
     }
     pub fn set_font(

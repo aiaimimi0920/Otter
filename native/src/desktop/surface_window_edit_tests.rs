@@ -6,6 +6,8 @@ mod actions;
 mod alignment;
 #[path = "surface_edit_border_tests.rs"]
 mod border;
+#[path = "surface_window_field_theme_tests.rs"]
+mod field_theme;
 #[path = "surface_edit_font_tests.rs"]
 mod fonts;
 #[path = "surface_edit_limit_tests.rs"]
@@ -186,6 +188,17 @@ fn surface_edit_mount_composition_messages_and_pause_recovery() {
         SendMessageW(edit, WM_IME_STARTCOMPOSITION, None, None);
     }
     type_text(edit, "composing");
+    let focus = unsafe { GetFocus() };
+    for mode in [
+        neuro_mini_ui::theme::Preference::Light,
+        neuro_mini_ui::theme::Preference::Dark,
+    ] {
+        crate::desktop::strip_theme::publish(mode);
+        assert_eq!(child(&window), edit);
+        assert_eq!(unsafe { GetFocus() }, focus);
+        assert_eq!(text(edit), "composing");
+        assert!(!window.has_pending_edit());
+    }
     assert!(!window.has_pending_edit());
     window.replace(form("remote", false)).unwrap();
     assert_eq!(text(edit), "composing");

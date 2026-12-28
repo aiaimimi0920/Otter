@@ -4,7 +4,7 @@ use crate::desktop::color_dialog::controls;
 use windows::Win32::{
     Graphics::Direct2D::Common::D2D_POINT_2F,
     Graphics::Direct2D::D2D1_ELLIPSE,
-    UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS},
+    UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
     UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect},
 };
 
@@ -40,19 +40,30 @@ pub(in crate::desktop::color_dialog) unsafe fn control(
         return Ok(());
     }
 
+    let chrome = d.chrome();
     d.renderer.target.BindDC(out, &local)?;
     d.renderer.target.BeginDraw();
-    d.renderer.target.Clear(Some(&d2d_color(BG_SHELL, 1.0)));
-    let fill_c = if id == controls::ID_APPLY {
-        if hot {
-            mix_rgb(BG_APPLY, INK_SIGNAL, 0.12)
-        } else {
-            BG_APPLY
-        }
+    d.renderer.target.Clear(Some(&d2d_color(chrome.panel, 1.0)));
+    use neuro_mini_ui::theme::{Face, Graphite, Interaction};
+    let state = if draw.itemState.0 & ODS_DISABLED.0 != 0 {
+        Interaction::Disabled
+    } else if draw.itemState.0 & ODS_SELECTED.0 != 0 {
+        Interaction::Pressed
     } else if hot {
-        BG_CTRL_HOT
+        Interaction::Hover
     } else {
-        BG_CTRL
+        Interaction::Idle
+    };
+    let primary = d
+        .theme()
+        .unwrap_or(Graphite::Dark)
+        .style(Face::Primary, state, focus);
+    let fill_c = if id == controls::ID_APPLY {
+        primary.fill
+    } else if hot {
+        chrome.hot
+    } else {
+        chrome.control
     };
     let brush = d
         .renderer
@@ -62,7 +73,7 @@ pub(in crate::desktop::color_dialog) unsafe fn control(
     d.renderer.target.FillRoundedRectangle(&rr, &brush);
 
     if id == controls::ID_PICK {
-        brush.SetColor(&d2d_color(INK_TEXT, 1.0));
+        brush.SetColor(&d2d_color(chrome.text, 1.0));
         let (cx, cy) = (w as f32 * 0.5, h as f32 * 0.5);
         for (ax, ay, bx, by, sw) in [
             (
@@ -96,10 +107,12 @@ pub(in crate::desktop::color_dialog) unsafe fn control(
             );
         }
     }
-    let border_c = if id == controls::ID_APPLY || focus {
-        INK_SIGNAL
+    let border_c = if id == controls::ID_APPLY {
+        primary.focus.map_or(primary.edge, |ring| ring.0)
+    } else if focus {
+        chrome.accent
     } else {
-        BORDER_SUBTLE
+        chrome.edge
     };
     brush.SetColor(&d2d_color(border_c, 1.0));
     d.renderer.target.DrawRoundedRectangle(&rr, &brush, s, None);
@@ -123,18 +136,29 @@ pub(in crate::desktop::color_dialog) unsafe fn control(
             pack_rgba_over_checker(if x < iw / 2 { init } else { cur }, x, y)
         })?;
     } else if id == controls::ID_MODE {
-        draw_gdi_text(out, d.small_font, local, d.mode.get().label(), INK_SIGNAL);
+        draw_gdi_text(
+            out,
+            d.small_font,
+            local,
+            d.mode.get().label(),
+            chrome.accent,
+        );
     } else if id == controls::ID_CANCEL {
         draw_gdi_text(
             out,
             d.font,
             local,
             crate::ui_text::text("common-cancel"),
-            INK_TEXT,
+            chrome.text,
         );
     } else if id == controls::ID_APPLY {
-        let label = format!("✓ {}", crate::ui_text::text("common-apply"));
-        draw_gdi_text(out, d.font, local, &label, INK_SIGNAL);
+        draw_gdi_text(
+            out,
+            d.font,
+            local,
+            crate::ui_text::text("common-apply"),
+            primary.ink,
+        );
     }
 
     BitBlt(draw.hDC, r.left, r.top, w, h, Some(out), 0, 0, SRCCOPY)?;
@@ -142,6 +166,7 @@ pub(in crate::desktop::color_dialog) unsafe fn control(
 }
 
 unsafe fn paint_palette(d: &Data, dc: HDC, bounds: RECT, s: f32, focus: bool) -> Result<()> {
+    let chrome = d.chrome();
     let lay = d.layout;
     let pal_px = lay.to_px(lay.palette_area());
     let colors = d.palette.borrow();
@@ -149,7 +174,7 @@ unsafe fn paint_palette(d: &Data, dc: HDC, bounds: RECT, s: f32, focus: bool) ->
 
     d.renderer.target.BindDC(dc, &bounds)?;
     d.renderer.target.BeginDraw();
-    d.renderer.target.Clear(Some(&d2d_color(BG_SHELL, 1.0)));
+    d.renderer.target.Clear(Some(&d2d_color(chrome.panel, 1.0)));
     d.renderer.target.EndDraw(None, None)?;
 
     for i in 0..=colors.len() {
@@ -185,14 +210,17 @@ unsafe fn paint_palette(d: &Data, dc: HDC, bounds: RECT, s: f32, focus: bool) ->
         let brush = d
             .renderer
             .target
-            .CreateSolidColorBrush(&d2d_color(BORDER_SUBTLE, 1.0), None)?;
+            .CreateSolidColorBrush(&d2d_color(chrome.edge, 1.0), None)?;
         let rr = rrect(sr, 3.5 * s);
         if i == colors.len() {
             let is_hot = hot == Some(i);
-            brush.SetColor(&d2d_color(if is_hot { BG_CTRL_HOT } else { BG_CTRL }, 1.0));
+            brush.SetColor(&d2d_color(
+                if is_hot { chrome.hot } else { chrome.control },
+                1.0,
+            ));
             d.renderer.target.FillRoundedRectangle(&rr, &brush);
             brush.SetColor(&d2d_color(
-                if is_hot { INK_SIGNAL } else { BORDER_SUBTLE },
+                if is_hot { chrome.accent } else { chrome.edge },
                 1.0,
             ));
             d.renderer.target.DrawRoundedRectangle(&rr, &brush, s, None);
@@ -200,7 +228,10 @@ unsafe fn paint_palette(d: &Data, dc: HDC, bounds: RECT, s: f32, focus: bool) ->
                 (sr.left + sr.right) as f32 * 0.5,
                 (sr.top + sr.bottom) as f32 * 0.5,
             );
-            brush.SetColor(&d2d_color(if is_hot { INK_SIGNAL } else { INK_MUTED }, 1.0));
+            brush.SetColor(&d2d_color(
+                if is_hot { chrome.accent } else { chrome.muted },
+                1.0,
+            ));
             d.renderer.target.DrawLine(
                 D2D_POINT_2F {
                     x: cx - 4.0 * s,
@@ -230,7 +261,7 @@ unsafe fn paint_palette(d: &Data, dc: HDC, bounds: RECT, s: f32, focus: bool) ->
         } else {
             let c = colors[i];
             if c.a == 0 {
-                brush.SetColor(&d2d_color(INK_DANGER, 1.0));
+                brush.SetColor(&d2d_color(chrome.danger, 1.0));
                 d.renderer.target.DrawLine(
                     D2D_POINT_2F {
                         x: sr.left as f32 + 3.0 * s,
@@ -247,7 +278,7 @@ unsafe fn paint_palette(d: &Data, dc: HDC, bounds: RECT, s: f32, focus: bool) ->
             }
             let sel = d.selected.get() == Some(i) || hot == Some(i);
             brush.SetColor(&d2d_color(
-                if sel { INK_SIGNAL } else { BORDER_SUBTLE },
+                if sel { chrome.accent } else { chrome.edge },
                 1.0,
             ));
             d.renderer.target.DrawRoundedRectangle(&rr, &brush, s, None);
@@ -266,15 +297,18 @@ unsafe fn paint_palette(d: &Data, dc: HDC, bounds: RECT, s: f32, focus: bool) ->
                     radiusX: 5.2 * s,
                     radiusY: 5.2 * s,
                 };
-                brush.SetColor(&d2d_color(BG_CTRL, 0.96));
+                brush.SetColor(&d2d_color(chrome.control, 0.96));
                 d.renderer.target.FillEllipse(&ell, &brush);
                 brush.SetColor(&d2d_color(
-                    if hot_del { INK_DANGER } else { INK_MUTED },
+                    if hot_del { chrome.danger } else { chrome.muted },
                     1.0,
                 ));
                 d.renderer.target.DrawEllipse(&ell, &brush, s, None);
                 let arm = 2.1 * s;
-                brush.SetColor(&d2d_color(if hot_del { INK_DANGER } else { INK_TEXT }, 1.0));
+                brush.SetColor(&d2d_color(
+                    if hot_del { chrome.danger } else { chrome.text },
+                    1.0,
+                ));
                 d.renderer.target.DrawLine(
                     D2D_POINT_2F {
                         x: cx - arm,
@@ -311,7 +345,7 @@ unsafe fn paint_palette(d: &Data, dc: HDC, bounds: RECT, s: f32, focus: bool) ->
         let brush = d
             .renderer
             .target
-            .CreateSolidColorBrush(&d2d_color(INK_SIGNAL, 1.0), None)?;
+            .CreateSolidColorBrush(&d2d_color(chrome.accent, 1.0), None)?;
         d.renderer
             .target
             .DrawRoundedRectangle(&rrect(bounds, 4.0 * s), &brush, s, None);

@@ -76,7 +76,8 @@ impl Window {
             let mut rect = RECT::default();
             GetWindowRect(source, &mut rect)?;
             let hwnd = CreateWindowExW(
-                WS_EX_APPWINDOW,
+                // Keep the caption iconless without making the history window modal.
+                WS_EX_APPWINDOW | WS_EX_DLGMODALFRAME,
                 w!("Otter.Native.CaptureHistory"),
                 &HSTRING::from(crate::ui_text::text("capture-history-title")),
                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN,
@@ -97,8 +98,8 @@ impl Window {
                 preview_revision: u64::MAX,
                 restore: source,
             };
-            window_proc::style_frame(hwnd)?;
             search::create(hwnd)?;
+            window_proc::style_frame(hwnd)?;
             draw::apply_search_font(hwnd, &window.state);
             window.state.view.borrow_mut().previews.open();
             window.update()?;

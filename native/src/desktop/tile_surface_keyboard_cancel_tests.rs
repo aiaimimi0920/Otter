@@ -91,6 +91,8 @@ fn native_select_escape_closes_list_before_editor_and_ime_preserves_select_polic
         .unwrap();
 }
 fn native_select_on_private_desktop() {
+    use crate::desktop::strip_theme;
+    use neuro_mini_ui::theme::Preference;
     let desktop = Desktop::new();
     {
         unsafe {
@@ -125,7 +127,7 @@ fn native_select_on_private_desktop() {
             let scene = crate::surface_scene::Scene::parse(
                 &serde_json::to_vec(&json!({
                     "id":"select","type":"select","props":{"value":"a","options":[
-                        {"label":"A","value":"a"},{"label":"B","value":"b"}]}
+                        {"label":"自然","value":"a"},{"label":"冷调","value":"b"}]}
                 }))
                 .unwrap(),
             )
@@ -136,15 +138,15 @@ fn native_select_on_private_desktop() {
                 RECT {
                     left: 0,
                     top: 0,
-                    right: 100,
-                    bottom: 24,
+                    right: 180,
+                    bottom: 28,
                 },
                 options,
             )
             .unwrap();
             let h = control.hwnd().unwrap();
             popup.install_select(h).unwrap();
-            popup.show(owner.0, [0, 0, 100, 24]).unwrap();
+            popup.show(owner.0, [0, 0, 180, 28]).unwrap();
             control.show().unwrap();
             control.focus().unwrap();
             // Use the actual Combo default procedure, not mocked dropped state or fabricated parent notifications.
@@ -152,6 +154,20 @@ fn native_select_on_private_desktop() {
             SendMessageW(h, WM_IME_ENDCOMPOSITION, None, None);
             SendMessageW(h, CB_SHOWDROPDOWN, Some(WPARAM(1)), None);
             assert_ne!(SendMessageW(h, CB_GETDROPPEDSTATE, None, None).0, 0);
+            let p = popup.hwnd().unwrap();
+            for (mode, suffix) in [(Preference::Light, "light"), (Preference::Dark, "dark")] {
+                strip_theme::publish(mode);
+                let colors = strip_theme::current().colors();
+                assert!(strip_theme::modeless::tracks(p));
+                assert_eq!(control.hwnd().unwrap(), h);
+                assert_eq!(control.value().unwrap(), Some("a"));
+                assert_ne!(SendMessageW(h, CB_GETDROPPEDSTATE, None, None).0, 0);
+                sample_control(
+                    h,
+                    &format!("tile-select-{suffix}"),
+                    &[colors.control, colors.hot],
+                );
+            }
             key(h, WM_KEYDOWN, 27, false);
             key(h, WM_KEYDOWN, 27, true);
             key(h, WM_CHAR, 27, false);
@@ -163,13 +179,13 @@ fn native_select_on_private_desktop() {
             key(h, WM_KEYDOWN, 27, false);
             key(h, WM_KEYUP, 27, false);
             assert_eq!(GetPropW(owner.0, w!("Otter.Test.Dismiss")).0 as usize, 1);
-            let p = popup.hwnd().unwrap();
             let _ = SetFocus(None);
             popup.hide();
             drop(control);
             drop(popup);
             assert!(!IsWindow(Some(h)).as_bool());
             assert!(!IsWindow(Some(p)).as_bool());
+            assert!(!strip_theme::modeless::tracks(p));
         }
     }
     desktop.finish();

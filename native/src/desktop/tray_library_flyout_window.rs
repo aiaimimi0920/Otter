@@ -89,6 +89,8 @@ impl Window {
             drop(Rc::from_raw(ptr));
             return Err(Error::from_win32());
         }
+        // One HWND survives library switches. Repaint it without retargeting the model or its input.
+        desktop::strip_theme::modeless::attach(h)?;
         SetWindowPos(
             h,
             Some(HWND_TOPMOST),

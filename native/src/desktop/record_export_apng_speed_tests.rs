@@ -414,7 +414,12 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
         click(76);
         assert_eq!(s.beautify.get().preset, 4);
         s.focus.set(ScrubFocus::Playhead(450));
-        crate::desktop::modal_bitmap_fixture::print(h, "recording-studio-zh");
+        let segments = s.plan.borrow().segments().to_vec();
+        crate::desktop::modal_bitmap_fixture::recording_pair(h, "recording-studio-zh", false);
+        assert_eq!(s.focus.get(), ScrubFocus::Playhead(450));
+        assert_eq!(s.plan.borrow().segments(), segments.as_slice());
+        assert_eq!(*s.zoom.borrow(), zoom);
+        assert_eq!(s.beautify.get().preset, 4);
         let audio_note = || read_item_string(h, i32::from(ID_AUDIO_NOTE));
         click(layout::ID_FORMAT_APNG);
         assert!(audio_note().contains("APNG"));

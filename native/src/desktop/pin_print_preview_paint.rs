@@ -31,7 +31,9 @@ impl Sheets {
     pub(super) unsafe fn draw(&self, item: &DRAWITEMSTRUCT, when: &str) {
         let rc = item.rcItem;
         let _ = neuro_mini_ui::paint_batch::control(item.hDC, rc, |dc| {
-            modal_shell::aa::fill(dc, rc, modal_shell::BG_CARD);
+            // The desk and outlines follow the shell. Paper, guides and page rasters do not.
+            let colors = modal_shell::theme(item.hwndItem).map(|t| t.colors());
+            modal_shell::aa::fill(dc, rc, colors.map_or(modal_shell::BG_CARD, |c| c.low));
             let columns = if self.plan.pages.len() > 1 { 2 } else { 1 };
             let slot = (rc.right - rc.left).max(1) / columns;
             let [w, h] = fit(
@@ -54,7 +56,7 @@ impl Sheets {
                         right: paper_rc.right + 1,
                         bottom: paper_rc.bottom + 1,
                     },
-                    modal_shell::BORDER_FIELD,
+                    colors.map_or(modal_shell::BORDER_FIELD, |c| c.edge),
                 );
                 modal_shell::aa::fill(dc, paper_rc, 0xfafbfc);
                 let saved = SaveDC(dc);
@@ -108,7 +110,9 @@ pub(super) fn fit([w, h]: [u32; 2], [max_w, max_h]: [u32; 2]) -> [u32; 2] {
 pub(super) unsafe fn thumbnail(item: &DRAWITEMSTRUCT, image: Option<&Image>) {
     let rc = item.rcItem;
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, rc, |dc| {
-        modal_shell::aa::fill(dc, rc, modal_shell::BG_CARD);
+        let desk =
+            modal_shell::theme(item.hwndItem).map_or(modal_shell::BG_CARD, |t| t.colors().low);
+        modal_shell::aa::fill(dc, rc, desk);
         if let Some(im) = image {
             let [w, h] = fit(
                 [im.width, im.height],

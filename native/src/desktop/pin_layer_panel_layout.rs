@@ -150,6 +150,7 @@ pub(super) fn template() -> Vec<u32> {
 pub(super) unsafe fn install(h: HWND) -> Result<()> {
     let edits = [NAME, OPACITY, RADIUS, COLOR].map(i32::from);
     let buttons = buttons().map(|(id, ..)| i32::from(id));
+    crate::desktop::strip_theme::modeless::attach(h)?;
     modal_shell::install(h, &edits, &[], &buttons)?;
     for id in [PREVIEW, LIST] {
         let surface = GetDlgItem(Some(h), id.into())?;

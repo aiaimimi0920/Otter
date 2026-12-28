@@ -1,4 +1,4 @@
-//! Dark-glass Loom authorization & Art ID input dialog; validates drafts on confirmation and zeroes secrets.
+//! Graphite Loom authorization & Art ID input; validates drafts on confirmation and zeroes secrets.
 use crate::desktop::modal_shell::{self, controls::Style};
 use windows::{
     core::HSTRING,
@@ -70,13 +70,22 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         layout::cards(art_flag),
         Some(layout::footer_y(art_flag)),
     ) {
+        if message == WM_CTLCOLORSTATIC {
+            modal_shell::controls::danger_label(hwnd, wp, lp, 103);
+        }
         return r;
     }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
         let input = &*(lp.0 as *const Input<'_>);
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        let _ = modal_shell::install(hwnd, &[101, 102], &[], &[1, 2]);
+        if crate::desktop::strip_theme::modeless::attach(hwnd)
+            .and_then(|_| modal_shell::install(hwnd, &[101, 102], &[], &[1, 2]))
+            .is_err()
+        {
+            let _ = EndDialog(hwnd, -1);
+            return 0;
+        }
         if let Ok(edit) = GetDlgItem(Some(hwnd), 102) {
             let _ = ShowWindow(edit, if input.art { SW_HIDE } else { SW_SHOW });
             SendMessageW(edit, 0x00C5, Some(WPARAM(256)), Some(LPARAM(0)));
@@ -192,68 +201,111 @@ mod tests {
     use super::*;
     #[test]
     fn styled_connection_preserves_edit_focus_password_and_enter_validation() {
-        unsafe {
-            let owner = CreateWindowExW(
-                WS_EX_TOOLWINDOW,
-                windows::core::w!("STATIC"),
-                None,
-                WS_POPUP,
-                300,
-                200,
-                400,
-                300,
-                None,
-                None,
-                None,
-                None,
-            )
-            .unwrap();
-            let mut input = Input {
-                initial: "invalid",
-                result: None,
-                art: false,
-                password: zeroize::Zeroizing::new(String::new()),
-            };
-            let template = layout::template(false);
-            let hwnd = CreateDialogIndirectParamW(
-                None,
-                template.as_ptr().cast(),
-                Some(owner),
-                Some(procedure),
-                LPARAM(&mut input as *mut _ as isize),
-            )
-            .unwrap();
-            let edit = GetDlgItem(Some(hwnd), 101).unwrap();
-            crate::desktop::modal_bitmap_fixture::print(hwnd, "device-authorization");
-            assert_eq!(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0, 0);
-            for id in [1, 2] {
-                let button = GetDlgItem(Some(hwnd), id).unwrap();
-                assert_eq!(
-                    GetWindowLongW(button, GWL_STYLE) as u32 & BS_TYPEMASK as u32,
-                    BS_OWNERDRAW as u32
-                );
-            }
-            assert!(
-                GetWindowLongW(GetDlgItem(Some(hwnd), 102).unwrap(), GWL_STYLE) as u32
-                    & ES_PASSWORD as u32
-                    != 0
-            );
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit)).unwrap();
-            assert!(IsDialogMessageW(
-                hwnd,
-                &MSG {
-                    hwnd: edit,
-                    message: WM_KEYDOWN,
-                    wParam: WPARAM(13),
-                    ..Default::default()
+        crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+            for art in [false, true] {
+                use crate::desktop::{modal_bitmap_fixture, strip_theme, Window};
+                let _language = modal_bitmap_fixture::access_language();
+                let owner = CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    windows::core::w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    300,
+                    200,
+                    400,
+                    300,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let owner_guard = Window(owner);
+                let mut input = Input {
+                    initial: if art { "bad id!" } else { "invalid" },
+                    result: None,
+                    art,
+                    password: zeroize::Zeroizing::new(String::new()),
+                };
+                let template = layout::template(art);
+                let hwnd = CreateDialogIndirectParamW(
+                    None,
+                    template.as_ptr().cast(),
+                    Some(owner),
+                    Some(procedure),
+                    LPARAM(&mut input as *mut _ as isize),
+                )
+                .unwrap();
+                let guard = Window(hwnd);
+                let edit = GetDlgItem(Some(hwnd), 101).unwrap();
+                if !art {
+                    modal_bitmap_fixture::print(hwnd, "device-authorization");
+                    SetDlgItemTextW(hwnd, 102, windows::core::w!("123456")).unwrap();
                 }
-            )
-            .as_bool());
-            assert!(input.result.is_none());
-            assert!(GetWindowTextLengthW(GetDlgItem(Some(hwnd), 103).unwrap()) > 0);
-            DestroyWindow(hwnd).unwrap();
-            DestroyWindow(owner).unwrap();
-        }
+                assert_eq!(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0, 0);
+                for id in [1, 2] {
+                    let button = GetDlgItem(Some(hwnd), id).unwrap();
+                    assert_eq!(
+                        GetWindowLongW(button, GWL_STYLE) as u32 & BS_TYPEMASK as u32,
+                        BS_OWNERDRAW as u32
+                    );
+                }
+                assert!(
+                    GetWindowLongW(GetDlgItem(Some(hwnd), 102).unwrap(), GWL_STYLE) as u32
+                        & ES_PASSWORD as u32
+                        != 0
+                );
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit)).unwrap();
+                assert!(IsDialogMessageW(
+                    hwnd,
+                    &MSG {
+                        hwnd: edit,
+                        message: WM_KEYDOWN,
+                        wParam: WPARAM(13),
+                        ..Default::default()
+                    }
+                )
+                .as_bool());
+                assert!(input.result.is_none());
+                let error = GetDlgItem(Some(hwnd), 103).unwrap();
+                assert!(GetWindowTextLengthW(error) > 0);
+                let bounds = |child| {
+                    let mut r = RECT::default();
+                    GetWindowRect(child, &mut r).unwrap();
+                    r
+                };
+                assert!(bounds(edit).bottom <= bounds(error).top);
+                if !art {
+                    assert!(
+                        bounds(error).bottom <= bounds(GetDlgItem(Some(hwnd), 102).unwrap()).top
+                    );
+                }
+                modal_bitmap_fixture::dialog_pair(
+                    hwnd,
+                    if art {
+                        "art-id-invalid"
+                    } else {
+                        "device-invalid"
+                    },
+                );
+                assert_eq!(
+                    windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(),
+                    edit
+                );
+                assert_eq!(GetWindowTextLengthW(edit) as usize, input.initial.len());
+                let mut affinity = 0;
+                GetWindowDisplayAffinity(hwnd, &mut affinity).unwrap();
+                assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+                let password = GetDlgItem(Some(hwnd), 102).unwrap();
+                assert_eq!(IsWindowVisible(password).as_bool(), !art);
+                assert_eq!(GetWindowTextLengthW(password), if art { 0 } else { 6 });
+                assert!(input.result.is_none() && input.password.is_empty());
+                drop(guard);
+                drop(owner_guard);
+                assert!(!IsWindow(Some(hwnd)).as_bool() && !IsWindow(Some(owner)).as_bool());
+                assert!(!strip_theme::modeless::tracks(hwnd));
+            }
+        });
     }
 }

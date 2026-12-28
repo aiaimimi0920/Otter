@@ -1,6 +1,7 @@
 //! A bounded checkerboard thumbnail of the committed PBGRA, not a second
 //! composition pipeline. Selection marks and drag guides never touch pixels.
 use super::*;
+use crate::desktop::strip_theme;
 use modal_shell::{aa::fill, bgr, controls::Style};
 
 pub(super) fn fit((w, h): (u32, u32), rc: RECT) -> RECT {
@@ -116,7 +117,6 @@ impl Dialog<'_> {
             }
             LIST => {
                 let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-                    fill(dc, item.rcItem, modal_shell::bg_modal());
                     self.rows(dc, item);
                     Ok(())
                 });
@@ -135,12 +135,7 @@ impl Dialog<'_> {
             DELETE => Style::Danger,
             _ => Style::Ghost,
         };
-        let bg = if id >= UNDO || id == IDCANCEL.0 as u16 {
-            modal_shell::BG_FOOTER
-        } else {
-            modal_shell::BG_CARD
-        };
-        modal_shell::controls::draw(item, style, bg);
+        modal_shell::controls::draw(item, style, strip_theme::current().colors().panel);
     }
 
     unsafe fn rows(&self, dc: HDC, item: &DRAWITEMSTRUCT) {
@@ -148,6 +143,10 @@ impl Dialog<'_> {
         let old_font = SelectObject(dc, HGDIOBJ(font.0 as _));
         SetBkMode(dc, TRANSPARENT);
         let rc = item.rcItem;
+        let c = strip_theme::current().colors();
+        let inset = modal_shell::px(item.hwndItem, 8);
+        let marker = modal_shell::px(item.hwndItem, 3);
+        fill(dc, rc, c.panel);
         let y = |i| rc.top + (rc.bottom - rc.top) * i as i32 / ROWS as i32;
         for (i, l) in self
             .stack
@@ -165,24 +164,19 @@ impl Dialog<'_> {
             };
             let active = l.id == self.stack.selected;
             if active {
-                fill(dc, row, modal_shell::bg_field());
+                fill(dc, row, c.control);
                 fill(
                     dc,
                     RECT {
-                        right: row.left + 3,
+                        right: row.left + marker,
                         ..row
                     },
-                    modal_shell::accent(),
+                    c.accent,
                 );
             }
-            let color = if active {
-                modal_shell::accent()
-            } else if l.visible {
-                modal_shell::text_main()
-            } else {
-                modal_shell::text_muted()
-            };
-            SetTextColor(dc, bgr(color));
+            // Reserve the status column before truncating a long user-supplied name.
+            row.left += inset;
+            row.right -= inset;
             let eye = if l.visible { "●" } else { "○" };
             let lock = if l.locked {
                 text("pin-layers-locked")
@@ -190,16 +184,26 @@ impl Dialog<'_> {
                 ""
             };
             let percent = (u32::from(l.opacity) * 100 + 127) / 255;
-            let mut label: Vec<_> = format!("{eye}  {percent}%  {lock} {}", l.name)
+            let mut status: Vec<_> = format!("{lock}  {percent}%  {eye}")
                 .encode_utf16()
                 .collect();
-            row.left += modal_shell::px(item.hwndItem, 8);
-            DrawTextW(
-                dc,
-                &mut label,
-                &mut row,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-            );
+            let mut width = RECT::default();
+            let flags = DT_SINGLELINE | DT_NOPREFIX;
+            DrawTextW(dc, &mut status, &mut width, flags | DT_CALCRECT);
+            let ink = if l.visible { c.muted } else { c.dim };
+            SetTextColor(dc, bgr(if active { c.accent } else { ink }));
+            DrawTextW(dc, &mut status, &mut row, flags | DT_RIGHT | DT_VCENTER);
+            row.right -= width.right + inset;
+            if row.right > row.left {
+                SetTextColor(dc, bgr(if active { c.text } else { ink }));
+                let mut name: Vec<_> = l.name.encode_utf16().collect();
+                DrawTextW(
+                    dc,
+                    &mut name,
+                    &mut row,
+                    flags | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS,
+                );
+            }
         }
         SelectObject(dc, old_font);
     }

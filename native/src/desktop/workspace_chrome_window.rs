@@ -23,6 +23,31 @@ pub(super) struct Windows {
     language: crate::ui_text::DisplayLanguage,
     _paint_session: draw::PaintSession,
 }
+impl desktop::strip_theme::Themed for Ui {
+    unsafe fn repaint(&self, _: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        if self.closed.get() || self.drawing.get().is_invalid() {
+            return Ok(());
+        }
+        if self.frozen() {
+            self.redraw_after_capture.set(true);
+            return Ok(());
+        }
+        if self.blocked() {
+            return Ok(());
+        }
+        let strips = self.input_windows.borrow().clone();
+        for (hwnd, _, _) in strips {
+            if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == self as *const Ui as isize {
+                InvalidateRect(Some(hwnd), None, false).ok()?;
+            }
+        }
+        // ULW backdrops do not service WM_PAINT. Recommit only their changed pixels.
+        if !self.backings.borrow().is_empty() {
+            backing::refresh(self)?;
+        }
+        Ok(())
+    }
+}
 impl Windows {
     pub unsafe fn new(ui: Rc<Ui>) -> Result<Self> {
         register()?;
@@ -50,6 +75,7 @@ impl Windows {
         owner.drawing = hwnd;
         owner.ui.drawing.set(hwnd);
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+        desktop::strip_theme::watch(&owner.ui)?;
         Ok(owner)
     }
     pub unsafe fn sync(&mut self) -> Result<()> {
@@ -368,6 +394,10 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     let ui = &*pointer;
     match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED if hwnd == ui.drawing.get() => {
+            desktop::strip_theme::system_changed();
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_PAINT => {
             draw::paint(hwnd, ui);
             LRESULT(0)

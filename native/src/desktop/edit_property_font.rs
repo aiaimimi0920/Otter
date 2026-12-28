@@ -34,7 +34,8 @@ pub(super) unsafe fn execute(
         };
         let panel = state.tool_panel.get();
         neuro_mini_ui::set_property_expanded(panel, FONT, true)?;
-        let result = neuro_mini_ui::track_list(panel, anchor, fonts.to_vec(), selected);
+        let result =
+            crate::desktop::strip_theme::track_list(panel, anchor, fonts.to_vec(), selected);
         if neuro_mini_ui::is_toolbar(panel) {
             neuro_mini_ui::set_property_expanded(panel, FONT, false)?;
         }

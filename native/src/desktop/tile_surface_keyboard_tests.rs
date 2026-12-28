@@ -75,6 +75,140 @@ fn child(w: &Window) -> HWND {
         .child()
         .unwrap()
 }
+
+// Only the owned native control's client area, not the output or the desktop.
+unsafe fn sample_control(h: HWND, name: &str, backgrounds: &[u32]) {
+    use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+    let mut r = RECT::default();
+    GetClientRect(h, &mut r).unwrap();
+    let size = D2D_SIZE_U {
+        width: r.right as u32,
+        height: r.bottom as u32,
+    };
+    let dib = crate::software_dib::Bitmap::new(size).unwrap();
+    SendMessageW(
+        h,
+        WM_PRINTCLIENT,
+        Some(WPARAM(dib.dc().0 as usize)),
+        Some(LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize)),
+    );
+    let mut bytes = vec![0; (size.width * size.height * 4) as usize];
+    dib.copy_into(&mut bytes).unwrap();
+    assert!(
+        backgrounds.iter().any(|c| bytes
+            .chunks_exact(4)
+            .filter(|p| p[..3] == c.to_le_bytes()[..3])
+            .count()
+            > bytes.len() / 40),
+        "{name}: missing field fill"
+    );
+    let pixels: Vec<[u8; 4]> = bytes
+        .chunks_exact(4)
+        .map(|p| p.try_into().unwrap())
+        .collect();
+    crate::desktop::strip_theme::samples::save_pixels(name, size, &pixels);
+}
+
+#[test]
+fn tile_graphite_editor_keeps_draft_ime_and_declared_scene_colors() {
+    use crate::desktop::strip_theme;
+    use neuro_mini_ui::theme::Preference;
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _com = crate::desktop::Apartment::new().unwrap();
+        for declared in [false, true] {
+            let mut scene = json!({"id":"title","type":"input","layout":{"width":64,"height":32},"props":{"value":"source"},"events":{"input":"preview"}});
+            if declared {
+                scene["style"] = json!({"background":"#20354a","color":"#ecdaba"});
+            }
+            let (f, w) = setup(scene.clone());
+            navigate(w.hwnd, &w.state, false);
+            let h = text::active_child(&w.state);
+            let p = GetParent(h).unwrap();
+            SendMessageW(h, WM_IME_STARTCOMPOSITION, None, None);
+            SendMessageW(h, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            let draft = windows::core::HSTRING::from("湖畔");
+            SendMessageW(
+                h,
+                EM_REPLACESEL,
+                Some(WPARAM(1)),
+                Some(LPARAM(draft.as_ptr() as isize)),
+            );
+            for (mode, suffix) in [(Preference::Light, "light"), (Preference::Dark, "dark")] {
+                strip_theme::publish(mode);
+                assert!(strip_theme::modeless::tracks(p));
+                assert_eq!(text::active_child(&w.state), h);
+                assert_eq!(GetFocus(), h);
+                let mut buffer = [0; 32];
+                let n = GetWindowTextW(h, &mut buffer) as usize;
+                assert_eq!(String::from_utf16(&buffer[..n]).unwrap(), "湖畔");
+                let (name, bg) = if declared {
+                    ("tile-text-scene", 0x20354a)
+                } else {
+                    ("tile-text", strip_theme::current().colors().field)
+                };
+                sample_control(h, &format!("{name}-{suffix}"), &[bg]);
+                assert!(events(&f).is_empty());
+            }
+            key(h, WM_KEYDOWN, 27, false);
+            assert_eq!(text::active_child(&w.state), h);
+            SendMessageW(h, WM_IME_ENDCOMPOSITION, None, None);
+            assert_eq!(events(&f).len(), 1);
+            assert_eq!(events(&f)[0]["payload"]["value"], "湖畔");
+            key(h, WM_KEYDOWN, 27, false);
+            assert!(!strip_theme::modeless::tracks(p));
+            assert!(w.alive() && events(&f).is_empty());
+            assert_eq!(f.art.snapshot.scene, serde_json::to_vec(&scene).unwrap());
+        }
+    });
+}
+
+#[test]
+fn tile_graphite_declared_select_and_slider_keep_values_on_theme_change() {
+    use crate::desktop::strip_theme;
+    use neuro_mini_ui::theme::Preference;
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _com = crate::desktop::Apartment::new().unwrap();
+        for (kind, props, expected) in [
+            (
+                "select",
+                json!({"value":"b","options":[{"label":"自然","value":"a"},{"label":"冷调","value":"b"}]}),
+                json!("b"),
+            ),
+            (
+                "slider",
+                json!({"value":6,"min":0,"max":10,"step":2}),
+                json!(6.),
+            ),
+        ] {
+            let (f, w) = setup(
+                json!({"id":"field","type":kind,"layout":{"width":64,"height":32},
+                "props":props,"style":{"background":"#20354a","color":"#ecdaba"},"events":{"change":"save"}}),
+            );
+            navigate(w.hwnd, &w.state, false);
+            let h = child(&w);
+            let p = GetParent(h).unwrap();
+            for (mode, suffix) in [(Preference::Light, "light"), (Preference::Dark, "dark")] {
+                strip_theme::publish(mode);
+                assert!(strip_theme::modeless::tracks(p));
+                assert_eq!(child(&w), h);
+                assert_eq!(
+                    w.state
+                        .keyboard_value
+                        .borrow()
+                        .as_ref()
+                        .unwrap()
+                        .displayed_value(),
+                    expected
+                );
+                sample_control(h, &format!("tile-{kind}-scene-{suffix}"), &[0x20354a]);
+                assert!(events(&f).is_empty());
+            }
+            key(h, WM_KEYDOWN, 27, false);
+            assert!(!strip_theme::modeless::tracks(p));
+            assert!(w.alive() && events(&f).is_empty());
+        }
+    });
+}
 #[test]
 fn tab_edit_to_button_commits_local_draft_and_enter_repeat_does_not_duplicate() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| {

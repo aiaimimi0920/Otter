@@ -16,6 +16,14 @@ pub(super) fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     }
 }
 
+// Reserve a separate row for the actions when the two-line hint would be too narrow.
+// Geometry is independent of language so switching it cannot move the scroll anchor.
+fn stacked_actions(dpi: u32, width: i32) -> bool {
+    width < scaled(dpi, 400)
+}
+
+const ACTION_ROW: i32 = 34;
+
 #[derive(Clone, Copy)]
 pub(super) struct Metrics {
     pub dpi: u32,
@@ -69,9 +77,18 @@ impl Metrics {
         let s = |v: i32| scaled(dpi, v);
         let header_bottom = s(44);
         let footer_h = if selected >= 2 {
-            s(36)
+            let hint = if client.right < s(230) { s(66) } else { s(46) };
+            hint + if stacked_actions(dpi, client.right) {
+                s(ACTION_ROW)
+            } else {
+                0
+            }
         } else if has_status {
-            s(28)
+            if client.right < s(320) {
+                s(68)
+            } else {
+                s(46)
+            }
         } else {
             0
         };
@@ -163,10 +180,35 @@ impl Metrics {
         rect(card.right - pad - btn, b - btn, card.right - pad, b)
     }
 
+    pub(super) fn footer_text(&self, selecting: bool) -> RECT {
+        let mut text = rect(
+            self.margin,
+            self.footer_top,
+            self.client.right - self.margin,
+            self.client.bottom,
+        );
+        if selecting {
+            if stacked_actions(self.dpi, self.client.right) {
+                text.bottom -= self.scale(ACTION_ROW);
+            } else {
+                text.right = self.footer_button(true).left - self.scale(8);
+            }
+        }
+        text
+    }
+
     pub(super) fn footer_button(&self, copy: bool) -> RECT {
-        let (h, w, m) = (self.scale(24), self.scale(82), self.scale(10));
-        let r = self.client.right - m - if copy { w + self.scale(6) } else { 0 };
-        let t = self.footer_top + ((self.client.bottom - self.footer_top) - h) / 2;
+        let (h, pin, m) = (self.scale(26), self.scale(64), self.scale(10));
+        let w = if copy { self.scale(92) } else { pin };
+        let r = self.client.right - m - if copy { pin + self.scale(6) } else { 0 };
+        let row = if stacked_actions(self.dpi, self.client.right) {
+            self.client.bottom - self.scale(ACTION_ROW)
+        } else {
+            self.footer_top
+        };
+        let row = row.max(self.footer_top);
+        let h = h.min((self.client.bottom - row).max(0));
+        let t = row + (self.client.bottom - row - h) / 2;
         rect((r - w).max(m), t, r, t + h)
     }
 

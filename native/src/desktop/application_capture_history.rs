@@ -36,14 +36,17 @@ impl Application {
         Ok(())
     }
     unsafe fn history_source(&self, origin: &Origin) -> Option<&DocumentWindow> {
-        self.documents
+        if let Some(document) = self
+            .documents
             .iter()
-            .find(|document| {
-                document.is_alive()
-                    && document.state.unit_id == origin.unit
-                    && std::rc::Rc::ptr_eq(&document.state.file_dialog, &origin.lifetime)
-            })
-            .or_else(|| self.documents.iter().find(|document| document.is_alive()))
+            .find(|document| document.state.unit_id == origin.unit)
+        {
+            return (document.is_alive()
+                && std::rc::Rc::ptr_eq(&document.state.file_dialog, &origin.lifetime))
+            .then_some(document);
+        }
+        // The independent history window can outlive its source, but never redirect a stale instance of the same unit.
+        self.documents.iter().find(|document| document.is_alive())
     }
     #[inline(never)]
     unsafe fn open_history_window(&mut self, origin: Origin, visible: bool) {

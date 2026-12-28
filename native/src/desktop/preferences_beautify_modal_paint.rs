@@ -1,9 +1,8 @@
-//! Direct2D + ClearType compositor and live mini-preview renderer for `Otter.PrefsBeautifyModal`,
-//! matching `Otter.PreferencesWindow`'s unified `#0E1218` obsidian sheet and `#D9FF38` lime tokens.
+//! Themed Beautify controls and a color-faithful preview.
 use super::{
     pin_layer_tree_paint::with_d2d,
     preferences_beautify_modal_layout::{
-        header_short_label, ratio_label, MHit, MLayout, MSlot, HEADERS, RATIOS,
+        header_short_label, ratio_label, MHit, MLayout, MSlot, GEOMETRY_LABEL_DIP, HEADERS, RATIOS,
     },
     preferences_beautify_modal_presets::{
         backdrop_colors, paint_gradient_rr, paint_preset_strip_d2d, paint_preset_strip_text,
@@ -142,15 +141,17 @@ pub(super) unsafe fn paint_modal(
         }
         for (hit, ci) in [(MHit::ColorA, 0), (MHit::ColorB, 1)] {
             if let Some(rc) = lay.rect_of(hit) {
-                let border = if hover == Some(hit) { SIGNAL } else { LINE_HOT };
-                fill_stroke_rr(
-                    rt,
-                    rc,
-                    pxf(dpi, 5.0),
-                    rgb_hex(tpl.colors[ci]),
-                    border,
-                    pxf(dpi, 1.2),
-                );
+                let border = if hover == Some(hit) {
+                    focus_color()
+                } else {
+                    LINE_HOT
+                };
+                let radius = pxf(dpi, 5.0);
+                {
+                    let _sample = Frame::literal();
+                    fill_rr(rt, rc, radius, rgb_hex(tpl.colors[ci]));
+                }
+                stroke_rr(rt, rc, radius, border, pxf(dpi, 1.2));
             }
         }
         for (i, &rat) in RATIOS.iter().enumerate() {
@@ -175,11 +176,11 @@ pub(super) unsafe fn paint_modal(
         }
         for &(slot, box_rc, _) in &lay.edit_boxes {
             let (b, bw) = if focused == Some(slot) {
-                (SIGNAL, pxf(dpi, 1.6))
+                (focus_color(), pxf(dpi, 1.6))
             } else {
                 (LINE, pxf(dpi, 1.0))
             };
-            fill_stroke_rr(rt, box_rc, pxf(dpi, 6.0), CONTROL, b, bw);
+            fill_stroke_rr(rt, box_rc, pxf(dpi, 6.0), field_color(), b, bw);
         }
         rt.PopAxisAlignedClip();
         stroke_rr(rt, lay.sheet, pxf(dpi, 6.0), LINE, pxf(dpi, 1.0));
@@ -237,7 +238,7 @@ pub(super) unsafe fn paint_modal(
             ("preferences-beautify-bg", 110),
             ("preferences-beautify-ratio", 140),
             ("preferences-beautify-header", 140),
-            ("preferences-beautify-geometry", 110),
+            ("preferences-beautify-geometry", GEOMETRY_LABEL_DIP),
         ];
         for (i, (key, max_w)) in labels.iter().enumerate() {
             let tr = r(
@@ -336,7 +337,7 @@ unsafe fn paint_bg_swatch(
         paint_gradient_rr(rt, rc, rad, c0, c1);
     }
     let (border, bw) = if selected {
-        (SIGNAL, pxf(dpi, 1.8))
+        (focus_color(), pxf(dpi, 1.8))
     } else if hot {
         (LINE_HOT, pxf(dpi, 1.2))
     } else {

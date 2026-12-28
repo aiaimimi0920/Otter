@@ -1,22 +1,14 @@
 //! ClearType single-row text and micro-stepper glyph rendering for PinSettings Tab 3 (`节点`).
+use super::{skin, text_rgb};
 use crate::desktop::{
-    button_visual_scheme::{SIGNAL, TOGGLE_OFF_FG, TRIGGER_FG},
+    pin_layer_tree_paint::gdi_rgb,
     pin_node_inspector_layout::{px, HitPart, Layout},
     pin_node_inspector_model::{NodeRow, RowControl},
 };
-use windows::Win32::{
-    Foundation::{COLORREF, RECT},
-    Graphics::Gdi::*,
-};
+use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
-const TEXT_MAIN: u32 = 0xf7f8ef;
-const TEXT_MUTED: u32 = 0x929a9f;
-const TEXT_DISABLED: u32 = 0x555d65;
+// Link color is shared with the external port rail, not a chrome accent.
 const PORT_BADGE: u32 = 0xc084fc;
-
-const fn gdi_rgb(hex: u32) -> COLORREF {
-    COLORREF(((hex & 0xff) << 16) | (hex & 0xff00) | ((hex >> 16) & 0xff))
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn paint_row_text(
@@ -48,7 +40,10 @@ pub(super) unsafe fn paint_row_text(
         row.control,
         RowControl::Number { linked: true, .. } | RowControl::Text { linked: true, .. }
     );
-    let lbl_color = if linked { PORT_BADGE } else { TEXT_MUTED };
+    let muted = skin::muted();
+    let disabled = skin::disabled();
+    let accent = skin::accent();
+    let lbl_color = if linked { PORT_BADGE } else { muted };
 
     match &row.control {
         RowControl::Port { output } => {
@@ -65,7 +60,7 @@ pub(super) unsafe fn paint_row_text(
                     right: r.right - bw,
                     ..r
                 },
-                TEXT_MUTED,
+                muted,
                 DT_LEFT,
             );
             draw_str(
@@ -97,12 +92,12 @@ pub(super) unsafe fn paint_row_text(
             } else {
                 "pin-node-bool-off"
             });
-            let fg = if *checked {
-                SIGNAL
-            } else if *enabled {
-                TOGGLE_OFF_FG
+            let fg = if !*enabled {
+                disabled
+            } else if *checked {
+                accent
             } else {
-                TEXT_DISABLED
+                skin::muted()
             };
             draw_str(
                 txt,
@@ -135,7 +130,7 @@ pub(super) unsafe fn paint_row_text(
                     right: r.right - px(5, dpi),
                     ..r
                 },
-                if *enabled { TRIGGER_FG } else { TEXT_DISABLED },
+                if *enabled { skin::text() } else { disabled },
                 DT_CENTER,
             );
         }
@@ -160,7 +155,7 @@ pub(super) unsafe fn paint_row_text(
                     right: r.right - px(13, dpi),
                     ..r
                 },
-                if *enabled { TEXT_MAIN } else { TEXT_DISABLED },
+                if *enabled { text_rgb() } else { disabled },
                 DT_RIGHT,
             );
             draw_str(
@@ -170,7 +165,7 @@ pub(super) unsafe fn paint_row_text(
                     right: r.right - px(2, dpi),
                     ..r
                 },
-                TEXT_MUTED,
+                muted,
                 DT_CENTER,
             );
         }
@@ -194,19 +189,19 @@ pub(super) unsafe fn paint_row_text(
                         right: r.right - layout.step_w - px(1, dpi),
                         ..r
                     },
-                    if *enabled { TEXT_MAIN } else { TEXT_DISABLED },
+                    if *enabled { text_rgb() } else { disabled },
                     DT_RIGHT,
                 );
                 let mid = (r.top + r.bottom) / 2;
                 let up_col = if hover == Some(HitPart::RowStepUp(idx)) && *enabled {
-                    SIGNAL
+                    accent
                 } else {
-                    TEXT_MUTED
+                    muted
                 };
                 let dn_col = if hover == Some(HitPart::RowStepDown(idx)) && *enabled {
-                    SIGNAL
+                    accent
                 } else {
-                    TEXT_MUTED
+                    muted
                 };
                 draw_str(
                     "▴",
@@ -252,7 +247,7 @@ pub(super) unsafe fn paint_row_text(
                         right: r.right - px(4, dpi),
                         ..r
                     },
-                    if *enabled { TEXT_MAIN } else { TEXT_DISABLED },
+                    if *enabled { text_rgb() } else { disabled },
                     DT_RIGHT,
                 );
             }

@@ -1,4 +1,4 @@
-//! Loom `@neuro/ui` dark-obsidian palette, DPI helpers, Direct2D vector primitives, and ClearType
+//! Graphite chrome, DPI helpers, Direct2D vector primitives, and ClearType
 //! GDI text helpers for the native Preferences window and dropdown popup.
 use super::pin_layer_tree_paint::gdi_rgb;
 use windows::{
@@ -12,9 +12,19 @@ use windows::{
     },
 };
 
-pub(super) const SURFACE: u32 = 0x090C11;
-pub(super) const PANEL: u32 = 0x0E1218;
-pub(super) const PANEL_SUB: u32 = 0x0B0F15;
+use neuro_mini_ui::theme::{Face, Graphite, Interaction};
+#[path = "preferences_chrome.rs"]
+mod chrome;
+pub(super) fn focus_color() -> u32 {
+    chrome::current().colors().accent
+}
+pub(super) fn field_color() -> u32 {
+    chrome::current().colors().field
+}
+pub(super) use chrome::Frame;
+pub(super) const SURFACE: u32 = Graphite::Dark.colors().background;
+pub(super) const PANEL: u32 = Graphite::Dark.colors().panel;
+pub(super) const PANEL_SUB: u32 = Graphite::Dark.colors().low;
 pub(super) const CONTROL: u32 = 0x111720;
 pub(super) const CONTROL_HOVER: u32 = 0x18222C;
 pub(super) const ROW_HOVER: u32 = 0x131922;
@@ -28,7 +38,6 @@ pub(super) const SIGNAL: u32 = 0xD9FF38;
 pub(super) const SIGNAL_SOFT: u32 = 0x1F2717;
 pub(super) const SIGNAL_LINE: u32 = 0x6E8228;
 pub(super) const ON_PRIMARY: u32 = 0x10150E;
-pub(super) const PRIMARY_HOVER: u32 = 0xE4FF66;
 pub(super) const DANGER: u32 = 0xF43F5E;
 pub(super) const DANGER_SOFT: u32 = 0x26131A;
 pub(super) const DANGER_LINE: u32 = 0x7A2738;
@@ -56,6 +65,7 @@ pub(super) fn pxf(dpi: u32, dip: f32) -> f32 {
 }
 
 pub(super) fn d2d_color(hex: u32, alpha: f32) -> D2D1_COLOR_F {
+    let hex = chrome::resolve(hex);
     D2D1_COLOR_F {
         r: ((hex >> 16) & 0xff) as f32 / 255.0,
         g: ((hex >> 8) & 0xff) as f32 / 255.0,
@@ -272,18 +282,16 @@ pub(super) unsafe fn draw_switch(
 ) {
     let h = (rc.bottom - rc.top).max(2) as f32;
     let r = h * 0.5;
-    let (fill, border, knob) = if disabled {
-        (CONTROL, LINE, DISABLED)
-    } else if on {
-        (SIGNAL_SOFT, if hot { SIGNAL } else { SIGNAL_LINE }, TEXT)
+    let state = if disabled {
+        Interaction::Disabled
+    } else if hot {
+        Interaction::Hover
     } else {
-        (
-            if hot { CONTROL_HOVER } else { CONTROL },
-            if hot { LINE_HOT } else { LINE },
-            MUTED,
-        )
+        Interaction::Idle
     };
-    fill_stroke_rr(rt, rc, r, fill, border, pxf(dpi, 1.0));
+    let style = chrome::current().style(Face::Switch { on }, state, false);
+    let knob = style.ink;
+    fill_stroke_rr(rt, rc, r, style.fill, style.edge, pxf(dpi, 1.0));
     let pad = pxf(dpi, 3.0);
     let kr = (h * 0.5 - pad).max(2.0);
     let cx = if on {
@@ -316,7 +324,7 @@ pub(super) unsafe fn draw_select_chrome(
     let (fill, border, width) = if disabled {
         (PANEL_SUB, DIVIDER, pxf(dpi, 1.0))
     } else if open {
-        (CONTROL_HOVER, SIGNAL, pxf(dpi, 1.6))
+        (CONTROL_HOVER, focus_color(), pxf(dpi, 1.6))
     } else if hot {
         (CONTROL_HOVER, LINE_HOT, pxf(dpi, 1.0))
     } else {
@@ -346,14 +354,15 @@ pub(super) unsafe fn draw_button_chrome(
     let r = pxf(dpi, 6.0);
     match kind {
         BtnKind::Primary => {
-            let fill = if disabled {
-                CONTROL
+            let state = if disabled {
+                Interaction::Disabled
             } else if hot {
-                PRIMARY_HOVER
+                Interaction::Hover
             } else {
-                SIGNAL
+                Interaction::Idle
             };
-            fill_rr(rt, rc, r, fill);
+            let style = chrome::current().style(Face::Primary, state, false);
+            fill_rr(rt, rc, r, style.fill);
         }
         BtnKind::Secondary => {
             let fill = if disabled {
@@ -461,7 +470,7 @@ pub(super) unsafe fn draw_text(
 ) {
     let old = SelectObject(dc, HGDIOBJ(font.0));
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, gdi_rgb(hex));
+    SetTextColor(dc, gdi_rgb(chrome::ink(hex)));
     let mut u16s: Vec<u16> = value.encode_utf16().collect();
     DrawTextW(
         dc,

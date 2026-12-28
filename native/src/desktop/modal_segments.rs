@@ -59,5 +59,7 @@ pub(super) unsafe fn paint(parent: HWND, dc: HDC) {
 }
 
 pub(in crate::desktop) unsafe fn track(hwnd: HWND, dc: HDC, rc: RECT) {
-    aa::rounded(dc, rc, px(hwnd, 6), TRACK, BORDER_CARD);
+    let (track, edge) =
+        theme(hwnd).map_or((TRACK, BORDER_CARD), |t| (t.colors().low, t.colors().edge));
+    aa::rounded(dc, rc, px(hwnd, 6), track, edge);
 }

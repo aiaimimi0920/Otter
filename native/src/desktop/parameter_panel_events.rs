@@ -122,6 +122,10 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             LRESULT(0)
         }
+        WM_THEMECHANGED | WM_SETTINGCHANGE => {
+            desktop::strip_theme::system_changed();
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT | WM_PRINTCLIENT => {
             let mut ps = PAINTSTRUCT::default();
@@ -133,7 +137,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
             let result = neuro_mini_ui::paint_batch::window(hwnd, dc, |out| {
-                theme::fill(out, &rect, theme::PANEL);
+                theme::fill(out, &rect, theme::panel().panel);
                 Ok(())
             });
             if msg == WM_PAINT {
@@ -149,13 +153,13 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if item.CtlType == ODT_COMBOBOX && GetParent(item.hwndItem).ok() == Some(hwnd) {
                 theme::options::draw(item);
             } else if !controls::candidates::draw(ui, item) {
-                theme::button(item);
+                theme::draw_button(ui, item);
             }
             LRESULT(1)
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             let error = lp.0 == ui.status.get().0 as isize && !ui.message.borrow().is_empty();
-            theme::colors(msg, wp, lp, error)
+            theme::control_colors(msg, wp, lp, error, theme::panel())
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }

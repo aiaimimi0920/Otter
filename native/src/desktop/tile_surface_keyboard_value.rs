@@ -94,6 +94,7 @@ impl Owner {
             control,
             popup,
         };
+        owner.apply_colors(&scene, &owner.focus.node)?;
         match &owner.control {
             Control::Select(..) => owner.popup.install_select(owner.child()?)?,
             _ => owner.popup.install(owner.child()?)?,
@@ -120,6 +121,21 @@ impl Owner {
     pub fn dismiss(&self, wp: WPARAM, lp: LPARAM) -> bool {
         self.popup.matches(wp, lp)
     }
+    fn apply_colors(&self, scene: &crate::surface_scene::Scene, id: &str) -> Result<()> {
+        let palette = text::popup::palette(scene, id);
+        match &self.control {
+            Control::Select(c, _) => c.set_palette(palette),
+            Control::Slider(c, _) => {
+                let h = c.hwnd()?;
+                if crate::desktop::surface_control_color::update(h, palette)? {
+                    unsafe {
+                        InvalidateRect(Some(h), None, false).ok()?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
     pub fn synchronize(&mut self, state: &State) -> Result<()> {
         let Some(frame) = actions::active(state) else {
             return Ok(());
@@ -127,6 +143,11 @@ impl Owner {
         let Some(current) = current_in_frame(state, &self.focus, &frame) else {
             return Ok(());
         };
+        if !Arc::ptr_eq(&self.focus.anchor.snapshot, &current.anchor.snapshot) {
+            let scene = crate::surface_scene::Scene::parse(&current.anchor.snapshot.scene)
+                .map_err(|_| Error::new(E_INVALIDARG, "Tile keyboard scene"))?;
+            self.apply_colors(&scene, &current.node)?;
+        }
         self.focus = current;
         let pending = state.shared.lock().actions.preview_pending(
             &self.edit,

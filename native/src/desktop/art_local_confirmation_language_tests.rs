@@ -72,6 +72,23 @@ fn language_refresh_preserves_prompt_ticket_controls_choice_and_focus() {
     for language in [DisplayLanguage::SimplifiedChinese, DisplayLanguage::English] {
         ui_text::set_language(language);
         prompt.refresh_language().unwrap();
+        if language == DisplayLanguage::SimplifiedChinese {
+            unsafe {
+                crate::desktop::modal_bitmap_fixture::dialog_pair(hwnd, "art-confirmation");
+                let (mut client, mut frame) = (RECT::default(), RECT::default());
+                GetClientRect(controls[0], &mut client).unwrap();
+                GetWindowRect(controls[0], &mut frame).unwrap();
+                assert!(
+                    client.bottom * 5 >= (frame.bottom - frame.top) * 4,
+                    "multiline document lost reading space"
+                );
+                assert_eq!(SendMessageW(hwnd, DM_GETDEFID, None, None).0 & 0xffff, 2);
+                assert_ne!(
+                    GetWindowLongW(controls[0], GWL_STYLE) as u32 & ES_READONLY as u32,
+                    0
+                );
+            }
+        }
         assert_eq!(prompt.language.get(), Some(language));
         assert_eq!(prompt.handle(), Some(hwnd));
         assert!(Arc::ptr_eq(&prompt.state.ticket, &ticket));
@@ -102,6 +119,33 @@ fn language_refresh_preserves_prompt_ticket_controls_choice_and_focus() {
     }
     assert_eq!(prompt.take_choice(), Some(true));
     assert_eq!(ticket.choice(), None);
+    drop(prompt);
+    assert!(!crate::desktop::strip_theme::modeless::tracks(hwnd));
+    check_scrolled_document();
+}
+
+fn check_scrolled_document() {
+    use windows::Win32::UI::Controls::{EM_GETFIRSTVISIBLELINE, EM_LINESCROLL};
+    ui_text::set_language(DisplayLanguage::SimplifiedChinese);
+    let mut ticket = ticket();
+    let text = &mut Arc::get_mut(&mut ticket).unwrap().text;
+    for i in 1..=48 {
+        text.push_str(&format!("\r\n参数 {i:02}    layer_{i:02} · 1280 × 720"));
+    }
+    let prompt = Prompt::hidden(HWND::default(), ticket.clone()).unwrap();
+    unsafe {
+        let edit = GetDlgItem(Some(prompt.hwnd), 101).unwrap();
+        SendMessageW(edit, EM_LINESCROLL, Some(WPARAM(0)), Some(LPARAM(6)));
+        let first = SendMessageW(edit, EM_GETFIRSTVISIBLELINE, None, None);
+        assert!(first.0 > 0);
+        crate::desktop::modal_bitmap_fixture::dialog_pair(prompt.hwnd, "art-scrolled");
+        assert_eq!(
+            SendMessageW(edit, EM_GETFIRSTVISIBLELINE, None, None),
+            first
+        );
+        assert_eq!(window_text(edit), ticket.text);
+        assert_eq!(prompt.take_choice(), None);
+    }
 }
 
 #[test]

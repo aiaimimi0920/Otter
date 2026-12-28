@@ -27,6 +27,8 @@ use windows::{
 mod beautify;
 #[path = "export_panel_destination.rs"]
 mod destination;
+#[path = "export_footer.rs"]
+mod footer;
 #[path = "export_save_template.rs"]
 mod layout;
 #[path = "beautify_remember_button.rs"]
@@ -63,6 +65,7 @@ pub(super) struct Choice {
 }
 
 struct Panel<'a> {
+    footer: footer::Footer,
     zoom: zoom::Controls,
     long: bool,
     before: bool,
@@ -105,17 +108,6 @@ impl Panel<'_> {
     }
 }
 
-#[cfg(test)]
-pub(super) unsafe fn choose(
-    hwnd: HWND,
-    source: Source,
-    stem: String,
-    default_dir: PathBuf,
-    preference: &preference::Preference,
-    resolve: &dyn Fn() -> Option<String>,
-) -> Result<Option<Choice>> {
-    choose_zoom(hwnd, source, stem, default_dir, preference, resolve, None)
-}
 #[cfg(test)]
 pub(super) unsafe fn choose_zoom(
     hwnd: HWND,
@@ -162,6 +154,12 @@ pub(super) unsafe fn choose_remembered(
         ..Default::default()
     });
     let mut panel = Panel {
+        footer: footer::Footer::new(
+            hwnd,
+            profile
+                .map(|owner| owner.ui_theme())
+                .unwrap_or(neuro_mini_ui::theme::Preference::Dark),
+        )?,
         zoom: zoom::Controls::new(snapshot),
         long,
         before: false,
@@ -222,6 +220,17 @@ unsafe fn label(hwnd: HWND, id: i32, s: &str) -> Result<()> {
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     let p = GetWindowLongPtrW(hwnd, USER) as *mut Panel;
+    if !p.is_null() {
+        if let Some(result) = (*p).footer.message(
+            hwnd,
+            msg,
+            wp,
+            lp,
+            (*p).custom_status.is_some() || matches!((*p).preview.result, Some(Err(_))),
+        ) {
+            return result;
+        }
+    }
     let (cards_ref, fy): (&[[i32; 4]], Option<i32>) = if p.is_null() {
         (&[], Some(268))
     } else {
@@ -234,7 +243,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         } else {
             layout::compute((*p).layout_flags()).dividers
         };
-        modal_shell::paint_surface_with_dividers(hwnd, dc, cards_ref, &divs, fy);
+        if p.is_null() {
+            modal_shell::paint_surface_with_dividers(hwnd, dc, cards_ref, &divs, fy);
+        } else {
+            modal_shell::paint_surface_with_footer(
+                hwnd,
+                dc,
+                cards_ref,
+                &divs,
+                fy,
+                (*p).footer.colors(),
+            );
+        }
         return 1;
     }
     if let Some(res) = modal_shell::handle_chrome(hwnd, msg, wp, lp, cards_ref, fy) {
@@ -269,7 +289,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             );
             return 1;
         }
-        if panel.zoom.draw(item) || layout::draw_button(item, panel) {
+        if panel.footer.draw(item) || panel.zoom.draw(item) || layout::draw_button(item, panel) {
             return 1;
         }
     }

@@ -99,10 +99,7 @@ fn run(mode: u8) {
         }
         let parent = setup::mount(&mut app, &origin, files.root());
         if let Some(input_ready) = input_ready {
-            // The launcher grant can expire on user input; request it immediately before
-            // focusing the mounted HWND, not before TLS startup.
-            crate::surface_javascript::fixture::foreground_startup();
-            input_ready.send(()).expect("input peer readiness expired");
+            input_peer::authorize_input(input_ready);
         }
         let text_edit = matches!(mode, 14 | 15 | 18).then(|| text::child(parent));
         let _foreground = (15..=18)

@@ -13,7 +13,8 @@ use windows::{
 };
 
 pub(super) use super::pin_egress_dialog_controls::{
-    checked, enable, index, options, redraw, segment, select, send, set_checked, set_segment, value,
+    checked, enable, failure, index, options, redraw, segment, select, send, set_checked,
+    set_segment, value,
 };
 
 pub(super) const PREVIEW: u16 = 100;
@@ -117,14 +118,12 @@ impl Item {
     }
 }
 
-pub(super) unsafe fn show<P: Panel>(
-    owner: HWND,
-    panel: P,
-    title: &'static str,
-    accept: &'static str,
-    specific: &[Item],
-) -> Result<()> {
-    let shared = [
+#[cfg(test)]
+#[path = "pin_egress_theme_tests.rs"]
+pub(super) mod fixture;
+
+fn shared_items(title: &'static str, accept: &'static str) -> [Item; 6] {
+    [
         Item {
             id: modal_shell::TITLE_ID,
             class: 0x82,
@@ -145,7 +144,17 @@ pub(super) unsafe fn show<P: Panel>(
         Item::label(STATUS, [10, 193, 410, 12], ""),
         Item::button(IDCANCEL.0 as u16, [242, 211, 74, 18], tr("common-cancel")),
         Item::button(ACCEPT, [322, 211, 100, 18], accept),
-    ];
+    ]
+}
+
+pub(super) unsafe fn show<P: Panel>(
+    owner: HWND,
+    panel: P,
+    title: &'static str,
+    accept: &'static str,
+    specific: &[Item],
+) -> Result<()> {
+    let shared = shared_items(title, accept);
     let template = template(&shared, specific, title);
     let slot = Slot {
         header: Header::from_items(&shared, specific),

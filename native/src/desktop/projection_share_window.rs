@@ -207,7 +207,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
         let m = &*ptr;
         m.hwnd.set(Some(hwnd));
-        let _ = crate::desktop::modal_shell::install(
+        let _ = crate::desktop::modal_shell::install_live(
             hwnd,
             &[101],
             &[],
@@ -299,6 +299,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             use crate::desktop::modal_shell::{self, aa, px};
             let dc = HDC(wp.0 as _);
             modal_shell::paint_surface(hwnd, dc, &[], None);
+            let c = crate::desktop::strip_theme::current().colors();
             if !m.receive && !m.qr.get() {
                 let mut bounds = RECT::default();
                 if GetClientRect(hwnd, &mut bounds).is_ok() {
@@ -311,8 +312,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                             bottom: px(hwnd, 136),
                         },
                         0,
-                        modal_shell::BG_CARD,
-                        modal_shell::BORDER_CARD,
+                        c.panel,
+                        c.line,
                     );
                 }
             }
@@ -322,9 +323,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             draw(m, &*(lp.0 as *const DRAWITEMSTRUCT));
             1
         }
-        WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
-            crate::desktop::modal_shell::handle_chrome(hwnd, message, wp, lp, &[], None)
-                .unwrap_or(0)
+        WM_CTLCOLORSTATIC if !m.receive && !m.qr.get() && GetDlgCtrlID(HWND(lp.0 as _)) == 102 => {
+            // The sender status is drawn inside the link card, not on the dialog floor.
+            let dc = HDC(wp.0 as _);
+            let c = crate::desktop::strip_theme::current().colors();
+            let panel = crate::desktop::modal_shell::bgr(c.panel);
+            let _ = SetTextColor(dc, crate::desktop::modal_shell::bgr(c.text));
+            let _ = SetBkColor(dc, panel);
+            SetDCBrushColor(dc, panel);
+            GetStockObject(DC_BRUSH).0 as isize
         }
         _ => crate::desktop::modal_shell::handle_chrome(hwnd, message, wp, lp, &[], None)
             .unwrap_or(0),

@@ -1,6 +1,8 @@
 //! Native GDI Slider: DPI-scaled track/thumb/focus, system colors for high contrast, and borrowed stock objects.
 use super::*;
-use crate::desktop::surface_control_colors as colors;
+use crate::desktop::{
+    modal_shell::bgr, strip_theme, surface_control_color, surface_control_colors as colors,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 struct Saved(HDC, i32);
 impl Drop for Saved {
@@ -40,27 +42,28 @@ unsafe fn draw(hwnd: HWND, dc: HDC) -> bool {
     let dpi = GetDpiForWindow(hwnd).clamp(48, 768);
     let (left, right, y, radius) = track_geometry(&rect, dpi);
     let enabled = IsWindowEnabled(hwnd).as_bool();
-    let themed = colors::enabled();
-    let background = if themed {
-        colors::BACKGROUND
-    } else {
-        COLORREF(GetSysColor(COLOR_WINDOW))
-    };
-    let rail = if themed {
-        colors::LINE
-    } else {
-        COLORREF(GetSysColor(COLOR_GRAYTEXT))
-    };
-    let ink = if !enabled {
-        if themed {
-            colors::MUTED
-        } else {
-            COLORREF(GetSysColor(COLOR_GRAYTEXT))
+    let (background, rail, ink) = if colors::enabled() {
+        let c = strip_theme::current().colors();
+        let mut palette = surface_control_color::current(hwnd);
+        if !enabled {
+            palette.foreground = None;
         }
-    } else if themed {
-        colors::FOCUS
+        let (fill, ink) = palette.resolve(
+            bgr(c.panel),
+            bgr(if enabled { c.accent } else { c.disabled }),
+        );
+        (fill, bgr(c.edge), ink)
     } else {
-        COLORREF(GetSysColor(COLOR_HIGHLIGHT))
+        let gray = COLORREF(GetSysColor(COLOR_GRAYTEXT));
+        (
+            COLORREF(GetSysColor(COLOR_WINDOW)),
+            gray,
+            if enabled {
+                COLORREF(GetSysColor(COLOR_HIGHLIGHT))
+            } else {
+                gray
+            },
+        )
     };
     let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
     SetDCBrushColor(dc, background);

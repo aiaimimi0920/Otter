@@ -7,7 +7,9 @@ use windows::Win32::{
 };
 
 pub(super) unsafe fn draw_icon_button(item: &DRAWITEMSTRUCT, layout: Layout, active: bool) {
-    let p = neuro_mini_ui::Palette::default();
+    use neuro_mini_ui::theme::{Face, Interaction};
+    let t = crate::desktop::strip_theme::current();
+    let p = t.colors();
     let mut cursor = POINT::default();
     let mut screen = RECT::default();
     let hot = GetCursorPos(&mut cursor).is_ok()
@@ -37,28 +39,32 @@ pub(super) unsafe fn draw_icon_button(item: &DRAWITEMSTRUCT, layout: Layout, act
             );
         }
     };
-    let bg = if !disabled && (hot || active || selected) {
-        p.control
+    let interaction = if disabled {
+        Interaction::Disabled
+    } else if selected {
+        Interaction::Pressed
+    } else if hot {
+        Interaction::Hover
     } else {
-        p.surface
+        Interaction::Idle
     };
-    fill_rect(rc.left, rc.top, rc.right, rc.bottom, bg);
-    let border_rgb = if !disabled && (active || focus) {
-        p.signal
+    let face = if active {
+        Face::Segment { selected: true }
     } else {
-        p.muted
+        Face::Secondary
+    };
+    let style = t.style(face, interaction, focus);
+    fill_rect(rc.left, rc.top, rc.right, rc.bottom, style.fill);
+    let border_rgb = if !disabled && (active || focus) {
+        p.accent
+    } else {
+        p.edge
     };
     SetDCBrushColor(dc, dialog_controls::color(border_rgb));
     FrameRect(dc, &rc, brush);
 
-    let ink = if disabled {
-        p.muted
-    } else if active || hot {
-        p.signal
-    } else {
-        p.text
-    };
-    let accent = if disabled { p.muted } else { p.signal };
+    let ink = style.ink;
+    let accent = if active || disabled { ink } else { p.muted };
     let cx = (rc.left + rc.right) / 2;
     let cy = (rc.top + rc.bottom) / 2;
     let s = ((rc.bottom - rc.top).min(rc.right - rc.left) - 10).max(12);

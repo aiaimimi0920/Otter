@@ -204,7 +204,9 @@ fn a_raised_port_is_lowered_with_curves_even_when_the_curve_window_is_already_be
 
 #[test]
 fn one_order_transaction_demotes_every_topmost_member_without_reordering_pins() {
-    unsafe {
+    // Exercise every TOPMOST combination without unrelated desktop windows interleaving.
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = desktop::Apartment::new().unwrap();
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let before = pin_order(&ui);
@@ -247,7 +249,7 @@ fn one_order_transaction_demotes_every_topmost_member_without_reordering_pins() 
         }
         assert!(ui.failure.borrow().is_none());
         app.shutdown();
-    }
+    });
 }
 
 #[test]

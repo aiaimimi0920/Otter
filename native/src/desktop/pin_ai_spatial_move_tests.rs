@@ -250,6 +250,30 @@ fn moving_an_inline_draft_preserves_focus_font_and_cached_region() {
         assert_ne!(first.0, 0);
         assert_eq!(GetFocus(), edit);
         let rc = bounds(ai);
+        {
+            use neuro_mini_ui::theme::{Graphite, Preference};
+            for (mode, theme) in [
+                (Preference::Light, Graphite::Light),
+                (Preference::Dark, Graphite::Dark),
+            ] {
+                crate::desktop::strip_theme::publish(mode);
+                let dc = GetDC(Some(edit));
+                SendMessageW(
+                    ai,
+                    WM_CTLCOLOREDIT,
+                    Some(WPARAM(dc.0 as usize)),
+                    Some(LPARAM(edit.0 as isize)),
+                );
+                let colors = (GetTextColor(dc), GetBkColor(dc));
+                ReleaseDC(Some(edit), dc);
+                let c = theme.colors();
+                let rgb = crate::desktop::pin_layer_tree_paint::gdi_rgb;
+                assert_eq!(colors, (rgb(c.text), rgb(c.field)));
+                assert_eq!(GetFocus(), edit);
+                assert_eq!(panel.read_inline_text(), "草稿");
+                assert_eq!(bounds(ai), rc);
+            }
+        }
         let radius = (9 * GetDpiForWindow(host).max(96) as i32 + 48) / 96;
         let shape = CreateRoundRectRgn(
             0,

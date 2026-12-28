@@ -49,6 +49,9 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn draw_icon(
     };
     let mut props = D2D1_RENDER_TARGET_PROPERTIES::default();
     props.r#type = D2D1_RENDER_TARGET_TYPE_SOFTWARE;
+    // The host passes physical-pixel rectangles, already scaled for the window DPI.
+    props.dpiX = 96.;
+    props.dpiY = 96.;
     props.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
     props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
     let Ok(target) = factory.CreateDCRenderTarget(&props) else {
@@ -69,7 +72,13 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn draw_icon(
     };
     let s = (bw.min(bh) as f32 * 0.84) / 16.0;
     let (ox, oy) = ((bw as f32 - 16.0 * s) * 0.5, (bh as f32 - 16.0 * s) * 0.5);
-    let sw = (1.45 * s).max(1.05);
+    // Even-sized arrow boxes straddle two pixels; keep the shaft solid at 96 DPI.
+    let min_width = if matches!(icon, SidecarIcon::Arrow(_)) {
+        2.0
+    } else {
+        1.05
+    };
+    let sw = (1.45 * s).max(min_width);
     let pt = |x: f32, y: f32| D2D_POINT_2F {
         x: ox + x * s,
         y: oy + y * s,

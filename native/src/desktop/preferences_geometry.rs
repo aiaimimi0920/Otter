@@ -118,8 +118,10 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
     match state.page {
         Page::General => {
             let mut y = sheet_t;
-            let rh = px(dpi, 46);
-            // Container 1: 4 basic General preferences (Language, Autostart, Close to tray, Fullscreen DND).
+            // Ten rows plus the card gap fit the initial 452 DIP viewport.
+            let rh = px(dpi, 44);
+            // The theme row hosts a native radio group; no duplicate parent hit targets.
+            push_row(&mut rows, &mut y, rh);
             let r0 = push_row(&mut rows, &mut y, rh);
             hits.push((
                 Hit::LangSelect,
@@ -146,7 +148,9 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
             cards.push(r(sheet_l, sheet_t, card_r, y));
 
             // Container 2: Special & feature-specific preferences (detail modals hold watermark/beautify params).
-            y += px(dpi, 12);
+            // Absorb fractional-DPI rounding in the gap so neither scroll limit
+            // exposes a sliver of the adjacent card. Keep nonstandard heights bounded.
+            y += (max_sheet_b - sheet_t - 10 * rh).clamp(px(dpi, 8), px(dpi, 16));
             let card1_top = y;
 
             let r4 = push_row(&mut rows, &mut y, rh);
@@ -165,8 +169,8 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
             let s_top = cy(r6, sw_h);
             let single_rc = r(in_r - sw_w, s_top, in_r, s_top + sw_h);
             hits.push((Hit::RulerSingleToggle, single_rc));
-            let vis_w = px(dpi, 134);
-            let vis_r = single_rc.left - px(dpi, 96);
+            let vis_w = px(dpi, 166);
+            let vis_r = single_rc.left - px(dpi, 134);
             hits.push((
                 Hit::RulerVisSelect,
                 r(vis_r - vis_w, cy(r6, ctl_h), vis_r, cy(r6, ctl_h) + ctl_h),
@@ -382,7 +386,7 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
             let mut y = sheet_t;
             let rh = px(dpi, 48);
             let r0 = push_row(&mut rows, &mut y, rh);
-            let chk_w = px(dpi, 96);
+            let chk_w = px(dpi, 116);
             hits.push((
                 Hit::AboutCheckUpdate,
                 r(in_r - chk_w, cy(r0, ctl_h), in_r, cy(r0, ctl_h) + ctl_h),

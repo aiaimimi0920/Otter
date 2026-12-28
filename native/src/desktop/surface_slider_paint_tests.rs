@@ -101,14 +101,24 @@ fn surface_slider_control_native_pixels_track_value_disabled_and_restore_dc() {
     let control = control(&parent);
     let hwnd = control.hwnd().unwrap();
     unsafe {
-        use crate::desktop::surface_control_colors as colors;
+        use crate::desktop::{modal_shell, strip_theme, surface_control_colors as colors};
+        use neuro_mini_ui::theme::{Graphite, Preference};
         let bgr = |color: COLORREF| [(color.0 >> 16) as u8, (color.0 >> 8) as u8, color.0 as u8];
         let (background, active, inactive, rail) = if colors::enabled() {
+            strip_theme::publish(Preference::Light);
+            let light = render(hwnd, "slider-light.png");
+            let c = Graphite::Light.colors();
+            for rgb in [c.panel, c.accent, c.edge] {
+                assert!(light.contains(&bgr(modal_shell::bgr(rgb))));
+            }
+            colors::save_sample(hwnd, "slider", &light);
+            strip_theme::publish(Preference::Dark);
+            let c = Graphite::Dark.colors();
             (
-                colors::BACKGROUND,
-                colors::FOCUS,
-                colors::MUTED,
-                colors::LINE,
+                modal_shell::bgr(c.panel),
+                modal_shell::bgr(c.accent),
+                modal_shell::bgr(c.disabled),
+                modal_shell::bgr(c.edge),
             )
         } else {
             let gray = COLORREF(GetSysColor(COLOR_GRAYTEXT));
@@ -120,6 +130,7 @@ fn surface_slider_control_native_pixels_track_value_disabled_and_restore_dc() {
             )
         };
         let first = render(hwnd, "slider-middle.png");
+        colors::save_sample(hwnd, "slider", &first);
         assert!(first.contains(&bgr(background)));
         assert!(first.contains(&bgr(active)));
         control.set_value(100.).unwrap();

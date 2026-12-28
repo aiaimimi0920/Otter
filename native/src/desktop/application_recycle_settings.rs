@@ -62,6 +62,10 @@ impl Application {
             .map_err(|e| Error::new(E_FAIL, e))?;
         Ok(Draft {
             general: GeneralDraft {
+                theme: self
+                    .naming_document
+                    .ui_theme()
+                    .map_err(|e| Error::new(E_FAIL, e))?,
                 language: crate::ui_text::current_language(),
                 autostart: startup.and_then(|snapshot| snapshot.enabled_for_current_exe().ok()),
                 beautify_template,
@@ -231,8 +235,7 @@ impl Application {
             || before.interactions != next.interactions
             || before.runtime_prefs != next.runtime_prefs
             || before.general.language != next.general.language
-            || before.general.beautify_template != next.general.beautify_template
-            || before.general.beautify_presets != next.general.beautify_presets;
+            || before.general.appearance_changed(&next.general);
         // Workspace draft edits invalidate a staged naming save at publication. They must
         // not be blocked by it, but never race another profile writer or external action.
         if self.naming_save_job.is_some()
@@ -407,9 +410,7 @@ impl Application {
         if next.general.language != before.general.language {
             self.refresh_display_language();
         }
-        if next.general.beautify_template != before.general.beautify_template
-            || next.general.beautify_presets != before.general.beautify_presets
-        {
+        if next.general.appearance_changed(&before.general) {
             self.refresh_appearance_context();
         }
         if *self.naming.borrow() == before.naming {

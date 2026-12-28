@@ -242,6 +242,12 @@ fn pin_arrange_palette_modal_executes_selected_and_all_scopes_while_owner_disabl
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let mut app = pins();
+        // At 144 DPI the fixture's original 30 px gaps already equal 20 DIP. Force a real move.
+        let third = app.documents[3].window.0;
+        let mut before3 = frame(third).unwrap();
+        before3.x += 1;
+        position(third, before3).unwrap();
+        assert_eq!(frame(third).unwrap(), before3);
         app.sync_workspace_chrome(true);
         for idx in [1usize, 2] {
             app.chrome.select_for_test(app.documents[idx].window.0);
@@ -295,13 +301,20 @@ fn pin_arrange_palette_modal_executes_selected_and_all_scopes_while_owner_disabl
         worker.join().unwrap();
         let r1 = frame(app.documents[1].window.0).unwrap();
         let r2 = frame(app.documents[2].window.0).unwrap();
-        let r3 = frame(app.documents[3].window.0).unwrap();
+        let r3 = frame(third).unwrap();
         assert_eq!(r1.y, r2.y, "Selected Top alignment should align doc 1 & 2");
+        assert_eq!(r3.y, before3.y, "Selected Top must leave doc 3 alone");
+        let dpi = GetDpiForWindow(app.documents[1].window.0);
+        assert_ne!(dpi, 0);
+        let gap_px = ((20 * dpi + 48) / 96) as i32;
+        assert_eq!(app.pin_layout.gap_dip.get(), 20);
         assert!(
-            r2.x == r1.x + r1.width as i32 + 20 && r3.x == r2.x + r2.width as i32 + 20,
-            "All CompactX with 20 DIP gap failed: r1={r1:?}, r2={r2:?}, r3={r3:?}"
+            r2.x == r1.x + r1.width as i32 + gap_px && r3.x == r2.x + r2.width as i32 + gap_px,
+            "All CompactX with 20 DIP gap ({gap_px} px at {dpi} DPI) failed: r1={r1:?}, r2={r2:?}, r3={r3:?}"
         );
+        assert_ne!(r3.x, before3.x, "All CompactX must move doc 3");
         app.undo_layout().unwrap();
+        assert_eq!(frame(third).unwrap(), before3);
         app.shutdown();
     })
 }

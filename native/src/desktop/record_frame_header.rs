@@ -250,6 +250,7 @@ impl FrameHeader {
         )
         .inspect_err(|_| drop(Box::from_raw(raw)))?;
         let header = Self { hwnd, raw };
+        crate::desktop::record_entry::appearance::attach(hwnd)?;
         modal_shell::apply_dark_frame(hwnd);
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
         let mut aff = 0;

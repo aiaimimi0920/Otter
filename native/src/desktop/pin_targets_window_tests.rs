@@ -62,11 +62,9 @@ fn empty_catalog_click_is_safe_and_loaded_names_are_painted() {
             command: 20,
         }];
         menu.update(&rows, true, true, false);
-        crate::desktop::modal_bitmap_fixture::print_with_surface(
-            menu.hwnd(),
-            "pin-targets",
-            neuro_mini_ui::Palette::default().surface,
-        );
+        crate::desktop::modal_bitmap_fixture::dialog_pair(menu.hwnd(), "pin-targets");
+        assert_eq!(SendMessageW(list, LB_GETCOUNT, None, None).0, 1);
+        assert!(menu.event().is_none());
         let (_, loaded) = painted_control(list);
         let start = 28 * GetDpiForWindow(list).max(96) as usize / 96;
         assert!(
@@ -76,7 +74,7 @@ fn empty_catalog_click_is_safe_and_loaded_names_are_painted() {
                 .any(|(a, b)| a[start * 4..] != b[start * 4..]),
             "loaded name must paint actual text"
         );
-        let ink = neuro_mini_ui::Palette::default().text;
+        let ink = crate::desktop::strip_theme::current().colors().text;
         assert!(
             loaded.chunks_exact(width * 4).any(|row| row[start * 4..]
                 .chunks_exact(4)
@@ -131,7 +129,7 @@ fn action_buttons_have_no_selected_outline_even_when_focused_or_pressed() {
             },
         )
         .unwrap();
-        let p = neuro_mini_ui::Palette::default();
+        let p = crate::desktop::strip_theme::current().colors();
         for id in [4, 3, 1] {
             let button = GetDlgItem(Some(menu.hwnd()), id).unwrap();
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(button));
@@ -146,7 +144,7 @@ fn action_buttons_have_no_selected_outline_even_when_focused_or_pressed() {
                 let background = |pixel: &[u8]| {
                     let rgb =
                         u32::from(pixel[2]) << 16 | u32::from(pixel[1]) << 8 | u32::from(pixel[0]);
-                    rgb == p.surface || rgb == p.control
+                    rgb == p.background || rgb == p.control
                 };
                 assert!(
                     pixels[..width * 4].chunks_exact(4).all(background),
@@ -249,6 +247,8 @@ fn picker_preserves_native_selection_during_idle_refresh_and_emits_only_draft_ev
         .unwrap();
         let hwnd = menu.0.hwnd.get().unwrap();
         let list = GetDlgItem(Some(hwnd), LIST).unwrap();
+        crate::desktop::modal_bitmap_fixture::dialog_pair(hwnd, "pin-targets-checked");
+        assert_eq!(GetDlgItem(Some(hwnd), LIST).unwrap(), list);
         let rect = |window| {
             let mut r = RECT::default();
             GetWindowRect(window, &mut r).unwrap();

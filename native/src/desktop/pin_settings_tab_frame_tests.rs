@@ -101,7 +101,8 @@ unsafe fn highlighted(button: HWND) -> bool {
     let _ = DeleteObject(HGDIOBJ(bmp.0));
     let _ = DeleteDC(dc);
     ReleaseDC(Some(button), screen);
-    color.0 == neuro_mini_ui::Palette::default().signal.swap_bytes() >> 8
+    let signal = crate::desktop::strip_theme::current().colors().accent;
+    color.0 == signal.swap_bytes() >> 8
 }
 
 // Include synchronous activation before BN_CLICKED and post-dispatch refresh.
@@ -149,6 +150,11 @@ fn pin_settings_tabs_commit_one_frame_and_restore_every_control() {
             }
         };
         check(common);
+        crate::desktop::strip_theme::samples::check(viewport, "pin", || {
+            check(common);
+            assert_eq!(field(root, settings::WIDTH), width);
+            assert_eq!(GetDlgItem(Some(viewport), 0x4f4c).unwrap(), lock);
+        });
         let mut controls = Vec::new();
         let mut next = GetWindow(viewport, GW_CHILD).ok();
         while let Some(h) = next {
@@ -294,20 +300,10 @@ fn scheme_b_distinguishes_toggle_corner_dots_from_pill_triggers_on_panel_and_too
         let dot_x = (t_rc.right as f32 - 4.4 * s).round() as i32;
         let dot_y = (4.4 * s).round() as i32;
         let toggle_dot_off = sample(vp, flip_toggle, dot_x, dot_y);
-        // Trigger pill has rounded top-right corner revealing dark surface (`#090c11`) near `(right - 2, 2)`.
-        let trigger_corner = sample(vp, rot_trigger, t_rc.right - 2, 2);
-        let toggle_corner = sample(vp, flip_toggle, t_rc.right - 2, 2);
-        assert_ne!(
-            toggle_dot_off, 0x0d1218,
-            "toggle OFF must render its top-right standby LED dot"
-        );
-        assert_eq!(
-            trigger_corner, 0x090c11,
-            "pill trigger top-right exterior corner must remain rounded panel surface"
-        );
-        assert_ne!(
-            toggle_corner, trigger_corner,
-            "square recessed toggle and rounded pill trigger must differ geometrically"
-        );
+        {
+            let c = crate::desktop::strip_theme::current().colors();
+            assert_eq!(toggle_dot_off, c.scroll);
+            assert_ne!(sample(vp, rot_trigger, dot_x, dot_y), toggle_dot_off);
+        }
     }
 }

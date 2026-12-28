@@ -20,15 +20,16 @@ fn surface_select_hover_enter_leave_and_disabled_cleanup_preserve_value() {
     window.show().unwrap();
     unsafe {
         enter(hwnd);
-        background(hwnd, "select-hover.png", [0x2c, 0x22, 0x18]);
+        let c = Graphite::Dark.colors();
+        background(hwnd, "select-hover.png", bgr(c.hot));
         SendMessageW(hwnd, WM_MOUSELEAVE, None, None);
-        background(hwnd, "select-leave.png", [0x20, 0x17, 0x11]);
+        background(hwnd, "select-leave.png", bgr(c.control));
         enter(hwnd);
         window.set_input_policy(false, false).unwrap();
         enter(hwnd);
-        background(hwnd, "select-hover-disabled.png", [0x20, 0x17, 0x11]);
+        background(hwnd, "select-hover-disabled.png", bgr(c.control));
         window.set_input_policy(true, true).unwrap();
-        background(hwnd, "select-hover-reenabled.png", [0x20, 0x17, 0x11]);
+        background(hwnd, "select-hover-reenabled.png", bgr(c.control));
         assert_eq!(index(hwnd), 0);
     }
     assert!(!window.has_pending_edit());
@@ -43,15 +44,16 @@ fn surface_select_hover_cancel_hide_and_outside_coordinates_clear_highlight() {
     unsafe {
         enter(hwnd);
         SendMessageW(hwnd, WM_CANCELMODE, None, None);
-        background(hwnd, "select-hover-cancel.png", [0x20, 0x17, 0x11]);
+        let normal = bgr(Graphite::Dark.colors().control);
+        background(hwnd, "select-hover-cancel.png", normal);
         enter(hwnd);
         let _ = ShowWindow(hwnd, SW_HIDE);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        background(hwnd, "select-hover-reshown.png", [0x20, 0x17, 0x11]);
+        background(hwnd, "select-hover-reshown.png", normal);
         enter(hwnd);
         // Capture may deliver coordinates outside the client area; decode the low 16 bits as signed.
         SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(LPARAM(0xffff | (5 << 16))));
-        background(hwnd, "select-hover-outside.png", [0x20, 0x17, 0x11]);
+        background(hwnd, "select-hover-outside.png", normal);
         assert_eq!(index(hwnd), 0);
     }
     assert!(!window.has_pending_edit());

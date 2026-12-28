@@ -65,7 +65,10 @@ pub(super) fn thumbnail(index: usize) -> windows::core::Result<crate::image_thum
             "<svg ",
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" ",
         )
-        .replace("currentColor", "#f7f8ef");
+        .replace(
+            "currentColor",
+            &format!("#{:06x}", crate::desktop::chrome_skin::text()),
+        );
     let tree = usvg::Tree::from_str(&xml, &usvg::Options::default())
         .map_err(|e| Error::new(E_FAIL, e.to_string()))?;
     let lease = otter_core::pixels::reserve(24 * 24 * 4)

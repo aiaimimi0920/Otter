@@ -17,6 +17,14 @@ pub(super) struct Open {
     parent_identity: isize,
     data: Rc<Data>,
 }
+impl desktop::strip_theme::Themed for Open {
+    unsafe fn repaint(&self, theme: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        if self.alive() {
+            self.grid.set_theme(theme)?;
+        }
+        Ok(())
+    }
+}
 impl Open {
     unsafe fn new(ui: &Rc<Ui>, parent: HWND) -> Result<Self> {
         let model = ui.model.borrow().clone();
@@ -133,7 +141,9 @@ pub(super) unsafe fn place(
         // Retire old notifications/windows first; destroying the parent strip or advancing the catalog generation must not reuse old indices.
         drop(ui.auxiliary.borrow_mut().take());
         drop(open.take());
-        open = Some(Rc::new(Open::new(ui, parent)?));
+        let created = Rc::new(Open::new(ui, parent)?);
+        desktop::strip_theme::watch(&created)?;
+        open = Some(created);
         *ui.auxiliary.borrow_mut() = open.clone();
     }
     let open = open.unwrap();

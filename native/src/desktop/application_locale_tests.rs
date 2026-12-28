@@ -236,6 +236,44 @@ fn preferences_shutdown_settles_unpolled_success_and_conflict_without_replaying_
 }
 
 #[test]
+fn theme_only_save_reopens_and_preserves_unknown_settings() {
+    use neuro_mini_ui::theme::Preference;
+    for invalid in [r#""blue""#, "false", "null", "17"] {
+        let bytes = format!(r#"{{"schemaVersion":2,"uiTheme":{invalid}}}"#);
+        assert_eq!(
+            Document::decode(bytes.as_bytes()).err().as_deref(),
+            Some("Invalid uiTheme")
+        );
+    }
+    unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        let fixture = Fixture::new(Some(br#"{"schemaVersion":2,"unknown":17}"#));
+        let mut expected = Preference::Dark;
+        for mode in [Preference::Light, Preference::System, Preference::Dark] {
+            let mut app = application(&fixture);
+            let mut desired = app.snapshot_preferences_draft().unwrap();
+            assert_eq!(desired.general.theme, expected);
+            assert_eq!(app.appearance.ui_theme(), expected);
+            desired.general.theme = mode;
+            app.frozen_library.borrow_mut().configure_recycle =
+                Some(app.documents[0].state.unit_id.clone());
+            app.edit_preferences_with(|_, _, _, _, _| Some(desired.clone()))
+                .unwrap();
+            finish(&mut app);
+            assert_eq!(app.appearance.ui_theme(), mode);
+            let bytes = fs::read(&fixture.0).unwrap();
+            assert_eq!(Document::decode(&bytes).unwrap().ui_theme().unwrap(), mode);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["unknown"],
+                17
+            );
+            app.shutdown();
+            expected = mode;
+        }
+    }
+}
+
+#[test]
 fn preferences_transaction_revalidates_busy_owner_rolls_back_conflict_and_defers_clears() {
     unsafe {
         let _apartment = crate::desktop::Apartment::new().unwrap();
@@ -252,6 +290,7 @@ fn preferences_transaction_revalidates_busy_owner_rolls_back_conflict_and_defers
         desired.runtime_prefs.auto_update = !original.runtime_prefs.auto_update;
         desired.general.language = DisplayLanguage::English;
         desired.watermark.enabled = !original.watermark.enabled;
+        desired.general.theme = neuro_mini_ui::theme::Preference::Light;
         desired.storage_clears.history = true;
         queue(&app);
         assert_eq!(

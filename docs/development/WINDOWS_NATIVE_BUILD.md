@@ -13,6 +13,22 @@ npm run dev
 npm run verify:local
 ```
 
+### Graphite native controls
+
+Debug and Release use the same Graphite controls from the locked NeuroDesign commit. No preview
+flag, adjacent checkout or Cargo path override is needed. From the Otter root, after fetching the
+locked dependencies, run these focused regressions:
+
+```powershell
+cargo nextest run --locked --offline --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml -p otter-native --lib --no-tests=fail -E 'test(expanded_port_hit_region_and_link_endpoint) | test(scheme_b_distinguishes) | test(edit_strip_icons_paint_distinct) | test(dropdown_modal_refresh) | test(overlay_strip_tracks_live_band) | test(pin_settings_tabs_commit) | test(total_tab_attaches_candidate) | test(shown_panel_dispatches) | test(::application::chrome::) | test(::compare::spatial_tests::) | test(desktop::modal_message::tests::) | test(desktop::edit_properties::color_picker::) | test(desktop::color_dialog::) | test(desktop::extension_notices::tests::) | test(native_menu::) | test(focused_deletable_card) | test(final_pin_tree)'
+```
+
+Optionally point `OTTER_TEST_STRIP_ICON_DIR` at a fresh empty directory for the private-desktop PNGs.
+For the pin viewport, parameter window and auxiliary candidate grid, set `OTTER_TEST_PANEL_DIR` to a fresh empty directory. These are client renders of test HWNDs, not screenshots of live documents. Existing files are never overwritten.
+For the two ports set `OTTER_TEST_PORT_DIR` to another fresh empty directory before running `expanded_port_hit_region_and_link_endpoint_follow_the_outer_anchor_without_new_windows`. The six PNGs combine the production port and border painters with a solid test pin; the test separately checks untouched image pixels and the absence of transparent seams. They are not desktop captures.
+Keep local Cargo path overrides out of candidates. Update the Git revision and lockfile together;
+the candidate verifier checks the exact checkout and the inventory of shared control sources.
+
 `npm run dev` builds both the main program and its companion Live DLL. `check:fast` requires
 an installed nightly toolchain; `test:nextest`, `test:full` and `verify:local` require `cargo-nextest`.
 Ordinary builds require neither. Select focused regressions by their actual owning crate

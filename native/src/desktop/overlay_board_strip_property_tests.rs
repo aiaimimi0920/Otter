@@ -30,6 +30,7 @@ fn overlay_strip_tracks_live_band_when_anchored_detached_or_collapsed() {
         board.execute_command(0x4E);
         let strip =
             OverlayStrip::spawn(owner.0, StripPlacement::AttachedPin, false, &board).unwrap();
+        crate::desktop::strip_theme::verify_pair(strip.panel, "board");
         let check = |expected| {
             let prop = neuro_mini_ui::property_window(strip.panel).unwrap();
             for hwnd in [owner.0, strip.panel, strip.tab_hwnd, prop] {

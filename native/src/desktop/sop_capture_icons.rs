@@ -12,6 +12,38 @@ pub(super) enum HudButton {
     Cancel,
 }
 
+/// One set of crop marks for the recording strip and the step being reviewed.
+pub(super) unsafe fn crop_icon(
+    target: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    cx: f32,
+    cy: f32,
+    focused: bool,
+) {
+    let point = |x, y| D2D_POINT_2F {
+        x: cx + x,
+        y: cy + y,
+    };
+    for dx in [-1., 1.] {
+        for dy in [-1., 1.] {
+            let corner = point(6. * dx, 5. * dy);
+            target.DrawLine(corner, point(2.5 * dx, 5. * dy), brush, 1.5, None);
+            target.DrawLine(corner, point(6. * dx, 1.5 * dy), brush, 1.5, None);
+        }
+    }
+    if focused {
+        target.FillRectangle(
+            &D2D_RECT_F {
+                left: cx - 3.,
+                top: cy - 2.,
+                right: cx + 3.,
+                bottom: cy + 2.,
+            },
+            brush,
+        );
+    }
+}
+
 impl HudButton {
     pub(super) const ALL: [Self; 7] = [
         Self::Scope,
@@ -88,15 +120,7 @@ pub(super) unsafe fn draw_icon(
                 target.DrawRoundedRectangle(&r, brush, 1.4, None);
                 target.DrawLine(pt(-6.0, -2.0), pt(6.0, -2.0), brush, 1.2, None);
             } else {
-                for (dx, dy, sx, sy) in [
-                    (-6.0, -5.0, 1.0, 1.0),
-                    (6.0, -5.0, -1.0, 1.0),
-                    (-6.0, 5.0, 1.0, -1.0),
-                    (6.0, 5.0, -1.0, -1.0),
-                ] {
-                    target.DrawLine(pt(dx, dy), pt(dx + 3.0 * sx, dy), brush, 1.4, None);
-                    target.DrawLine(pt(dx, dy), pt(dx, dy + 3.0 * sy), brush, 1.4, None);
-                }
+                crop_icon(target, brush, cx, cy, false);
             }
         }
         HudButton::AutoMask => {
@@ -120,24 +144,7 @@ pub(super) unsafe fn draw_icon(
                 brush,
             );
         }
-        HudButton::CropMode => {
-            let outer = D2D_RECT_F {
-                left: cx - 5.5,
-                top: cy - 4.5,
-                right: cx + 5.5,
-                bottom: cy + 4.5,
-            };
-            target.DrawRectangle(&outer, brush, 1.3, None);
-            if is_focus {
-                let inner = D2D_RECT_F {
-                    left: cx - 2.5,
-                    top: cy - 2.0,
-                    right: cx + 2.5,
-                    bottom: cy + 2.0,
-                };
-                target.FillRectangle(&inner, brush);
-            }
-        }
+        HudButton::CropMode => crop_icon(target, brush, cx, cy, is_focus),
         HudButton::Pause => {
             if paused {
                 // Play triangle approximation with crisp strokes.

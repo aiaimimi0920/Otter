@@ -2,6 +2,9 @@
 #[path = "pin_ai_panel_icons.rs"]
 mod icons;
 
+use crate::desktop::chrome_skin as skin;
+#[path = "pin_ai_panel_rows.rs"]
+mod rows;
 use super::{
     model::{AiTask, TaskStatus},
     panel_layout::{HitPart, PanelLayout, PrimarySlot, RowRects, ToggleKind},
@@ -9,15 +12,13 @@ use super::{
 };
 use crate::{
     desktop::{
-        button_visual_scheme::{
-            d2d_color, draw_toggle_cell, draw_trigger_pill, SIGNAL, SURFACE, TOGGLE_HOT_FG,
-            TOGGLE_OFF_FG,
-        },
+        button_visual_scheme::d2d_color,
         pin_layer_tree_paint::{gdi_rgb, with_d2d},
     },
     ui_text::text as tr,
 };
 use icons::{draw_primary_icon, draw_toggle_icon};
+use rows::{paint_task_row_shapes, paint_task_row_text};
 use windows::{
     core::w,
     Win32::{
@@ -25,15 +26,6 @@ use windows::{
         Graphics::{Direct2D::Common::*, Direct2D::*, Gdi::*},
     },
 };
-
-pub(in crate::desktop) const PANEL_BG: u32 = SURFACE;
-const PANEL_BORDER: u32 = 0x26292d;
-const DIVIDER_COLOR: u32 = 0x1c222b;
-const ROW_BG: u32 = 0x0e131b;
-const ROW_EDIT_BG: u32 = 0x181e29;
-const ROW_BORDER: u32 = 0x1e2734;
-const TEXT_MAIN: u32 = 0xe6eef8;
-const TEXT_MUTED: u32 = 0x7c8b9e;
 
 pub(in crate::desktop) struct PaintState<'a> {
     pub mask_hint: bool,
@@ -108,9 +100,8 @@ pub(in crate::desktop) unsafe fn paint_panel(
     let bmp = CreateCompatibleBitmap(hdc, w, h);
     let old_bmp = SelectObject(mem, bmp.into());
 
-    let bg_brush = CreateSolidBrush(gdi_rgb(PANEL_BG));
-    FillRect(mem, &client, bg_brush);
-    let _ = DeleteObject(bg_brush.into());
+    SetDCBrushColor(mem, gdi_rgb(skin::panel()));
+    FillRect(mem, &client, HBRUSH(GetStockObject(DC_BRUSH).0));
 
     let visible_tasks = if state.tasks.is_empty() {
         &[][..]
@@ -122,7 +113,7 @@ pub(in crate::desktop) unsafe fn paint_panel(
     let _ = with_d2d(|rt| {
         if rt.BindDC(mem, &client).is_ok() {
             rt.BeginDraw();
-            if let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(PANEL_BORDER, 1.0), None) {
+            if let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(skin::edge(), 1.0), None) {
                 rt.DrawRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
@@ -148,20 +139,23 @@ pub(in crate::desktop) unsafe fn paint_panel(
                         ToggleKind::ExtraExpand => state.extra_expand,
                     };
                     let hot = state.hover == Some(HitPart::Toggle(kind));
-                    draw_toggle_cell(rt, &brush, to_d2d(rc), s, active, hot, true);
-                    let fg = if active {
-                        SIGNAL
-                    } else if hot {
-                        TOGGLE_HOT_FG
-                    } else {
-                        TOGGLE_OFF_FG
+                    let fg = {
+                        let face = skin::face(
+                            neuro_mini_ui::theme::Face::Segment { selected: active },
+                            true,
+                            hot,
+                            false,
+                            false,
+                        );
+                        draw_round_box(rt, &brush, rc, 4.0 * s, face.fill, face.edge, s);
+                        face.ink
                     };
                     draw_toggle_icon(rt, &brush, kind, rc, fg, active, hot, s);
                 }
 
                 if let Some(div_x) = layout.top_divider_x {
                     let x = div_x as f32 + 0.5;
-                    brush.SetColor(&d2d_color(PANEL_BORDER, 1.0));
+                    brush.SetColor(&d2d_color(skin::edge(), 1.0));
                     rt.DrawLine(
                         D2D_POINT_2F { x, y: 13.0 * s },
                         D2D_POINT_2F { x, y: 25.0 * s },
@@ -178,14 +172,31 @@ pub(in crate::desktop) unsafe fn paint_panel(
                     };
                     let hot = state.hover == Some(HitPart::Primary);
                     let pressed = state.pressed == Some(HitPart::Primary);
-                    draw_trigger_pill(rt, &brush, to_d2d(prc), s, true, hot, pressed, enabled);
-                    let fg = if enabled { SURFACE } else { 0x6b7788 };
+                    let fg = {
+                        let face = skin::face(
+                            neuro_mini_ui::theme::Face::Primary,
+                            enabled,
+                            hot,
+                            pressed,
+                            false,
+                        );
+                        draw_round_box(
+                            rt,
+                            &brush,
+                            prc,
+                            (prc.bottom - prc.top) as f32 / 2.0,
+                            face.fill,
+                            face.edge,
+                            s,
+                        );
+                        face.ink
+                    };
                     draw_primary_icon(rt, &brush, state.slot, prc, fg, s);
                 }
 
                 if let Some(div_y) = layout.divider_y {
                     let pad = dip_px(6, dpi) as f32;
-                    brush.SetColor(&d2d_color(DIVIDER_COLOR, 1.0));
+                    brush.SetColor(&d2d_color(skin::line(), 1.0));
                     rt.DrawLine(
                         D2D_POINT_2F {
                             x: pad,
@@ -222,7 +233,7 @@ pub(in crate::desktop) unsafe fn paint_panel(
                 top: dip_px(7, dpi),
                 bottom: dip_px(31, dpi),
             };
-            draw_text_line(mem, tr("pin-ai-mask-send"), rc, 0x9fb1c7, DT_CENTER);
+            draw_text_line(mem, tr("pin-ai-mask-send"), rc, skin::muted(), DT_CENTER);
         }
         for (row_rc, task) in layout.rows.iter().zip(visible_tasks.iter()) {
             paint_task_row_text(
@@ -268,191 +279,4 @@ unsafe fn draw_round_box(
     rt.FillRoundedRectangle(&rr, brush);
     brush.SetColor(&d2d_color(border, 1.0));
     rt.DrawRoundedRectangle(&rr, brush, 1.0 * s, None);
-}
-
-unsafe fn paint_task_row_shapes(
-    rt: &ID2D1RenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    r: &RowRects,
-    task: &AiTask,
-    state: &PaintState<'_>,
-    s: f32,
-) {
-    let is_editing = state.editing_id == Some(task.id) || task.status == TaskStatus::Editing;
-    let rejected =
-        matches!(task.status, TaskStatus::Review { approved: false }) && !state.extra_expand;
-    let (bg, border, rad) = if is_editing {
-        (ROW_EDIT_BG, 0x9ec628, 9.0 * s)
-    } else if rejected {
-        (0x131116, 0x382328, 5.0 * s)
-    } else {
-        (ROW_BG, ROW_BORDER, 5.0 * s)
-    };
-    draw_round_box(rt, brush, r.row, rad, bg, border, s);
-
-    let whole = task.target.is_whole_pin();
-    let loc_hot = state.hover == Some(HitPart::TaskLocate(task.id));
-    let (p_bg, p_bd) = if whole {
-        (0x172622, if loc_hot { SIGNAL } else { 0x357a6e })
-    } else {
-        (0x1b2434, if loc_hot { SIGNAL } else { 0x2f3e54 })
-    };
-    draw_round_box(rt, brush, r.locate, 3.5 * s, p_bg, p_bd, s);
-
-    if let Some(circle) = r.commit_circle {
-        let cx = (circle.left + circle.right) as f32 * 0.5;
-        let cy = (circle.top + circle.bottom) as f32 * 0.5;
-        let cr = (circle.right - circle.left) as f32 * 0.5;
-        let c_bg = if state.editing_has_text {
-            0xe5edf8
-        } else {
-            0x252e3d
-        };
-        brush.SetColor(&d2d_color(c_bg, 1.0));
-        rt.FillEllipse(
-            &D2D1_ELLIPSE {
-                point: D2D_POINT_2F { x: cx, y: cy },
-                radiusX: cr,
-                radiusY: cr,
-            },
-            brush,
-        );
-        let fg = if state.editing_has_text {
-            0x0b1017
-        } else {
-            0x637286
-        };
-        brush.SetColor(&d2d_color(fg, 1.0));
-        let aw = 3.8 * s;
-        rt.DrawLine(
-            D2D_POINT_2F { x: cx - aw, y: cy },
-            D2D_POINT_2F { x: cx + aw, y: cy },
-            brush,
-            1.6 * s,
-            None,
-        );
-        rt.DrawLine(
-            D2D_POINT_2F {
-                x: cx + 0.5 * s,
-                y: cy - 3.0 * s,
-            },
-            D2D_POINT_2F { x: cx + aw, y: cy },
-            brush,
-            1.6 * s,
-            None,
-        );
-        rt.DrawLine(
-            D2D_POINT_2F {
-                x: cx + 0.5 * s,
-                y: cy + 3.0 * s,
-            },
-            D2D_POINT_2F { x: cx + aw, y: cy },
-            brush,
-            1.6 * s,
-            None,
-        );
-    } else if let (Some(yes), Some(no)) = (r.approve_yes, r.approve_no) {
-        draw_round_box(rt, brush, r.status_area, 4.0 * s, 0x0a0e14, 0x253142, s);
-        if task.is_approved() {
-            draw_round_box(rt, brush, yes, 3.0 * s, 0x1b2714, 0x82a820, s);
-        } else {
-            draw_round_box(rt, brush, no, 3.0 * s, 0x2b171a, 0x8c3b44, s);
-        }
-    } else {
-        let (s_bg, s_bd) = match task.status {
-            TaskStatus::Running => (0x10202b, 0x2d6c88),
-            TaskStatus::DoneExpanded | TaskStatus::Review { .. } => (0x182413, 0x6c8c1c),
-            TaskStatus::Failed => (0x2a1518, 0x8c3b44),
-            _ => (0x18202c, 0x334258),
-        };
-        draw_round_box(rt, brush, r.status_area, 3.5 * s, s_bg, s_bd, s);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-unsafe fn paint_task_row_text(
-    hdc: HDC,
-    r: &RowRects,
-    task: &AiTask,
-    state: &PaintState<'_>,
-    font_norm: HFONT,
-    font_bold: HFONT,
-    font_strike: HFONT,
-    dpi: u32,
-) {
-    let mut loc_rc = r.locate;
-    loc_rc.left += dip_px(4, dpi);
-    loc_rc.right -= dip_px(4, dpi);
-    let loc_fg = if task.target.is_whole_pin() {
-        0x7ef7d4
-    } else {
-        0xdce6f4
-    };
-    draw_text_line(
-        hdc,
-        &task.target.label(),
-        loc_rc,
-        loc_fg,
-        DT_CENTER | DT_END_ELLIPSIS,
-    );
-
-    let is_editing = state.editing_id == Some(task.id) || task.status == TaskStatus::Editing;
-    if !is_editing {
-        let rejected =
-            matches!(task.status, TaskStatus::Review { approved: false }) && !state.extra_expand;
-        let display = task.summary_prompt();
-        if rejected {
-            let _ = SelectObject(hdc, font_strike.into());
-            draw_text_line(hdc, &display, r.prompt, 0x788394, DT_LEFT | DT_END_ELLIPSIS);
-            let _ = SelectObject(hdc, font_norm.into());
-        } else {
-            draw_text_line(
-                hdc,
-                &display,
-                r.prompt,
-                TEXT_MAIN,
-                DT_LEFT | DT_END_ELLIPSIS,
-            );
-        }
-    }
-
-    if let (Some(yes), Some(no)) = (r.approve_yes, r.approve_no) {
-        let approved = task.is_approved();
-        let _ = SelectObject(hdc, if approved { font_bold } else { font_norm }.into());
-        draw_text_line(
-            hdc,
-            tr("pin-ai-approve-yes"),
-            yes,
-            if approved { SIGNAL } else { TEXT_MUTED },
-            DT_CENTER,
-        );
-        let _ = SelectObject(hdc, if !approved { font_bold } else { font_norm }.into());
-        draw_text_line(
-            hdc,
-            tr("pin-ai-approve-no"),
-            no,
-            if !approved { 0xff9494 } else { TEXT_MUTED },
-            DT_CENTER,
-        );
-        let _ = SelectObject(hdc, font_norm.into());
-    } else if r.commit_circle.is_none() {
-        let (txt, fg) = match task.status {
-            TaskStatus::Running => (tr("pin-ai-status-running"), 0x7be8ff),
-            TaskStatus::DoneExpanded | TaskStatus::Review { .. } => {
-                (tr("pin-ai-status-expanded"), SIGNAL)
-            }
-            TaskStatus::Failed => (tr("pin-ai-status-failed"), 0xff9494),
-            _ => (tr("pin-ai-status-queued"), 0xb8c5d6),
-        };
-        draw_text_line(hdc, txt, r.status_area, fg, DT_CENTER | DT_END_ELLIPSIS);
-    }
-
-    let del_hot = state.hover == Some(HitPart::TaskDelete(task.id));
-    draw_text_line(
-        hdc,
-        "✕",
-        r.delete,
-        if del_hot { 0xffffff } else { 0x6f7e91 },
-        DT_CENTER,
-    );
 }

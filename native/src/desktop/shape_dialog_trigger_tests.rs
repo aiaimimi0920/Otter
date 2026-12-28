@@ -24,6 +24,7 @@ fn actual_trigger_dialog_accepts_complete_config_and_rejects_generic_json() {
             value: text.into(),
             mode: Mode::Trigger,
             result: None,
+            invalid: false,
         };
         let data = template(Mode::Trigger);
         let result = unsafe {
@@ -67,6 +68,7 @@ fn affinity_failure_retires_modal_before_draft_or_submit_is_available() {
             value: VALID.into(),
             mode,
             result: None,
+            invalid: false,
         };
         let data = template(mode);
         FAIL_TRIGGER_AFFINITY.with(|fail| fail.set(true));
@@ -99,6 +101,7 @@ fn hidden_local_trigger_controls_require_explicit_auto_consent_and_strict_condit
             value: value.clone(),
             mode: Mode::LocalTrigger,
             result: None,
+            invalid: false,
         };
         let data = template(state.mode);
         unsafe {

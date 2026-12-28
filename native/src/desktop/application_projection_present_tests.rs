@@ -28,10 +28,17 @@ fn projection_present_first_frame_binds_empty_rulers_without_invalidating_saved_
         }
         visual.present(&doc).unwrap();
         assert!(IsWindowVisible(doc.window.0).as_bool());
+        let first = doc.state.canvas.borrow().confirmed_paints;
+        assert!(first > 0);
+        {
+            let c = doc.state.canvas.borrow();
+            assert!(c.ruler.list.current(&c.editor));
+        }
+        // An explicit repeat needs a fresh submission even when no pixels changed.
+        visual.present(&doc).unwrap();
         let mut c = doc.state.canvas.borrow_mut();
-        assert!(c.ruler.list.current(&c.editor));
         let confirmed = c.confirmed_paints;
-        assert!(confirmed > 0);
+        assert!(confirmed > first);
         c.normal_opacity = 0.5;
         drop(c);
         assert!(

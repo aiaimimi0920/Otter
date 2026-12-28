@@ -7,13 +7,17 @@ use windows::Win32::{
     Graphics::{Direct2D::Common::*, Direct2D::*},
 };
 
-// Matches `draw_toggle_cell` interior fill in `button_visual_primitives.rs`.
+// Keep the icon cutout in sync with the shared segment face.
 fn toggle_cell_bg(active: bool, hot: bool) -> u32 {
-    match (active, hot) {
-        (true, true) => 0x2e3a27,
-        (true, false) => 0x263020,
-        (false, true) => 0x141c25,
-        (false, false) => 0x0d1218,
+    {
+        crate::desktop::chrome_skin::face(
+            neuro_mini_ui::theme::Face::Segment { selected: active },
+            true,
+            hot,
+            false,
+            false,
+        )
+        .fill
     }
 }
 

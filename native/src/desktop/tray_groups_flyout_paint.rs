@@ -6,25 +6,18 @@ use super::tray_groups_flyout::{
     RAIL_WIDTH,
 };
 use crate::{
-    desktop::modal_shell::{aa::rounded, bgr},
+    desktop::{
+        chrome_skin as skin,
+        modal_shell::{aa::rounded, bgr},
+        strip_theme,
+    },
     ui_text::text as tr,
 };
+use neuro_mini_ui::theme::Feedback;
 use windows::{
     core::w,
     Win32::{Foundation::*, Graphics::Gdi::*},
 };
-
-const LIME: u32 = 0xd9ff38;
-const INK_DARK: u32 = 0x10140c;
-const RAIL_BG: u32 = 0x0e1218;
-const APPLY_BG: u32 = 0x0c1016;
-const SHELL_BG: u32 = 0x12161d;
-const SHELL_BORDER: u32 = 0x282d37;
-const DIVIDER: u32 = 0x262c36;
-const TEXT_MAIN: u32 = 0xe6ecf4;
-const TEXT_BRIGHT: u32 = 0xf7f8ef;
-const TEXT_MUTED: u32 = 0x8e98a8;
-const LIVE_MINT: u32 = 0x34d399;
 
 fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {
@@ -87,16 +80,17 @@ unsafe fn draw_dot(dc: HDC, cx: i32, cy: i32, d: i32, color: u32) {
 }
 
 unsafe fn draw_rail_top(dc: HDC, m: &GroupModel, ui: HGDIOBJ, badge: HGDIOBJ) {
+    let c = strip_theme::current().colors();
     let rad = m.px(5);
     let all_rc = m.rect(6, 5, 81, 25);
     let all_active = m.is_preview_all();
     let all_hot = m.hot == Some(GroupHit::All);
     let (all_bg, all_bd, all_fg) = if all_active {
-        (0x1e2618, LIME, TEXT_BRIGHT)
+        (c.down, c.accent, c.text)
     } else if all_hot {
-        (0x202631, 0x3e485b, TEXT_MAIN)
+        (c.hot, c.scroll, c.text)
     } else {
-        (0x161b24, DIVIDER, TEXT_MUTED)
+        (c.low, c.line, c.muted)
     };
     rounded(dc, all_rc, rad, all_bg, all_bd);
     draw_text(
@@ -110,9 +104,9 @@ unsafe fn draw_rail_top(dc: HDC, m: &GroupModel, ui: HGDIOBJ, badge: HGDIOBJ) {
 
     let cyc_rc = m.rect(92, 5, 44, 25);
     let (cyc_bg, cyc_bd) = if m.hot == Some(GroupHit::Cycle) {
-        (0x262e3b, LIME)
+        (c.hot, c.accent)
     } else {
-        (0x191e27, 0x2d3543)
+        (c.panel, c.edge)
     };
     rounded(dc, cyc_rc, rad, cyc_bg, cyc_bd);
     draw_text(
@@ -120,12 +114,12 @@ unsafe fn draw_rail_top(dc: HDC, m: &GroupModel, ui: HGDIOBJ, badge: HGDIOBJ) {
         badge,
         cyc_rc,
         tr("tray-groups-tab-next"),
-        LIME,
+        c.accent,
         DT_CENTER,
     );
 
     let top_y = m.px(RAIL_TOP_H) - 1;
-    fill(dc, rect(0, top_y, m.px(RAIL_WIDTH), top_y + 1), DIVIDER);
+    fill(dc, rect(0, top_y, m.px(RAIL_WIDTH), top_y + 1), c.line);
 }
 
 unsafe fn draw_group_row(
@@ -136,6 +130,8 @@ unsafe fn draw_group_row(
     ui: HGDIOBJ,
     badge: HGDIOBJ,
 ) {
+    let theme = strip_theme::current();
+    let c = theme.colors();
     let g = &m.snapshot.groups[idx];
     let rad = m.px(6);
     let editing =
@@ -147,16 +143,16 @@ unsafe fn draw_group_row(
         Some(GroupHit::Group(h) | GroupHit::DeleteGroup(h)) if h == idx
     );
     let (bg, bd, fg) = if editing.is_some() {
-        (0x1d232d, LIME, TEXT_BRIGHT)
+        (c.control, c.accent, c.text)
     } else if selected {
-        (0x1d2430, g.color, TEXT_BRIGHT)
+        (c.hot, g.color, c.text)
     } else if hot_row {
-        (0x1d232e, 0x3a4456, TEXT_MAIN)
+        (c.hot, c.scroll, c.text)
     } else {
         (
-            0x151a22,
-            0x222833,
-            if g.count == 0 { 0x657080 } else { TEXT_MUTED },
+            c.low,
+            c.line,
+            if g.count == 0 { c.disabled } else { c.muted },
         )
     };
     rounded(dc, rc, rad, bg, bd);
@@ -195,7 +191,7 @@ unsafe fn draw_group_row(
                 cx - inner / 2 + inner,
                 cy - inner / 2 + inner,
             );
-            fill(dc, inner_rc, 0x0d1117);
+            fill(dc, inner_rc, c.background);
         }
     }
 
@@ -216,14 +212,14 @@ unsafe fn draw_group_row(
                 txt_rc.left + text_w + m.px(2),
                 rc.bottom - m.px(5),
             );
-            fill(dc, sel_rc, 0x3b4820);
+            fill(dc, sel_rc, c.down);
         }
-        draw_text(dc, ui, txt_rc, &edit.text, TEXT_BRIGHT, DT_LEFT);
+        draw_text(dc, ui, txt_rc, &edit.text, c.text, DT_LEFT);
         let caret_x = (txt_rc.left + text_w + m.px(1)).min(txt_rc.right - m.px(2));
         fill(
             dc,
             rect(caret_x, rc.top + m.px(6), caret_x + 1, rc.bottom - m.px(6)),
-            LIME,
+            c.accent,
         );
         return;
     }
@@ -249,23 +245,21 @@ unsafe fn draw_group_row(
     };
     let x_hot = m.hot == Some(GroupHit::DeleteGroup(idx));
     if x_hot {
-        rounded(dc, x_rc, m.px(3), 0x381d22, 0x7a3a45);
-        draw_text(dc, badge, x_rc, "×", 0xfca5a5, DT_CENTER);
+        let danger = Feedback::Danger.ink(theme);
+        rounded(dc, x_rc, m.px(3), c.hot, danger);
+        draw_text(dc, badge, x_rc, "×", danger, DT_CENTER);
     } else {
-        let x_col = if hot_row || selected {
-            0x9ba6b8
-        } else {
-            0x6d788a
-        };
+        let x_col = if hot_row || selected { c.muted } else { c.dim };
         draw_text(dc, badge, x_rc, "×", x_col, DT_CENTER);
     }
 }
 
 unsafe fn draw_rail_apply(dc: HDC, m: &GroupModel, badge: HGDIOBJ) {
+    let c = strip_theme::current().colors();
     let bar_rc = m.rect(0, RAIL_APPLY_Y, RAIL_WIDTH, PANEL_HEIGHT - RAIL_APPLY_Y);
-    fill(dc, bar_rc, APPLY_BG);
+    fill(dc, bar_rc, c.low);
     let top_y = m.px(RAIL_APPLY_Y);
-    fill(dc, rect(0, top_y, m.px(RAIL_WIDTH), top_y + 1), DIVIDER);
+    fill(dc, rect(0, top_y, m.px(RAIL_WIDTH), top_y + 1), c.line);
 
     let rad = m.px(5);
     let dirty = m.is_dirty();
@@ -284,14 +278,14 @@ unsafe fn draw_rail_apply(dc: HDC, m: &GroupModel, badge: HGDIOBJ) {
         tr("tray-groups-apply").to_owned()
     };
     let (bg, bd, fg) = if dirty {
-        let fill_col = if m.hot == Some(GroupHit::Apply) {
-            0xe4ff66
-        } else {
-            LIME
-        };
-        (fill_col, fill_col, INK_DARK)
+        let style = skin::command(
+            skin::Command::Primary,
+            skin::interaction(true, m.hot == Some(GroupHit::Apply), false),
+            false,
+        );
+        (style.fill, style.edge, style.ink)
     } else {
-        (0x161b23, 0x232a35, 0x5b6677)
+        (c.low, c.line, c.disabled)
     };
     rounded(dc, apply_rc, rad, bg, bd);
     draw_text(dc, badge, apply_rc, &label, fg, DT_CENTER);
@@ -299,102 +293,31 @@ unsafe fn draw_rail_apply(dc: HDC, m: &GroupModel, badge: HGDIOBJ) {
     if let Some(rev_rc) = m.revert_button_rect() {
         let rev_hot = m.hot == Some(GroupHit::Revert);
         let (r_bg, r_bd, r_fg) = if rev_hot {
-            (0x242c3b, 0x4a576d, TEXT_BRIGHT)
+            (c.hot, c.scroll, c.text)
         } else {
-            (0x191f2a, 0x303949, TEXT_MUTED)
+            (c.panel, c.edge, c.muted)
         };
         rounded(dc, rev_rc, rad, r_bg, r_bd);
         draw_text(dc, badge, rev_rc, "↺", r_fg, DT_CENTER);
     }
 }
 
-unsafe fn draw_card(
-    dc: HDC,
-    m: &GroupModel,
-    pin_idx: usize,
-    b: RECT,
-    r: i32,
-    ui: HGDIOBJ,
-    badge: HGDIOBJ,
-) {
-    let pin = &m.snapshot.pins[pin_idx];
-    let hot_card = matches!(
-        m.hot,
-        Some(GroupHit::Card(h) | GroupHit::RemovePin(h)) if h == pin_idx
-    );
-    let body = if hot_card { 0x202631 } else { 0x191e27 };
-    let border = if hot_card { 0x3e485b } else { DIVIDER };
-    rounded(dc, b, r, body, border);
-    let pad = m.px(5);
-    let well = rect(
-        b.left + pad,
-        b.top + pad,
-        b.right - pad,
-        b.bottom - m.px(20),
-    );
-    fill(dc, well, 0x0d1117);
-    if let Some(thumb) = &pin.thumb {
-        let _ = crate::image_thumbnail::draw::draw(dc, well, thumb, bgr(0x0d1117).0);
-    } else if pin.is_live {
-        let badge_w = m.px(42);
-        let badge_h = m.px(17);
-        let cx = (well.left + well.right) / 2;
-        let cy = (well.top + well.bottom) / 2;
-        let pill = rect(
-            cx - badge_w / 2,
-            cy - badge_h / 2,
-            cx + badge_w / 2,
-            cy + badge_h / 2,
-        );
-        rounded(dc, pill, m.px(4), 0x13221d, 0x234c3c);
-        draw_text(dc, badge, pill, "LIVE", LIVE_MINT, DT_CENTER);
-    }
-    let caption = if pin.width > 0 && pin.height > 0 {
-        if pin.is_live {
-            format!("LIVE · {}×{}", pin.width, pin.height)
-        } else {
-            format!("{}×{}", pin.width, pin.height)
-        }
-    } else if pin.is_live {
-        "LIVE".into()
-    } else {
-        String::new()
-    };
-    let mut cap_rc = rect(b.left + pad, well.bottom, b.right - pad, b.bottom - m.px(1));
-    if m.is_preview_all() || m.preview_selected.len() > 1 {
-        if let Some(col) = pin.group_color {
-            let dot = m.px(5).max(4);
-            let cy = (cap_rc.top + cap_rc.bottom) / 2;
-            draw_dot(dc, b.left + pad + m.px(2) + dot / 2, cy, dot, col);
-            cap_rc.left += dot + m.px(4);
-        }
-    }
-    draw_text(dc, ui, cap_rc, &caption, TEXT_MAIN, DT_CENTER);
-    if hot_card {
-        if let Some(rc) = m.card_remove_button(b, pin_idx) {
-            let hot = m.hot == Some(GroupHit::RemovePin(pin_idx));
-            let (bg, bd, fg) = if hot {
-                (0x381d22, 0x7a3a45, 0xfca5a5)
-            } else {
-                (0x141820, 0x2d3440, 0xf87171)
-            };
-            rounded(dc, rc, m.px(4), bg, bd);
-            draw_text(dc, badge, rc, "×", fg, DT_CENTER);
-        }
-    }
-}
+#[path = "tray_groups_flyout_card.rs"]
+mod card;
+use card::draw_card;
 
 unsafe fn draw_scrollbar(dc: HDC, m: &GroupModel, axis: ScrollAxis) {
     let Some(sb) = m.scrollbar_for(axis) else {
         return;
     };
+    let c = strip_theme::current().colors();
     let dragging = matches!(m.scroll_drag, Some((a, _, _)) if a == axis);
     let color = if dragging {
-        LIME
+        c.accent
     } else if m.scroll_hot == Some(axis) {
-        0x5b6980
+        c.muted
     } else {
-        0x363f4e
+        c.scroll
     };
     rounded(
         dc,
@@ -406,6 +329,7 @@ unsafe fn draw_scrollbar(dc: HDC, m: &GroupModel, axis: ScrollAxis) {
 }
 
 pub(super) unsafe fn paint(dc: HDC, m: &GroupModel) {
+    let c = strip_theme::current().colors();
     let r = m.px(6);
     let ui_font = make_font(m.px(12), 400);
     let badge_font = make_font(m.px(11), 600);
@@ -423,8 +347,8 @@ pub(super) unsafe fn paint(dc: HDC, m: &GroupModel) {
     SetBkMode(dc, TRANSPARENT);
 
     let shell = m.rect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
-    fill(dc, shell, SHELL_BG);
-    fill(dc, m.rect(0, 0, RAIL_WIDTH, PANEL_HEIGHT), RAIL_BG);
+    fill(dc, shell, c.panel);
+    fill(dc, m.rect(0, 0, RAIL_WIDTH, PANEL_HEIGHT), c.background);
     draw_rail_top(dc, m, ui_obj, badge_obj);
 
     let saved_rail = SaveDC(dc);
@@ -444,7 +368,7 @@ pub(super) unsafe fn paint(dc: HDC, m: &GroupModel) {
     draw_rail_apply(dc, m, badge_obj);
 
     let div_x = m.px(RAIL_WIDTH) - 1;
-    fill(dc, rect(div_x, 0, div_x + 1, m.px(PANEL_HEIGHT)), DIVIDER);
+    fill(dc, rect(div_x, 0, div_x + 1, m.px(PANEL_HEIGHT)), c.line);
 
     let saved_grid = SaveDC(dc);
     IntersectClipRect(
@@ -468,14 +392,14 @@ pub(super) unsafe fn paint(dc: HDC, m: &GroupModel) {
             ui_obj,
             m.rect(RAIL_WIDTH + 16, 100, PANEL_WIDTH - RAIL_WIDTH - 32, 180),
             tr(key),
-            0x7e8794,
+            c.dim,
             DT_CENTER,
         );
     }
     draw_scrollbar(dc, m, ScrollAxis::Grid);
     let _ = RestoreDC(dc, saved_grid);
 
-    SetDCBrushColor(dc, bgr(SHELL_BORDER));
+    SetDCBrushColor(dc, bgr(c.edge));
     FrameRect(dc, &shell, HBRUSH(GetStockObject(DC_BRUSH).0));
 
     SelectObject(dc, old);

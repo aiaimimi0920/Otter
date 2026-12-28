@@ -1,5 +1,5 @@
 //! Drive both real export modals (Export + 3-tab Watermark Settings) on a private desktop.
-//! Verifies dark-glass theme immunity, capture exclusion, visible outline contrast, and blind invisible watermark extraction.
+//! Verifies profile-scoped chrome, capture exclusion, visible outline contrast and blind watermark extraction.
 use super::*;
 use crate::desktop::image::Image;
 use windows::core::w;
@@ -84,55 +84,105 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
         let previous = RemovePropW(window, prop).ok();
         let dc = CreateCompatibleDC(None);
         assert!(!dc.is_invalid());
-        let bmp = CreateBitmap(80, 20, 1, 32, None);
+        let btn = GetDlgItem(Some(window), 2).unwrap();
+        let mut rect = RECT::default();
+        GetClientRect(btn, &mut rect).unwrap();
+        let bmp = CreateBitmap(rect.right, rect.bottom, 1, 32, None);
         assert!(!bmp.is_invalid());
         let saved = SelectObject(dc, bmp.into());
-        let btn = GetDlgItem(Some(window), 2).unwrap();
         use windows::Win32::UI::Controls::*;
         let mut item = DRAWITEMSTRUCT {
             CtlType: ODT_BUTTON,
             CtlID: 2,
             hwndItem: btn,
             hDC: dc,
-            rcItem: RECT {
-                left: 0,
-                top: 0,
-                right: 80,
-                bottom: 20,
-            },
+            rcItem: rect,
             ..Default::default()
         };
-        let sample = |item: &DRAWITEMSTRUCT, x| {
+        let sample = |item: &DRAWITEMSTRUCT, (x, y)| {
             SendMessageW(
                 window,
                 WM_DRAWITEM,
                 Some(WPARAM(2)),
                 Some(LPARAM(item as *const _ as isize)),
             );
-            GetPixel(dc, x, 1)
+            GetPixel(dc, x, y)
         };
+        // Sample the export outer ring and compact watermark border separately.
+        use neuro_mini_ui::theme::{Density, Graphite, Metrics};
+        let outer = window == dialog;
+        let theme = if pass == 1 {
+            Graphite::Light
+        } else {
+            Graphite::Dark
+        };
+        let m = Metrics::new(
+            windows::Win32::UI::HiDpi::GetDpiForWindow(btn),
+            Density::Normal,
+        );
+        let (face, ring) = if outer {
+            (
+                (m.focus_margin + 3 * m.border, rect.bottom / 2),
+                (rect.right / 2, m.focus_margin - 1),
+            )
+        } else {
+            ((rect.right / 2, 3 * m.border), (rect.right / 2, 0))
+        };
+        let color = crate::desktop::dialog_controls::color;
+        let colors = theme.colors();
         SendMessageW(btn, WM_MOUSELEAVE, None, None);
-        let normal = sample(&item, 2);
+        let normal = sample(&item, face);
+        let unfocused = sample(&item, ring);
         item.itemState = ODS_HOTLIGHT;
-        assert_ne!(sample(&item, 2), normal, "hover must repaint on {window:?}");
+        let hover = sample(&item, face);
+        assert_ne!(hover, normal, "hover must repaint on {window:?}");
+        assert_eq!(normal, color(colors.control));
+        assert_eq!(hover, color(colors.hot));
+        item.itemState = ODS_SELECTED;
+        assert_eq!(sample(&item, face), color(colors.down));
         SendMessageW(btn, WM_MOUSELEAVE, None, None);
         item.itemState = ODS_FOCUS;
-        assert_ne!(sample(&item, 0), normal, "keyboard focus ring");
+        let focused = sample(&item, ring);
+        assert_ne!(focused, normal, "keyboard focus ring");
+        assert_ne!(focused, unfocused, "focus must change the button border");
+        use neuro_mini_ui::theme::{Face, Interaction};
+        let ring_ink = theme
+            .style(Face::Secondary, Interaction::Idle, true)
+            .focus
+            .unwrap()
+            .0;
+        assert_eq!(focused, color(ring_ink));
+        if outer {
+            assert_eq!(unfocused, color(colors.panel));
+        }
+        if !outer {
+            let edit = GetDlgItem(Some(window), 11).unwrap();
+            // The margin is non-client; WM_PRINTCLIENT alone only tests the text area.
+            SendMessageW(
+                edit,
+                WM_PRINT,
+                Some(WPARAM(dc.0 as _)),
+                Some(LPARAM(PRF_NONCLIENT as isize)),
+            );
+            assert_eq!(
+                GetPixel(dc, 0, 0),
+                color(colors.panel),
+                "field corners must blend with the card"
+            );
+        }
         for light in [false, true] {
             if light {
                 SetPropW(window, prop, Some(HANDLE(1usize as *mut _))).unwrap();
             }
-            let palette = crate::desktop::dialog_controls::skin::palette(window);
-            let color = crate::desktop::dialog_controls::color;
             SendMessageW(window, WM_ERASEBKGND, Some(WPARAM(dc.0 as _)), None);
             assert_eq!(
                 GetPixel(dc, 0, 0),
-                color(modal_shell::BORDER_OUTER),
+                color(colors.edge),
                 "modal outer frame must use crisp right-angle corners"
             );
-            assert_eq!(GetPixel(dc, 5, 5), color(modal_shell::BG_HEADER));
+            assert_eq!(GetPixel(dc, 5, 5), color(colors.panel));
             item.itemState = ODS_DISABLED;
-            assert_eq!(sample(&item, 2), color(palette.control));
+            assert_eq!(sample(&item, face), color(colors.low));
             let _ = RemovePropW(window, prop);
         }
         SelectObject(dc, saved);
@@ -157,7 +207,7 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
             SetPropW(window, prop, Some(previous)).unwrap();
         }
         assert!(DeleteDC(dc).as_bool());
-        assert_eq!(light, dark, "the export page uses the toolbar theme");
+        assert_eq!(light, dark, "the export page ignores obsolete light flags");
         assert_eq!(light_list, dark_list);
     }
 
@@ -234,7 +284,13 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
 }
 
 unsafe fn print_owned_modal(h: HWND, name: &str) {
-    crate::desktop::modal_bitmap_fixture::print(h, name);
+    use neuro_mini_ui::theme::Graphite;
+    let t = if name.starts_with("zh-") {
+        Graphite::Light
+    } else {
+        Graphite::Dark
+    };
+    crate::desktop::modal_bitmap_fixture::print_with_surface(h, name, t.colors().background);
 }
 
 #[test]
@@ -266,6 +322,12 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
         let tid = windows::Win32::System::Threading::GetCurrentThreadId();
         let raw = owner.0 as isize;
         for pass in 0..3 {
+            use neuro_mini_ui::theme::Preference as Mode;
+            let profile = crate::desktop::application::appearance::Shared::default();
+            let mut doc = crate::app_settings_document::Document::default();
+            doc.set_ui_theme(if pass == 1 { Mode::Light } else { Mode::Dark })
+                .unwrap();
+            profile.install_startup_tool_profiles(&doc);
             let mut pixels = Vec::new();
             for _ in 0..96 {
                 for x in 0..192 {
@@ -291,10 +353,19 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
             let pref = preference::Preference::load(Some(&root)).unwrap();
             let worker = std::thread::spawn(move || drive(tid, raw, pass));
             let calls = std::cell::Cell::new(0);
-            let picked = choose(owner, source, "mark".into(), root.clone(), &pref, &|| {
-                calls.set(calls.get() + 1);
-                Some("SYNTHETIC".into())
-            });
+            let picked = choose_remembered(
+                owner,
+                source,
+                "mark".into(),
+                root.clone(),
+                &pref,
+                &|| {
+                    calls.set(calls.get() + 1);
+                    Some("SYNTHETIC".into())
+                },
+                None,
+                Some(&profile),
+            );
             crate::ui_text::set_language(prev_lang);
             let picked = picked.unwrap();
             worker.join().unwrap();

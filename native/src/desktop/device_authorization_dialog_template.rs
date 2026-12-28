@@ -1,4 +1,4 @@
-//! Borderless dark-glass Loom connection / Art ID input layout (fixing header label overlap).
+//! Loom connection / Art ID layout. Reserve validation space directly below the primary edit.
 use crate::desktop::modal_shell;
 use crate::ui_text::text as tr;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -77,18 +77,18 @@ pub(super) fn template(art: bool) -> Vec<u32> {
             17,
             "",
         ),
-        (202, 0x82, 0, 18, 72, 108, 13, tr("device-dialog-code")),
+        (202, 0x82, 0, 18, 91, 108, 13, tr("device-dialog-code")),
         (
             102,
             0x81,
             WS_BORDER.0 | WS_TABSTOP.0 | ES_PASSWORD as u32 | ES_AUTOHSCROLL as u32,
             128,
-            70,
+            89,
             194,
             17,
             "",
         ),
-        (103, 0x82, 0, 18, if art { 69 } else { 92 }, 304, 20, ""),
+        (103, 0x82, 0, 18, 68, 304, 20, ""),
         (
             IDCANCEL.0 as u16,
             0x80,

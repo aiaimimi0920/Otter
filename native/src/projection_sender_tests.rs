@@ -27,9 +27,18 @@ impl Directory {
         self.0.join("identity")
     }
     pub(crate) fn install_identity(&self) {
-        let store = crate::device_identity_store::Store::new(&self.identity()).unwrap();
-        let mut loaded = store.load_or_create().unwrap();
-        store.bind_and_save(&mut loaded, "device-1").unwrap();
+        // Sender tests consume an already paired identity. Publish it once in a
+        // fresh directory; identity-store tests cover replacing an unbound file.
+        let root = self.identity();
+        std::fs::create_dir(&root).unwrap();
+        let mut identity = crate::device_identity::Identity::generate().unwrap();
+        identity.bind("device-1").unwrap();
+        crate::device_identity_file::write(
+            &root.join("device-identity.json"),
+            &identity.protected_document().unwrap(),
+            false,
+        )
+        .unwrap();
     }
     fn store(&self) -> Store {
         Store::open(&self.0, &AtomicBool::new(false)).unwrap()
@@ -269,6 +278,8 @@ fn malformed_selection_and_unimplemented_offline_route_are_rejected() {
 #[test]
 fn invalid_png_dimensions_decode_limits_and_clock_never_publish_an_intent() {
     let (directory, store) = setup();
+    let identity = directory.identity().join("device-identity.json");
+    let before = std::fs::read(&identity).unwrap();
     for frame in [
         Frame {
             png: b"not png".to_vec().into(),
@@ -326,6 +337,11 @@ fn invalid_png_dimensions_decode_limits_and_clock_never_publish_an_intent() {
         )
         .is_err());
     assert!(!directory.path().exists());
+    assert!(store.pending(&AtomicBool::new(false)).unwrap().is_empty());
+    assert!(
+        std::fs::read(identity).unwrap() == before,
+        "rejections must preserve the paired identity"
+    );
 }
 #[test]
 fn pre_cancelled_operation_does_not_create_lock_identity_or_document() {

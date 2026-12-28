@@ -32,9 +32,26 @@ fn setup(scene: Value) -> (Fixture, Window) {
     let mut output = crate::tile_tests::output();
     (output.x, output.y, output.width, output.height) = (-30000, -30000, 64, 64);
     let window = Window::new(f.shared.clone(), &output).unwrap();
+    // Start this fixture's six-second input lease after HWND/GPU initialization.
+    // Do not renew during paint or editing: an expired frame must still reject input.
+    {
+        let timing = crate::tile_wire::Timing {
+            clock_id: f.frame.key.clock.clone(),
+            server_time_ms: 1000,
+            scenes: Vec::new(),
+        };
+        let mut s = f.shared.lock();
+        let now = Instant::now();
+        s.clock.observe(&timing, now, now);
+        s.until = Some(now + std::time::Duration::from_secs(6));
+    }
     window.tick().unwrap();
     window.tick().unwrap();
     assert!(window.state.painted.get());
+    assert!(
+        actions::active(&window.state).is_some_and(|frame| Arc::ptr_eq(&frame, &f.frame)),
+        "the text fixture must present its own interactive frame, not a black fallback"
+    );
     (f, window)
 }
 fn edit(w: &Window, pixel: [i32; 2]) -> HWND {

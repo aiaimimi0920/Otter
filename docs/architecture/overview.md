@@ -49,6 +49,32 @@ Rendering uses the available GPU path with bounded fallback and recovery. `neuro
 controls from an exact NeuroDesign Git commit. This page describes runtime responsibilities; the
 [ownership map](../development/CODE_ORGANIZATION.md) locates their code.
 
+Preferences previews Graphite in its own window. Only a successful profile transaction publishes
+`uiTheme` (`system`, `light`, or `dark`; absent means dark). The export footer uses the saved preference.
+Windows appearance notifications update the resolved colors, not the saved choice or editable content.
+Image pixels, compositing, export encoding, and command dispatch remain independent of the UI palette.
+Quick Access cards, attached receipts, silent capture toasts and delay controls use the applied
+palette. A palette change repaints an existing receipt without replacing the
+action window. Toast surfaces refresh on the existing timer without extending the hold time.
+Recording controls, countdown, frame header, save receipt and studio chrome also use the
+applied palette. Repainting the same windows preserves the private capture
+boundary, editable timeline and source pixels. Video gradients are content, not theme colors.
+Device connection, Art confirmation and print preview refresh their existing controls in place.
+The Art document keeps its scroll position; neither thumbnails nor paper inherit the window
+palette. Ctrl+Shift+L queues a pointer request, not a push dialog. Its Graphite feedback
+distinguishes a copied prompt, a failed clipboard handoff and a failed request without replacing the separate image receipt.
+
+The startup path resolves the selected profile before a legacy workspace prompt or a standalone
+Tile process can create a window. Live dialogs and Surface hosts subscribe for their HWND lifetime;
+the same inputs, scroll positions, pending commands and native menus survive a repaint. Explicit
+scene colors, pin pixels and swatch samples are never substituted by the host palette.
+
+The pin and overlay edit strips pass static, tintable SVGs to the shared toolbar and menus.
+Otter derives straight and curved arrow variants from the current creation style or each tool's
+remembered profile. An arrow is a visual variant, not a separate command or dropdown entry.
+[Graphite native controls](../development/WINDOWS_NATIVE_BUILD.md#graphite-native-controls) use the same saved preference for the strips, their popups, pin settings, parameter controls and candidate previews. Theme changes repaint existing controls without rebuilding text inputs, scrolling containers or candidate transactions; Otter still owns the command IDs, menu snapshots, modality, and selection.
+The same UI-thread projection updates the port and group painters, progress notices and AI editors in place. Port anchors attach outside the pin edge; theme changes do not alter clipping, hit regions, or the image. The picker and decision dialogs retain Win32 ownership, capture exclusion and native text editing. The tray, favorites, layer and Live menus keep their existing snapshot and cascade behavior; only their drawing consumes the resolved palette.
+
 ## 1. Runtime boundaries
 
 - Static and Live pins each own a temporary `otter-core` edge-hide tracker for one drag.
@@ -563,6 +589,10 @@ controls from an exact NeuroDesign Git commit. This page describes runtime respo
   detached editor snapshots allow reopening after Esc. `sop_review_layers` clips
   masks for independent pin copies. Output flattens masks before resampling.
   PNG places captions above outlined screenshots or beside targets in separated frames.
+  On a committed appearance change, `modeless_theme` refreshes recording and
+  review frames and their existing controls. The capture-excluded layered tutorial
+  strip repaints its snapshot separately. Theme roles stop at the editor chrome:
+  marker and mask ink, step pixels and export rasters remain independent.
   `sop_review_reader` displays a single worker-composed PNG raster in the editor.
   Saving reuses those pixels; pending linked edits require returning to the draft.
   Other local formats include

@@ -2,7 +2,10 @@
 use crate::{
     capture_dynamic::{Mode, Outcome},
     capture_job::{CaptureJob, PreparedCapture, RawCaptureJob},
-    desktop::modal_shell::{self, controls::Style},
+    desktop::{
+        modal_shell::{self, controls::Style},
+        strip_theme,
+    },
 };
 use otter_core::unwind::AnyResult;
 use std::cell::{Cell, RefCell};
@@ -299,12 +302,15 @@ pub(super) unsafe fn cancel(hwnd: HWND, input: &Common, error: Option<&str>) {
     if !input.cancellable || input.has_result() {
         return;
     }
-    input.cancelling.set(true);
+    let first = !input.cancelling.replace(true);
     if let Some(error) = error {
         input.terminal.replace(Some(error.to_owned()));
     }
     input.cancel_job();
-    show_cancelling(hwnd);
+    // A late display change still wins, but repeated Escape/Close cannot repaint or re-enable Cancel.
+    if first && !input.quiet {
+        show_cancelling(hwnd);
+    }
     poll(hwnd, input);
 }
 unsafe fn show_cancelling(hwnd: HWND) {
@@ -320,13 +326,8 @@ unsafe fn show_cancelling(hwnd: HWND) {
 }
 // No task borrow may span a window call. Exclusion must be verified before
 // the caller takes the factory, even for an initially hidden dialog.
-unsafe fn initialize(
-    hwnd: HWND,
-    protect: bool,
-    anchor: Option<RECT>,
-    cancellable: bool,
-) -> Result<(), String> {
-    if protect {
+unsafe fn initialize(hwnd: HWND, input: &Common) -> Result<(), String> {
+    if input.protect {
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
             .map_err(|error| format!("Cannot exclude capture dialog: {error}"))?;
         let mut affinity = 0;
@@ -336,9 +337,14 @@ unsafe fn initialize(
             return Err("Capture dialog exclusion was not applied".into());
         }
     }
-    let _ = modal_shell::install(hwnd, &[], &[], &[2]);
-    layout::place_dialog(hwnd, anchor);
-    if !cancellable {
+    if input.quiet {
+        return Ok(());
+    }
+    strip_theme::modeless::attach(hwnd)
+        .and_then(|()| modal_shell::install(hwnd, &[], &[], &[2]))
+        .map_err(|error| error.to_string())?;
+    layout::place_dialog(hwnd, input.anchor);
+    if !input.cancellable {
         if let Ok(button) = GetDlgItem(Some(hwnd), 2) {
             let _ = EnableWindow(button, false);
         }
@@ -348,7 +354,7 @@ unsafe fn initialize(
 unsafe fn draw_item(hwnd: HWND, item: &DRAWITEMSTRUCT, cancelling: bool) -> isize {
     match item.CtlID {
         103 => layout::draw_status(hwnd, item, cancelling),
-        2 => modal_shell::controls::draw(item, Style::Ghost, modal_shell::BG_CARD),
+        2 => modal_shell::controls::draw(item, Style::Ghost, strip_theme::current().colors().panel),
         _ => return 0,
     }
     1
@@ -363,7 +369,7 @@ pub(super) unsafe extern "system" fn raw_procedure(
     wp: WPARAM,
     lp: LPARAM,
 ) -> isize {
-    if let Some(res) = modal_shell::handle_chrome(hwnd, message, wp, lp, &layout::CARDS, None) {
+    if let Some(res) = modal_shell::handle_chrome(hwnd, message, wp, lp, &[], Some(24)) {
         return res;
     }
     if message == WM_INITDIALOG {
@@ -380,7 +386,7 @@ pub(super) unsafe extern "system" fn raw_procedure(
             input.cancelling.get(),
         ),
         WM_INITDIALOG => {
-            if let Err(error) = initialize(hwnd, input.protect, input.anchor, input.cancellable) {
+            if let Err(error) = initialize(hwnd, input) {
                 finish_error(hwnd, input, error);
                 return 1;
             }

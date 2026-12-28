@@ -7,9 +7,7 @@ pub(in crate::desktop) mod layout;
 mod proc;
 
 use super::target::{dip_px, sync_popup_z_above_owner, topmost_ex_style};
-use crate::{
-    ai_flow_contract::PresetFlow, desktop::pin_layer_tree_paint::gdi_rgb, ui_text::text as tr,
-};
+use crate::{ai_flow_contract::PresetFlow, ui_text::text as tr};
 use layout::{compute_composer_layout, ComposerHit};
 use proc::{composer_proc, edit_subclass_proc};
 use std::{
@@ -30,10 +28,6 @@ use windows::{
     },
 };
 
-pub(super) const BG_SOLID: u32 = 0x181e29;
-pub(super) const BORDER_FOCUS: u32 = 0x9ec628;
-pub(super) const TEXT_FG: u32 = 0xeef4fc;
-
 pub(in crate::desktop) const ACT_PICK_PIN: usize = 1;
 pub(in crate::desktop) const ACT_PICK_LAYER: usize = 2;
 pub(in crate::desktop) const ACT_PICK_FILE: usize = 3;
@@ -51,7 +45,6 @@ pub(super) struct ComposerRoute {
     pub edit: Cell<HWND>,
     pub owner: Cell<HWND>,
     pub origin: Cell<POINT>,
-    pub bg_brush: HBRUSH,
     pub font: Cell<HFONT>,
     pub mono_font: Cell<HFONT>,
     pub hover: Cell<Option<ComposerHit>>,
@@ -97,13 +90,11 @@ impl ComposerPopup {
             })
             .map_err(Error::from)?;
 
-        let bg_brush = CreateSolidBrush(gdi_rgb(BG_SOLID));
         let route = Rc::new(ComposerRoute {
             hwnd: Cell::new(HWND::default()),
             edit: Cell::new(HWND::default()),
             owner: Cell::new(owner),
             origin: Cell::new(POINT::default()),
-            bg_brush,
             font: Cell::new(HFONT::default()),
             mono_font: Cell::new(HFONT::default()),
             hover: Cell::new(None),
@@ -155,7 +146,9 @@ impl ComposerPopup {
         let _ = SendMessageW(edit, 0x00c5, Some(WPARAM(4000)), Some(LPARAM(0)));
         let _ = SetWindowSubclass(edit, Some(edit_subclass_proc), 1, hwnd.0 as usize);
 
-        Ok(Self { route })
+        let composer = Self { route };
+        crate::desktop::strip_theme::watch(&composer.route)?;
+        Ok(composer)
     }
 
     pub(in crate::desktop) fn hwnd(&self) -> HWND {
@@ -379,10 +372,10 @@ impl Drop for ComposerPopup {
                 }
             }
         }
-        if !self.route.bg_brush.is_invalid() {
-            unsafe {
-                let _ = DeleteObject(self.route.bg_brush.into());
-            }
-        }
+    }
+}
+impl crate::desktop::strip_theme::Themed for ComposerRoute {
+    unsafe fn repaint(&self, _: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        crate::desktop::chrome_skin::repaint_editor(self, self.hwnd.get(), self.edit.get())
     }
 }

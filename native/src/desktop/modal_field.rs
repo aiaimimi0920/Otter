@@ -11,6 +11,7 @@ use windows::{
 const FIELD: windows::core::PCWSTR = w!("Otter.Modal.Field");
 const SUBCLASS: usize = 0x4f75;
 const TERMINAL: usize = 7;
+const DOCUMENT: usize = 9;
 
 #[derive(Clone, Copy)]
 pub(in crate::desktop) enum Unit {
@@ -46,7 +47,9 @@ pub(super) unsafe fn installed(hwnd: HWND) -> bool {
 }
 
 pub(super) unsafe fn background(hwnd: HWND) -> u32 {
-    if terminal(hwnd) {
+    if let Some(t) = theme(hwnd) {
+        t.colors().field
+    } else if terminal(hwnd) {
         0x101510
     } else if GetFocus() == hwnd {
         0x212834
@@ -55,9 +58,18 @@ pub(super) unsafe fn background(hwnd: HWND) -> u32 {
     }
 }
 
+/// Multiline, read-only documents keep the native scroll area inside the themed frame.
+pub(in crate::desktop) unsafe fn install_document(hwnd: HWND) -> Result<()> {
+    install_as(hwnd, DOCUMENT)
+}
+
 pub(in crate::desktop) unsafe fn install(hwnd: HWND) -> Result<()> {
+    install_as(hwnd, 1)
+}
+
+unsafe fn install_as(hwnd: HWND, role: usize) -> Result<()> {
     SetWindowSubclass(hwnd, Some(proc), SUBCLASS, 0).ok()?;
-    SetPropW(hwnd, FIELD, Some(HANDLE(1usize as _)))?;
+    SetPropW(hwnd, FIELD, Some(HANDLE(role as _)))?;
     let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_BORDER.0 as isize));
     let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -78,6 +90,9 @@ unsafe fn reframe(hwnd: HWND) -> Result<()> {
 }
 
 unsafe fn margins(hwnd: HWND, height: i32) -> [i32; 4] {
+    if GetPropW(hwnd, FIELD).0 as usize == DOCUMENT {
+        return [px(hwnd, 8); 4];
+    }
     let unit_pad = match unit(hwnd) {
         Some("°") => 24,
         Some(u) if u.len() <= 2 => 34,
@@ -107,23 +122,31 @@ unsafe fn frame(hwnd: HWND, dc: HDC) {
         return;
     }
     ExcludeClipRect(dc, l, t, rc.right - r, rc.bottom - b);
-    let parent_bg = GetParent(hwnd).ok().map_or_else(bg_modal, |parent| {
-        let dc_hint = SendMessageW(
-            parent,
-            WM_MODAL_FIELD_BACKDROP,
-            Some(WPARAM(hwnd.0 as usize)),
-            None,
-        );
-        if dc_hint.0 == 0 {
-            BG_CARD
-        } else {
-            (dc_hint.0 - 1) as u32
-        }
-    });
+    let colors = theme(hwnd).map(|t| t.colors());
+    let parent_bg = if let Some(c) = colors {
+        c.panel
+    } else {
+        GetParent(hwnd).ok().map_or_else(bg_modal, |parent| {
+            let dc_hint = SendMessageW(
+                parent,
+                WM_MODAL_FIELD_BACKDROP,
+                Some(WPARAM(hwnd.0 as usize)),
+                None,
+            );
+            if dc_hint.0 == 0 {
+                BG_CARD
+            } else {
+                (dc_hint.0 - 1) as u32
+            }
+        })
+    };
     aa::fill(dc, rc, parent_bg);
     let focused = GetFocus() == hwnd && IsWindowEnabled(hwnd).as_bool();
     let fill = background(hwnd);
-    let border = if focused {
+    let focus_color = colors.map_or_else(accent, |c| c.accent);
+    let border = if let Some(c) = colors {
+        c.edge
+    } else if focused {
         accent()
     } else if terminal(hwnd) {
         0x29361e
@@ -132,8 +155,8 @@ unsafe fn frame(hwnd: HWND, dc: HDC) {
     };
     let radius = px(hwnd, 5);
     if focused {
-        aa::rounded(dc, rc, radius, fill, accent());
-        let glow = aa::mix(fill, accent(), 32, 100);
+        aa::rounded(dc, rc, radius, fill, focus_color);
+        let glow = aa::mix(fill, focus_color, 32, 100);
         aa::outline(dc, aa::inset(rc, 1), (radius - 1).max(1), glow);
     } else {
         aa::rounded(dc, rc, radius, fill, border);
@@ -152,7 +175,7 @@ unsafe fn frame(hwnd: HWND, dc: HDC) {
         };
         SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, bgr(text_muted()));
+        SetTextColor(dc, bgr(colors.map_or_else(text_muted, |c| c.muted)));
         let mut unit = unit.encode_utf16().collect::<Vec<_>>();
         rc.left = rc.right - r + px(hwnd, 7);
         rc.right -= px(hwnd, 5);
@@ -183,9 +206,15 @@ unsafe extern "system" fn proc(
             rect.top = (rect.top + t).min(rect.bottom);
             rect.right = (rect.right - r).max(rect.left);
             rect.bottom = (rect.bottom - b).max(rect.top);
+            if GetPropW(hwnd, FIELD).0 as usize == DOCUMENT {
+                return DefSubclassProc(hwnd, msg, wp, lp);
+            }
             LRESULT(0)
         }
         WM_NCPAINT => {
+            if GetPropW(hwnd, FIELD).0 as usize == DOCUMENT {
+                DefSubclassProc(hwnd, msg, wp, lp);
+            }
             let dc = GetWindowDC(Some(hwnd));
             frame(hwnd, dc);
             if !dc.is_invalid() {

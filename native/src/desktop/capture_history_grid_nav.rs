@@ -198,20 +198,40 @@ pub(super) fn batch_reuse_action(state: &State) -> Option<Action> {
     if keys.len() < 2 {
         return None;
     }
-    if keys.len() > crate::desktop::open_job::MAX_BATCH {
-        return Some(Action::ReuseBatchUnavailable);
+    let mut items = Vec::new();
+    let ready = visit_batch(state, keys, |key, preview| {
+        items.push((key.clone(), preview.image.clone()));
+    });
+    Some(if ready {
+        Action::ReuseBatch(items)
+    } else {
+        Action::ReuseBatchUnavailable
+    })
+}
+
+pub(super) fn batch_ready(state: &State, keys: &[Arc<()>]) -> bool {
+    visit_batch(state, keys, |_, _| {})
+}
+
+// Use the same all-or-nothing eligibility for the footer and activation. Painting must
+// not build an action, clone images or touch the clipboard just to style the buttons.
+fn visit_batch(
+    state: &State,
+    keys: &[Arc<()>],
+    mut visit: impl FnMut(&Arc<()>, &crate::capture_history::image::Preview),
+) -> bool {
+    if !(2..=crate::desktop::open_job::MAX_BATCH).contains(&keys.len()) {
+        return false;
     }
     let data = state.data.borrow();
     let view = state.view.borrow();
-    let items: Option<Vec<_>> = keys
-        .iter()
-        .map(|key| {
-            let shot = data.by_key(key)?;
-            let preview = view.previews.get(shot)?;
-            Some((shot.key.clone(), preview.image.clone()))
-        })
-        .collect();
-    Some(items.map_or(Action::ReuseBatchUnavailable, Action::ReuseBatch))
+    for key in keys {
+        let Some(preview) = data.by_key(key).and_then(|shot| view.previews.get(shot)) else {
+            return false;
+        };
+        visit(key, preview);
+    }
+    true
 }
 
 pub(super) fn delete_action(state: &State, rank: usize) -> Option<Action> {

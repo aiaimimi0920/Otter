@@ -252,7 +252,7 @@ fn run_source(
         smoke || workspace_check || session.as_ref().is_some_and(|session| session.check),
         workspace.as_ref().and_then(|profile| profile.path.parent()),
     )?;
-    settings.install_language()?;
+    settings.install_startup_ui()?;
     #[cfg(any(debug_assertions, feature = "smoke-test"))]
     if smoke {
         crate::surface_webp_smoke::run()?;

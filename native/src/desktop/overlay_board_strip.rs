@@ -171,7 +171,6 @@ impl OverlayStrip {
             STRIP_EXEC_MSG,
             &items,
         )?;
-        let _ = crate::desktop::button_visual_scheme::attach_toolbar(panel);
         // Live Pin can survive a strip setup error. Own the panel independently
         // of the parent, including failures before there is an edge tab.
         let mut strip = Self {
@@ -189,6 +188,7 @@ impl OverlayStrip {
                 snap: Cell::new(EdgeSnapState::default()),
             })),
         };
+        crate::desktop::button_visual_scheme::attach_toolbar(panel)?;
         let _ = ImmAssociateContext(panel, HIMC::default());
         for item in &items {
             if let Item::Button(b) = item {
@@ -237,6 +237,7 @@ impl OverlayStrip {
             return;
         }
         let tool = board.canvas.tool;
+        let line_faces = icons::LineFaces::read(&board.canvas);
         let peer = if board.special == OverlaySpecial::None {
             if tool == Tool::Mosaic && board.canvas.tool_profiles.solid_redact {
                 Some(tool_commands::SOLID_REDACT)
@@ -296,7 +297,7 @@ impl OverlayStrip {
                 ID_LASER => laser_icon(),
                 ID_SAVE_PIN => save_pin_icon(),
                 ID_CLEAR => icons::icon(0x1023),
-                _ => icons::icon(cmd),
+                _ => line_faces.icon(cmd),
             };
             let label = match b.id {
                 0x56 | ID_LASER | ID_CLEAR | ID_SAVE_PIN | catalog::MODE => b.label,
@@ -363,6 +364,10 @@ impl OverlayStrip {
         let id = wp.0 as u16;
         let dropdown = lp.0 == 1;
         let cmd = if dropdown && !overlay_choices(id).is_empty() {
+            let line_faces = board
+                .try_borrow()
+                .map(|b| icons::LineFaces::read(&b.canvas))
+                .unwrap_or_default();
             let entries: Vec<MenuItem> = overlay_choices(id)
                 .iter()
                 .map(|&c| {
@@ -375,7 +380,7 @@ impl OverlayStrip {
                         id: c as u16,
                         label: raw.split('\t').next().unwrap_or(raw).to_owned(),
                         shortcut,
-                        icon: icons::icon(c),
+                        icon: line_faces.icon(c),
                         selected: stored_choice(self.panel, id) == c,
                         enabled: true,
                     }
@@ -386,7 +391,8 @@ impl OverlayStrip {
                 let _ = GetWindowRect(btn, &mut anchor);
             }
             self.popup_open.set(true);
-            let picked = neuro_mini_ui::track_menu(self.panel, anchor, entries, false);
+            let picked =
+                crate::desktop::strip_theme::track_menu(self.panel, anchor, entries, false);
             self.popup_open.set(false);
             if !current() {
                 return BoardOutcome::Idle;

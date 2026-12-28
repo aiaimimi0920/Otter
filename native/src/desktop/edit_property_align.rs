@@ -185,7 +185,7 @@ pub(super) unsafe fn execute_menu(
             return Ok(());
         };
         let menu_owner = neuro_mini_ui::property_window(panel).unwrap_or(panel);
-        neuro_mini_ui::track_menu(menu_owner, anchor, entries, false)?
+        crate::desktop::strip_theme::track_menu(menu_owner, anchor, entries, false)?
     };
     let Some(idx) = selected.map(|v| v as usize - 1) else {
         return Ok(());

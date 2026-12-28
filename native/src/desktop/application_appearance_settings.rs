@@ -26,6 +26,7 @@ pub(in crate::desktop) struct Shared(Rc<RefCell<Owner>>);
 
 #[derive(Default)]
 struct Owner {
+    theme: Option<neuro_mini_ui::theme::Preference>,
     context: Option<Context>,
     projected_document: Option<Arc<Document>>,
     saved: Option<(BeautifySavedTemplate, bool)>,
@@ -60,6 +61,7 @@ impl Owner {
             .tool_style_presets()
             .expect("validated style presets");
         self.project_tool_profiles(document);
+        self.theme = Some(document.ui_theme().expect("validated theme"));
         self.projected_document = Some(document.clone());
     }
 
@@ -134,6 +136,7 @@ impl Shared {
         let source = Source::new(path.clone(), std::fs::read(&path).unwrap()).unwrap();
         let document = source.document().clone();
         Self(Rc::new(RefCell::new(Owner {
+            theme: Some(document.ui_theme().unwrap()),
             saved: document.export_beautify_memory().unwrap(),
             beautify_presets: document
                 .export_beautify_presets()
@@ -154,6 +157,12 @@ impl Shared {
 
     pub(in crate::desktop) fn presets(&self) -> ToolStylePresets {
         self.0.borrow().presets
+    }
+    pub(in crate::desktop) fn ui_theme(&self) -> neuro_mini_ui::theme::Preference {
+        self.0
+            .borrow()
+            .theme
+            .unwrap_or(neuro_mini_ui::theme::Preference::Dark)
     }
     pub(in crate::desktop) fn saved_template(&self) -> Option<(BeautifySavedTemplate, bool)> {
         self.0.borrow().saved.clone()
@@ -332,6 +341,12 @@ impl Application {
         });
         let mut owner = self.appearance.0.borrow_mut();
         owner.project_document(&self.naming_document);
+        let mut owner = {
+            let mode = owner.theme.expect("projected theme");
+            drop(owner);
+            crate::desktop::strip_theme::publish(mode);
+            self.appearance.0.borrow_mut()
+        };
         // Writability can change without a new document. Recheck the gate,
         // but keep the prepared path and callback across ordinary messages.
         let Some(path) = target else {

@@ -23,7 +23,14 @@ fn rect() -> RECT {
     }
 }
 fn options() -> Options {
-    let scene = Scene::parse("{\"id\":\"s\",\"type\":\"select\",\"props\":{\"value\":\"b\",\"options\":[{\"value\":\"a\",\"label\":\"中文🙂\"},{\"value\":\"b\",\"label\":\"Second\"},{\"value\":\"b\",\"label\":\"Duplicate\"}]}}".as_bytes()).unwrap();
+    let scene = Scene::parse(
+        r#"{"id":"s","type":"select","props":{"value":"b","options":[
+        {"value":"a","label":"中文🙂"},{"value":"b","label":"Second"},
+        {"value":"b","label":"Duplicate"},{"value":"c","label":"Duplicate"}
+    ]}}"#
+            .as_bytes(),
+    )
+    .unwrap();
     Options::parse(scene.root()).unwrap()
 }
 #[test]
@@ -35,7 +42,7 @@ fn surface_select_control_real_unicode_order_duplicate_and_value_mapping() {
     assert_eq!(control.value().unwrap(), Some("b"));
     let hwnd = control.hwnd().unwrap();
     unsafe {
-        assert_eq!(SendMessageW(hwnd, CB_GETCOUNT, None, None).0, 3);
+        assert_eq!(SendMessageW(hwnd, CB_GETCOUNT, None, None).0, 4);
         let mut text = [0_u16; 32];
         let length = SendMessageW(
             hwnd,
@@ -46,10 +53,21 @@ fn surface_select_control_real_unicode_order_duplicate_and_value_mapping() {
         .0 as usize;
         assert_eq!(String::from_utf16(&text[..length]).unwrap(), "中文🙂");
     }
-    control.select(Some(2)).unwrap();
+    for (index, value) in [(3, "c"), (2, "b")] {
+        control.select(Some(index)).unwrap();
+        for mode in [
+            neuro_mini_ui::theme::Preference::Light,
+            neuro_mini_ui::theme::Preference::Dark,
+        ] {
+            crate::desktop::strip_theme::publish(mode);
+            assert_eq!(control.hwnd().unwrap(), hwnd);
+            assert_eq!(control.selected_index().unwrap(), Some(index));
+            assert_eq!(control.value().unwrap(), Some(value));
+        }
+    }
     assert_eq!(control.selected_index().unwrap(), Some(2));
     assert_eq!(control.value().unwrap(), Some("b"));
-    assert!(control.select(Some(3)).is_err());
+    assert!(control.select(Some(4)).is_err());
     assert_eq!(control.selected_index().unwrap(), Some(2));
     control.select(None).unwrap();
     assert_eq!(control.value().unwrap(), None);

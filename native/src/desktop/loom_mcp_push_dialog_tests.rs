@@ -2,7 +2,7 @@
 use super::*;
 use crate::desktop::{
     image::Image, pin_egress_dialog_proc::USER, pin_egress_dialog_state::Header,
-    workspace_window_fixture,
+    strip_theme::modeless, workspace_window_fixture,
 };
 use otter_core::mcp_context_policy::ContextLeaseTtl;
 use std::{
@@ -166,21 +166,28 @@ fn prepared(hwnd: HWND, slot: Slot<Result<Work>>) -> Panel<'static> {
 
 #[test]
 fn cancelling_ready_mcp_dialog_never_admits_an_upload() {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let panel = prepared(HWND::default(), Slot::default());
+        ui::fixture::push_pair(&panel.draft.as_ref().unwrap().targets);
+    });
     use std::cell::Cell;
     struct CancelReady<'a> {
         panel: Panel<'static>,
+        dialog: &'a Cell<HWND>,
         ready: &'a Cell<bool>,
         submitted: &'a Cell<bool>,
     }
     impl ui::Panel for CancelReady<'_> {
         unsafe fn init(&mut self, hwnd: HWND) {
+            self.dialog.set(hwnd);
             self.panel.init(hwnd);
             let draft = self.panel.draft.as_ref().unwrap();
             options::ready(hwnd, &draft.targets, &draft.frame.digest);
             self.panel.selected(hwnd);
             self.ready.set(
-                GetDlgItem(Some(hwnd), ui::ACCEPT.into())
-                    .is_ok_and(|button| IsWindowEnabled(button).as_bool()),
+                modeless::tracks(hwnd)
+                    && GetDlgItem(Some(hwnd), ui::ACCEPT.into())
+                        .is_ok_and(|button| IsWindowEnabled(button).as_bool()),
             );
             if PostMessageW(
                 Some(hwnd),
@@ -207,9 +214,12 @@ fn cancelling_ready_mcp_dialog_never_admits_an_upload() {
             self.panel.draw(item);
         }
     }
-    workspace_window_fixture::with_private_desktop(|| unsafe {
+    // A modal input thread can still be busy when switching desktops. Check
+    // our HWNDs before thread exit, then join before closing its desktop.
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let controls = Controls::new();
         let slot = Slot::default();
+        let dialog = Cell::new(HWND::default());
         let ready = Cell::new(false);
         let submitted = Cell::new(false);
         let panel = prepared(controls.hwnd, slot.clone());
@@ -218,6 +228,7 @@ fn cancelling_ready_mcp_dialog_never_admits_an_upload() {
             controls.hwnd,
             CancelReady {
                 panel,
+                dialog: &dialog,
                 ready: &ready,
                 submitted: &submitted,
             },
@@ -228,6 +239,12 @@ fn cancelling_ready_mcp_dialog_never_admits_an_upload() {
         .unwrap();
         assert!(ready.get() && !submitted.get());
         assert!(slot.is_idle() && cancel.is_stopped());
+        let hwnd = dialog.get();
+        assert_ne!(hwnd, HWND::default());
+        assert!(!modeless::tracks(hwnd) && !IsWindow(Some(hwnd)).as_bool());
+        let owner = controls.hwnd;
+        drop(controls);
+        assert!(!IsWindow(Some(owner)).as_bool());
     });
 }
 

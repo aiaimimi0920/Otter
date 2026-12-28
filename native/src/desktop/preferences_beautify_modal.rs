@@ -1,8 +1,7 @@
-//! Level-2 Direct2D Loom-style Beautify default template modal (`Otter.PrefsBeautifyModal`):
-//! borderless obsidian popup matching `Otter.PreferencesWindow` chrome (no classic dialog frame),
+//! Borderless Beautify template sheet using the Preferences draft theme,
 //! interactive gradient swatches, segmented ratio/header pills, and live numeric preview.
 use super::{
-    pin_layer_tree_paint::gdi_rgb,
+    graphite::SheetTheme,
     preferences_beautify_modal_layout::{
         self as layout, MHit, MLayout, MSlot, HEADERS, MOD_H, MOD_W, RATIOS,
     },
@@ -42,21 +41,11 @@ struct ModalHost {
     hover: Option<MHit>,
     focused: Option<MSlot>,
     edits: [HWND; 3],
-    edit_bg: HBRUSH,
+    skin: SheetTheme,
     fonts: Fonts,
     error: String,
     result: Option<(BeautifySavedTemplate, BeautifyPresets)>,
     done: bool,
-}
-
-impl Drop for ModalHost {
-    fn drop(&mut self) {
-        unsafe {
-            if !self.edit_bg.is_invalid() {
-                let _ = DeleteObject(HGDIOBJ(self.edit_bg.0));
-            }
-        }
-    }
 }
 
 fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
@@ -76,7 +65,11 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
-    pub(super) unsafe fn open(owner: HWND, current_presets: &BeautifyPresets) -> Option<Self> {
+    pub(super) unsafe fn open(
+        owner: HWND,
+        current_presets: &BeautifyPresets,
+        mode: neuro_mini_ui::theme::Preference,
+    ) -> Option<Self> {
         REGISTER.call_once(|| {
             let wc = WNDCLASSW {
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -102,7 +95,7 @@ impl Sheet {
             hover: None,
             focused: None,
             edits: [HWND::default(); 3],
-            edit_bg: CreateSolidBrush(gdi_rgb(CONTROL)),
+            skin: SheetTheme::new(mode, dpi).ok()?,
             fonts,
             error: String::new(),
             result: None,
@@ -126,7 +119,7 @@ impl Sheet {
             return None;
         };
         // Keep Settings modals capturable (WDA_NONE) alongside PreferencesWindow.
-        layout::apply_dwm(hwnd);
+        host.skin.install(hwnd);
         host.init_edits(hwnd);
         if host.edits.iter().any(|ctl| ctl.is_invalid()) {
             let _ = DestroyWindow(hwnd);
@@ -336,7 +329,8 @@ impl ModalHost {
             MHit::ColorA | MHit::ColorB => {
                 let ci = usize::from(hit == MHit::ColorB);
                 let c = self.tpl.colors[ci];
-                if let Some(Color(cr, cg, cb)) = color_dialog::choose(hwnd, Color(c[0], c[1], c[2]))
+                if let Some(Color(cr, cg, cb)) =
+                    color_dialog::choose_for_form(hwnd, Color(c[0], c[1], c[2]), &self.skin.form)
                 {
                     self.tpl.colors[ci] = [cr, cg, cb];
                     self.flush_active_slot();
@@ -369,6 +363,7 @@ impl ModalHost {
             (rc.right - rc.left).max(1),
             (rc.bottom - rc.top).max(1),
         );
+        let _scope = Frame::enter(self.skin.form.theme());
         let lay = MLayout::compute(&self.tpl, &self.presets, local, self.dpi);
         paint::paint_modal(
             hdc,
@@ -397,6 +392,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     }
     let host = &mut *ptr;
     match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED => host.skin.refresh(hwnd),
         WM_DPICHANGED => {
             if let Some(resize) = super::preferences_dpi::Resize::suggested(wp, lp, MOD_W, MOD_H) {
                 host.hover = None;
@@ -431,11 +427,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             host.paint_dc(hwnd, HDC(wp.0 as _));
             return LRESULT(0);
         }
-        WM_CTLCOLOREDIT => {
-            let dc = HDC(wp.0 as _);
-            SetBkColor(dc, gdi_rgb(CONTROL));
-            SetTextColor(dc, gdi_rgb(TEXT));
-            return LRESULT(host.edit_bg.0 as isize);
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC
+            if lp.0 != 0 && host.edits.contains(&HWND(lp.0 as _)) =>
+        {
+            return host.skin.form.edit_color(HWND(lp.0 as _), HDC(wp.0 as _));
         }
         WM_COMMAND => {
             let id = (wp.0 & 0xffff) as i32;

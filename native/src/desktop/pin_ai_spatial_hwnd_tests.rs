@@ -144,6 +144,27 @@ fn spatial_ai_hwnds_yellow_hover_highlight_and_multi_pin_picker_commit_cleanly()
             .unwrap()
             .hwnd();
         assert!(IsWindowVisible(comp_hwnd).as_bool());
+        {
+            use neuro_mini_ui::theme::Preference;
+            let focus = windows::Win32::UI::Input::KeyboardAndMouse::GetFocus();
+            for mode in [Preference::Light, Preference::Dark] {
+                crate::desktop::strip_theme::publish(mode);
+                windows::Win32::Graphics::Gdi::UpdateWindow(comp_hwnd)
+                    .ok()
+                    .unwrap();
+                assert_eq!(
+                    windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(),
+                    focus
+                );
+                assert_eq!(
+                    st.pin_ai_spatial.borrow().composer.as_ref().unwrap().hwnd(),
+                    comp_hwnd
+                );
+                let mut affinity = 0;
+                GetWindowDisplayAffinity(comp_hwnd, &mut affinity).unwrap();
+                assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+            }
+        }
         let _ = windows::Win32::Graphics::Gdi::UpdateWindow(comp_hwnd);
         assert!(st
             .pin_ai_spatial

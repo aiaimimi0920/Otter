@@ -38,7 +38,6 @@ struct Model {
     hover: Cell<Option<usize>>,
     status: RefCell<String>,
     language: Cell<crate::ui_text::DisplayLanguage>,
-    brush: HBRUSH,
 }
 const LIST: i32 = 10;
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
@@ -48,10 +47,6 @@ impl Window {
         self.0.hwnd.get().unwrap()
     }
     pub(super) unsafe fn open(owner: HWND, rows: &[Entry], anchor: RECT) -> Result<Self> {
-        let brush = CreateSolidBrush(color(neuro_mini_ui::Palette::default().surface));
-        if brush.is_invalid() {
-            return Err(windows::core::Error::from_win32());
-        }
         let model = Rc::new(Model {
             hwnd: Cell::new(None),
             rows: RefCell::new(Vec::new()),
@@ -60,7 +55,6 @@ impl Window {
             hover: Cell::new(None),
             status: RefCell::new(String::new()),
             language: Cell::new(crate::ui_text::current_language()),
-            brush,
         });
         let template = layout::template();
         let hwnd = CreateDialogIndirectParamW(
@@ -305,13 +299,6 @@ impl Drop for Window {
         }
     }
 }
-impl Drop for Model {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteObject(self.brush.into());
-        }
-    }
-}
 fn color(rgb: u32) -> COLORREF {
     COLORREF(((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >> 16))
 }
@@ -321,7 +308,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         Rc::increment_strong_count(ptr);
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
         (*ptr).hwnd.set(Some(hwnd));
-        let _ = crate::desktop::modal_shell::install(hwnd, &[], &[], &[1, 3, 4]);
+        let _ = crate::desktop::modal_shell::install_live(hwnd, &[], &[], &[1, 3, 4]);
         if let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
             let _ = SetWindowSubclass(list, Some(list_proc), 1, ptr as usize);
         }
@@ -392,10 +379,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_CTLCOLORDLG | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {
             let dc = HDC(wp.0 as *mut _);
-            let palette = neuro_mini_ui::Palette::default();
+            let palette = crate::desktop::strip_theme::current().colors();
+            let bg = color(palette.background);
             let _ = SetTextColor(dc, color(palette.text));
-            let _ = SetBkColor(dc, color(palette.surface));
-            model.brush.0 as isize
+            let _ = SetBkColor(dc, bg);
+            SetDCBrushColor(dc, bg);
+            GetStockObject(DC_BRUSH).0 as isize
         }
         _ => 0,
     }
