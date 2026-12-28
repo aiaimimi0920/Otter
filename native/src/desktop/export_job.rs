@@ -22,6 +22,12 @@ pub(super) mod art_file;
 pub(super) mod original;
 pub(super) use default_save::start as start_default;
 
+pub(super) struct ExportPanel {
+    window: options_panel::window::Window<'static>,
+    // A direct region export owns independent pixels, not the initiating pin.
+    stamp: Option<super::display_snapshot::Stamp>,
+}
+
 use super::file_dialog::Guard as Dialog;
 
 fn snapshot_if_current(
@@ -75,6 +81,7 @@ impl Drop for ExportJob {
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
     if state.export.borrow().is_some()
+        || state.modals.export_open()
         || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
     {
         return;
@@ -109,7 +116,6 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
     let stem = super::export_naming::suggested(state)
         .and_then(|s| s.strip_suffix(".png").map(str::to_owned))
         .unwrap_or_else(|| "Otter_export".to_owned());
-    let default_dir = default_export_directory();
     let preference = match options_panel::preference::Preference::current() {
         Ok(value) => value,
         Err(error) => {
@@ -117,43 +123,60 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
             return;
         }
     };
-    let app = || match state.resolved_display.borrow().as_ref() {
+    let app = match state.resolved_display.borrow().as_ref() {
         Some(frame) => frame.naming.as_ref().map(|n| n.app.clone()),
         None => state.canvas.borrow().source_naming().map(|n| n.app.clone()),
     };
     let zoom = super::pin_export_zoom::snapshot(state);
-    let choice = match options_panel::choose_remembered(
-        hwnd,
-        source,
-        stem,
-        default_dir,
-        &preference,
-        &app,
-        zoom,
-        Some(&state.appearance),
-    ) {
+    match options_panel::window::open(hwnd, state, source, stem, &preference, app, zoom) {
+        Ok(window) => {
+            state.export_panel.replace(Some(ExportPanel {
+                window,
+                stamp: Some(stamp),
+            }));
+        }
+        Err(error) => {
+            if IsWindow(Some(hwnd)).as_bool() {
+                report(hwnd, &error.to_string());
+            }
+        }
+    }
+}
+
+pub(super) unsafe fn settle_panel(hwnd: HWND, state: &State) {
+    if !state
+        .export_panel
+        .borrow()
+        .as_ref()
+        .is_some_and(|p| !p.window.bound())
+    {
+        return;
+    }
+    let Some(ExportPanel { window, stamp }) = state.export_panel.take() else {
+        return;
+    };
+    if !state.lifetime.owns(hwnd) || state.session_end.paused() {
+        return;
+    }
+    let choice = match window.finish() {
         Ok(Some(choice)) => choice,
         Ok(None) => return,
         Err(e) => {
-            if IsWindow(Some(hwnd)).as_bool() {
-                report(hwnd, &e.to_string());
-            }
+            report(hwnd, &e.to_string());
             return;
         }
     };
-    if !IsWindow(Some(hwnd)).as_bool() {
-        return;
-    }
     if !choice.format.accepts(&choice.path) {
         report(hwnd, crate::ui_text::text("export-extension-mismatch"));
         return;
     }
-    if state.inline_text.borrow().is_some()
-        || !stamp.matches(
-            &state.canvas.borrow(),
-            state.resolved_display.borrow().as_ref(),
-        )
-    {
+    if stamp.is_some_and(|stamp| {
+        state.inline_text.borrow().is_some()
+            || !stamp.matches(
+                &state.canvas.borrow(),
+                state.resolved_display.borrow().as_ref(),
+            )
+    }) {
         report(hwnd, crate::ui_text::text("export-document-changed"));
         return;
     };
@@ -187,7 +210,7 @@ pub(super) unsafe fn capture_dialog(
     image: super::image::Image,
 ) -> windows::core::Result<()> {
     use windows::{core::Error, Win32::Foundation::E_FAIL};
-    if state.export.borrow().is_some() {
+    if state.export.borrow().is_some() || state.modals.export_open() {
         return Err(Error::new(
             E_FAIL,
             crate::ui_text::text("export-start-busy"),
@@ -201,20 +224,19 @@ pub(super) unsafe fn capture_dialog(
         opacity: 1.0,
         style: Default::default(),
     };
-    if let Some(choice) = options_panel::choose_remembered(
+    let window = options_panel::window::open(
         hwnd,
+        state,
         source,
         "Otter_capture".into(),
-        default_export_directory(),
         &preference,
-        &|| None,
         None,
-        Some(&state.appearance),
-    )? {
-        if IsWindow(Some(hwnd)).as_bool() {
-            spawn(hwnd, state, move || choice.commit());
-        }
-    }
+        None,
+    )?;
+    state.export_panel.replace(Some(ExportPanel {
+        window,
+        stamp: None,
+    }));
     Ok(())
 }
 

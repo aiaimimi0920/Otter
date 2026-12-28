@@ -97,12 +97,22 @@ impl Controls {
         on: bool,
         custom_bg: bool,
     ) {
-        use super::super::layout::{place_dlu, place_hwnd_dlu};
-        place_dlu(h, TOGGLE, 16, card_y + 3, 116, 24, true);
-        place_dlu(h, super::super::remember::ID, 136, card_y + 5, 68, 20, true);
+        use super::super::layout::{place_dlu, place_hwnd_dlu, ACTION_H, BEAUTIFY_HEADER_H};
+        let row_y = card_y + (BEAUTIFY_HEADER_H - ACTION_H) / 2;
+        place_dlu(h, TOGGLE, 16, row_y, 116, ACTION_H, true);
+        place_dlu(
+            h,
+            super::super::remember::ID,
+            136,
+            row_y,
+            68,
+            ACTION_H,
+            true,
+        );
         place_dlu(h, NOTE, 0, 0, 0, 0, false);
 
-        let sy = card_y + 34;
+        let body_y = card_y + BEAUTIFY_HEADER_H;
+        let sy = body_y + 4;
         place_dlu(h, BACKGROUND_LABEL, 16, sy + 2, 72, 11, on);
         place_dlu(h, FIRST_COLOR, 120, sy, 16, 14, on && custom_bg);
         place_dlu(h, LAST_COLOR, 139, sy, 16, 14, on && custom_bg);
@@ -111,13 +121,13 @@ impl Controls {
             place_dlu(h, BG_BASE + i, 16 + i * 21, sy + 16, 19, 15, on);
         }
 
-        let ry = card_y + 67;
+        let ry = body_y + 37;
         place_dlu(h, RATIO_LABEL, 16, ry, 188, 10, on);
         let rx = [(17, 38), (57, 35), (94, 35), (131, 35), (168, 35)];
         for (i, (x, w)) in rx.into_iter().enumerate() {
             place_dlu(h, RATIO_BASE + i as i32, x, ry + 12, w, 14, on);
         }
-        let py = card_y + 98;
+        let py = body_y + 68;
         place_dlu(h, PADDING_LABEL, 16, py, 58, 11, on);
         place_dlu(h, RADIUS_LABEL, 81, py, 58, 11, on);
         place_dlu(h, SHADOW_LABEL, 146, py, 58, 11, on);
@@ -131,12 +141,12 @@ impl Controls {
             sl.shadow.set_visible(on);
         }
 
-        let hy = card_y + 124;
+        let hy = body_y + 94;
         place_dlu(h, HEADER_BASE, 17, hy, 60, 13, on);
         place_dlu(h, HEADER_BASE + 1, 80, hy, 60, 13, on);
         place_dlu(h, HEADER_BASE + 2, 143, hy, 60, 13, on);
 
-        let pry = card_y + 141;
+        let pry = body_y + 111;
         let count = self.presets.slots.len().clamp(1, 6) as i32;
         let gap = 2;
         let cw = (186 - gap * (count - 1)) / count;
@@ -144,7 +154,7 @@ impl Controls {
             let show = on && i < count;
             place_dlu(h, PRESET_BASE + i, 17 + i * (cw + gap), pry, cw, 13, show);
         }
-        place_dlu(h, AUTO_BALANCE, 16, card_y + 157, 130, 14, on);
+        place_dlu(h, AUTO_BALANCE, 16, body_y + 127, 130, 14, on);
     }
 
     pub(in super::super) unsafe fn event(&mut self, h: HWND, id: i32, notify: u16) -> bool {

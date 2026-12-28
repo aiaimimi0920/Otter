@@ -251,6 +251,7 @@ unsafe fn dispatch_with(
     {
         return Some(LRESULT(0));
     }
+    let export = state.modals.export_hotkey(hwnd, command);
     let popup_open = state.modals.has_active_popup();
     let ready = || {
         IsWindow(Some(hwnd)).as_bool()
@@ -274,7 +275,7 @@ unsafe fn dispatch_with(
                 super::capture_input::TUTORIAL => super::shortcut_registry::registered(state)[14],
                 _ => state.global_capture.get(),
             }
-            && IsWindowEnabled(hwnd).as_bool()
+            && (IsWindowEnabled(hwnd).as_bool() || export.is_some())
             && if command == super::capture_input::live::COMMAND {
                 super::capture_input::live::hotkey_available(state)
             } else {

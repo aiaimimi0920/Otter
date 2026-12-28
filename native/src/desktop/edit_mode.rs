@@ -212,7 +212,12 @@ impl Canvas {
             self.selected = Some((index, self.editor.revision()));
             return;
         }
-        if self.pinned && (!self.selection_enabled || self.tool == Tool::Bezier) {
+        // Keep the new curve's handles available without leaving the drawing tool.
+        if self.pinned && self.selection_enabled && self.tool == Tool::Bezier {
+            self.selected = Some((index, self.editor.revision()));
+            return;
+        }
+        if self.pinned && !self.selection_enabled {
             let enabled = self.selection_enabled;
             self.select_tool(Tool::Select);
             self.selection_enabled = enabled;

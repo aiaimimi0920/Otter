@@ -37,6 +37,12 @@ unsafe fn document_for<'a>(
                 }))
     })
 }
+unsafe fn modifiers() -> u32 {
+    u32::from(GetKeyState(VK_MENU.0 as i32) < 0)
+        | (u32::from(GetKeyState(VK_CONTROL.0 as i32) < 0) << 1)
+        | (u32::from(GetKeyState(VK_SHIFT.0 as i32) < 0) << 2)
+        | (u32::from(GetKeyState(VK_LWIN.0 as i32) < 0 || GetKeyState(VK_RWIN.0 as i32) < 0) << 3)
+}
 fn enters_overlay_selection(command: &str) -> bool {
     matches!(
         command,
@@ -56,6 +62,7 @@ impl Application {
     }
     pub(super) unsafe fn translate_extension_shortcuts(&mut self, message: &MSG) -> bool {
         let global = message.message == WM_HOTKEY && message.hwnd.is_invalid();
+        let mut local_ocr = None;
         let (definition, local_document) = if global {
             (
                 self.extension_shortcuts
@@ -63,14 +70,9 @@ impl Application {
                 None,
             )
         } else if matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
-            let Some(definition) = self.extension_shortcuts.local(message.wParam.0 as u32, || {
-                u32::from(GetKeyState(VK_MENU.0 as i32) < 0)
-                    | (u32::from(GetKeyState(VK_CONTROL.0 as i32) < 0) << 1)
-                    | (u32::from(GetKeyState(VK_SHIFT.0 as i32) < 0) << 2)
-                    | (u32::from(
-                        GetKeyState(VK_LWIN.0 as i32) < 0 || GetKeyState(VK_RWIN.0 as i32) < 0,
-                    ) << 3)
-            }) else {
+            let key = message.wParam.0 as u32;
+            let definition = self.extension_shortcuts.local(key, || modifiers());
+            if definition.is_none() && key != u32::from(b'4') {
                 return false;
             };
             let Some(document) = document_for(&self.documents, &self.chrome, message.hwnd) else {
@@ -79,13 +81,21 @@ impl Application {
             if editable(message.hwnd) {
                 return false;
             }
-            (Some(definition), Some(document))
+            // Built-in pin shortcuts must not start a plugin session just because Loom is online.
+            if key == u32::from(b'4') && desktop::display_snapshot::static_pin(&document.state) {
+                local_ocr = match modifiers() {
+                    1 => Some(true),
+                    2 => Some(false),
+                    _ => None,
+                };
+            }
+            (definition, Some(document))
         } else {
             return false;
         };
-        let Some(definition) = definition.cloned() else {
+        if definition.is_none() && local_ocr.is_none() {
             return false;
-        };
+        }
         if !global && message.lParam.0 & (1 << 30) != 0 {
             return true;
         }
@@ -114,6 +124,28 @@ impl Application {
         {
             return global;
         }
+        if let Some(overlay) = local_ocr {
+            let hwnd = document.window.0;
+            *self.extension_shortcuts.target.borrow_mut() = Some(state.unit_id.clone());
+            if !desktop::display_snapshot::static_pin_ready(state)
+                || desktop::extension_commands::busy(state)
+            {
+                return true;
+            }
+            if overlay {
+                if let Err(error) = desktop::edit_mode::execute(hwnd, state, true) {
+                    eprintln!("native-ocr-shortcut-mode: {error}");
+                } else {
+                    desktop::local_ocr_job::toggle_overlay(hwnd, state);
+                }
+            } else {
+                desktop::local_ocr_job::start_copy(hwnd, state);
+            }
+            return true;
+        }
+        let Some(definition) = definition.cloned() else {
+            return false;
+        };
         let Some(catalog) = &self.extension_shortcuts.catalog else {
             return global;
         };

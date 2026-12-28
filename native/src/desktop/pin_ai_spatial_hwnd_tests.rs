@@ -31,7 +31,7 @@ use windows::Win32::{
         WindowsAndMessaging::{
             GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
             PeekMessageW, SendMessageW, GWL_EXSTYLE, MSG, PM_NOREMOVE, SW_SHOWNORMAL,
-            WDA_EXCLUDEFROMCAPTURE, WM_QUIT, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_QUIT, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         },
     },
 };
@@ -162,7 +162,16 @@ fn spatial_ai_hwnds_yellow_hover_highlight_and_multi_pin_picker_commit_cleanly()
                 );
                 let mut affinity = 0;
                 GetWindowDisplayAffinity(comp_hwnd, &mut affinity).unwrap();
-                assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+                assert_eq!(affinity, WDA_NONE.0);
+            }
+        }
+        let panel = st.pin_ai_spatial.borrow().panel.as_ref().unwrap().hwnd();
+        for expected in [WDA_EXCLUDEFROMCAPTURE, WDA_NONE] {
+            crate::desktop::capture_protection::toggle(hwnd1, st);
+            for h in [panel, comp_hwnd] {
+                let mut affinity = 0;
+                GetWindowDisplayAffinity(h, &mut affinity).unwrap();
+                assert_eq!(affinity, expected.0);
             }
         }
         let _ = windows::Win32::Graphics::Gdi::UpdateWindow(comp_hwnd);

@@ -132,8 +132,19 @@ fn pinned_bezier_commit_selects_new_curve_but_ordinary_shape_keeps_its_creation_
         assert!(c.pointer_up(point(15.0, 15.0)));
         assert_eq!(c.editor.elements().len(), count + 1);
         if tool == Tool::Bezier {
-            assert_eq!(c.tool, Tool::Select);
+            assert_eq!(c.tool, Tool::Bezier);
             assert_eq!(c.selected_index(), Some(count));
+            let first = c.editor.elements()[count].points.clone();
+            assert!(c.pointer_down(point(10.0, 65.0)));
+            assert!(c.pointer_up(point(90.0, 65.0)));
+            assert_eq!(c.tool, Tool::Bezier);
+            assert_eq!(c.selected_index(), Some(count + 1));
+            let handle = c.editor.elements()[count + 1].points[1];
+            assert!(c.pointer_down(handle));
+            assert!(c.pointer_up(point(handle.x, handle.y - 15.0)));
+            assert_eq!(c.editor.elements().len(), count + 2);
+            assert_ne!(c.editor.elements()[count + 1].points[1], handle);
+            assert_eq!(c.editor.elements()[count].points, first);
         } else {
             assert_eq!(c.tool, tool);
             assert_eq!(c.selected_index(), None);

@@ -135,10 +135,7 @@ impl Controls {
 
     pub(super) fn style_for(&self, id: i32) -> Option<Style> {
         match id {
-            TOGGLE => Some(Style::SwitchCard {
-                on: self.enabled,
-                note: crate::ui_text::text("beautify-collapsed-note"),
-            }),
+            TOGGLE => Some(Style::Switch { on: self.enabled }),
             AUTO_BALANCE => Some(Style::InlineSwitch {
                 on: self.auto_balance,
             }),

@@ -138,6 +138,12 @@ impl Canvas {
             });
             return true;
         }
+        if self.pinned && self.tool == Tool::Bezier && self.selected_index().is_some() {
+            if self.begin_path_handle(point) {
+                return true;
+            }
+            self.selected = None;
+        }
         if self.tool == Tool::Magnifier && self.begin_magnifier_reselect(point) {
             return true;
         }

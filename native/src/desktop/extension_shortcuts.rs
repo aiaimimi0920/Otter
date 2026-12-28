@@ -108,8 +108,18 @@ impl Owner {
                 break;
             }
             let id = self.next;
-            self.next += 1; // Never reuse IDs; queued old WM_HOTKEY messages must not match new commands.
+            // Never reuse IDs; queued old WM_HOTKEY messages must not match new commands.
+            self.next += 1;
+            // A global registration would swallow the pin's local OCR keystroke before dispatch.
+            let built_in_ocr = definition.chord.key == u32::from(b'4')
+                && matches!(definition.chord.modifiers, 1 | 2)
+                && matches!(
+                    definition.command.as_str(),
+                    super::extension_command_route::OCR
+                        | super::extension_command_route::OCR_OVERLAY
+                );
             let registered = definition.global
+                && !built_in_ocr
                 && match change(id, definition.chord, true) {
                     Ok(()) => true,
                     Err(e) => {

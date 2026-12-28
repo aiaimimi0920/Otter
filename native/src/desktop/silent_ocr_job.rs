@@ -1,5 +1,4 @@
-//! Zero-pin background OCR job: prefers authorized Loom OCR when online, seamlessly falling back
-//! to zero-install offline Windows Runtime OCR (`Windows.Media.Ocr`) when Loom is absent or offline.
+//! Zero-pin OCR uses Windows locally. A plugin catalog alone never opts a capture into Loom.
 use super::{
     capability_job::Source,
     image::Image,
@@ -63,9 +62,14 @@ pub(super) fn is_busy() -> bool {
 }
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State, image: Image, origin: POINT) {
-    start_with_source(hwnd, state, image, origin, || {
-        Source::Discovery(crate::loom_discovery::Config::from_env())
-    });
+    start_with_sequence(
+        hwnd,
+        state,
+        image,
+        origin,
+        GetClipboardSequenceNumber(),
+        || None,
+    );
 }
 
 pub(super) unsafe fn start_card(hwnd: HWND, state: &State, image: Image, origin: POINT, id: u64) {
@@ -76,25 +80,8 @@ pub(super) unsafe fn start_card(hwnd: HWND, state: &State, image: Image, origin:
         origin,
         Some(id),
         GetClipboardSequenceNumber(),
-        || Source::Discovery(crate::loom_discovery::Config::from_env()),
+        || None,
         default_native_ocr,
-    );
-}
-
-pub(super) unsafe fn start_with_source(
-    hwnd: HWND,
-    state: &State,
-    image: Image,
-    origin: POINT,
-    make_source: impl FnOnce() -> Source,
-) {
-    start_with_sequence(
-        hwnd,
-        state,
-        image,
-        origin,
-        GetClipboardSequenceNumber(),
-        make_source,
     );
 }
 
@@ -121,7 +108,7 @@ unsafe fn start_with_sequence(
     image: Image,
     origin: POINT,
     sequence: u32,
-    make_source: impl FnOnce() -> Source,
+    make_source: impl FnOnce() -> Option<Source>,
 ) {
     start_with_runner(
         hwnd,
@@ -142,7 +129,7 @@ unsafe fn start_with_runner(
     origin: POINT,
     card: Option<u64>,
     sequence: u32,
-    make_source: impl FnOnce() -> Source,
+    make_source: impl FnOnce() -> Option<Source>,
     run_native: impl FnOnce(&Image, bool, &AtomicBool) -> Result<Option<String>, NativeOcrError>
         + Send
         + 'static,
@@ -153,7 +140,7 @@ unsafe fn start_with_runner(
     }
     let catalog = state.extensions.borrow().snapshot.clone();
     let use_loom = catalog.as_ref().is_some_and(|c| client::is_supported(c));
-    let loom_target = if use_loom {
+    let loom_target = if let Some(source) = use_loom.then(make_source).flatten() {
         let Some(target) = super::document_state::new_unit_id()
             .ok()
             .and_then(|id| Target::new(id.as_str(), 1).ok())
@@ -161,7 +148,7 @@ unsafe fn start_with_runner(
             warn(hwnd, card, "toast-ocr-failed");
             return;
         };
-        Some((make_source(), catalog.expect("checked"), target))
+        Some((source, catalog.expect("checked"), target))
     } else {
         None
     };

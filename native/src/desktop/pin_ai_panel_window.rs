@@ -137,7 +137,6 @@ impl BottomAiPanel {
         route.hwnd.set(hwnd);
         let raw = Rc::into_raw(route.clone());
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
 
         if let Ok(tip) = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -323,7 +322,7 @@ impl BottomAiPanel {
             }
             self.route.region_key.set((w, h_px, dpi));
         }
-        let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+        crate::desktop::capture_protection::inherit(owner, h)?;
 
         let mut old = RECT::default();
         let was_vis = IsWindowVisible(h).as_bool();

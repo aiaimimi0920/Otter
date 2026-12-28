@@ -38,6 +38,12 @@ fn unchanged_binding_keeps_registration_but_replacement_and_revocation_retire_ol
     })
     .unwrap();
     assert!(o.bindings.is_empty());
+    o.sync_with(
+        Some(snapshot(crate::desktop::extension_command_route::OCR)),
+        |_, _, _| panic!("the official OCR plugin must not reserve Ctrl+4 globally"),
+    )
+    .unwrap();
+    assert!(o.local(b'4' as u32, || 2).is_some());
 }
 #[test]
 fn failed_registration_is_not_claimed_global_and_failed_unregistration_cannot_keep_a_route() {

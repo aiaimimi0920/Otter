@@ -171,21 +171,17 @@ fn pin_export_panel_splits_flat_pixels_and_reports_exact_partial_commit() {
         // Nextest process isolation; restore environment for direct binary invocations as well.
         let previous = std::env::var_os("OTTER_NATIVE_PROFILE_DIR");
         std::env::set_var("OTTER_NATIVE_PROFILE_DIR", dir.join("profile"));
-        let owner = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("STATIC"),
-            w!("Synthetic export owner"),
-            WS_POPUP,
-            0,
-            0,
-            16,
-            16,
-            None,
-            None,
-            None,
-            None,
+        let initial = State::new(None, true).unwrap();
+        *initial.canvas.borrow_mut() =
+            desktop::edit_properties::redaction_output_tests::fixture_sized(true, 64, 2501);
+        let doc = desktop::document_window::DocumentWindow::create(
+            desktop::workspace_window_fixture::register(),
+            initial,
+            false,
         )
         .unwrap();
+        let owner = doc.window.0;
+        let state = &doc.state;
         for (horizontal, conflict) in [(false, true), (true, false)] {
             let (w, h) = if horizontal { (2501, 64) } else { (64, 2501) };
             let canvas =
@@ -194,7 +190,6 @@ fn pin_export_panel_splits_flat_pixels_and_reports_exact_partial_commit() {
                 export::dimensions(canvas.image.as_ref().unwrap(), Some(&canvas.editor)).unwrap(),
                 (w, h)
             );
-            let state = State::new(None, true).unwrap();
             *state.canvas.borrow_mut() = canvas;
             let out = dir.join(if conflict { "collision" } else { "success" });
             std::fs::create_dir(&out).unwrap();
@@ -205,7 +200,16 @@ fn pin_export_panel_splits_flat_pixels_and_reports_exact_partial_commit() {
             DEST.set(Some(out.clone()));
             let timer = SetTimer(Some(owner), 0x5350, 20, Some(drive));
             assert_ne!(timer, 0);
-            context_menu::execute(owner, &state, context_menu::EXPORT).unwrap();
+            context_menu::execute(owner, state, context_menu::EXPORT).unwrap();
+            while state.modals.export_open() {
+                let mut msg = MSG::default();
+                assert!(GetMessageW(&mut msg, None, 0, 0).0 > 0);
+                if !state.modals.translate_export(&msg) {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                desktop::export_job::settle_panel(owner, state);
+            }
             KillTimer(Some(owner), timer).unwrap();
             assert!(DEST.take().is_none());
             let job = state.export.borrow_mut().take().unwrap();
@@ -240,7 +244,7 @@ fn pin_export_panel_splits_flat_pixels_and_reports_exact_partial_commit() {
                 assert!(!part(4).exists());
             }
         }
-        DestroyWindow(owner).unwrap();
+        drop(doc);
         if let Some(v) = previous {
             std::env::set_var("OTTER_NATIVE_PROFILE_DIR", v)
         } else {

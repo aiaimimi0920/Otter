@@ -4,8 +4,8 @@ Quick reference for the current main branch; older downloads follow their own re
 
 Static pins can [copy a local flattened PNG path](features/DESKTOP_CAPTURE_EDIT_EXPORT.md) for a CLI without sending the image to a service.
 
-OCR and translation use shortcut bindings supplied by Loom's capability catalog, not built-in
-features available without installation. Loom actions depend on current device authorization,
+Local static pins and silent screen OCR use Windows OCR without Loom authorization.
+Translation and explicit Loom actions depend on current device authorization,
 the capability catalog, and installed capabilities.
 
 | Feature | Controls |
@@ -31,7 +31,7 @@ the capability catalog, and installed capabilities.
 | Beautify | The `Ctrl+S` export dialog previews effects as thumbnails, including the first-slot **Adaptive frosted backdrop** extracted from the image's own colors alongside preset gradients, solid/transparent frames, and custom colors. Saving the image does not remember its beautify style for the next export. |
 | Pin editing | `Ctrl+E` for unified 8-handle region crop & outward canvas expansion, strip cut, and strip insert (with desktop expansion ghost and borderless live side preview), `90°` CCW/CW lossless rotation next to flip in `⚙ Pin settings`, Spotlight (0–90% dimming + 0–48 px depth-of-field background blur), brush, text, shapes, blur, mosaic and opaque redaction; `Ctrl+Z`/`Ctrl+Y` to undo/redo |
 | Parameters and nodes | With a pin focused, `Tab` opens parameters and `Shift+1` opens the Art menu. `F6` enters/leaves the endpoint strip; use `Tab`/arrow keys within it, `Ctrl+Enter` to connect valid endpoints, and `F2` to focus the corresponding public parameter. |
-| OCR and translation | With the required authorization, `Ctrl+4`/`Ctrl+5` execute commands and `Alt+4`/`Alt+5` toggle results; silent screen OCR (`capture.ocr`, tray, or `Ctrl+T` in region selection) recognizes a region directly into the clipboard with a corner toast and optional `[Pin image]` fallback. |
+| OCR and translation | `Ctrl+4` copies recognized text and `Alt+4` toggles local OCR on static pins. With authorization, `Ctrl+5` runs translation and `Alt+5` toggles results. Silent screen OCR (`capture.ocr`, tray, or `Ctrl+T` in region selection) recognizes a region directly into the clipboard with a corner toast and optional `[Pin image]` fallback. |
 | Save and export | `Ctrl+S` saves; in browse/pan mode, hold `Shift` and drag a pin out to export a PNG copy (or drag any pin in a `Ctrl`-selected group of 2–32 static pins to batch-export all selected PNGs with a stacked count preview); silent quick-save (`capture.quick-save` or `Ctrl+S` in region selection) writes an incremented PNG directly to `saved/` without a dialog or temporary pin and offers one-click `[Locate file]`. |
 | Projection | Select authorized devices in pin settings and confirm sending. QR/link sharing has separate LAN v1 and public account v2 paths; neither is a fallback for the other. |
 

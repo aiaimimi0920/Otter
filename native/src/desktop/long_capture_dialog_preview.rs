@@ -64,8 +64,7 @@ fn apply_matte(pixels: &mut [u8], width: u32, export_matte: Option<bool>) {
         let even = ((x / 8) + (y / 8)).is_multiple_of(2);
         let [b, g, r] = match (export_matte, even) {
             (Some(true), _) => [255; 3],
-            (Some(false), true) => [0x24, 0x1c, 0x18],
-            (Some(false), false) => [0x31, 0x26, 0x20],
+            (Some(false), _) => [0x24, 0x1c, 0x18],
             (None, true) => [208; 3],
             (None, false) => [168; 3],
         };
@@ -165,7 +164,7 @@ mod tests {
         let dark = export_preview(source.clone(), false).unwrap();
         let jpeg = export_preview(source.clone(), true).unwrap();
         assert_eq!(&dark.pixels[..4], &[18, 14, 62, 255]);
-        assert_eq!(&dark.pixels[32..36], &[24, 19, 66, 255]);
+        assert_eq!(&dark.pixels[32..36], &dark.pixels[..4]);
         assert_eq!(&jpeg.pixels[..4], &[127, 127, 177, 255]);
         assert_eq!(&source.pixels[..4], &[0, 0, 50, 128]);
     }

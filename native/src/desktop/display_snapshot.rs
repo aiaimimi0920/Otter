@@ -37,15 +37,17 @@ pub(super) fn ready(s: &super::State) -> bool {
 }
 
 /// Shared local-pin admission; each output decides which views it can composite.
+pub(super) fn static_pin(s: &super::State) -> bool {
+    let c = s.canvas.borrow();
+    c.pinned && !c.live_pin && !s.is_art() && s.resolved_display.borrow().is_none()
+}
+
 pub(super) fn static_pin_ready(s: &super::State) -> bool {
     let c = s.canvas.borrow();
-    c.pinned
-        && !c.live_pin
-        && !s.is_art()
+    static_pin(s)
         && c.minified.is_none()
         && c.image.is_some()
         && !s.group_locked.get()
-        && s.resolved_display.borrow().is_none()
         && !s.file_dialog.get()
         && !s.modals.blocked()
         && ready(s)

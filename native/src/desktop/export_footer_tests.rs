@@ -11,6 +11,7 @@ use windows::Win32::{
 };
 
 thread_local! {
+    static HOST: RefCell<Option<std::rc::Rc<crate::desktop::State>>> = const { RefCell::new(None) };
     static OWNER: Cell<HWND> = Cell::new(HWND::default());
     static DRIVEN: Cell<bool> = const { Cell::new(false) };
     static START: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
@@ -42,6 +43,14 @@ unsafe extern "system" fn observe(
 
 unsafe fn exercise(h: HWND) {
     let action = ACTION.get();
+    let host = HOST.with_borrow(|host| host.clone().unwrap());
+    assert!(host.modals.blocked());
+    let mut selected = None;
+    crate::desktop::global_capture::dispatch_primary_for_test(OWNER.get(), &host, |cmd| {
+        selected = Some(cmd);
+    });
+    assert_eq!(selected, Some(crate::desktop::capture_input::DEFAULT));
+    assert!(!host.modals.has_active_popup());
     // The dialog manager assigns the first tab stop after WM_INITDIALOG returns.
     assert_eq!(
         GetFocus(),
@@ -118,7 +127,7 @@ unsafe extern "system" fn drive(_: HWND, _: u32, timer: usize, _: u32) {
     }) {
         let _ = KillTimer(None, timer);
         FAILURE.replace(Some(error));
-        let _ = EndDialog(h, 0);
+        window::close(h);
     }
 }
 
@@ -170,6 +179,10 @@ unsafe fn replay(action: i32, light: bool) {
     }
     profile.install_startup_tool_profiles(&doc);
     DRIVEN.set(false);
+    let host = std::rc::Rc::new(crate::desktop::State::new(None, false).unwrap());
+    host.modals.register(&host.file_dialog);
+    crate::desktop::global_capture::update(&host, true, |_, _| Ok(())).unwrap();
+    HOST.replace(Some(host.clone()));
     OWNER.set(owner.0);
     START.set(Some(std::time::Instant::now()));
     let timer = SetTimer(None, 0, 10, Some(drive));
@@ -183,7 +196,11 @@ unsafe fn replay(action: i32, light: bool) {
         &|| None,
         None,
         Some(&profile),
+        Some(&host),
     );
+    HOST.replace(None);
+    crate::desktop::global_capture::update(&host, false, |_, _| Ok(())).unwrap();
+    assert!(!host.modals.export_open());
     let _ = KillTimer(None, timer);
     LAST_DIR.with_borrow_mut(|slot| *slot = None);
     if let Some(error) = FAILURE.take() {

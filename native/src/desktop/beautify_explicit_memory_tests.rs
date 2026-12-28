@@ -136,6 +136,7 @@ unsafe fn open(
         &|| None,
         None,
         Some(&shared),
+        None,
     )
     .unwrap();
     (choice, worker.join().unwrap())

@@ -180,6 +180,56 @@ fn popup_menu_scope_admits_capture_hotkey_without_host_restore_while_real_modal_
         }
         assert_eq!(fired, [crate::desktop::capture_input::DEFAULT]);
         assert!(!state.file_dialog.get());
+        {
+            use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+            let export = crate::desktop::Window(
+                CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    w!("STATIC"),
+                    w!("export"),
+                    WS_POPUP,
+                    -32000,
+                    -32000,
+                    1,
+                    1,
+                    Some(window.0),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            );
+            let _ = EnableWindow(window.0, false);
+            let _ = ShowWindow(export.0, SW_SHOWNOACTIVATE);
+            let scope = state.modals.enter_export(export.0);
+            let capture = || {
+                let mut received = None;
+                dispatch_with(
+                    window.0,
+                    &state,
+                    WM_HOTKEY,
+                    WPARAM(ID as usize),
+                    LPARAM(((KEY << 16) | MOD_CONTROL.0) as isize),
+                    |cmd| received = Some(cmd),
+                );
+                assert!(!state.modals.has_active_popup());
+                received
+            };
+            assert_eq!(capture(), Some(crate::desktop::capture_input::DEFAULT));
+            trigger(window.0, &state, |_| panic!("live capture during export"));
+            let file = crate::desktop::file_dialog::Guard::begin(&state.file_dialog).unwrap();
+            assert_eq!(capture(), None);
+            drop(file);
+            let nested = crate::desktop::file_dialog::Guard::begin(&state.capture_active).unwrap();
+            assert_eq!(capture(), None);
+            drop(nested);
+            let _ = EnableWindow(export.0, false);
+            assert_eq!(capture(), None);
+            drop(scope);
+            assert!(!state.capture_active.get());
+            assert!(!state.modals.export_open());
+            let _ = EnableWindow(window.0, true);
+        }
         update(&state, false, |_, _| Ok(())).unwrap();
     }
 }

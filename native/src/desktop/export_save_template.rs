@@ -36,6 +36,8 @@ pub(super) const QUALITY_VALUE: i32 = 354;
 pub(super) const PREVIEW_EXTENT: i32 = 355;
 
 pub(super) const MODAL_W: i32 = 384;
+pub(super) const ACTION_H: i32 = 16;
+pub(super) const BEAUTIFY_HEADER_H: i32 = ACTION_H + 2 * 5;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct LayoutFlags {
@@ -59,7 +61,7 @@ pub(super) struct CardLayout {
 pub(super) fn compute(flags: LayoutFlags) -> CardLayout {
     let c1_h = (if flags.lossy { 68 } else { 40 }) + flags.zoom_height;
     let beautify_y = 30 + c1_h + 5;
-    let c2_h = if flags.beautify { 174 } else { 30 };
+    let c2_h = BEAUTIFY_HEADER_H + if flags.beautify { 144 } else { 0 };
     let wm_y = beautify_y + c2_h + 5;
     let c3_h = if flags.lsb_hint { 50 } else { 25 };
     let dest_y = wm_y + c3_h;
@@ -76,7 +78,7 @@ pub(super) fn compute(flags: LayoutFlags) -> CardLayout {
         ],
         dividers: [
             if flags.beautify {
-                [16, beautify_y + 30, 188]
+                [16, beautify_y + BEAUTIFY_HEADER_H, 188]
             } else {
                 [0, 0, 0]
             },
@@ -167,7 +169,7 @@ pub(super) unsafe fn apply_accordion(
     place_dlu(hwnd, FILE_EDIT_ID, 16, dy + 5, 188, 16, true);
     place_dlu(hwnd, DIR_LABEL_ID, 0, 0, 0, 0, false);
     place_dlu(hwnd, DIR_EDIT_ID, 16, dy + 24, 138, 16, true);
-    place_dlu(hwnd, BROWSE_ID, 158, dy + 24, 46, 16, true);
+    place_dlu(hwnd, BROWSE_ID, 158, dy + 24, 46, ACTION_H, true);
     if flags.long {
         place_dlu(hwnd, SPLIT_LABEL_ID, 16, dy + 45, 136, 12, true);
         place_dlu(hwnd, SPLIT_COMBO_ID, 156, dy + 43, 48, 80, true);
@@ -273,7 +275,7 @@ pub(super) unsafe fn draw_button(
 pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result<()> {
     use crate::desktop::modal_shell;
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-    SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+    crate::desktop::capture_protection::inherit(GetWindow(hwnd, GW_OWNER)?, hwnd)?;
     panel.footer.bind(hwnd)?;
     panel.zoom.create(hwnd)?;
     let buttons: Vec<i32> = [

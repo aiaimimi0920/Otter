@@ -351,7 +351,10 @@ The same UI-thread projection updates the port and group painters, progress noti
   the effect node’s own overlays. The protected modeless observer retains flattened
   pixels independently of both source HWNDs; no Loom execution or clipboard is involved.
 
-- Manual export applies optional DirectWrite glyph outlines to the flattened,
+- The document owns its export panel; only the source window is disabled. The main
+  message pump publishes screenshot pins without closing the panel, and validates
+  a committed pin export against the original display stamp after the callback returns.
+  Manual export applies optional DirectWrite glyph outlines to the flattened,
   decorated WIC bitmap. A draft shares one clock sample across watermark preview
   and encoding. The residual lens measures and blind-decodes bounded preview
   pixels off the UI thread; its PSNR and CRC result do not predict the final

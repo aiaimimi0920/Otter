@@ -116,7 +116,7 @@ pub(super) unsafe fn confirm(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
                 draft: panel.preview.draft(),
                 path,
             });
-            let _ = EndDialog(hwnd, 1);
+            super::window::close(hwnd);
         }
         Err(msg) => {
             panel.custom_status = Some(msg.to_owned());

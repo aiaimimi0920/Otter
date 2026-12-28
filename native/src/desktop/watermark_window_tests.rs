@@ -77,7 +77,14 @@ unsafe fn drive(tid: u32, owner: isize, pass: usize) {
         );
         let mut affinity = WINDOW_DISPLAY_AFFINITY::default();
         GetWindowDisplayAffinity(window, &mut affinity.0).unwrap();
-        assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE);
+        assert_eq!(
+            affinity,
+            if window == dialog {
+                WDA_NONE
+            } else {
+                WDA_EXCLUDEFROMCAPTURE
+            }
+        );
 
         use windows::Win32::Graphics::Gdi::*;
         let prop = w!("Otter.Export.Light");
@@ -365,6 +372,7 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
                 },
                 None,
                 Some(&profile),
+                None,
             );
             crate::ui_text::set_language(prev_lang);
             let picked = picked.unwrap();

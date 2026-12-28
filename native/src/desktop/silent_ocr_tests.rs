@@ -161,7 +161,7 @@ unsafe fn run_peer(
     let (id, server) = serve_ocr_bands(data, replies, quick);
     let out = capture_extension_copy(|| {
         start_with_sequence(doc.window.0, &doc.state, image, origin, 41, || {
-            Source::Fixed(id)
+            Some(Source::Fixed(id))
         });
         test_wait_finished();
         poll_with_sequence(doc.window.0, || 41);
@@ -295,6 +295,21 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
         doc.state.extensions.borrow_mut().snapshot = Some(Arc::new(
             Snapshot::parse(&serde_json::to_vec(&data).unwrap()).unwrap(),
         ));
+        let local = capture_extension_copy(|| {
+            start_with_runner(
+                doc.window.0,
+                &doc.state,
+                sample_image(),
+                origin,
+                None,
+                14,
+                || None,
+                |_, _, _| Ok(Some("LOCAL".into())),
+            );
+            test_wait_finished();
+            poll_with_sequence(doc.window.0, || 14);
+        });
+        assert_eq!(local, vec!["LOCAL\0".encode_utf16().collect::<Vec<u16>>()]);
         let err = vec![Err(("runtime_fault", "OCR inference failed"))];
         assert!(run_peer(&doc, sample_image(), origin, data.clone(), err, false).is_empty());
         assert_eq!(
@@ -455,7 +470,7 @@ fn silent_ocr_rejects_later_external_copy_without_losing_pin_fallback() {
                     sample_image(),
                     POINT { x: 5, y: 7 },
                     expected,
-                    || Source::Fixed(id),
+                    || Some(Source::Fixed(id)),
                 );
                 test_wait_finished();
                 poll_with_sequence(doc.window.0, || actual);

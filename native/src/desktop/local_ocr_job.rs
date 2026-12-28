@@ -194,7 +194,12 @@ pub(super) fn shutdown() {
     }
 }
 
-/// Toolbar `[T]` action when Loom OCR is unavailable: toggles cached in-place OCR text overlay
+#[cfg(test)]
+pub(super) fn busy() -> bool {
+    JOBS.with_borrow(Jobs::is_active)
+}
+
+/// Static pin `[T]` action: toggles cached in-place OCR text overlay
 /// immediately, or runs offline `Windows.Media.Ocr` and renders selectable text boxes over the pin.
 pub(super) unsafe fn toggle_overlay(hwnd: HWND, state: &State) -> bool {
     if !state.lifetime.owns(hwnd)

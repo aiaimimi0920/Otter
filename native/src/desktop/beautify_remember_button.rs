@@ -24,20 +24,23 @@ use windows::{
 pub(super) const ID: i32 = 317;
 
 #[derive(Default)]
-pub(super) struct Button<'a> {
-    pub profile: Option<&'a Shared>,
+pub(super) struct Button {
+    pub profile: Option<Shared>,
     saving: Option<Receipt>,
     shown: Option<(&'static str, bool)>,
 }
-impl<'a> Button<'a> {
-    pub(super) fn new(profile: Option<&'a Shared>) -> Self {
+impl Button {
+    pub(super) fn new(profile: Option<&Shared>) -> Self {
         Self {
-            profile,
+            profile: profile.cloned(),
             ..Self::default()
         }
     }
     pub(super) fn active(&self) -> bool {
-        self.profile.and_then(Shared::saved_template).is_some()
+        self.profile
+            .as_ref()
+            .and_then(Shared::saved_template)
+            .is_some()
     }
 }
 
@@ -100,7 +103,7 @@ fn snapshot(c: &Controls) -> Option<(BeautifySavedTemplate, bool)> {
 }
 
 pub(super) unsafe fn event(panel: &mut Panel, forget: bool) {
-    let Some(profile) = panel.remember.profile else {
+    let Some(profile) = panel.remember.profile.as_ref() else {
         return;
     };
     let saved = profile.saved_template();
@@ -126,7 +129,7 @@ pub(super) unsafe fn event(panel: &mut Panel, forget: bool) {
 }
 
 pub(super) unsafe fn refresh(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
-    let profile = panel.remember.profile;
+    let profile = panel.remember.profile.as_ref();
     if let Some(receipt) = &panel.remember.saving {
         if let Some(result) = profile.and_then(|shared| receipt.poll(shared)) {
             panel.remember.saving = None;

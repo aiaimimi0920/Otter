@@ -127,7 +127,8 @@ fn local_shortcuts_respect_text_input_repeat_capture_and_the_actual_message_owne
             app.extension_shortcuts.target.borrow().as_ref(),
             Some(&app.documents[2].state.unit_id)
         );
-        assert!(desktop::extension_commands::busy(&app.documents[2].state));
+        assert!(!desktop::extension_commands::busy(&app.documents[2].state));
+        assert!(desktop::local_ocr_job::busy());
         drop(child);
         app.shutdown();
     }
@@ -252,10 +253,16 @@ fn local_alt_toggle_routes_from_preview_and_toolbar_and_restores_selection_mode(
             ..Default::default()
         };
         assert!(app.translate_extension_shortcuts(&alt_four));
-        assert_eq!(
-            desktop::extension_commands::requested_command(&app.documents[2].state).as_deref(),
-            Some(desktop::extension_command_route::OCR_OVERLAY)
-        );
+        assert!(!desktop::extension_commands::busy(&app.documents[2].state));
+        assert!(desktop::local_ocr_job::busy());
+        desktop::local_ocr_job::retire(None);
+        app.extensions.shutdown();
+        app.sync_extension_shortcuts();
+        assert!(app.translate_extension_shortcuts(&MSG {
+            hwnd: app.documents[2].panel.0,
+            ..alt_four
+        }));
+        assert!(desktop::local_ocr_job::busy());
         assert_eq!(
             app.documents[2].state.canvas.borrow().tool,
             crate::editor::Tool::Select

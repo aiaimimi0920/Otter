@@ -44,6 +44,8 @@ pub(super) mod preference;
 mod split;
 #[path = "watermark_dialog.rs"]
 pub(super) mod watermark;
+#[path = "export_panel_window.rs"]
+pub(super) mod window;
 #[path = "export_preview.rs"]
 mod worker;
 use crate::desktop::export::watermark::Settings as Mark;
@@ -70,9 +72,9 @@ struct Panel<'a> {
     long: bool,
     before: bool,
     mark: Mark,
-    resolve: &'a dyn Fn() -> Option<String>,
+    resolve: Box<dyn Fn() -> Option<String> + 'a>,
     beautify: beautify::Controls,
-    remember: remember::Button<'a>,
+    remember: remember::Button,
     preview: worker::Preview,
     slider: Option<RangeSlider>,
     quality: u8,
@@ -127,28 +129,31 @@ pub(super) unsafe fn choose_zoom(
         resolve,
         snapshot,
         None,
+        None,
     )
 }
 
-pub(super) unsafe fn choose_remembered(
+#[cfg(test)]
+use window::choose_remembered;
+
+unsafe fn prepare<'a>(
     hwnd: HWND,
     source: Source,
     stem: String,
     default_dir: PathBuf,
     preference: &preference::Preference,
-    resolve: &dyn Fn() -> Option<String>,
+    resolve: impl Fn() -> Option<String> + 'a,
     snapshot: Option<otter_core::export_zoom_policy::PinZoomSnapshot>,
     profile: Option<&crate::desktop::application::appearance::Shared>,
-) -> Result<Option<Choice>> {
+) -> Result<Panel<'a>> {
     let initial_dir = LAST_DIR
         .with_borrow(|d| d.clone())
         .filter(|d| d.is_dir())
         .unwrap_or(default_dir);
     let dimensions = crate::desktop::export::dimensions(&source.image, Some(&source.editor))?;
     let long = dimensions.0.max(dimensions.1) > crate::image_smart_split::THRESHOLD;
-    let tpl = template::template(long);
     let app = std::cell::OnceCell::new();
-    let resolve = || app.get_or_init(resolve).clone();
+    let resolve = move || app.get_or_init(&resolve).clone();
     let init_geom = layout::compute(layout::LayoutFlags {
         long,
         ..Default::default()
@@ -164,7 +169,7 @@ pub(super) unsafe fn choose_remembered(
         long,
         before: false,
         mark: preference.mark.clone(),
-        resolve: &resolve,
+        resolve: Box::new(resolve),
         beautify: remember::initial(
             profile.and_then(crate::desktop::application::appearance::Shared::saved_template),
             profile
@@ -191,21 +196,8 @@ pub(super) unsafe fn choose_remembered(
         fatal: None,
     };
     panel.beautify.request(&mut panel.preview)?;
-    panel.preview.mark(&panel.mark, &resolve);
-    let result = DialogBoxIndirectParamW(
-        None,
-        tpl.as_ptr().cast(),
-        Some(hwnd),
-        Some(procedure),
-        LPARAM(&mut panel as *mut Panel as isize),
-    );
-    if let Some(e) = panel.fatal {
-        return Err(e);
-    }
-    if result == -1 {
-        return Err(windows::core::Error::from_win32());
-    }
-    Ok(panel.value)
+    panel.preview.mark(&panel.mark, &panel.resolve);
+    Ok(panel)
 }
 
 unsafe fn read_field(hwnd: HWND, id: i32) -> String {
@@ -296,7 +288,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     let id = (wp.0 & 0xffff) as i32;
     let notify = ((wp.0 >> 16) & 0xffff) as u16;
     if msg == WM_CLOSE || (msg == WM_COMMAND && id == IDCANCEL.0) {
-        let _ = EndDialog(hwnd, 0);
+        window::close(hwnd);
         return 1;
     }
     let result = (|| -> Result<bool> {
@@ -339,7 +331,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_COMMAND if id == layout::WM_CONFIG_BTN => {
                 if let Some(mark) =
-                    watermark::choose(hwnd, &panel.mark, panel.preview.fork(), panel.resolve)?
+                    watermark::choose(hwnd, &panel.mark, panel.preview.fork(), &panel.resolve)?
                 {
                     panel.mark = mark;
                     refresh_mark(hwnd, panel)?;
@@ -443,7 +435,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         Ok(used) => used as isize,
         Err(e) => {
             panel.fatal = Some(e);
-            let _ = EndDialog(hwnd, 0);
+            window::close(hwnd);
             1
         }
     }

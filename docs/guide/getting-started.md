@@ -35,7 +35,7 @@ to narrow the list.
 
 - This guide uses English control names. Right-click the tray icon and choose **Language / 语言 → English / 简体中文** to change Otter's display language; no capability package is required.
 - Windows 10 or 11 x64. Download the portable ZIP from GitHub Releases, verify its SHA-256, extract it completely and run `otter-native.exe`. Keep `otter_live_hover_hook.dll` in the same directory. The portable EXE is not Authenticode signed; `-internal.zip` files are development builds, not public releases.
-- Capture, pins and annotations work without Loom. OCR, translation and Art require current Loom, installed capabilities and authorization.
+- Capture, pins, annotations and Windows OCR work without Loom. Translation and Art require current Loom, installed capabilities and authorization.
 - Workspace and settings default to `%LOCALAPPDATA%/OtterNative`, separate from historical releases. Use an absolute `OTTER_NATIVE_PROFILE_DIR` for an isolated test profile; do not overwrite a running profile or copy device credentials.
 
 The selection is saved and applied without restarting after active modal operations finish.
@@ -88,12 +88,11 @@ Read more: [brush and Bézier editing](../features/BEZIER_EDITING.md) · [featur
 
 Start Loom, install and enable the required capability packages, and complete Otter's connection and authorization. See [global Loom connection](../features/LOOM_CONNECTION.md) for connection, approval and reconnection details.
 
-With an image selected and a capability catalog providing these bindings (the installed catalog
-and granted permissions determine availability):
+On a local static pin the OCR toolbar button, `Ctrl+4` and `Alt+4` use Windows OCR without Loom authorization. `Ctrl+T` in region selection also recognizes locally. Translation shortcuts depend on installed Loom capabilities and permissions:
 
 | Shortcut | Action |
 | --- | --- |
-| **`Ctrl+4`** | Run the available OCR capability again; copying the complete result also requires clipboard permission. |
+| **`Ctrl+4`** | Recognize locally and copy the full text. |
 | **`Alt+4`** | Toggle OCR results; recognize and display them if none exist. |
 | **`Ctrl+5`** | Translate cached OCR content, recognizing first if needed. |
 | **`Alt+5`** | Toggle translation results, generating the required results on first use. |
@@ -122,7 +121,7 @@ QR-code and link invitations are also supported. Receive them through the tray's
 
 For a **60 fps** region or window recording, direct MP4 writes to bounded local staging. Audio defaults to off without opening an endpoint. Explicit system sound includes playback from all apps, not just the selected window; device errors abort recording. Microphone input is unavailable. Choose the export folder after stopping; cancel to discard without publishing. Direct mode exports the whole MP4. Disable it before recording to trim; GIF and animated WebP also require silence. Missing frames are not filled with duplicates.
 
-- OCR, translation or Art unavailable: check Loom connection and authorization, and whether the corresponding package is installed and enabled.
+- Local OCR unavailable: check the Windows OCR language pack. For translation or Art, check Loom connection and authorization, and whether the corresponding package is installed and enabled.
 - Receiver missing: check both connections, pairing approval and the receiving policy. A connected status does not grant every remote capability.
 - Unexpected shortcut behavior: check whether an image, annotation or text input is selected and whether editing is still active. Follow the current shortcut configuration.
 - Before reporting, search [existing issues](https://github.com/aiaimimi0920/Otter/issues) and follow [ways to contribute](../../CONTRIBUTING.md). Include the version, reproduction steps and sanitized screenshots. Do not upload keys, tokens or private screen content.

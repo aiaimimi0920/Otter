@@ -86,7 +86,7 @@ pub(super) unsafe fn update(hwnd: HWND, p: &mut Panel) -> Result<bool> {
 
 pub(super) unsafe fn refresh_mark(hwnd: HWND, panel: &mut Panel) -> Result<()> {
     sync_invisible_label(hwnd, &panel.mark)?;
-    panel.preview.mark(&panel.mark, panel.resolve);
+    panel.preview.mark(&panel.mark, &panel.resolve);
     panel.custom_status = None;
     panel.settled_size_text = None;
     panel.pending_since = Some(std::time::Instant::now());

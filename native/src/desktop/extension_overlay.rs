@@ -50,8 +50,7 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
         return refresh_language(hwnd, state);
     }
     let local_visual = local_token.and_then(|_| super::local_ocr_job::visible_visual(state));
-    let mut local_inline =
-        local_token.and_then(|_| super::local_ocr_job::active_inline_payload(state));
+    let local_inline = local_token.and_then(|_| super::local_ocr_job::active_inline_payload(state));
     let mut canvas = state.canvas.borrow_mut();
     cache.bake.revoke();
     canvas.translation_preparing = false;
@@ -74,15 +73,10 @@ pub(super) unsafe fn sync(hwnd: HWND, state: &State) -> Result<bool> {
                 if cache.edited_ocr {
                     visuals.retain(|v| v.attachment != "neuro.official/ocr.result");
                 }
-                if !visuals
-                    .iter()
-                    .any(|v| v.plugin == extension_visual::OCR && !v.placeholder)
-                {
-                    if let Some(local) = local_visual {
-                        visuals.push(local);
-                    }
-                } else {
-                    local_inline = None;
+                // A restored plugin attachment must not obscure newly requested local text.
+                if let Some(local) = local_visual {
+                    visuals.retain(|v| v.plugin != extension_visual::OCR);
+                    visuals.push(local);
                 }
                 let retain_rows = cache.edited_ocr
                     && !visuals.iter().any(|v| {

@@ -6,8 +6,48 @@ use super::*;
 use crate::desktop::image::Image;
 use windows::core::w;
 
+unsafe fn check_preview_sampling(owner: HWND) {
+    use windows::Win32::Graphics::Gdi::*;
+    let image = Image {
+        width: 128,
+        height: 64,
+        pixels: [0, 0, 0, 255, 255, 255, 255, 255].repeat(64 * 64).into(),
+    };
+    let margin = (windows::Win32::UI::HiDpi::GetDpiForWindow(owner).max(96) / 12) as i32;
+    let side = 64 + 2 * margin;
+    let output = crate::desktop::capture::synthetic(side, side, |dc| {
+        let mode = GetStretchBltMode(dc);
+        let item = DRAWITEMSTRUCT {
+            hwndItem: owner,
+            hDC: dc,
+            rcItem: RECT {
+                right: side,
+                bottom: side,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        dialog_controls::skin::preview(&item, Some(&image));
+        assert_eq!(GetStretchBltMode(dc), mode);
+        Ok(())
+    })
+    .unwrap();
+    let sample = |x: i32, y: i32| output.pixels[(((y + margin) * side + x + margin) * 4) as usize];
+    // Two opposite pixels must blend instead of collapsing into black bars.
+    assert!((105..=150).contains(&sample(32, 32)), "{}", sample(32, 32));
+    for x in 2..62 {
+        assert_eq!(sample(x, 4), sample(2, 4));
+    }
+}
+
 #[test]
 fn export_save_dialog_initializes_switches_formats_and_confirms() {
+    let mut controls = beautify::Controls::default();
+    for enabled in [false, true] {
+        controls.enabled = enabled;
+        assert!(matches!(controls.style_for(beautify::TOGGLE),
+            Some(crate::desktop::modal_shell::controls::Style::Switch { on }) if on == enabled));
+    }
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let temp_dir =
@@ -31,8 +71,15 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
         )
         .unwrap();
         let tid = windows::Win32::System::Threading::GetCurrentThreadId();
+        check_preview_sampling(owner);
         let owner_raw = owner.0 as isize;
         for pass in 0..4 {
+            let expected = if pass == 1 {
+                WDA_EXCLUDEFROMCAPTURE
+            } else {
+                WDA_NONE
+            };
+            SetWindowDisplayAffinity(owner, expected).unwrap();
             let worker = std::thread::spawn(move || {
                 unsafe extern "system" fn find(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
                     let slot = &mut *(lp.0 as *mut (isize, HWND));
@@ -72,6 +119,9 @@ fn export_save_dialog_initializes_switches_formats_and_confirms() {
                     }
                 }
                 let guard = CloseOnDrop(dialog);
+                let mut affinity = 0;
+                GetWindowDisplayAffinity(dialog, &mut affinity).unwrap();
+                assert_eq!(affinity, expected.0);
                 let visible = |id| IsWindowVisible(GetDlgItem(Some(dialog), id).unwrap()).as_bool();
                 if pass == 3 {
                     assert!(visible(zoom::ORIGINAL));

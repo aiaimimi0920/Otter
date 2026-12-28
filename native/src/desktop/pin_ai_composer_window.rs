@@ -124,7 +124,6 @@ impl ComposerPopup {
         route.hwnd.set(hwnd);
         let raw = Rc::into_raw(route.clone());
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
 
         let edit = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -330,7 +329,7 @@ impl ComposerPopup {
         let r = dip_px(14, dpi);
         let rgn = CreateRoundRectRgn(0, 0, w + 1, h_px + 1, r * 2, r * 2);
         let _ = SetWindowRgn(h, Some(rgn), false);
-        let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+        crate::desktop::capture_protection::inherit(owner, h)?;
         let z = sync_popup_z_above_owner(h, owner);
         let _ = SetWindowPos(
             h,

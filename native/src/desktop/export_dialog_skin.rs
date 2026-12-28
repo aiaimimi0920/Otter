@@ -79,30 +79,21 @@ pub(in crate::desktop) unsafe fn preview(
     inset.rcItem.right -= margin;
     inset.rcItem.bottom -= margin;
     if inset.rcItem.left < inset.rcItem.right && inset.rcItem.top < inset.rcItem.bottom {
-        use crate::desktop::modal_shell::{aa, px, BORDER_CARD};
+        use crate::desktop::modal_shell::{aa, BORDER_CARD};
         let dc = item.hDC;
         let stage = inset.rcItem;
-        let cell = px(item.hwndItem, 8);
         let colors = crate::desktop::modal_shell::theme(item.hwndItem).map(|t| t.colors());
         aa::fill(dc, stage, colors.map_or(0x181c24, |c| c.low));
-        SetDCBrushColor(dc, color(colors.map_or(0x202631, |c| c.line)));
-        for (row, y) in (stage.top..stage.bottom).step_by(cell as usize).enumerate() {
-            for x in (stage.left + if row % 2 == 0 { cell } else { 0 }..stage.right)
-                .step_by((cell * 2) as usize)
-            {
-                FillRect(
-                    dc,
-                    &RECT {
-                        left: x,
-                        top: y,
-                        right: (x + cell).min(stage.right),
-                        bottom: (y + cell).min(stage.bottom),
-                    },
-                    brush,
-                );
-            }
+        // GDI's default reduction combines pixels with a bitwise AND, distorting fine details.
+        let saved = SaveDC(dc);
+        if saved != 0 {
+            SetStretchBltMode(dc, HALFTONE);
+            let _ = SetBrushOrgEx(dc, 0, 0, None);
         }
         crate::desktop::thumbnail_display::paint_pixels(&inset, image);
+        if saved != 0 {
+            let _ = RestoreDC(dc, saved);
+        }
         let frame_rc = RECT {
             left: stage.left - 1,
             top: stage.top - 1,

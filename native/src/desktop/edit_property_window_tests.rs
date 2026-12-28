@@ -262,7 +262,7 @@ fn lazy_property_popup_inherits_capture_protection_and_tracks_later_changes() {
         let f = Fixture::new();
         assert!(neuro_mini_ui::property_window(f.panel.0).is_none());
         crate::desktop::capture_protection::toggle(f.owner.0, &f.state);
-        assert_eq!(f.state.capture_protection.get(), [true; 5]);
+        assert_eq!(f.state.capture_protection.get(), [true; 7]);
         f.state.canvas.borrow_mut().select_tool(Tool::Text);
         refresh(&f.state);
         let prop = neuro_mini_ui::property_window(f.panel.0).unwrap();

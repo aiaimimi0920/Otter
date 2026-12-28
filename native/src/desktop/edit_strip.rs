@@ -143,9 +143,12 @@ fn allowed(state: &State, available: Availability, command: usize) -> bool {
     if command == catalog::OCR as usize {
         return available.allows(0x53)
             && available.allows(super::super::context_menu::COLOR)
-            && (super::super::extension_overlay::available(state, false)
-                || (!super::super::extension_commands::busy(state)
-                    && super::super::display_snapshot::static_pin_ready(state)));
+            && if super::super::display_snapshot::static_pin(state) {
+                !super::super::extension_commands::busy(state)
+                    && super::super::display_snapshot::static_pin_ready(state)
+            } else {
+                super::super::extension_overlay::available(state, false)
+            };
     }
     if command == catalog::TRANSLATE as usize {
         return available.allows(0x53)
@@ -448,7 +451,7 @@ unsafe fn apply_choice(
         let _ = SetPropW(panel, &key(id), Some(HANDLE(command as *mut _)));
     }
     let result = if id == catalog::OCR {
-        if super::super::extension_overlay::available(state, false) {
+        if !super::super::display_snapshot::static_pin(state) {
             super::super::edit_mode::execute(owner, state, true)
                 .and_then(|()| super::super::extension_overlay::toggle(owner, state, false))
         } else {

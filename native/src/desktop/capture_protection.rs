@@ -8,6 +8,12 @@ use windows::{
 
 pub(super) const COMMAND: usize = 0x1046;
 
+pub(super) unsafe fn inherit(owner: HWND, popup: HWND) -> Result<()> {
+    let mut affinity = 0;
+    GetWindowDisplayAffinity(owner, &mut affinity)?;
+    SetWindowDisplayAffinity(popup, WINDOW_DISPLAY_AFFINITY(affinity))
+}
+
 fn apply<const N: usize>(
     state: &Cell<[bool; N]>,
     enabled: bool,
@@ -71,6 +77,13 @@ pub(super) unsafe fn toggle(hwnd: HWND, state: &State) {
 
 unsafe fn set(hwnd: HWND, state: &State, enabled: bool) -> Result<()> {
     super::pin_palette_dock::close(hwnd, state);
+    let ai = state
+        .pin_ai_spatial
+        .try_borrow()
+        .map_err(|_| Error::from(E_ABORT))?;
+    let panel = ai.panel.as_ref().map(|p| p.hwnd()).unwrap_or_default();
+    let composer = ai.composer.as_ref().map(|p| p.hwnd()).unwrap_or_default();
+    drop(ai);
     state.capture_protection_requested.set(enabled);
     let windows = [
         hwnd,
@@ -78,6 +91,8 @@ unsafe fn set(hwnd: HWND, state: &State, enabled: bool) -> Result<()> {
         state.parameters_ui.capture_window(),
         neuro_mini_ui::property_window(state.tool_panel.get()).unwrap_or_default(),
         super::pin_settings::window(state).unwrap_or_default(),
+        panel,
+        composer,
     ];
     apply(&state.capture_protection, enabled, |index, value| {
         if index >= 2 && windows[index].is_invalid() {
@@ -106,14 +121,14 @@ fn next_target<const N: usize>(actual: [bool; N], requested: bool) -> bool {
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 pub(super) unsafe fn smoke(hwnd: HWND, state: &State) -> Result<()> {
     set(hwnd, state, true)?;
-    if state.capture_protection.get() != [true; 5] {
+    if state.capture_protection.get() != [true; 7] {
         return Err(Error::new(
             E_FAIL,
             "Capture protection enable state mismatch",
         ));
     }
     set(hwnd, state, false)?;
-    if state.capture_protection.get() != [false; 5] {
+    if state.capture_protection.get() != [false; 7] {
         return Err(Error::new(
             E_FAIL,
             "Capture protection disable state mismatch",

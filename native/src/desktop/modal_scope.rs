@@ -3,11 +3,30 @@ use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
+use windows::Win32::{
+    Foundation::HWND,
+    UI::{
+        Input::KeyboardAndMouse::IsWindowEnabled,
+        WindowsAndMessaging::{GetWindow, IsWindowVisible, GW_OWNER},
+    },
+};
 
 #[derive(Clone, Default)]
 pub(super) struct Scope {
     flags: Rc<RefCell<Vec<Weak<Cell<bool>>>>>,
     popup: Rc<Cell<Option<usize>>>,
+    export: Rc<Cell<Option<(HWND, usize)>>>,
+}
+
+pub(super) struct ExportGuard {
+    scope: Scope,
+    _active: Rc<Cell<bool>>,
+}
+
+impl Drop for ExportGuard {
+    fn drop(&mut self) {
+        self.scope.export.set(None);
+    }
 }
 
 pub(super) struct PopupGuard {
@@ -22,6 +41,52 @@ impl Drop for PopupGuard {
 }
 
 impl Scope {
+    pub fn export_open(&self) -> bool {
+        self.export.get().is_some()
+    }
+
+    pub fn enter_export(&self, dialog: HWND) -> ExportGuard {
+        // The selector's guards unwind as soon as this window opens. Only the
+        // export's own gate can be exempted, never a subsequent file dialog.
+        let active = Rc::new(Cell::new(true));
+        self.register(&active);
+        self.export
+            .set(Some((dialog, Rc::as_ptr(&active) as usize)));
+        ExportGuard {
+            scope: self.clone(),
+            _active: active,
+        }
+    }
+
+    pub unsafe fn translate_export(
+        &self,
+        msg: &windows::Win32::UI::WindowsAndMessaging::MSG,
+    ) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        self.export.get().is_some_and(|(h, _)| {
+            (WM_KEYFIRST..=WM_KEYLAST).contains(&msg.message)
+                && (msg.hwnd == h || IsChild(h, msg.hwnd).as_bool())
+                && IsDialogMessageW(h, msg).as_bool()
+        })
+    }
+
+    pub unsafe fn export_hotkey(&self, hwnd: HWND, command: usize) -> Option<PopupGuard> {
+        let (dialog, flag) = self.export.get()?;
+        if !matches!(
+            command,
+            super::capture_input::DEFAULT | super::capture_input::FROZEN
+        ) || !IsWindowVisible(dialog).as_bool()
+            || !IsWindowEnabled(dialog).as_bool()
+            || !(IsWindowEnabled(hwnd).as_bool() || GetWindow(dialog, GW_OWNER).ok() == Some(hwnd))
+        {
+            return None;
+        }
+        Some(PopupGuard {
+            popup: self.popup.clone(),
+            previous: self.popup.replace(Some(flag)),
+        })
+    }
+
     pub fn register(&self, flag: &Rc<Cell<bool>>) {
         let mut flags = self.flags.borrow_mut();
         flags.retain(|flag| flag.strong_count() != 0);

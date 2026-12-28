@@ -2,6 +2,10 @@
 use super::*;
 use crate::desktop;
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[path = "export_capture_window_tests.rs"]
+mod export_capture_window_tests;
+
 impl Application {
     pub(in crate::desktop) unsafe fn run(
         mut self,
@@ -273,7 +277,21 @@ impl Application {
     }
 
     pub(super) unsafe fn dispatch_local_message(&mut self, message: &MSG) {
-        if self.record_studio.translate(message) || desktop::sop_review_window::translate(message) {
+        self.route_local_message(message);
+        // Both keyboard translation and normal dispatch can finish an export.
+        // Consume the draft only after Win32 returns, before processing exit.
+        if self.modals.export_open() {
+            for doc in &self.documents {
+                desktop::export_job::settle_panel(doc.window.0, &doc.state);
+            }
+        }
+    }
+
+    unsafe fn route_local_message(&mut self, message: &MSG) {
+        if self.modals.translate_export(message)
+            || self.record_studio.translate(message)
+            || desktop::sop_review_window::translate(message)
+        {
             return;
         }
         if self.intercept_spatial_ai_picker(message) {
