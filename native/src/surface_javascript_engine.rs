@@ -2,7 +2,7 @@
 use crate::surface_javascript_wire::{self as wire, Command, Output};
 use rquickjs::{Context, Function, Module, Object, Persistent, Promise, Runtime};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io,
     rc::Rc,
     sync::{
@@ -26,6 +26,9 @@ macro_rules! mark {
 // Pass factories only as arguments into private closures; never expose state/nodes or host bridges on globalThis.
 // Build-time `js_bootstrap` strips comments and insignificant whitespace while asserting identical lexical tokens.
 const BOOTSTRAP: &str = include_str!(concat!(env!("OUT_DIR"), "/surface_javascript_bootstrap.js"));
+// A self-renewing Promise chain can exhaust the heap before the clock expires,
+// leaving only a detached rejection and an apparently successful empty queue.
+const MAX_PROMISES: usize = 16_384;
 #[cfg(test)]
 const RAW_BOOTSTRAP: &str = include_str!(concat!(
     env!("OUT_DIR"),
@@ -38,6 +41,7 @@ pub(super) struct Engine {
     runtime: Runtime,
     origin: Instant,
     deadline: Arc<AtomicU64>,
+    promises: Rc<Cell<usize>>,
     mounted: bool,
     geometry: Rc<RefCell<geometry::Geometry>>,
     canvas: Rc<RefCell<canvas::Store>>,
@@ -52,8 +56,18 @@ impl Engine {
         let origin = Instant::now();
         let deadline = Arc::new(AtomicU64::new(250_000));
         let clock = deadline.clone();
+        let promises = Rc::new(Cell::new(0usize));
+        let count = promises.clone();
+        runtime.set_promise_hook(Some(Box::new(move |_, kind, _, _| {
+            // QuickJS only emits Before for thenable assimilation, not every .then().
+            if matches!(kind, rquickjs::promise::PromiseHookType::Init) {
+                count.set(count.get().saturating_add(1));
+            }
+        })));
+        let allocated = promises.clone();
         runtime.set_interrupt_handler(Some(Box::new(move || {
-            origin.elapsed().as_micros() >= u128::from(clock.load(Ordering::Relaxed))
+            allocated.get() > MAX_PROMISES
+                || origin.elapsed().as_micros() >= u128::from(clock.load(Ordering::Relaxed))
         })));
         let context = Context::full(&runtime).map_err(|_| wire::invalid())?;
         let geometry = Rc::new(RefCell::new(geometry::Geometry::default()));
@@ -104,6 +118,7 @@ impl Engine {
             runtime,
             origin,
             deadline,
+            promises,
             mounted: false,
             geometry,
             canvas,
@@ -149,6 +164,8 @@ impl Engine {
             viewport,
             Instant::now() + std::time::Duration::from_millis(250),
         )?;
+        // One allowance across all callbacks and service round trips in this command.
+        self.promises.set(0);
         self.deadline.store(
             (self.origin.elapsed().as_micros() as u64).saturating_add(250_000),
             Ordering::Relaxed,
@@ -317,20 +334,21 @@ impl Engine {
         Err(wire::invalid())
     }
     fn drain_jobs(&self) -> io::Result<()> {
-        if !self.runtime.is_job_pending() {
-            return Ok(());
-        }
         // QuickJS polls the runtime interrupt handler during the drain. Reject late
         // completion too, even when a Promise caught the interrupt as a rejection.
         let expired = || {
-            self.origin.elapsed().as_micros() >= u128::from(self.deadline.load(Ordering::Relaxed))
+            self.promises.get() > MAX_PROMISES
+                || self.origin.elapsed().as_micros()
+                    >= u128::from(self.deadline.load(Ordering::Relaxed))
         };
         if expired() {
             return Err(wire::invalid());
         }
-        self.context
-            .with(|ctx| ctx.drain_jobs())
-            .map_err(|_| wire::invalid())?;
+        if self.runtime.is_job_pending() {
+            self.context
+                .with(|ctx| ctx.drain_jobs())
+                .map_err(|_| wire::invalid())?;
+        }
         if expired() {
             return Err(wire::invalid());
         }

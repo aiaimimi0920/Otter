@@ -68,6 +68,24 @@ fn timer_model_intrinsic_poisoning_does_not_reach_private_queue() {
     );
 }
 #[test]
+fn timer_engine_promise_limit_spans_checkpoints_even_when_finish_empties_queue() {
+    let engine = Engine::new().unwrap();
+    let queue = || {
+        engine.context.with(|ctx| {
+            ctx.eval::<(), _>("Promise.resolve().then(() => {}); void 0")
+                .unwrap();
+        })
+    };
+    engine.promises.set(MAX_PROMISES - 2);
+    queue();
+    engine.drain_jobs().unwrap();
+    assert_eq!(engine.promises.get(), MAX_PROMISES);
+    queue();
+    engine.context.with(|ctx| ctx.drain_jobs()).unwrap();
+    assert!(!engine.runtime.is_job_pending());
+    assert!(engine.drain_jobs().is_err());
+}
+#[test]
 fn timer_engine_microtasks_cancel_later_callback_and_do_not_run_raf_early() {
     let mut engine = Engine::new().unwrap();
     let first = engine.apply(Command::Mount { source: r#"NeuroSurface.define({mount({root}){
@@ -76,6 +94,7 @@ fn timer_engine_microtasks_cancel_later_callback_and_do_not_run_raf_early() {
       cancelled=setTimeout(()=>root.textContent+='bad',0);setTimeout(()=>root.textContent+='z',0);
     }});"#.into(), snapshot: serde_json::json!({"scene":{"id":"root","type":"column"}}), resources: serde_json::json!({}) }, None).unwrap();
     assert!(first.timer_delay_ms.is_some() && first.animation_pending);
+    engine.promises.set(MAX_PROMISES);
     let frame = engine.apply(Command::TimerTick, None).unwrap();
     assert_eq!(frame.scene["children"][0]["props"]["text"], "amz");
     assert!(frame.animation_pending && frame.timer_delay_ms.is_some());
