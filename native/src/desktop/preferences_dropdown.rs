@@ -8,7 +8,7 @@ use super::{
         LINE, PANEL, SIGNAL, SIGNAL_LINE, SIGNAL_SOFT, TEXT,
     },
 };
-use std::sync::Once;
+use std::{cell::Cell, sync::Once};
 use windows::{
     core::{w, BOOL},
     Win32::{
@@ -36,11 +36,12 @@ struct PopupState {
     form: neuro_mini_ui::form::Form,
     items: Vec<String>,
     selected: usize,
-    hover: Option<usize>,
+    hover: Cell<Option<usize>>,
+    fonts: Fonts,
     dpi: u32,
-    pressed_inside: bool,
-    chosen: Option<usize>,
-    done: bool,
+    pressed_inside: Cell<bool>,
+    chosen: Cell<Option<usize>>,
+    done: Cell<bool>,
 }
 
 impl PopupState {
@@ -80,15 +81,16 @@ pub(super) unsafe fn choose(
     }
     register_class();
     let dpi = form.dpi();
-    let mut state = Box::new(PopupState {
+    let state = Box::new(PopupState {
         form,
         items: items.to_vec(),
         selected: selected.min(items.len() - 1),
-        hover: Some(selected.min(items.len() - 1)),
+        hover: Cell::new(Some(selected.min(items.len() - 1))),
+        fonts: Fonts::create(dpi),
         dpi,
-        pressed_inside: false,
-        chosen: None,
-        done: false,
+        pressed_inside: Cell::new(false),
+        chosen: Cell::new(None),
+        done: Cell::new(false),
     });
     let pad = state.pad();
     let row_h = state.row_h();
@@ -118,7 +120,7 @@ pub(super) unsafe fn choose(
         (anchor_screen.top - gap - h).max(work.top + gap)
     };
 
-    let raw = &mut *state as *mut PopupState;
+    let raw = std::ptr::from_ref(&*state);
     let Ok(hwnd) = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         CLASS,
@@ -162,7 +164,7 @@ pub(super) unsafe fn choose(
         sample(hwnd, dpi, state.form.theme());
     }
     let mut msg = MSG::default();
-    while active.get() && !state.done && IsWindow(Some(hwnd)).as_bool() {
+    while active.get() && !state.done.get() && IsWindow(Some(hwnd)).as_bool() {
         let res = GetMessageW(&mut msg, None, 0, 0);
         if res.0 <= 0 {
             if res.0 == 0 {
@@ -170,7 +172,7 @@ pub(super) unsafe fn choose(
             }
             break;
         }
-        if !active.get() || state.done {
+        if !active.get() || state.done.get() {
             if msg.hwnd != hwnd {
                 *deferred = Some(msg);
             }
@@ -210,7 +212,7 @@ pub(super) unsafe fn choose(
                 // The outer modal loop dispatches this *before* the next queued mouse-up.
                 // Waiting until handle_select returns also avoids recursive dropdown loops.
                 *deferred = outside_click(msg, owner, anchor_screen);
-                state.done = true;
+                state.done.set(true);
                 continue;
             }
             _ => {}
@@ -221,7 +223,7 @@ pub(super) unsafe fn choose(
     if IsWindow(Some(hwnd)).as_bool() {
         let _ = DestroyWindow(hwnd);
     }
-    state.chosen
+    state.chosen.get()
 }
 
 fn outside_click(msg: MSG, owner: HWND, anchor: RECT) -> Option<MSG> {
@@ -268,9 +270,8 @@ fn only_current_anchor_is_consumed_and_other_clicks_keep_original_message() {
     }
 }
 
-unsafe fn dismiss(hwnd: HWND, state: &mut PopupState) {
-    if !state.done {
-        state.done = true;
+unsafe fn dismiss(hwnd: HWND, state: &PopupState) {
+    if !state.done.replace(true) {
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
     }
 }
@@ -294,11 +295,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
         return LRESULT(1);
     }
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut PopupState;
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const PopupState;
     if ptr.is_null() {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    let state = &mut *ptr;
+    let state = &*ptr;
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
@@ -315,7 +316,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_NCDESTROY => {
             let _ = KillTimer(Some(hwnd), 1);
-            state.done = true;
+            state.done.set(true);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return LRESULT(0);
         }
@@ -343,17 +344,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 dwHoverTime: 0,
             };
             let _ = TrackMouseEvent(&mut tme);
-            state.pressed_inside = true;
+            state.pressed_inside.set(true);
             let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
-            state.hover = state.hit(y);
+            state.hover.set(state.hit(y));
             let _ = InvalidateRect(Some(hwnd), None, false);
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
             let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
             let next = state.hit(y);
-            if next != state.hover {
-                state.hover = next;
+            if next != state.hover.replace(next) {
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE,
@@ -366,40 +366,40 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_MOUSELEAVE => {
-            state.pressed_inside = false;
-            state.hover = None;
+            state.pressed_inside.set(false);
+            state.hover.set(None);
             let _ = InvalidateRect(Some(hwnd), None, false);
             return LRESULT(0);
         }
         WM_LBUTTONUP => {
-            if !state.pressed_inside {
+            if !state.pressed_inside.get() {
                 return LRESULT(0);
             }
             let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
             if let Some(idx) = state.hit(y) {
-                state.chosen = Some(idx);
+                state.chosen.set(Some(idx));
             }
-            state.done = true;
+            state.done.set(true);
             return LRESULT(0);
         }
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
             if vk == VK_ESCAPE.0 {
-                state.done = true;
+                state.done.set(true);
             } else if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
-                state.chosen = state.hover.or(Some(state.selected));
-                state.done = true;
+                state.chosen.set(state.hover.get().or(Some(state.selected)));
+                state.done.set(true);
             } else if vk == VK_UP.0 {
-                let cur = state.hover.unwrap_or(state.selected);
-                state.hover = Some(if cur == 0 {
+                let cur = state.hover.get().unwrap_or(state.selected);
+                state.hover.set(Some(if cur == 0 {
                     state.items.len() - 1
                 } else {
                     cur - 1
-                });
+                }));
                 let _ = InvalidateRect(Some(hwnd), None, false);
             } else if vk == VK_DOWN.0 {
-                let cur = state.hover.unwrap_or(state.selected);
-                state.hover = Some((cur + 1) % state.items.len());
+                let cur = state.hover.get().unwrap_or(state.selected);
+                state.hover.set(Some((cur + 1) % state.items.len()));
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             return LRESULT(0);
@@ -441,7 +441,7 @@ unsafe fn paint(hwnd: HWND, state: &PopupState, hdc: HDC) {
                 bottom: pad + (i as i32 + 1) * row_h,
             };
             let is_sel = i == state.selected;
-            let is_hot = state.hover == Some(i);
+            let is_hot = state.hover.get() == Some(i);
             if is_sel {
                 fill_stroke_rr(
                     rt,
@@ -465,7 +465,7 @@ unsafe fn paint(hwnd: HWND, state: &PopupState, hdc: HDC) {
         }
         let _ = rt.EndDraw(None, None);
     });
-    let fonts = Fonts::create(dpi);
+    let fonts = &state.fonts;
     for (i, label) in state.items.iter().enumerate() {
         let trc = RECT {
             left: pad + px(dpi, 10),

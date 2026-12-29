@@ -109,9 +109,24 @@ fn pin_dialog(key: VIRTUAL_KEY, shift: bool, field: u16, from_button: bool) {
             lParam: LPARAM(1),
             ..Default::default()
         };
-        if !tool_panel::translate(&doc.state, &msg) {
-            DispatchMessageW(&msg);
+        let dispatch = || {
+            if !tool_panel::translate(&doc.state, &msg) {
+                DispatchMessageW(&msg);
+            }
+        };
+        if shift {
+            use crate::shortcut_policy::{Chord, CTRL, SHIFT};
+            dispatch();
+            assert!(!doc.state.loom_mcp_worker.requested());
+            doc.state.shortcut_policy.borrow_mut().set_chord(
+                "pin.copy-mcp",
+                Some(Chord {
+                    key: b'L',
+                    modifiers: CTRL | SHIFT,
+                }),
+            );
         }
+        dispatch();
         let _ = KillTimer(None, timer);
         if shift {
             assert!(!OPENED.get());
@@ -120,8 +135,16 @@ fn pin_dialog(key: VIRTUAL_KEY, shift: bool, field: u16, from_button: bool) {
             assert!(OPENED.get(), "shortcut did not open its visible dialog");
         }
         let menu = super::super::context_menu::build(&doc.state).unwrap();
-        let item = if shift { PUSH } else { PRINT };
-        assert_ne!(GetMenuState(menu.0, item as u32, MF_BYCOMMAND), u32::MAX);
+        let tree = crate::native_menu::snapshot(menu.0).unwrap();
+        let (index, command, hint) = if shift {
+            (1, PUSH, "\tCtrl+Shift+L")
+        } else {
+            (3, PRINT, "\tCtrl+P")
+        };
+        let sub = tree[index].children.as_ref().unwrap();
+        assert!(sub
+            .iter()
+            .any(|i| i.command == command && i.label.ends_with(hint)));
         assert!(
             !doc.state.file_dialog.get(),
             "dialog guard was not released"

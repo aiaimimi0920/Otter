@@ -9,7 +9,8 @@ impl Cascade {
     ) -> Result<(super::super::layout::Layout, usize, SIZE)> {
         let gallery = path.len() == 1 && self.galleries.contains_key(&path[0]);
         let height = (work.bottom - work.top).max(1);
-        let layout = super::super::layout::Layout {
+        let mut layout = super::super::layout::Layout {
+            separators: 0,
             columns: if gallery { 3 } else { 1 },
             row: (if gallery {
                 self.row * 80 / 28
@@ -22,27 +23,45 @@ impl Cascade {
         let limit = if gallery {
             5
         } else if self.tray_mode {
-            available.min(64)
+            64
         } else {
-            12
+            20
         };
-        let count = self.items(path).len();
-        let rows = count
+        let items = self.items(path);
+        let count = items.len();
+        let mut rows = count
             .div_ceil(layout.columns)
-            .clamp(1, limit.min(available));
+            .clamp(1, available.min(limit));
+        if !gallery && count <= limit {
+            for (index, item) in items.iter().enumerate() {
+                if item.separator {
+                    layout.separators |= 1u64 << index;
+                }
+            }
+            if layout.height(count) <= height {
+                rows = count.max(1);
+            } else {
+                layout.separators = 0;
+            }
+        }
         let desired = if gallery {
-            self.width * 248 / 320
+            self.gallery_width
         } else if self.slim {
             Panel::preferred_slim_width(self.owner, &self.rows(path, 0, count, None))?
         } else {
             Panel::preferred_width(self.owner, &self.rows(path, 0, count, None))?.max(self.width)
         };
+        let scroll = if !gallery && rows < count {
+            (layout.row / 3).clamp(6, 24)
+        } else {
+            0
+        };
         Ok((
             layout,
             rows * layout.columns,
             SIZE {
-                cx: desired.min(work.right - work.left),
-                cy: rows as i32 * layout.row,
+                cx: (desired + scroll).min(work.right - work.left),
+                cy: layout.height(rows),
             },
         ))
     }

@@ -186,7 +186,9 @@ command does not guarantee inference; check the translation model separately.
 
 - **Copy PNG path** writes a managed local file and copies its path. This action
   does not upload anything. An application with file access may still read it.
-- **Send to Loom MCP** (`Ctrl+Shift+L`) previews a flattened PNG. Check the
+- **More copy → Copy MCP reference** requests a reference without opening a push
+  dialog. It has no default shortcut. Set one under **Shortcuts → Pin operations**.
+- The separate **Send to Loom MCP** dialog previews a flattened PNG. Check the
   selected local or certificate-pinned remote Loom, retention, optional note
   and optional verified OCR. Edited pixels invalidate stale OCR evidence.
   Cancel before confirmation to send no image. Pairing is **not** consent.

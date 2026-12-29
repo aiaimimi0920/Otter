@@ -252,41 +252,60 @@ fn preferences_focus_window_routes_edit_and_button_keys_on_both_pages_and_sheets
         )
         .unwrap();
         let root = s.hwnd;
-        let save = s.host.edits[EditSlot::NameSave as usize];
+        let save = s.host.borrow().edits[EditSlot::NameSave as usize];
         assert!(press(&mut s, VK_TAB, false));
         assert_eq!(GetFocus(), save);
         assert!(!press(&mut s, VK_SPACE, false));
         assert!(press(&mut s, VK_TAB, false));
-        assert_eq!(GetFocus(), s.host.edits[EditSlot::NameDrag as usize]);
+        assert_eq!(
+            GetFocus(),
+            s.host.borrow().edits[EditSlot::NameDrag as usize]
+        );
         assert!(press(&mut s, VK_TAB, true));
         assert_eq!(GetFocus(), save);
         for _ in 0..32 {
-            if GetFocus() == s.host.edits[EditSlot::VaultTemplate as usize] {
+            if GetFocus() == s.host.borrow().edits[EditSlot::VaultTemplate as usize] {
                 break;
             }
             assert!(press(&mut s, VK_TAB, false));
         }
-        assert_eq!(GetFocus(), s.host.edits[EditSlot::VaultTemplate as usize]);
-        assert!(s.host.state.scroll > 0 && IsWindowVisible(GetFocus()).as_bool());
+        assert_eq!(
+            GetFocus(),
+            s.host.borrow().edits[EditSlot::VaultTemplate as usize]
+        );
+        assert!(s.host.borrow().state.scroll > 0 && IsWindowVisible(GetFocus()).as_bool());
         assert!(press(&mut s, VK_TAB, false));
         assert_eq!(GetFocus(), root);
-        assert_eq!(s.host.key_hit, Some(Hit::VaultFmtPng));
+        assert_eq!(s.host.borrow().key_hit, Some(Hit::VaultFmtPng));
         assert!(press(&mut s, VK_RETURN, false));
         assert_eq!(
-            s.host.state.draft.runtime_prefs.vault_export.format,
+            s.host
+                .borrow()
+                .state
+                .draft
+                .runtime_prefs
+                .vault_export
+                .format,
             VaultImageFormat::Png
         );
-        assert!(!s.host.state.done);
+        assert!(!s.host.borrow().state.done);
         s.focus_page(Page::Network, true);
         assert!(press(&mut s, VK_TAB, false));
-        assert_eq!(GetFocus(), s.host.edits[EditSlot::NetAddress as usize]);
+        assert_eq!(
+            GetFocus(),
+            s.host.borrow().edits[EditSlot::NetAddress as usize]
+        );
         assert!(press(&mut s, VK_TAB, true));
-        assert_eq!(s.host.key_hit, Some(Hit::NetProtoSelect));
+        assert_eq!(s.host.borrow().key_hit, Some(Hit::NetProtoSelect));
         assert!(press(&mut s, VK_SPACE, false));
-        assert_eq!(s.host.pending_popup.take().unwrap().0, Hit::NetProtoSelect);
+        assert_eq!(
+            s.host.borrow_mut().pending_popup.take().unwrap().0,
+            Hit::NetProtoSelect
+        );
 
         s.focus_page(Page::General, true);
         s.host
+            .borrow_mut()
             .handle_hit(root, Hit::BeautifyConfig, RECT::default());
         assert!(matches!(s.poll(), Poll::Open));
         let sheet = s.beautify.as_ref().unwrap().hwnd();
@@ -301,6 +320,7 @@ fn preferences_focus_window_routes_edit_and_button_keys_on_both_pages_and_sheets
         assert!(matches!(s.poll(), Poll::Open));
         assert_eq!(
             s.host
+                .borrow()
                 .state
                 .draft
                 .general
@@ -311,7 +331,9 @@ fn preferences_focus_window_routes_edit_and_button_keys_on_both_pages_and_sheets
             SavedHeader::Windows
         );
 
-        s.host.handle_hit(root, Hit::WmConfig, RECT::default());
+        s.host
+            .borrow_mut()
+            .handle_hit(root, Hit::WmConfig, RECT::default());
         assert!(matches!(s.poll(), Poll::Open));
         let sheet = s.watermark.as_ref().unwrap().hwnd();
         let pattern = GetDlgItem(Some(sheet), WSlot::VisPattern.id()).unwrap();
@@ -324,6 +346,6 @@ fn preferences_focus_window_routes_edit_and_button_keys_on_both_pages_and_sheets
         assert_eq!(GetFocus(), pattern);
         assert!(press(&mut s, VK_RETURN, false));
         assert!(matches!(s.poll(), Poll::Open));
-        assert!(s.watermark.is_none() && s.host.state.draft.watermark.enabled);
+        assert!(s.watermark.is_none() && s.host.borrow().state.draft.watermark.enabled);
     });
 }

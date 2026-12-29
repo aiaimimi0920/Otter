@@ -56,6 +56,11 @@ pub(super) fn prepare(
     {
         return Err("PNG (.png)".into());
     }
+    // Avoid expensive rasterization for an occupied name. commit_new remains
+    // authoritative if another writer publishes after this worker-side check.
+    if path.try_exists().map_err(|e| e.to_string())? {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists).to_string());
+    }
     let plan = session.raster(cancel).map_err(|e| format!("{e:?}"))?;
     let (w, h) = plan.dimensions();
     let staged = Staged::prepare_stream(path, cancel, |file, cancel| {
@@ -124,6 +129,7 @@ mod tests {
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         cancel.store(false, Ordering::Release);
         let publish = prepare(&path, &session, &cancel).unwrap();
+        let race = prepare(&path, &session, &cancel).unwrap();
         assert!(!path.exists());
         publish().unwrap();
         let original = fs::read(&path).unwrap();
@@ -134,7 +140,8 @@ mod tests {
         let info = reader.next_frame(&mut actual).unwrap();
         assert_eq!((info.width, info.height), (512, 291));
         assert_eq!(actual, expected);
-        assert!(prepare(&path, &session, &cancel).unwrap()().is_err());
+        assert!(prepare(&path, &session, &cancel).is_err());
+        assert!(race().is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::remove_file(path).unwrap();

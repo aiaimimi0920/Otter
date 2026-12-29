@@ -207,6 +207,45 @@ fn late_startup_load_merges_new_commits_without_reversing_recency() {
     );
 }
 #[test]
+fn retained_recovery_does_not_disable_later_history_saves() {
+    let fixture = store::fixture::Root::new();
+    let root = fixture.path();
+    let (mut store, mut data) = store::Store::open(root).unwrap();
+    data.color(Color(1, 2, 3), 1);
+    store.save(&data).unwrap();
+    // Renaming a read-only baseline is allowed, retiring it is not.
+    let file = root.join("history.json");
+    let initial = std::fs::read(&file).unwrap();
+    let permissions = file.metadata().unwrap().permissions();
+    let mut readonly = permissions.clone();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&file, readonly).unwrap();
+    data.color(Color(4, 5, 6), 2);
+    store.save(&data).unwrap();
+    let recovery = root
+        .read_dir()
+        .unwrap()
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("history.json.otter-recovery-")
+        })
+        .unwrap()
+        .path();
+    assert_eq!(std::fs::read(&recovery).unwrap(), initial);
+    data.color(Color(7, 8, 9), 3);
+    store.save(&data).unwrap();
+    drop(store);
+    let (_, restored) = store::Store::open(root).unwrap();
+    assert_eq!(restored.colors.len(), 3);
+    assert_eq!(restored.colors[0].hex, "#070809");
+    std::fs::set_permissions(&recovery, permissions).unwrap();
+    std::fs::remove_file(recovery).unwrap();
+}
+
+#[test]
 fn persistent_cache_reopens_excludes_second_writer_and_preserves_conflicting_or_bad_files() {
     let _com = Com::new();
     let fixture = store::fixture::Root::new();

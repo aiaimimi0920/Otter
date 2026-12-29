@@ -52,9 +52,11 @@ pub(super) unsafe extern "system" fn edit_proc(
 ) -> LRESULT {
     if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(edit_proc), id);
+        let host = std::rc::Rc::from_raw(raw as *const NodeHost);
+        host.edit.set(HWND::default());
         return DefSubclassProc(hwnd, msg, wp, lp);
     }
-    let host = &*(raw as *const NodeHost);
+    let host = &*pin_node_inspector_view::retain(raw);
     match msg {
         WM_KEYDOWN if wp.0 == VK_RETURN.0 as usize => {
             commit_inline_edit(host, true);
@@ -85,8 +87,8 @@ pub(super) unsafe fn commit_inline_edit(host: &NodeHost, accept: bool) {
     if !edit.is_invalid() && IsWindow(Some(edit)).as_bool() {
         let _ = ShowWindow(edit, SW_HIDE);
     }
-    if accept {
-        if let (Some((_row_idx, snap, choice_idx)), Some(state)) = (active, active_state(host)) {
+    if accept && !edit.is_invalid() && host.edit.get() == edit {
+        if let Some((_row_idx, snap, choice_idx)) = active {
             let len = GetWindowTextLengthW(edit).max(0) as usize;
             let mut buf = vec![0u16; len + 1];
             let read = if len > 0 {
@@ -96,11 +98,15 @@ pub(super) unsafe fn commit_inline_edit(host: &NodeHost, accept: bool) {
             };
             let text = String::from_utf16_lossy(&buf[..read]);
             let owner = host.owner.get();
-            let _ = snap.submit_texts(owner, state, &[(choice_idx, text)]);
-            tool_panel::refresh(owner);
+            if let Some(state) = active_state(host) {
+                let _ = snap.submit_texts(owner, state, &[(choice_idx, text)]);
+                if host.owner.get() == owner {
+                    tool_panel::refresh(owner);
+                }
+            }
         }
     }
-    if let Ok(parent) = GetParent(edit) {
+    if let Ok(parent) = GetParent(host.edit.get()) {
         let _ = InvalidateRect(Some(parent), None, false);
     }
     host.committing_edit.set(false);
@@ -149,6 +155,9 @@ pub(super) unsafe fn begin_inline_edit(hwnd: HWND, host: &NodeHost, row_idx: usi
     let rc = edit_rect(&layout, row_idx, host.scroll.get(), dpi);
     *host.editing.borrow_mut() = Some((row_idx, params, choice_idx));
     let _ = SetWindowTextW(edit, &HSTRING::from(text));
+    if host.edit.get() != edit {
+        return;
+    }
     let _ = SetWindowPos(
         edit,
         Some(HWND_TOP),
@@ -158,7 +167,13 @@ pub(super) unsafe fn begin_inline_edit(hwnd: HWND, host: &NodeHost, row_idx: usi
         (rc.bottom - rc.top).max(14),
         SWP_SHOWWINDOW,
     );
+    if host.edit.get() != edit {
+        return;
+    }
     let _ = SetFocus(Some(edit));
+    if host.edit.get() != edit {
+        return;
+    }
     SendMessageW(
         edit,
         0x00B1, /* EM_SETSEL */
@@ -199,6 +214,11 @@ pub(super) unsafe extern "system" fn node_proc(
         let _ = RemoveWindowSubclass(hwnd, Some(node_proc), id);
         if raw != 0 {
             let host_rc = std::rc::Rc::from_raw(raw as *const NodeHost);
+            host_rc.state_ptr.set(std::ptr::null());
+            host_rc.owner.set(HWND::default());
+            if GetPropW(host_rc.root, pin_node_inspector_view::CACHED_NODE).0 == hwnd.0 {
+                let _ = RemovePropW(host_rc.root, pin_node_inspector_view::CACHED_NODE);
+            }
             let font = host_rc.edit_font.replace(HFONT::default());
             if !font.is_invalid() {
                 let _ = DeleteObject(font.into());
@@ -210,7 +230,7 @@ pub(super) unsafe extern "system" fn node_proc(
         }
         return DefSubclassProc(hwnd, msg, wp, lp);
     }
-    let host = &*(raw as *const NodeHost);
+    let host = &*pin_node_inspector_view::retain(raw);
     match msg {
         WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
         WM_ERASEBKGND => return LRESULT(1),

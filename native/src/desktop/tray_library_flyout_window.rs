@@ -112,7 +112,25 @@ impl Window {
     pub unsafe fn retarget(&mut self, anchor: RECT, lib: usize, data: Arc<Data>) -> Result<()> {
         let w_dip = width_dip(lib);
         let (work, dpi) = target(anchor, w_dip)?;
-        let (width, height) = {
+        let px = |v| (v * dpi as i32 + 48) / 96;
+        let (width, height) = (px(w_dip), px(390));
+        let b = place(anchor, work, width, height);
+        if b != self.bounds {
+            SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                b.left,
+                b.top,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )?;
+            self.bounds = b;
+        }
+        // No model borrow across synchronous EDIT notifications. Publish the new
+        // library only once all fallible native operations have succeeded.
+        self.search.mount(self.hwnd, lib, dpi, self.lib != lib)?;
+        {
             let mut m = self.model.borrow_mut();
             if self.lib != lib {
                 *m = Model::default();
@@ -129,22 +147,7 @@ impl Window {
                 m.groups.release_capture_state();
                 m.groups.hot = None;
             }
-            (m.px(w_dip), m.px(390))
-        };
-        let b = place(anchor, work, width, height);
-        if b != self.bounds {
-            SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                b.left,
-                b.top,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            )?;
-            self.bounds = b;
         }
-        self.search.mount(self.hwnd, lib, dpi, self.lib != lib)?;
         self.lib = lib;
         self.anchor = anchor;
         Ok(())

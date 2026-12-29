@@ -196,7 +196,7 @@ fn accessibility_visible_slot_cannot_target_a_different_row_after_scroll() {
         Cascade::open(owner.0, (0..40).map(item).collect(), POINT { x: 30, y: 30 }).unwrap();
     let stale = menu.pages[0].panel.accessibility_nodes().remove(0);
     stale.enqueue(Action::Invoke).unwrap();
-    for _ in 0..20 {
+    for _ in 0..=menu.pages[0].visible {
         menu.key(0x28).unwrap();
     }
     assert!(menu.pages[0].first > 0);

@@ -87,7 +87,7 @@ fn two_selected_pins_menu_stitches_only_flat_pixels_into_a_new_pin() {
         let snap = menu::Snapshot::capture(&app, &id);
         assert_eq!(snap.selected_count(), 2);
         let m = crate::desktop::context_menu::Menu(CreatePopupMenu().unwrap());
-        snap.append(m.0).unwrap();
+        snap.append_stitch(m.0).unwrap();
         assert_ne!(
             GetMenuState(m.0, (stitch::BASE + 3) as u32, MF_BYCOMMAND),
             u32::MAX
@@ -178,6 +178,79 @@ fn shake_only_removes_its_own_reason_when_initiator_closes() {
         assert!(!IsWindowVisible(app.documents[2].window.0).as_bool());
         app.shutdown();
     })
+}
+#[test]
+fn pin_context_menu_keeps_stitch_in_image_section_and_layout_after_groups() {
+    use crate::desktop::{context_menu, copy_job, group_lock, pin_palette_dock, reference_ui};
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        crate::ui_text::set_language(crate::ui_text::DisplayLanguage::SimplifiedChinese);
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        let mut app = pins();
+        app.sync_workspace_chrome(true);
+        for multi in [false, true] {
+            if multi {
+                for idx in [1usize, 2] {
+                    app.chrome.select_for_test(app.documents[idx].window.0);
+                }
+            }
+            let state = &app.documents[1].state;
+            // Zoom eligibility needs actual raster geometry, not just a grid preference.
+            let mut view = state.pixel_view.get();
+            view.show_grid = true;
+            state.pixel_view.set(view);
+            let hwnd = app.documents[1].window.0;
+            use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
+            InvalidateRect(Some(hwnd), None, false).ok().unwrap();
+            UpdateWindow(hwnd).ok().unwrap();
+            let snap = menu::Snapshot::capture(&app, &state.unit_id);
+            let m = context_menu::build_with(
+                state,
+                multi,
+                |h| snap.append_stitch(h),
+                |h| snap.append(h),
+            )
+            .unwrap();
+            let tree = crate::native_menu::snapshot(m.0).unwrap();
+            let n = usize::from(multi);
+            assert_eq!(tree.len(), 15 + n);
+            let copy = tree[1].children.as_ref().unwrap();
+            assert_eq!(
+                copy[1].command,
+                crate::desktop::pin_export_zoom::COPY_SCALED_VIEW
+            );
+            assert!(copy[1].label.ends_with("\tCtrl+Shift+C"));
+            assert_eq!(
+                tree.iter()
+                    .enumerate()
+                    .filter_map(|(i, r)| r.separator.then_some(i))
+                    .collect::<Vec<_>>(),
+                [4, 7 + n, 13 + n]
+            );
+            for (index, cmd) in [
+                (0, copy_job::COMMAND),
+                (2, context_menu::EXPORT),
+                (6, pin_palette_dock::COMMAND),
+                (8 + n, reference_ui::SET),
+                (9 + n, group_lock::pin::COMMAND),
+                (11 + n, menu::OPEN_PALETTE),
+                (12 + n, menu::SHAKE_TOGGLE),
+                (14 + n, reference_ui::RECYCLE),
+            ] {
+                assert_eq!(tree[index].command, cmd, "multi={multi}, row={index}");
+            }
+            assert!(tree[10 + n].children.is_some());
+            if multi {
+                assert_eq!(tree[7].command, stitch::BASE + 3);
+                if std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR").is_some() {
+                    use crate::desktop::strip_theme::samples;
+                    let mut children = crate::native_menu::snapshot(m.0).unwrap();
+                    samples::menu(hwnd, "pin-copy", children[1].children.take().unwrap());
+                    samples::menu(hwnd, "pin-save", children[3].children.take().unwrap());
+                    samples::menu(hwnd, "pin", tree);
+                }
+            }
+        }
+    });
 }
 #[test]
 fn pin_context_menu_exposes_all_visible_pins_layout_and_global_pass_through_toggle() {

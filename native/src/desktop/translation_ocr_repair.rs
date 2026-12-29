@@ -81,7 +81,7 @@ impl Repair {
         job.take();
         // An EDIT's remaining timers are also destroyed by HWND teardown.
         unsafe {
-            KillTimer(self.input, TIMER)?;
+            let _ = KillTimer(self.input, TIMER);
         }
         let patch = result.map_err(|_| Error::new(E_FAIL, "OCR repair worker failed"))??;
         let _ = self.ready.set(patch);

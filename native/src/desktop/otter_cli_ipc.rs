@@ -13,7 +13,7 @@ use std::{
     os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex,
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -56,7 +56,7 @@ pub(super) struct PendingRequest {
 pub(super) struct Server {
     stop: Arc<AtomicBool>,
     event: Arc<OwnedHandle>,
-    rx: mpsc::Receiver<PendingRequest>,
+    rx: Arc<Mutex<mpsc::Receiver<PendingRequest>>>,
     thread: Option<JoinHandle<()>>,
 }
 impl Server {
@@ -71,6 +71,8 @@ impl Server {
         let connect = event_handle()?;
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel(1);
+        let rx = Arc::new(Mutex::new(rx));
+        let pending = rx.clone();
         let stopped = stop.clone();
         let done = event.clone();
         let thread = std::thread::Builder::new()
@@ -106,6 +108,12 @@ impl Server {
                             loop {
                                 if !alive() {
                                     connected.store(false, Ordering::Release);
+                                    // The pipe has a single producer. No later command can
+                                    // have entered this slot before serve() returns.
+                                    let _ = pending
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .try_recv();
                                     return Err(timeout());
                                 }
                                 match answer.recv_timeout(Duration::from_millis(100)) {
@@ -133,6 +141,8 @@ impl Server {
     }
     pub(super) fn try_recv(&self) -> Option<PendingRequest> {
         self.rx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
             .try_iter()
             .find(|p| p.connected.load(Ordering::Acquire))
     }
@@ -260,6 +270,21 @@ fn serve(
     let mut output = pipe.io(Some(Instant::now() + IO_TIMEOUT), Some(stop.as_handle()));
     output.write_all(&frame)?;
     // Wait for the client to close after reading. Never use an unbounded FlushFileBuffers.
+    // An oversized sender may still be writing its body. Drain without
+    // allocating from the untrusted length or extending the I/O deadline.
+    let mut scratch = [0; 4096];
+    let mut remaining = if len > MAX_CLI_IPC_BYTES {
+        len.min(4 * MAX_CLI_IPC_BYTES)
+    } else {
+        0
+    };
+    while remaining > 0 {
+        let n = remaining.min(scratch.len());
+        match output.read(&mut scratch[..n]) {
+            Ok(0) | Err(_) => return Ok(()),
+            Ok(n) => remaining -= n,
+        }
+    }
     let _ = output.read(&mut [0]);
     Ok(())
 }

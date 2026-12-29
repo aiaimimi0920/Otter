@@ -37,7 +37,7 @@ impl Search {
             return Ok(());
         }
         if self.edit.is_invalid() {
-            self.edit = CreateWindowExW(
+            let edit = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 w!("EDIT"),
                 None,
@@ -51,7 +51,11 @@ impl Search {
                 None,
                 None,
             )?;
-            side_edit::attach(self.edit)?;
+            if let Err(error) = side_edit::attach(edit) {
+                let _ = DestroyWindow(edit);
+                return Err(error);
+            }
+            self.edit = edit;
             SendMessageW(self.edit, EM_SETLIMITTEXT, Some(WPARAM(256)), None);
         }
         if changed {

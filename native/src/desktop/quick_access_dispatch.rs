@@ -1,6 +1,12 @@
 //! Resolve card actions on the UI thread against the current host and egress policy.
 use super::*;
 use quick_access_dock::{finish_card, Receipt};
+
+// Promotion opens the editor. Every other card action publishes unedited data.
+fn requires_review(action: &DockAction, protected: bool) -> bool {
+    protected && !matches!(action, DockAction::PromoteToPin { .. })
+}
+
 pub(in crate::desktop) unsafe fn poll_application(
     app: &mut Application,
     visible: bool,
@@ -44,12 +50,7 @@ pub(in crate::desktop) unsafe fn poll_application(
             }
             continue;
         };
-        if (protected || doc.state.force_redaction())
-            && !matches!(
-                action,
-                DockAction::PromoteToPin { .. } | DockAction::VaultExport { .. }
-            )
-        {
+        if requires_review(&action, protected || doc.state.force_redaction()) {
             finish_card(id, Receipt::ReviewRequired);
             continue;
         }
@@ -176,6 +177,66 @@ pub(in crate::desktop) unsafe fn poll_application(
         }
     }
     Ok(())
+}
+
+#[test]
+fn quick_access_protected_card_allows_only_editor_promotion() {
+    let id = 1;
+    let origin = POINT::default();
+    let image = || Image {
+        width: 1,
+        height: 1,
+        pixels: vec![255; 4].into(),
+    };
+    let actions = [
+        DockAction::RunOcr {
+            id,
+            origin,
+            image: image(),
+        },
+        DockAction::QuickSave {
+            id,
+            origin,
+            image: image(),
+        },
+        DockAction::CopyImage {
+            id,
+            image: image(),
+            sequence: 1,
+            beautify: false,
+        },
+        DockAction::CopyImage {
+            id,
+            image: image(),
+            sequence: 1,
+            beautify: true,
+        },
+        DockAction::CopyQr {
+            id,
+            text: "sample".into(),
+        },
+        DockAction::VaultExport {
+            id,
+            origin,
+            image: image(),
+            unit: crate::workspace_id::UnitId::parse("qa-test").unwrap(),
+            meta: None,
+        },
+    ];
+    for action in &actions {
+        assert!(requires_review(action, true));
+        assert!(!requires_review(action, false));
+    }
+    let pin = DockAction::PromoteToPin {
+        id,
+        origin,
+        image: image(),
+        center: false,
+        edit: true,
+        meta: None,
+        session_meta: None,
+    };
+    assert!(!requires_review(&pin, true));
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]

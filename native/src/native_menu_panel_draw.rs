@@ -1,8 +1,6 @@
 //! Neuro semantic colors for panels/controls/text; restore GDI state each time, without cross-frame DC ownership.
 use super::*;
 use crate::desktop::chrome_skin as skin;
-#[path = "native_menu_panel_columns.rs"]
-mod columns;
 #[path = "native_menu_panel_gallery.rs"]
 mod gallery;
 use crate::image_thumbnail::draw as thumbnail;
@@ -87,27 +85,28 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
             data.paints.set(data.paints.get().saturating_add(1));
             return;
         }
-        let Some(shortcut_width) = rows.shortcut_width(dc) else {
+        if rows.shortcut_width(dc).is_none() {
             data.failed.set(true);
             return;
-        };
+        }
         let super::text::PaintRows {
             rows, text: texts, ..
         } = &mut *rows;
+        let list = crate::native_menu::layout::Layout {
+            row: data.row_height,
+            columns: 1,
+            separators: data.separators.get(),
+        };
+        let thumbnails = data.thumbnails.get() || rows.iter().any(|r| r.thumbnail.is_some());
         for (index, (row, content)) in rows.iter().zip(texts).enumerate() {
-            let top = index as i32 * data.row_height;
-            if top >= bounds.bottom {
+            let mut rect = list.rect(index, bar.map_or(bounds.right, |bar| bar.track.left));
+            if rect.top >= bounds.bottom {
                 break;
             }
-            let mut rect = RECT {
-                left: 0,
-                top,
-                right: bar.map_or(bounds.right, |bar| bar.track.left),
-                bottom: (top + data.row_height).min(bounds.bottom),
-            };
+            rect.bottom = rect.bottom.min(bounds.bottom);
             if row.separator {
-                rect.top += data.row_height / 2;
-                rect.bottom = rect.top + font::scaled(1, data.dpi).max(1);
+                rect.top += (rect.bottom - rect.top) / 2;
+                rect.bottom = rect.top + 1;
                 fill(dc, &rect, skin::bgr(skin::line()));
                 continue;
             }
@@ -127,7 +126,8 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
                 };
                 fill(dc, &marker, skin::bgr(skin::accent()));
             }
-            let layout = columns::columns_with(rect, data.dpi, shortcut_width, data.slim.get());
+            let layout = columns::Metrics::new(data.dpi, data.slim.get(), thumbnails, row)
+                .columns(rect, content.width);
             let (label, shortcut) = content.parts();
             SelectObject(dc, data.fonts.object(false));
             let bg = if row.focused && row.enabled {
@@ -140,12 +140,12 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
                     data.failed.set(true);
                 }
             } else if row.checked {
-                let mut glyph = [if row.radio {
-                    '●' as u16
+                let color = if row.enabled {
+                    skin::accent()
                 } else {
-                    '✓' as u16
-                }];
-                text(dc, &mut glyph, layout.mark, DT_CENTER | DT_NOPREFIX);
+                    skin::disabled()
+                };
+                draw_check(dc, layout.check, color, data.dpi);
             }
             let ink = SetTextColor(
                 dc,
@@ -174,6 +174,42 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
             text(dc, label, label_rect, DT_LEFT);
         }
         data.paints.set(data.paints.get().saturating_add(1));
+    }
+}
+
+// A geometric tick avoids missing or hairline fallback glyphs in CJK fonts.
+unsafe fn draw_check(dc: HDC, slot: RECT, rgb: u32, dpi: u32) {
+    let d = font::scaled(10, dpi)
+        .min(slot.right - slot.left - 2)
+        .min(slot.bottom - slot.top - 2);
+    if d < 5 {
+        return;
+    }
+    let left = (slot.left + slot.right - d) / 2;
+    let cy = (slot.top + slot.bottom) / 2;
+    let pen = CreatePen(
+        PS_SOLID,
+        font::scaled(2, dpi).max(1),
+        COLORREF(skin::bgr(rgb)),
+    );
+    if !pen.is_invalid() {
+        let old = SelectObject(dc, HGDIOBJ(pen.0));
+        let _ = Polyline(
+            dc,
+            &[
+                POINT { x: left, y: cy },
+                POINT {
+                    x: left + d / 3,
+                    y: cy + d / 3,
+                },
+                POINT {
+                    x: left + d,
+                    y: cy - d / 3,
+                },
+            ],
+        );
+        SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
     }
 }
 

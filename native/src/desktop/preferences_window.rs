@@ -17,6 +17,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Once,
 };
+use std::{cell::RefCell, rc::Rc};
 use windows::{
     core::{w, HSTRING},
     Win32::{
@@ -31,6 +32,14 @@ use windows::{
 
 const CLASS: windows::core::PCWSTR = w!("Otter.PreferencesWindow");
 static REGISTER: Once = Once::new();
+pub(super) type Host = Rc<RefCell<WindowHost>>;
+
+// The HWND and the session each own one reference. Nested destruction must
+// also be able to stop a download while a callback is borrowing the draft.
+struct Binding {
+    host: Host,
+    alive: Arc<AtomicBool>,
+}
 
 pub(super) struct WindowHost {
     pub(super) state: PrefsState,
@@ -81,7 +90,7 @@ pub(super) unsafe fn create_window(
     page: Page,
     anchor: Option<POINT>,
     initial: Draft,
-) -> Option<(HWND, Box<WindowHost>)> {
+) -> Option<(HWND, Host)> {
     register_class();
     let (x, y, w, h, dpi) = initial_bounds(
         owner,
@@ -89,7 +98,7 @@ pub(super) unsafe fn create_window(
         super::preferences_layout::WIN_W,
         super::preferences_layout::WIN_H,
     );
-    let mut host = Box::new(WindowHost::new(page, initial, dpi)?);
+    let shared = Rc::new(RefCell::new(WindowHost::new(page, initial, dpi)?));
     let Ok(hwnd) = CreateWindowExW(
         WS_EX_APPWINDOW,
         CLASS,
@@ -102,11 +111,12 @@ pub(super) unsafe fn create_window(
         None,
         None,
         None,
-        Some(std::ptr::from_mut(&mut *host).cast()),
+        Some(std::ptr::from_ref(&shared).cast()),
     ) else {
         return None;
     };
     // Keep Preferences capturable (WDA_NONE) so users can screenshot Otter's own settings pages.
+    let mut host = shared.borrow_mut();
     host.update_frame(hwnd);
     let corner = DWMWCP_ROUND.0 as u32;
     let _ = DwmSetWindowAttribute(
@@ -127,7 +137,8 @@ pub(super) unsafe fn create_window(
     if (*host).state.page == Page::About && (*host).state.draft.runtime_prefs.auto_update {
         host.start_update(hwnd, None);
     }
-    Some((hwnd, host))
+    drop(host);
+    IsWindow(Some(hwnd)).as_bool().then_some((hwnd, shared))
 }
 
 fn register_class() {
@@ -146,14 +157,35 @@ fn register_class() {
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
         let cs = &*(lp.0 as *const CREATESTRUCTW);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
+        let host = (&*cs.lpCreateParams.cast::<Host>()).clone();
+        let alive = host.borrow().alive.clone();
+        let binding = Box::new(Binding { host, alive });
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(binding) as isize);
         return LRESULT(1);
     }
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowHost;
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Binding;
     if ptr.is_null() {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    let host = &mut *ptr;
+    let shared = (*ptr).host.clone();
+    if msg == WM_NCDESTROY {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        let binding = Box::from_raw(ptr);
+        binding.alive.store(false, Ordering::Release);
+        let _ = KillTimer(Some(hwnd), UPDATE_TIMER);
+    }
+    let Ok(mut guard) = shared.try_borrow_mut() else {
+        // Synchronous EDIT notifications during a programmatic refresh are
+        // not new user edits. Replay focus transitions after the borrow ends.
+        if msg == WM_COMMAND && matches!((wp.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS)
+            || msg == WM_CLOSE
+        {
+            let _ = PostMessageW(Some(hwnd), msg, wp, lp);
+            return LRESULT(0);
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    };
+    let host = &mut *guard;
     if matches!(msg, WM_LBUTTONDOWN | WM_MOUSEWHEEL) && host.key_hit.take().is_some() {
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
@@ -199,13 +231,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_NCDESTROY => {
-            host.alive.store(false, Ordering::Release);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            let _ = KillTimer(Some(hwnd), UPDATE_TIMER);
             host.updates = None;
             host.download_progress = None;
             host.state.done = true;
-            return LRESULT(0);
+            drop(guard);
+            return DefWindowProcW(hwnd, msg, wp, lp);
         }
         WM_TIMER
             if wp.0 == UPDATE_TIMER
@@ -278,23 +308,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                                 | EditSlot::NameClip
                                 | EditSlot::NameTitleLen
                         ) {
-                            host.state.draft.naming.sticker_save_pattern =
-                                host.read_edit(EditSlot::NameSave);
-                            host.state.draft.naming.drag_export_pattern =
-                                host.read_edit(EditSlot::NameDrag);
-                            host.state.draft.naming.clipboard_file_pattern =
-                                host.read_edit(EditSlot::NameClip);
-                            if let Ok(len) = host.read_edit(EditSlot::NameTitleLen).trim().parse() {
-                                host.state.draft.naming.title_max_length = len;
-                            }
-                            host.state.naming_preset_idx =
-                                super::preferences_selects::detect_naming_preset(
-                                    &host.state.draft.naming,
-                                );
-                            if host.state.naming_preset_idx == 0 {
-                                host.state.custom_naming = host.state.draft.naming.clone();
-                            }
-                            host.refresh_naming_preview();
+                            host.naming_changed();
                             let _ = InvalidateRect(Some(hwnd), None, false);
                         } else if slot == EditSlot::VaultDir {
                             host.state.draft.runtime_prefs.vault_export.directory =
@@ -341,6 +355,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             if y < px(host.dpi, HEADER_H) {
+                drop(guard);
                 let _ = ReleaseCapture();
                 super::preferences_dpi::drag(hwnd, x, y);
             }
@@ -428,5 +443,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         _ => {}
     }
+    drop(guard);
     DefWindowProcW(hwnd, msg, wp, lp)
 }

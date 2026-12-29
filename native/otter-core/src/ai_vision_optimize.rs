@@ -300,6 +300,9 @@ fn area_resample_horizontal(
     let scale = f64::from(trim.width) / f64::from(dst_w);
     let src_stride = src_w as usize * 4;
     let dst_stride = dst_w as usize * 4;
+    // Only the first and last samples can have partial coverage. Keep a bounded
+    // span per output column rather than materializing every source weight.
+    let mut spans = Vec::with_capacity(dst_w as usize);
     for dx in 0..dst_w as usize {
         if stop.load(Ordering::Relaxed) {
             return None;
@@ -309,16 +312,25 @@ fn area_resample_horizontal(
         let ix0 = fx0.floor() as usize;
         let ix1 = (fx1.ceil() as usize).min(trim.width as usize);
         let inv = 1.0 / (fx1 - fx0);
-        let weights: Vec<(usize, f32)> = (ix0..ix1)
-            .map(|ix| {
-                let w = ((ix + 1) as f64).min(fx1) - (ix as f64).max(fx0);
-                (trim.x as usize + ix, (w * inv) as f32)
-            })
-            .collect();
-        for row in 0..trim.height as usize {
-            let srow = (trim.y as usize + row) * src_stride;
+        let first = ((((ix0 + 1) as f64).min(fx1) - fx0) * inv) as f32;
+        let last = ((fx1 - (ix1 - 1) as f64) * inv) as f32;
+        spans.push((ix0, ix1, first, inv as f32, last));
+    }
+    for row in 0..trim.height as usize {
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        let srow = (trim.y as usize + row) * src_stride + trim.x as usize * 4;
+        for (dx, &(start, end, first, full, last)) in spans.iter().enumerate() {
             let mut acc = [0.0f32; 4];
-            for &(sx, w) in &weights {
+            for sx in start..end {
+                let w = if sx == start {
+                    first
+                } else if sx + 1 == end {
+                    last
+                } else {
+                    full
+                };
                 let off = srow + sx * 4;
                 acc[0] += pbgra[off] as f32 * w;
                 acc[1] += pbgra[off + 1] as f32 * w;
@@ -332,6 +344,38 @@ fn area_resample_horizontal(
         }
     }
     Some(())
+}
+
+#[test]
+fn horizontal_spans_match_area_weights_for_offset_and_fractional_edges() {
+    let source: Vec<u8> = (0..17 * 6 * 4).map(|i| (i * 79) as u8).collect();
+    for width in 1..=14 {
+        let trim = TrimRect {
+            x: 2,
+            y: 1,
+            width,
+            height: 4,
+        };
+        for out in 1..=width {
+            let mut actual = vec![0; out as usize * 16];
+            area_resample_horizontal(17, &source, trim, out, &mut actual, &AtomicBool::new(false))
+                .unwrap();
+            let scale = width as f64 / out as f64;
+            for (i, value) in actual.into_iter().enumerate() {
+                let x = i / 4 % out as usize;
+                let row = i / 4 / out as usize;
+                let (a, b) = (x as f64 * scale, (x + 1) as f64 * scale);
+                let sum: f32 = (0..width as usize)
+                    .map(|j| {
+                        let span = (b.min((j + 1) as f64) - a.max(j as f64)).max(0.0);
+                        source[((row + 1) * 17 + j + 2) * 4 + i % 4] as f32
+                            * (span * (1.0 / (b - a))) as f32
+                    })
+                    .sum();
+                assert_eq!(value, sum.round() as u8, "{width} -> {out}, byte {i}");
+            }
+        }
+    }
 }
 
 fn area_resample_vertical(

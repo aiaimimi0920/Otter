@@ -72,7 +72,7 @@ pub fn track_live(
         (|_| Ok(foreground), |_| {}),
         update,
         false,
-        320,
+        120,
     )
 }
 
@@ -144,7 +144,7 @@ pub fn track_tray_live(
         ),
         update,
         true,
-        320,
+        120,
     )
 }
 
@@ -176,7 +176,7 @@ fn run_prepared(
         (prepare, ready),
         |_| Ok(()),
         false,
-        320,
+        120,
     )
 }
 

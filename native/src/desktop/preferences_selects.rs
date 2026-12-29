@@ -99,20 +99,21 @@ pub(super) fn with_current<T: Copy + PartialEq>(presets: &[T], current: T) -> Ve
     out
 }
 
-// Caller keeps the Box alive, including through synchronous WM_NCDESTROY.
 pub(super) unsafe fn run(
     hwnd: HWND,
-    host: *mut super::preferences_window::WindowHost,
+    host: &super::preferences_window::Host,
     hit: Hit,
     rc: RECT,
 ) -> Option<windows::Win32::UI::WindowsAndMessaging::MSG> {
     use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
     let mut deferred = None;
     // The popup pumps messages for this HWND. Never lend its WindowHost to that loop.
-    if let Some(menu) = prepare(&(*host).state, hit) {
+    let menu = prepare(&host.borrow().state, hit);
+    if let Some(menu) = menu {
         let active = std::rc::Rc::new(std::cell::Cell::new(true));
-        (*host).menu = Some(active.clone());
-        (*host).state.open_select = Some(hit);
+        let form = host.borrow().form.clone();
+        host.borrow_mut().menu = Some(active.clone());
+        host.borrow_mut().state.open_select = Some(hit);
         let _ = InvalidateRect(Some(hwnd), None, false);
         let _ = UpdateWindow(hwnd);
         let anchor = anchor_screen(hwnd, rc);
@@ -121,19 +122,20 @@ pub(super) unsafe fn run(
             anchor,
             &menu.items,
             menu.current,
-            (*host).form.clone(),
+            form,
             &active,
             &mut deferred,
         );
-        (*host).state.open_select = None;
-        (*host).menu = None;
-        if !(*host).state.done {
+        let mut host = host.borrow_mut();
+        host.state.open_select = None;
+        host.menu = None;
+        if !host.state.done && host.alive.load(std::sync::atomic::Ordering::Acquire) {
             if let Some(idx) = selected.filter(|_| active.get()) {
-                (menu.apply)(&mut (*host).state, idx);
+                (menu.apply)(&mut host.state, idx);
                 if hit == Hit::NamingPresetSelect {
-                    (*host).sync_naming_edits();
+                    host.sync_naming_edits();
                 }
-                (*host).sync_edits(hwnd);
+                host.sync_edits(hwnd);
             }
             let _ = InvalidateRect(Some(hwnd), None, false);
         }

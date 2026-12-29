@@ -50,7 +50,7 @@ unsafe fn run_window(initial: Draft, cancel: bool) {
     println!(
         "foreground PID={} dpi={}",
         std::process::id(),
-        session.host.dpi
+        session.host.borrow().dpi
     );
     loop {
         assert!(GetMessageW(&mut msg, None, 0, 0).0 > 0);
@@ -69,7 +69,7 @@ unsafe fn run_window(initial: Draft, cancel: bool) {
             DispatchMessageW(&msg);
         }
         let result = session.poll();
-        let draft = &session.host.state.draft;
+        let draft = &session.host.borrow().state.draft;
         let state = (
             draft.general.theme,
             session.watermark.is_some(),
@@ -77,7 +77,7 @@ unsafe fn run_window(initial: Draft, cancel: bool) {
             draft.watermark.rgb,
             GetForegroundWindow() == hwnd,
             draft.general.language == DisplayLanguage::English,
-            session.host.state.page == Page::About,
+            session.host.borrow().state.page == Page::About,
         );
         about_in_draft |= !state.5 && state.6;
         if last != Some(state) {

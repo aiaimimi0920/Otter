@@ -39,7 +39,7 @@ unsafe fn open(app: &mut Application) {
     app.process_recycle_settings(false).unwrap();
 }
 
-fn display(app: &Application) -> (&StorageStats, &str) {
+fn display(app: &Application) -> (StorageStats, String) {
     app.preferences_window.as_ref().unwrap().storage_display()
 }
 

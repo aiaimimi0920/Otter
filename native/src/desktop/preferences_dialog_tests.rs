@@ -69,12 +69,12 @@ fn local_watermark_write_round_trips_both_visible_and_invisible_config() {
 }
 
 #[test]
-fn preferences_shortcuts_catalog_matches_loom_56_item_5_section_structure() {
-    assert_eq!(CATALOG.len(), 63);
-    assert_eq!(CATALOG.iter().filter(|e| e.editable()).count(), 36);
+fn preferences_shortcuts_catalog_matches_five_section_structure() {
+    assert_eq!(CATALOG.len(), 64);
+    assert_eq!(CATALOG.iter().filter(|e| e.editable()).count(), 37);
     for (cat, count) in [
         (Category::Capture, 16),
-        (Category::Sticker, 13),
+        (Category::Sticker, 14),
         (Category::Annotate, 19),
         (Category::Edit, 13),
         (Category::Art, 2),
@@ -89,6 +89,7 @@ fn preferences_shortcuts_catalog_matches_loom_56_item_5_section_structure() {
         ("tool.spot.ellipse", false),
         ("pin.group-new", false),
         ("pin.export-vault", false),
+        ("pin.copy-mcp", false),
         ("group.switch-next", true),
         ("group.show-all", true),
     ] {
@@ -132,7 +133,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             },
             restart_for_update: None,
         };
-        let (hwnd, mut host) = create_window(
+        let (hwnd, shared) = create_window(
             HWND::default(),
             Page::General,
             Some(POINT { x: 640, y: 480 }),
@@ -186,6 +187,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         GetClientRect(hwnd, &mut client).unwrap();
         let (cw, pixels) = render_pixels(hwnd);
         let px_rgb = |buf: &[u32], x: i32, y: i32| buf[(y * cw + x) as usize] & 0x00ff_ffff;
+        let mut host = shared.borrow_mut();
         let lay = compute_layout(&(*host).state, client, host.dpi);
         assert_eq!(
             px_rgb(&pixels, 10, lay.rows[0].top + 8),
@@ -259,7 +261,9 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         assert!(ilay.rect_of(Hit::DblClickSelect).is_some());
         assert!(ilay.rect_of(Hit::EdgeHideToggle).is_some());
         (*host).handle_hit(hwnd, Hit::QaAfterQuickAccess, RECT::default());
+        drop(host);
         let _ = render_pixels(hwnd);
+        let mut host = shared.borrow_mut();
         (*host).handle_hit(hwnd, Hit::QaAfterPin, RECT::default());
         host.state.scroll = ilay.scroll_thumb.unwrap().2;
         let bottom = compute_layout(&host.state, client, host.dpi);
@@ -462,7 +466,9 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         let chk_rc = alay_avail.rect_of(Hit::AboutCheckUpdate).unwrap();
         let upd_rc = alay_avail.rect_of(Hit::AboutApplyUpdate).unwrap();
         assert!(chk_rc.bottom <= upd_rc.top);
+        drop(host);
         let (_, about_pixels) = render_pixels(hwnd);
+        let mut host = shared.borrow_mut();
         assert_eq!(
             px_rgb(
                 &about_pixels,

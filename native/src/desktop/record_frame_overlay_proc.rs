@@ -110,6 +110,11 @@ pub(super) unsafe extern "system" fn frame_proc(
     wp: WPARAM,
     lp: LPARAM,
 ) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        let _ = RemovePropW(h, w!("NonRudeHWND"));
+        return DefWindowProcW(h, msg, wp, lp);
+    }
     if msg == WM_NCCREATE {
         SetWindowLongPtrW(
             h,

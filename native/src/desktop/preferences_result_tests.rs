@@ -133,14 +133,14 @@ thread_local! {
 
 pub(super) unsafe fn check_general(
     hwnd: HWND,
-    host: &mut preferences_window::WindowHost,
+    host: &preferences_window::Host,
     client: RECT,
     language: DisplayLanguage,
     requested: u32,
 ) {
     use super::preferences_dropdown::ON_OPEN;
-    let dpi = host.dpi;
-    let layout = preferences_geometry::compute_layout(&host.state, client, dpi);
+    let dpi = host.borrow().dpi;
+    let layout = preferences_geometry::compute_layout(&host.borrow().state, client, dpi);
     let anchor = layout.rect_of(Hit::LangSelect).unwrap();
     MENU_REQUEST.set(requested);
     ON_OPEN.set(Some(sample_dropdown));
@@ -153,24 +153,19 @@ pub(super) unsafe fn check_general(
     .unwrap();
     assert!(preferences_selects::run(hwnd, host, Hit::LangSelect, anchor).is_none());
     assert!(ON_OPEN.take().is_none());
-    assert_eq!(host.state.draft.general.language, language);
+    assert_eq!(host.borrow().state.draft.general.language, language);
 }
 
 // Drive the real WM_TIMER branch without sleeping or moving the user's cursor.
-unsafe fn wheel_to(
-    hwnd: HWND,
-    host: &mut Box<preferences_window::WindowHost>,
-    delta: i16,
-    target: i32,
-) {
-    let start = host.state.scroll;
+unsafe fn wheel_to(hwnd: HWND, host: &preferences_window::Host, delta: i16, target: i32) {
+    let start = host.borrow().state.scroll;
     SendMessageW(
         hwnd,
         WM_MOUSEWHEEL,
         Some(WPARAM((delta as u16 as usize) << 16)),
         None,
     );
-    let mut remaining = host.state.scroll.abs_diff(target);
+    let mut remaining = host.borrow().state.scroll.abs_diff(target);
     if start != target {
         assert!(
             remaining > 0 && remaining < start.abs_diff(target),
@@ -187,37 +182,43 @@ unsafe fn wheel_to(
             Some(WPARAM(preferences_scroll::TIMER)),
             None,
         );
-        let next = host.state.scroll.abs_diff(target);
-        assert!(next < remaining, "scroll stalled on {:?}", host.state.page);
+        let next = host.borrow().state.scroll.abs_diff(target);
+        assert!(
+            next < remaining,
+            "scroll stalled on {:?}",
+            host.borrow().state.page
+        );
         remaining = next;
     }
     assert_eq!(
-        host.state.scroll, target,
+        host.borrow().state.scroll,
+        target,
         "{:?} @ {}",
-        host.state.page, host.dpi
+        host.borrow().state.page,
+        host.borrow().dpi
     );
 }
 
 pub(super) unsafe fn check_scroll_limits(
     hwnd: HWND,
-    host: &mut Box<preferences_window::WindowHost>,
+    host: &preferences_window::Host,
     client: RECT,
     language: DisplayLanguage,
     theme: neuro_mini_ui::theme::Graphite,
     requested: u32,
 ) {
-    let dpi = host.dpi;
-    let page = host.state.page;
-    let first = preferences_geometry::compute_layout(&host.state, client, dpi);
+    let dpi = host.borrow().dpi;
+    let page = host.borrow().state.page;
+    let first = preferences_geometry::compute_layout(&host.borrow().state, client, dpi);
     let max = first.scroll_thumb.map_or(0, |(_, _, max)| max);
     assert_eq!(max == 0, page == Page::General);
-    assert_eq!(host.state.scroll, 0);
+    assert_eq!(host.borrow().state.scroll, 0);
     for (delta, target) in [(i16::MIN, max), (i16::MAX, 0)] {
         wheel_to(hwnd, host, delta, target);
-        let layout = preferences_geometry::compute_layout(&host.state, client, dpi);
+        let layout = preferences_geometry::compute_layout(&host.borrow().state, client, dpi);
         for ep in layout.edits {
             assert_eq!(
-                IsWindowVisible(host.edits[ep.slot as usize]).as_bool(),
+                IsWindowVisible(host.borrow().edits[ep.slot as usize]).as_bool(),
                 ep.visible,
                 "{:?} at {target}",
                 ep.slot
@@ -267,17 +268,17 @@ fn sample_dropdown(hwnd: HWND, dpi: u32, theme: neuro_mini_ui::theme::Graphite) 
 
 pub(super) unsafe fn check_version_label(
     hwnd: HWND,
-    host: &preferences_window::WindowHost,
+    host: &preferences_window::Host,
     client: RECT,
 ) {
-    let dpi = host.dpi;
-    let layout = preferences_geometry::compute_layout(&host.state, client, dpi);
+    let dpi = host.borrow().dpi;
+    let layout = preferences_geometry::compute_layout(&host.borrow().state, client, dpi);
     let left = layout.sheet.left + px(dpi, 18);
     let xs = preferences_paint_tabs::about_version_xs(layout.rows[0], left, dpi);
     let dc = GetDC(Some(hwnd));
     let width = preferences_theme::measure_text(
         dc,
-        host.fonts.body,
+        host.borrow().fonts.body,
         ui_text::text("preferences-about-version"),
     );
     let _ = ReleaseDC(Some(hwnd), dc);
@@ -291,8 +292,8 @@ unsafe fn point_for(session: &Session, hit: Hit) -> LPARAM {
     let hwnd = session.hwnd;
     let mut client = RECT::default();
     GetClientRect(hwnd, &mut client).unwrap();
-    let layout =
-        preferences_geometry::compute_layout(&session.host.state, client, session.host.dpi);
+    let host = session.host.borrow();
+    let layout = preferences_geometry::compute_layout(&host.state, client, host.dpi);
     let r = layout.rect_of(hit).unwrap();
     let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     assert_eq!(layout.hit_test(x, y), Some(hit));
@@ -331,14 +332,14 @@ unsafe fn replay(action: &str) {
         (2, Preference::Dark),
         (1, Preference::Light),
     ] {
-        let button = session.host.picker[index];
+        let button = session.host.borrow().picker[index];
         assert!(IsWindowVisible(button).as_bool());
         SendMessageW(button, BM_CLICK, None, None);
-        assert_eq!(session.host.state.draft.general.theme, mode);
-        assert_eq!(session.host.form.theme(), graphite::resolve(mode));
+        assert_eq!(session.host.borrow().state.draft.general.theme, mode);
+        assert_eq!(session.host.borrow().form.theme(), graphite::resolve(mode));
         if mode == Preference::System {
             let system = graphite::resolve(mode);
-            session.host.refresh_theme(
+            session.host.borrow_mut().refresh_theme(
                 hwnd,
                 if system == Graphite::Dark {
                     Graphite::Light
@@ -347,10 +348,14 @@ unsafe fn replay(action: &str) {
                 },
             );
             SendMessageW(hwnd, WM_THEMECHANGED, None, None);
-            assert_eq!(session.host.form.theme(), system);
-            assert_eq!(session.host.state.draft.general.theme, Preference::System);
+            assert_eq!(session.host.borrow().form.theme(), system);
+            assert_eq!(
+                session.host.borrow().state.draft.general.theme,
+                Preference::System
+            );
         }
-        for (i, child) in session.host.picker.iter().enumerate() {
+        let picker = session.host.borrow().picker;
+        for (i, child) in picker.iter().enumerate() {
             assert_eq!(
                 SendMessageW(*child, BM_GETCHECK, None, None).0,
                 isize::from(i == index)
@@ -359,7 +364,8 @@ unsafe fn replay(action: &str) {
     }
     let light = Graphite::Light.colors().background;
     // Keyboard navigation uses the native radio group, not a second command dispatcher.
-    let _ = SetFocus(Some(session.host.picker[1]));
+    let radio = session.host.borrow().picker[1];
+    let _ = SetFocus(Some(radio));
     for (key, index, mode) in [
         (VK_RIGHT, 2, Preference::Dark),
         (VK_LEFT, 1, Preference::Light),
@@ -371,8 +377,8 @@ unsafe fn replay(action: &str) {
             lParam: LPARAM(1),
             ..Default::default()
         }));
-        assert_eq!(GetFocus(), session.host.picker[index]);
-        assert_eq!(session.host.state.draft.general.theme, mode);
+        assert_eq!(GetFocus(), session.host.borrow().picker[index]);
+        assert_eq!(session.host.borrow().state.draft.general.theme, mode);
     }
     if action == "apply" {
         print_with_surface(hwnd, "preferences-light", light);
@@ -381,47 +387,53 @@ unsafe fn replay(action: &str) {
     }
     // The live EDIT values are authoritative at Apply, not their creation-time notifications.
     assert_eq!(
-        session.host.read_edit(EditSlot::VaultTemplate),
+        session.host.borrow().read_edit(EditSlot::VaultTemplate),
         initial.runtime_prefs.vault_export.template
     );
-    let mut expected = session.host.state.draft.clone();
+    let mut expected = session.host.borrow().state.draft.clone();
     assert_eq!(
         expected.runtime_prefs.close_to_tray,
         initial.runtime_prefs.close_to_tray
     );
-    eprintln!(
-        "vault template matches EDIT before apply: {}",
-        expected.runtime_prefs.vault_export.template == initial.runtime_prefs.vault_export.template
+    assert_eq!(
+        expected.runtime_prefs.vault_export.template,
+        initial.runtime_prefs.vault_export.template
     );
     click(hwnd, point_for(&session, Hit::CloseToTrayToggle));
     expected.runtime_prefs.close_to_tray = !initial.runtime_prefs.close_to_tray;
-    assert!(session.host.state.draft == expected);
+    assert!(session.host.borrow().state.draft == expected);
     assert!(matches!(session.poll(), Poll::Open));
     click(hwnd, point_for(&session, Hit::Tab(3)));
-    assert_eq!(session.host.state.page, Page::Naming);
+    assert_eq!(session.host.borrow().state.page, Page::Naming);
     let edit = GetDlgItem(Some(hwnd), 500).unwrap();
     assert!(IsWindowVisible(edit).as_bool());
     let _ = SetFocus(Some(edit));
     assert_eq!(GetFocus(), edit);
-    assert_eq!(session.host.state.focused_edit, Some(EditSlot::NameSave));
+    assert_eq!(
+        session.host.borrow().state.focused_edit,
+        Some(EditSlot::NameSave)
+    );
     let pattern = "湖畔_{date}";
     SetWindowTextW(edit, &windows::core::HSTRING::from(pattern)).unwrap();
     use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
     SendMessageW(edit, EM_SETSEL, Some(WPARAM(1)), Some(LPARAM(3)));
     // A stale surface after a Windows broadcast must refresh without recreating the EDIT.
-    session.host.refresh_theme(hwnd, Graphite::Dark);
+    session
+        .host
+        .borrow_mut()
+        .refresh_theme(hwnd, Graphite::Dark);
     SendMessageW(hwnd, WM_SETTINGCHANGE, None, None);
-    assert_eq!(session.host.form.theme(), Graphite::Light);
+    assert_eq!(session.host.borrow().form.theme(), Graphite::Light);
     assert_eq!(GetFocus(), edit);
     assert_eq!(SendMessageW(edit, EM_GETSEL, None, None).0, 1 | (3 << 16));
-    assert_eq!(session.host.read_edit(EditSlot::NameSave), pattern);
+    assert_eq!(session.host.borrow().read_edit(EditSlot::NameSave), pattern);
     expected.naming.sticker_save_pattern = pattern.into();
-    assert!(session.host.state.draft == expected);
+    assert!(session.host.borrow().state.draft == expected);
     click(hwnd, point_for(&session, Hit::Tab(0)));
     assert!(!IsWindowVisible(edit).as_bool());
     click(hwnd, point_for(&session, Hit::Tab(3)));
     assert_eq!(GetDlgItem(Some(hwnd), 500).unwrap(), edit);
-    assert_eq!(session.host.read_edit(EditSlot::NameSave), pattern);
+    assert_eq!(session.host.borrow().read_edit(EditSlot::NameSave), pattern);
     let _ = SetFocus(Some(edit));
     assert_eq!(GetFocus(), edit);
     match action {
@@ -432,8 +444,11 @@ unsafe fn replay(action: &str) {
             SetWindowTextW(length, windows::core::w!("")).unwrap();
             click(hwnd, point_for(&session, Hit::Apply));
             assert!(matches!(session.poll(), Poll::Open));
-            assert!(session.host.state.status_is_error && session.host.state.result.is_none());
-            assert_eq!(session.host.read_edit(EditSlot::NameSave), pattern);
+            assert!(
+                session.host.borrow().state.status_is_error
+                    && session.host.borrow().state.result.is_none()
+            );
+            assert_eq!(session.host.borrow().read_edit(EditSlot::NameSave), pattern);
             print_with_surface(hwnd, "preferences-error", light);
             SetWindowTextW(
                 length,
@@ -481,11 +496,6 @@ unsafe fn replay(action: &str) {
     }
     // A second poll cannot replay the write.
     assert!(matches!(session.poll(), Poll::Cancelled));
-    eprintln!(
-        "preferences {action}: dpi={} focus=window->500 applied={} draft={pattern}",
-        session.host.dpi,
-        u8::from(submitted)
-    );
     drop(session);
     assert!(!IsWindow(Some(hwnd)).as_bool() && !IsWindow(Some(edit)).as_bool());
 }

@@ -65,7 +65,7 @@ fn configured_stitch_cancel_export_and_collision_preserve_both_sources() {
             ));
         let snap = menu::Snapshot::capture(&app, &id);
         let m = crate::desktop::context_menu::Menu(CreatePopupMenu().unwrap());
-        snap.append(m.0).unwrap();
+        snap.append_stitch(m.0).unwrap();
         assert_ne!(
             GetMenuState(m.0, (stitch::BASE + 3) as u32, MF_BYCOMMAND),
             u32::MAX

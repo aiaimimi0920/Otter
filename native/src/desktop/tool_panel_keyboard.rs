@@ -128,12 +128,10 @@ pub(super) unsafe fn translate(state: &State, message: &MSG) -> bool {
                 && GetClassNameW(target, &mut class) == 6
                 && String::from_utf16_lossy(&class[..6]).eq_ignore_ascii_case("button"))
         {
-            if super::super::pin_egress_shortcuts::key(
-                owner,
-                state,
-                message.wParam.0 as u32,
-                message.lParam,
-            ) {
+            use super::super::pin_egress_shortcuts as egress;
+            if egress::pressed(message.wParam.0 as u32)
+                .is_some_and(|pressed| egress::key(owner, state, pressed, message.lParam))
+            {
                 return true;
             }
             if message.wParam.0 == b'L' as usize {

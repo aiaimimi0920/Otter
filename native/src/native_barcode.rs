@@ -36,14 +36,14 @@ fn read_matrix<B: rxing::Binarizer>(
     bitmap: &mut BinaryBitmap<B>,
     hints: &DecodeHints,
 ) -> Vec<RXingResult> {
-    #[cfg(feature = "default")]
+    #[cfg(feature = "barcode-multiple")]
     {
         use rxing::multi::{GenericMultipleBarcodeReader, MultipleBarcodeReader};
         GenericMultipleBarcodeReader::new(MultiFormatReader::default())
             .decode_multiple_with_hints(bitmap, hints)
             .unwrap_or_default()
     }
-    #[cfg(not(feature = "default"))]
+    #[cfg(not(feature = "barcode-multiple"))]
     {
         use rxing::Reader;
         MultiFormatReader::default()

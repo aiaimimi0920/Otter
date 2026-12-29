@@ -118,7 +118,12 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
                         let bot_ok =
                             color::ink_distance(sample(end, y + thick - 1), sample(end, bot_y))
                                 >= DIVIDER_EDGE_DIFF;
-                        if !top_ok || !bot_ok {
+                        if !top_ok
+                            || !bot_ok
+                            || (is_2px
+                                && color::ink_distance(sample(end, y + 1), ref_c)
+                                    > DIVIDER_UNIFORM_DIFF)
+                        {
                             break;
                         }
                         end += 1;
@@ -188,7 +193,12 @@ pub(crate) fn detect_dividers(source: &[u8], size: (usize, usize), region: Pixel
                         let rx = (x + thick).min(w - 1);
                         let r_ok = color::ink_distance(sample(x + thick - 1, end), sample(rx, end))
                             >= DIVIDER_EDGE_DIFF;
-                        if !l_ok || !r_ok {
+                        if !l_ok
+                            || !r_ok
+                            || (is_2px
+                                && color::ink_distance(sample(x + 1, end), ref_c)
+                                    > DIVIDER_UNIFORM_DIFF)
+                        {
                             break;
                         }
                         end += 1;
@@ -339,6 +349,29 @@ pub(crate) fn sample_local_container_bg(
     median
         .rgb()
         .unwrap_or_else(|| color::read(source, size.0, item.x, item.y))
+}
+
+#[test]
+fn two_pixel_rule_stops_where_second_lane_changes_color() {
+    let region = PixelRect {
+        x: 0,
+        y: 0,
+        width: 80,
+        height: 80,
+    };
+    for vertical in [false, true] {
+        let mut image = vec![255; 80 * 80 * 4];
+        let at = |x: usize, y: usize| if vertical { x * 80 + y } else { y * 80 + x };
+        for x in 1..79 {
+            for y in 10..12 {
+                let i = at(x, y) * 4;
+                image[i..i + 3].fill(if x == 45 && y == 11 { 140 } else { 20 });
+            }
+        }
+        let mask = detect_dividers(&image, (80, 80), region);
+        assert!(mask[at(20, 11)]);
+        assert!(!mask[at(45, 11)]);
+    }
 }
 
 #[test]

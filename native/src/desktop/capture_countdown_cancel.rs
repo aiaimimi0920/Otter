@@ -30,10 +30,10 @@ pub(super) unsafe fn create(x: i32, y: i32, size: i32) -> Result<Button> {
         None,
     )?);
     let hwnd = window.0;
-    SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
     SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
     SetLayeredWindowAttributes(hwnd, COLORREF(0), 242, LWA_ALPHA)?;
     SetWindowSubclass(hwnd, Some(procedure), BADGE_SUBCLASS, 0).ok()?;
+    SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
     let tip = Window(CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
         w!("tooltips_class32"),
@@ -167,6 +167,7 @@ unsafe extern "system" fn procedure(
             }
         }
         WM_NCDESTROY => {
+            let _ = RemovePropW(hwnd, w!("NonRudeHWND"));
             let _ = RemoveWindowSubclass(hwnd, Some(procedure), id);
             return DefSubclassProc(hwnd, msg, wp, lp);
         }

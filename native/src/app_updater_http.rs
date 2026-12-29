@@ -182,13 +182,6 @@ fn connect_tcp<'a>(
         // before the outer HTTP reader sees a single byte.
         Ok(Cancellable { inner: s, alive })
     };
-    let resolved;
-    let proxy = if proxy.mode == ProxyMode::System {
-        resolved = system_proxy(host, alive)?;
-        &resolved
-    } else {
-        proxy
-    };
     if proxy.mode == ProxyMode::Disabled {
         return Ok(Box::new(dial(&format!("{host}:{port}"))?));
     }
@@ -306,6 +299,9 @@ pub(super) fn https_get(
     proxy.validate()?;
     let cfg = tls_config()?;
     let mut current = start_url.to_owned();
+    // The system resolver sees only the HTTPS origin. Never share PAC results
+    // between hosts or keep them beyond this bounded redirect chain.
+    let mut proxies = std::collections::HashMap::new();
     for _ in 0..=MAX_REDIRECTS {
         if !alive.load(Ordering::Acquire) || !allowed_hop(start_url, &current) {
             return Err("Blocked redirect outside GitHub release hosts".into());
@@ -320,7 +316,16 @@ pub(super) fn https_get(
             path.push('?');
             path.push_str(q);
         }
-        let tcp = connect_tcp(host, port, proxy, alive, &cfg)?;
+        let route = if proxy.mode == ProxyMode::System {
+            use std::collections::hash_map::Entry;
+            match proxies.entry(host.to_owned()) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(system_proxy(host, alive)?),
+            }
+        } else {
+            proxy
+        };
+        let tcp = connect_tcp(host, port, route, alive, &cfg)?;
         let server = ServerName::try_from(host.to_owned())
             .map_err(|_| "Invalid TLS server name".to_owned())?;
         let conn = ClientConnection::new(Arc::clone(&cfg), server)

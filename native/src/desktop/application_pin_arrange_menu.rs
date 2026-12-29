@@ -114,16 +114,10 @@ impl Snapshot {
             can_hide_others: other_visible,
         }
     }
+    pub(in crate::desktop::application) unsafe fn append_stitch(&self, root: HMENU) -> Result<()> {
+        super::stitch::append(root, self.selected.len())
+    }
     pub(in crate::desktop::application) unsafe fn append(&self, root: HMENU) -> Result<()> {
-        if (2..=16).contains(&self.selected.len())
-            || self.all.len() >= 2
-            || self.undo
-            || self.shake_hidden
-            || self.can_hide_others
-        {
-            AppendMenuW(root, MF_SEPARATOR, 0, None)?;
-        }
-        super::stitch::append(root, self.selected.len())?;
         if self.all.len() >= 2 || self.undo {
             AppendMenuW(
                 root,

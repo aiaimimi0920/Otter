@@ -89,6 +89,7 @@ unsafe extern "system" fn border_proc(
             LRESULT(0)
         }
         WM_NCDESTROY => {
+            let _ = RemovePropW(hwnd, w!("NonRudeHWND"));
             let _ = RemoveWindowSubclass(hwnd, Some(border_proc), id);
             DefSubclassProc(hwnd, msg, wp, lp)
         }
@@ -137,6 +138,7 @@ unsafe extern "system" fn badge_proc(
             LRESULT(0)
         }
         WM_NCDESTROY => {
+            let _ = RemovePropW(hwnd, w!("NonRudeHWND"));
             font::release(hwnd);
             let _ = RemoveWindowSubclass(hwnd, Some(badge_proc), id);
             DefSubclassProc(hwnd, msg, wp, lp)
@@ -160,7 +162,6 @@ unsafe fn overlay_window(text: &HSTRING) -> Result<Window> {
         None,
         None,
     )?);
-    SetPropW(w.0, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
     SetWindowDisplayAffinity(w.0, WDA_EXCLUDEFROMCAPTURE)?;
     Ok(w)
 }
@@ -185,6 +186,7 @@ unsafe fn build_overlay(
     let hud = overlay_window(&label(seconds, region))?;
     SetLayeredWindowAttributes(hud.0, COLORREF(0), 242, LWA_ALPHA)?;
     SetWindowSubclass(hud.0, Some(badge_proc), BADGE_SUBCLASS, 0).ok()?;
+    SetPropW(hud.0, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
     // The unpositioned badge may still be on another display. Size both targets together.
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     let (mut dx, mut dy) = (96, 96);
@@ -243,6 +245,7 @@ unsafe fn build_overlay(
         let strip = overlay_window(&empty)?;
         SetLayeredWindowAttributes(strip.0, COLORREF(0), 240, LWA_ALPHA)?;
         SetWindowSubclass(strip.0, Some(border_proc), BORDER_SUBCLASS, 0).ok()?;
+        SetPropW(strip.0, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
         SetWindowPos(
             strip.0,
             Some(HWND_TOPMOST),

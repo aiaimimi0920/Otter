@@ -60,7 +60,11 @@ pub fn sample_text_style(src: &[u8], width: usize) -> Option<(TextFont, Color)> 
     let mut best = (0, 0, 0);
     for (y, row) in pixels.chunks_exact(width).enumerate() {
         let n = row.iter().filter(|p| delta(p) >= 32).count();
-        if n == 0 || n * 10 >= width * 9 {
+        if n * 10 >= width * 9 {
+            mass = 0;
+            continue;
+        }
+        if n == 0 {
             continue;
         }
         if mass == 0 || y > bottom + 1 {
@@ -167,8 +171,8 @@ mod tests {
                     pixels[y * 120 + start + 1] = [127, 127, 127, 255];
                 }
             }
-            pixels[33 * 120..34 * 120].fill([255 - paper, 0, 0, 255]);
-            for y in 40..50 {
+            pixels[26 * 120..27 * 120].fill([255 - paper, 0, 0, 255]);
+            for y in 27..37 {
                 pixels[y * 120 + 6..y * 120 + 12].fill([0, 255, 0, 255]);
             }
             let (font, color) = sample_text_style(pixels.as_flattened(), 120).unwrap();

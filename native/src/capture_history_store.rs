@@ -101,10 +101,10 @@ impl Store {
             .map_err(|e| format!("History publication failed: {e:?}"))?;
             self.expected = Some(bytes);
             if published.retained_recovery.is_some() {
-                // The new candidate has been published successfully; retain the old recovery file and do not replay the write.
-                return Err(
-                    "History saved with retained recovery file; further writes stopped".into(),
-                );
+                // Publication succeeded. Release pending pixels and let the next
+                // revision use the new baseline; skip pruning on this write.
+                eprintln!("native-capture-history: saved; previous recovery file retained");
+                return Ok(flushed);
             }
         } else {
             crate::session_file_write::Staged::prepare_bytes(&self.path, bytes.clone(), &cancel)

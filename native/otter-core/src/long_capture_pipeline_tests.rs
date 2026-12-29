@@ -19,7 +19,17 @@ fn archived_strip_preserves_every_color_and_normalizes_undefined_alpha() {
             frame: tile.clone(),
         })
         .collect();
+    archive::freeze(&mut frames, false, &AtomicBool::new(true));
+    assert!(frames[0].frame.archive.is_none());
+    frames.push(SpatialFrame {
+        x: -13,
+        y: 5 * i64::from(h),
+        frame: tile,
+    });
     archive::freeze(&mut frames, false, &stop);
+    assert!(frames[1].frame.archive.is_some());
+    assert!(frames[2..].iter().all(|f| f.frame.archive.is_none()));
+    frames.pop();
     assert!(frames[0].frame.archive.is_some());
     let mask = StickyMask::empty();
     let plan = Raster::new(

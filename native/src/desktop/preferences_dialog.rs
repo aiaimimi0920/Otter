@@ -106,7 +106,7 @@ pub(in crate::desktop) enum Poll {
 
 pub(in crate::desktop) struct Session {
     hwnd: HWND,
-    host: Box<preferences_window::WindowHost>,
+    host: preferences_window::Host,
     beautify: Option<preferences_beautify_modal::Sheet>,
     watermark: Option<preferences_watermark_modal::Sheet>,
     before: Option<Box<Draft>>,
@@ -156,8 +156,8 @@ impl Session {
             return;
         }
         if IsWindow(Some(self.hwnd)).as_bool() {
-            self.host.key_hit = None;
-            self.host.switch_page(self.hwnd, page);
+            self.host.borrow_mut().key_hit = None;
+            self.host.borrow_mut().switch_page(self.hwnd, page);
             if visible {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
                 let _ = SetForegroundWindow(self.hwnd);
@@ -175,24 +175,27 @@ impl Session {
         if msg.message == WM_KEYDOWN
             && IsWindow(Some(self.hwnd)).as_bool()
             && (msg.hwnd == self.hwnd || IsChild(self.hwnd, msg.hwnd).as_bool())
-            && self.host.state.armed_slot.is_none()
+            && self.host.borrow().state.armed_slot.is_none()
         {
-            if self.host.focus_key(self.hwnd, msg) {
+            if self.host.borrow_mut().focus_key(self.hwnd, msg) {
                 return true;
             }
             let vk = msg.wParam.0 as u16;
             if vk == VK_ESCAPE.0 {
-                self.host.state.cancel();
+                self.host.borrow_mut().state.cancel();
                 return true;
             }
             if vk == VK_RETURN.0 {
-                self.host
-                    .handle_hit(self.hwnd, preferences_layout::Hit::Apply, RECT::default());
+                self.host.borrow_mut().handle_hit(
+                    self.hwnd,
+                    preferences_layout::Hit::Apply,
+                    RECT::default(),
+                );
                 return true;
             }
-            if self.host.state.page == Page::General
+            if self.host.borrow().state.page == Page::General
                 && (vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB.0
-                    || self.host.picker.contains(&msg.hwnd))
+                    || self.host.borrow().picker.contains(&msg.hwnd))
             {
                 return IsDialogMessageW(self.hwnd, msg).as_bool();
             }
@@ -204,12 +207,12 @@ impl Session {
         if self.beautify.as_ref().is_some_and(|s| s.is_done()) {
             let mut sheet = self.beautify.take().unwrap();
             if let Some((tpl, next_presets)) = sheet.take_result() {
-                if !self.host.state.done
+                if !self.host.borrow().state.done
                     && IsWindow(Some(self.hwnd)).as_bool()
-                    && next_presets != self.host.state.draft.general.beautify_presets
+                    && next_presets != self.host.borrow().state.draft.general.beautify_presets
                 {
-                    self.host.state.draft.general.beautify_template = Some(tpl);
-                    self.host.state.draft.general.beautify_presets = next_presets;
+                    self.host.borrow_mut().state.draft.general.beautify_template = Some(tpl);
+                    self.host.borrow_mut().state.draft.general.beautify_presets = next_presets;
                     let _ = InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
@@ -218,8 +221,8 @@ impl Session {
         if self.watermark.as_ref().is_some_and(|s| s.is_done()) {
             let mut sheet = self.watermark.take().unwrap();
             if let Some(updated) = sheet.take_result() {
-                if !self.host.state.done && IsWindow(Some(self.hwnd)).as_bool() {
-                    self.host.state.draft.watermark = updated;
+                if !self.host.borrow().state.done && IsWindow(Some(self.hwnd)).as_bool() {
+                    self.host.borrow_mut().state.draft.watermark = updated;
                     let _ = InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
@@ -228,27 +231,50 @@ impl Session {
         if self.beautify.is_none()
             && self.watermark.is_none()
             && IsWindow(Some(self.hwnd)).as_bool()
-            && !self.host.state.done
+            && !self.host.borrow().state.done
         {
-            if let Some((hit, rc)) = self.host.pending_popup.take() {
+            let pending = self.host.borrow_mut().pending_popup.take();
+            if let Some((hit, rc)) = pending {
                 match hit {
+                    preferences_layout::Hit::VaultBrowse => {
+                        match preferences_vault::browse_folder(self.hwnd) {
+                            Ok(Some(dir))
+                                if IsWindow(Some(self.hwnd)).as_bool()
+                                    && !self.host.borrow().state.done =>
+                            {
+                                let mut host = self.host.borrow_mut();
+                                host.state.draft.runtime_prefs.vault_export.directory = dir.clone();
+                                host.set_edit(preferences_layout::EditSlot::VaultDir, &dir);
+                                let _ = InvalidateRect(Some(self.hwnd), None, false);
+                            }
+                            Err(_) if IsWindow(Some(self.hwnd)).as_bool() => {
+                                super::modal_message::show(
+                                    Some(self.hwnd),
+                                    crate::ui_text::text("preferences-vault-browse-failed"),
+                                    crate::ui_text::text("preferences-vault-browse-title"),
+                                    MB_OK | MB_ICONWARNING,
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
                     preferences_layout::Hit::BeautifyConfig => {
+                        let prefs = self.host.borrow().state.draft.general.clone();
                         self.beautify = preferences_beautify_modal::Sheet::open(
                             self.hwnd,
-                            &self.host.state.draft.general.beautify_presets,
-                            self.host.state.draft.general.theme,
+                            &prefs.beautify_presets,
+                            prefs.theme,
                         );
                     }
                     preferences_layout::Hit::WmConfig => {
-                        self.watermark = preferences_watermark_modal::Sheet::open(
-                            self.hwnd,
-                            &self.host.state.draft.watermark,
-                            self.host.state.draft.general.theme,
-                        );
+                        let mark = self.host.borrow().state.draft.watermark.clone();
+                        let theme = self.host.borrow().state.draft.general.theme;
+                        self.watermark =
+                            preferences_watermark_modal::Sheet::open(self.hwnd, &mark, theme);
                     }
                     _ => {
                         if let Some(deferred) =
-                            preferences_selects::run(self.hwnd, &mut *self.host, hit, rc)
+                            preferences_selects::run(self.hwnd, &self.host, hit, rc)
                         {
                             if IsWindow(Some(deferred.hwnd)).as_bool() {
                                 let _ = TranslateMessage(&deferred);
@@ -259,11 +285,11 @@ impl Session {
                 }
             }
         }
-        if !IsWindow(Some(self.hwnd)).as_bool() || self.host.state.done {
+        if !IsWindow(Some(self.hwnd)).as_bool() || self.host.borrow().state.done {
             self.beautify = None;
             self.watermark = None;
             let result = if IsWindow(Some(self.hwnd)).as_bool() {
-                self.host.state.result.take()
+                self.host.borrow_mut().state.result.take()
             } else {
                 None
             };

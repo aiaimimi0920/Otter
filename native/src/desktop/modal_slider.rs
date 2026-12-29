@@ -1,7 +1,7 @@
 //! Reusable dark-glass horizontal range slider (`i32` min..=max) with mouse drag,
 //! keyboard arrows, visibility toggle, and `(SLIDER_CHANGED << 16) | id` notifications.
 use crate::desktop::modal_shell::{self, accent, text_main, text_muted, BG_CARD, BORDER_FIELD};
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 use windows::{
     core::{w, Result},
     Win32::{
@@ -19,6 +19,7 @@ pub(in crate::desktop) const SLIDER_CHANGED: u16 = 0x5101;
 const SUBCLASS_ID: usize = 0x4F54_534C;
 
 struct SliderState {
+    alive: Cell<bool>,
     min: i32,
     max: i32,
     command: i32,
@@ -29,7 +30,7 @@ struct SliderState {
 
 pub(in crate::desktop) struct RangeSlider {
     hwnd: HWND,
-    state: *const SliderState,
+    state: Rc<SliderState>,
 }
 
 impl RangeSlider {
@@ -62,15 +63,16 @@ impl RangeSlider {
         bg_rgb: u32,
     ) -> Result<Self> {
         let hi = max.max(min + 1);
-        let raw = Box::into_raw(Box::new(SliderState {
+        let state = Rc::new(SliderState {
+            alive: Cell::new(true),
             min,
             max: hi,
             command,
             bg_rgb,
             accent_thumb: Cell::new(false),
             value: Cell::new(initial.clamp(min, hi)),
-        }));
-        let hwnd = match CreateWindowExW(
+        });
+        let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             w!("STATIC"),
             w!(""),
@@ -83,46 +85,49 @@ impl RangeSlider {
             Some(HMENU(command as usize as *mut _)),
             None,
             None,
-        ) {
-            Ok(h) => h,
-            Err(e) => {
-                drop(Box::from_raw(raw));
-                return Err(e);
-            }
-        };
+        )?;
+        let raw = Rc::into_raw(state.clone());
         if !SetWindowSubclass(hwnd, Some(proc), SUBCLASS_ID, raw as usize).as_bool() {
+            let error = windows::core::Error::from_win32();
             let _ = DestroyWindow(hwnd);
-            drop(Box::from_raw(raw));
-            return Err(windows::core::Error::from_win32());
+            drop(Rc::from_raw(raw));
+            return Err(error);
         }
-        Ok(Self { hwnd, state: raw })
+        Ok(Self { hwnd, state })
     }
 
     pub(in crate::desktop) fn hwnd(&self) -> HWND {
-        self.hwnd
+        if self.state.alive.get() {
+            self.hwnd
+        } else {
+            HWND::default()
+        }
     }
 
     /// Opt in at creation, before the parent dialog is presented.
     pub(in crate::desktop) unsafe fn with_accent_thumb(self) -> Self {
-        (*self.state).accent_thumb.set(true);
+        self.state.accent_thumb.set(true);
         self
     }
 
     pub(in crate::desktop) unsafe fn value(&self) -> i32 {
-        (*self.state).value.get()
+        self.state.value.get()
     }
 
     pub(in crate::desktop) unsafe fn set_value(&self, next: i32) {
         let s = &*self.state;
         let clamped = next.clamp(s.min, s.max);
-        if s.value.replace(clamped) != clamped {
+        if s.alive.get() && s.value.replace(clamped) != clamped {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
 
     pub(in crate::desktop) unsafe fn set_visible(&self, visible: bool) {
+        if !self.state.alive.get() {
+            return;
+        }
         modal_shell::set_child_visible_quiet(self.hwnd, visible);
-        if IsWindowEnabled(self.hwnd).as_bool() != visible {
+        if self.state.alive.get() && IsWindowEnabled(self.hwnd).as_bool() != visible {
             let _ = EnableWindow(self.hwnd, visible);
         }
     }
@@ -258,7 +263,11 @@ unsafe extern "system" fn proc(
     id: usize,
     raw: usize,
 ) -> LRESULT {
-    let s = &*(raw as *const SliderState);
+    // Parent callbacks can destroy both the slider window and its Rust handle.
+    let ptr = raw as *const SliderState;
+    Rc::increment_strong_count(ptr);
+    let keep = Rc::from_raw(ptr);
+    let s = &*keep;
     match msg {
         WM_GETDLGCODE => LRESULT(DLGC_WANTARROWS as isize),
         WM_ERASEBKGND => LRESULT(1),
@@ -277,8 +286,12 @@ unsafe extern "system" fn proc(
         }
         WM_LBUTTONDOWN if IsWindowEnabled(hwnd).as_bool() => {
             let _ = SetFocus(Some(hwnd));
-            SetCapture(hwnd);
-            set_from_x(hwnd, s, lp.0 as i16 as i32);
+            if s.alive.get() {
+                SetCapture(hwnd);
+            }
+            if s.alive.get() {
+                set_from_x(hwnd, s, lp.0 as i16 as i32);
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE if GetCapture() == hwnd => {
@@ -287,7 +300,9 @@ unsafe extern "system" fn proc(
         }
         WM_LBUTTONUP if GetCapture() == hwnd => {
             set_from_x(hwnd, s, lp.0 as i16 as i32);
-            let _ = ReleaseCapture();
+            if s.alive.get() && GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
             LRESULT(0)
         }
         WM_KEYDOWN if IsWindowEnabled(hwnd).as_bool() => {
@@ -310,9 +325,41 @@ unsafe extern "system" fn proc(
         }
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(hwnd, Some(proc), id);
-            drop(Box::from_raw(raw as *mut SliderState));
+            s.alive.set(false);
+            drop(Rc::from_raw(ptr));
             DefSubclassProc(hwnd, msg, wp, lp)
         }
         _ => DefSubclassProc(hwnd, msg, wp, lp),
+    }
+}
+
+#[test]
+fn slider_handle_survives_child_teardown_without_addressing_a_reused_hwnd() {
+    unsafe {
+        let parent = crate::desktop::Window(
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                100,
+                30,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        let slider = RangeSlider::create_px(parent.0, RECT::default(), 12, 0, 10, 4, 0).unwrap();
+        assert_eq!(Rc::strong_count(&slider.state), 2);
+        DestroyWindow(slider.hwnd()).unwrap();
+        assert!(slider.hwnd().is_invalid());
+        slider.set_value(9);
+        slider.set_visible(true);
+        assert_eq!(slider.value(), 4);
+        assert_eq!(Rc::strong_count(&slider.state), 1);
     }
 }

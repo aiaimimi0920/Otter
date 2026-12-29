@@ -15,7 +15,9 @@ pub(super) unsafe fn dispatch(
     wp: WPARAM,
     lp: LPARAM,
 ) -> LRESULT {
-    if super::super::pin_egress_shortcuts::key(hwnd, state, wp.0 as u32, lp) {
+    use super::super::pin_egress_shortcuts as egress;
+    let chord = egress::pressed(wp.0 as u32);
+    if chord.is_some_and(|pressed| egress::key(hwnd, state, pressed, lp)) {
         return LRESULT(0);
     }
     let control = GetKeyState(VK_CONTROL.0 as i32) < 0;
@@ -120,42 +122,26 @@ pub(super) unsafe fn dispatch(
         }
         return LRESULT(0);
     }
-    if GetKeyState(VK_LWIN.0 as i32) >= 0 && GetKeyState(VK_RWIN.0 as i32) >= 0 {
-        if let Ok(vk) = u8::try_from(key) {
-            let modifiers = [
-                (VK_MENU, crate::shortcut_policy::ALT),
-                (VK_CONTROL, crate::shortcut_policy::CTRL),
-                (VK_SHIFT, crate::shortcut_policy::SHIFT),
-            ]
-            .iter()
-            .fold(0, |bits, (k, bit)| {
-                if GetKeyState(k.0 as i32) < 0 {
-                    bits | bit
-                } else {
-                    bits
-                }
-            });
-            let pressed = crate::shortcut_policy::Chord { key: vk, modifiers };
-            if state.shortcut_policy.borrow().chord("pin.group-new") == Some(pressed) {
-                if lp.0 & (1 << 30) == 0
-                    && pinned
-                    && !state.group_locked.get()
-                    && !state.group_hidden.get()
-                {
-                    let _ = super::super::group_menu::execute(
-                        hwnd,
-                        state,
-                        super::super::group_menu::CREATE,
-                    );
-                }
-                return LRESULT(0);
+    if let Some(pressed) = chord {
+        if state.shortcut_policy.borrow().chord("pin.group-new") == Some(pressed) {
+            if lp.0 & (1 << 30) == 0
+                && pinned
+                && !state.group_locked.get()
+                && !state.group_hidden.get()
+            {
+                let _ = super::super::group_menu::execute(
+                    hwnd,
+                    state,
+                    super::super::group_menu::CREATE,
+                );
             }
-            if state.shortcut_policy.borrow().chord("pin.export-vault") == Some(pressed) {
-                if lp.0 & (1 << 30) == 0 && pinned && !state.group_hidden.get() {
-                    let _ = super::super::vault_export::start_pin(hwnd, state);
-                }
-                return LRESULT(0);
+            return LRESULT(0);
+        }
+        if state.shortcut_policy.borrow().chord("pin.export-vault") == Some(pressed) {
+            if lp.0 & (1 << 30) == 0 && pinned && !state.group_hidden.get() {
+                let _ = super::super::vault_export::start_pin(hwnd, state);
             }
+            return LRESULT(0);
         }
     }
     // Esc delivered to the canvas always cancels; a still-held Ctrl must not suppress it.

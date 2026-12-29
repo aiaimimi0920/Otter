@@ -275,7 +275,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     if msg == WM_NCCREATE {
         let cs = &*(lp.0 as *const CREATESTRUCTW);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
-        return LRESULT(1);
+        // Let USER32 initialize the accessible window title even on this frameless popup.
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ModalHost;
     if ptr.is_null() {
@@ -300,7 +301,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let _ = KillTimer(Some(hwnd), PREVIEW_TIMER);
             (*ptr).det_job = None;
             (*ptr).context = None;
-            return LRESULT(0);
+            return DefWindowProcW(hwnd, msg, wp, lp);
         }
         WM_CLOSE => {
             host.done = true;

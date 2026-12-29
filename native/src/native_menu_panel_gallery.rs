@@ -8,6 +8,7 @@ pub(super) unsafe fn paint(
     width: i32,
 ) {
     let layout = crate::native_menu::layout::Layout {
+        separators: 0,
         columns: 3,
         row: data.row_height,
     };
@@ -214,6 +215,7 @@ mod tests {
                     GdiFlush().ok().unwrap();
                     assert!(!panel.data.failed.get());
                     let layout = crate::native_menu::layout::Layout {
+                        separators: 0,
                         columns: 3,
                         row: height,
                     };

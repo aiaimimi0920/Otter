@@ -1,7 +1,8 @@
 use super::*;
 #[test]
 fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_commands() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        crate::ui_text::set_language(crate::ui_text::DisplayLanguage::SimplifiedChinese);
         let state = State::new(None, false).unwrap();
         let (menu, _) = build_menu(&state).unwrap();
         let tree = super::super::popup_menu::contents(&state, menu.0, true)
@@ -92,8 +93,37 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         assert!(tree[18]
             .label
             .starts_with(crate::ui_text::text("tray-autostart")));
-        assert_eq!(tree[17].children.as_ref().unwrap().len(), 2);
-    }
+        let languages = tree[17].children.as_ref().unwrap();
+        assert_eq!(languages.len(), 2);
+        assert_eq!(languages.iter().filter(|i| i.checked).count(), 1);
+        for item in tree.iter().chain(more).chain(receive).chain(languages) {
+            assert_eq!(item.label.trim_start(), item.label);
+        }
+        if std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR").is_some() {
+            use crate::desktop::strip_theme::samples;
+            let owner = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("tray test"),
+                WS_OVERLAPPED,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let mut children = super::super::popup_menu::contents(&state, menu.0, true)
+                .unwrap()
+                .tray_tree();
+            samples::menu(owner, "receive", children[10].children.take().unwrap());
+            samples::menu(owner, "tray", tree);
+            DestroyWindow(owner).unwrap();
+        }
+    });
 }
 #[test]
 fn cleanup_failure_retains_ownership_and_retry_removes_before_readding() {

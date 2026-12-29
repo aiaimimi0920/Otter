@@ -204,6 +204,7 @@ unsafe extern "system" fn canvas_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         state.canvas_hwnd.set(h);
     }
     if msg == WM_NCDESTROY {
+        let _ = RemovePropW(h, w!("NonRudeHWND"));
         let ptr = SetWindowLongPtrW(h, USER, 0) as *const SessionState;
         if !ptr.is_null() {
             let state = Rc::from_raw(ptr);

@@ -63,20 +63,20 @@ fn escapes_shortcuts_unicode_and_invalid_utf16_are_explicit() {
 #[test]
 fn duplicate_mnemonics_cycle_skip_disabled_and_reveal_then_enter() {
     let owner = Owner::new();
-    let mut items: Vec<_> = (0..20).map(|id| item(id, "normal")).collect();
+    let mut items: Vec<_> = (0..21).map(|id| item(id, "normal")).collect();
     items[0] = item(0, "&A disabled");
     items[0].enabled = false;
     items[1] = item(1, "&A first");
-    items[19] = item(19, "&a last");
+    items[20] = item(20, "&a last");
     let mut menu = Cascade::open(owner.0, items, POINT { x: 30, y: 30 }).unwrap();
     menu.character(b'a' as u16).unwrap();
     assert_eq!(menu.pages[0].focus, Some(1));
     menu.character(b'A' as u16).unwrap();
-    assert_eq!(menu.pages[0].focus, Some(19));
+    assert_eq!(menu.pages[0].focus, Some(20));
     assert!(menu.pages[0].first > 0);
     assert!(menu.take_command().is_none());
     menu.key(0x0d).unwrap();
-    assert_eq!(menu.take_command(), Some(19));
+    assert_eq!(menu.take_command(), Some(20));
 }
 #[test]
 fn unique_submenu_focuses_child_and_owner_loss_blocks_characters() {

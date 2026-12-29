@@ -185,7 +185,9 @@ pub(super) fn render_preview_frame(
 /// Single-bake full-resolution export effect pipeline owning one static backdrop,
 /// zoom camera spring, smooth cursor solver, and optional deferred webcam track reader.
 pub(super) struct FrameEffectPipeline {
-    baked: BakedVideoBackdrop,
+    baked: Option<BakedVideoBackdrop>,
+    inner: Option<Pixels>,
+    output: Option<Pixels>,
     camera: AutoZoomCamera,
     cursor_solver: SmoothCursorSolver,
     zoom: ZoomPlan,
@@ -217,7 +219,15 @@ impl FrameEffectPipeline {
             pip_shrink,
             pip_edit,
         } = effects;
-        let baked = BakedVideoBackdrop::bake(first_frame, src_size, beautify, align_even, stop)?;
+        if stop.load(Ordering::Acquire)
+            || crate::viewport::checked_image_bytes(src_size[0], src_size[1]).is_none()
+        {
+            return Err(io::Error::other("cancelled or invalid recording export"));
+        }
+        let needs_canvas = beautify.enabled || (align_even && src_size.iter().any(|v| v % 2 != 0));
+        let baked = needs_canvas
+            .then(|| BakedVideoBackdrop::bake(first_frame, src_size, beautify, align_even, stop))
+            .transpose()?;
         let remapped_zoom = match plan {
             Some(p) => remap_zoom_plan(&zoom, p),
             _ => zoom,
@@ -237,6 +247,8 @@ impl FrameEffectPipeline {
         let draw_cursor = cursor_hidden && remapped_log.is_some();
         Ok(Self {
             baked,
+            inner: None,
+            output: None,
             camera: AutoZoomCamera::new(),
             cursor_solver: SmoothCursorSolver::new(),
             zoom: remapped_zoom,
@@ -261,42 +273,70 @@ impl FrameEffectPipeline {
         }
         let [sw, sh] = self.src_size;
         let cam = self.camera.step_to(&self.zoom, [sw, sh], t_ms);
-        let [_, _, vw, vh] = self.baked.inner_rect;
-        let inner_bytes = (vw as usize) * (vh as usize) * 4;
-        let inner_lease =
-            pixels::reserve(inner_bytes).ok_or_else(|| io::Error::other("export inner budget"))?;
-        let mut inner = vec![0u8; inner_bytes];
-        if [vw, vh] != [sw, sh] || (!self.zoom.is_empty() && cam.zoom > 1.001) {
-            crop_and_resample_bgra(src, [sw, sh], cam.crop, &mut inner, [vw, vh]);
-        } else {
-            inner.copy_from_slice(src);
+        if src.len() != sw as usize * sh as usize * 4 {
+            return Err(io::Error::other("invalid recording frame"));
         }
-        if self.draw_cursor {
-            if let Some(log) = &self.pointer_log {
-                let cf = cursor_at(
-                    &mut self.cursor_solver,
-                    log,
-                    t_ms,
-                    cam.crop,
-                    [sw, sh],
-                    [vw, vh],
-                    self.smooth,
-                );
-                composite_smooth_cursor(&mut inner, vw, vh, 1.0, cf);
+        let [_, _, vw, vh] = self.baked.as_ref().map_or([0, 0, sw, sh], |b| b.inner_rect);
+        let resample = [vw, vh] != [sw, sh] || (!self.zoom.is_empty() && cam.zoom > 1.001);
+        let plain = !resample && !self.draw_cursor;
+        // The original compositor always makes the result opaque, even for BGRA
+        // inputs with undefined alpha. Only share a frame when this is a no-op.
+        if self.baked.is_none()
+            && plain
+            && self.webcam.is_none()
+            && src.chunks_exact(4).all(|p| p[3] == 255)
+        {
+            if stop.load(Ordering::Acquire) {
+                return Err(io::Error::other("recording export cancelled"));
+            }
+            return Ok(src.clone());
+        }
+        let inner_bytes = (vw as usize) * (vh as usize) * 4;
+        let [ow, oh] = self.baked.as_ref().map_or([sw, sh], |b| b.out_size);
+        let out = scratch(&mut self.output, ow as usize * oh as usize * 4)?;
+        if self.baked.is_none() || !plain {
+            let inner = if self.baked.is_none() {
+                &mut *out
+            } else {
+                scratch(&mut self.inner, inner_bytes)?
+            };
+            if resample {
+                crop_and_resample_bgra(src, [sw, sh], cam.crop, inner, [vw, vh]);
+            } else {
+                inner.copy_from_slice(src);
+            }
+            if self.draw_cursor {
+                if let Some(log) = &self.pointer_log {
+                    let cf = cursor_at(
+                        &mut self.cursor_solver,
+                        log,
+                        t_ms,
+                        cam.crop,
+                        [sw, sh],
+                        [vw, vh],
+                        self.smooth,
+                    );
+                    composite_smooth_cursor(inner, vw, vh, 1.0, cf);
+                }
             }
         }
-        let [ow, oh] = self.baked.out_size;
-        let out_bytes = (ow as usize) * (oh as usize) * 4;
-        let out_lease =
-            pixels::reserve(out_bytes).ok_or_else(|| io::Error::other("export frame budget"))?;
-        let mut out = vec![0u8; out_bytes];
-        self.baked.compose_frame(&inner, &mut out);
-        drop((inner, inner_lease));
+        if let Some(baked) = &self.baked {
+            let input = if plain {
+                src
+            } else {
+                self.inner.as_ref().unwrap()
+            };
+            baked.compose_frame(input, out);
+        } else {
+            for p in out.chunks_exact_mut(4) {
+                p[3] = 255;
+            }
+        }
         if let Some(reader) = &mut self.webcam {
             if let Some(frame) = reader.at(t_ms, stop)? {
                 frame
                     .paint(
-                        &mut out,
+                        out,
                         [ow, oh],
                         [ow, oh],
                         if self.pip_shrink { cam.zoom } else { 1.0 },
@@ -308,6 +348,47 @@ impl FrameEffectPipeline {
         if stop.load(Ordering::Acquire) {
             return Err(io::Error::other("recording export cancelled"));
         }
-        Ok(Pixels::from_reserved(out, out_lease))
+        Ok(self.output.as_ref().unwrap().clone())
     }
+}
+
+// The encoder can retain earlier frames. Never mutate a shared output buffer.
+fn scratch(slot: &mut Option<Pixels>, n: usize) -> io::Result<&mut [u8]> {
+    if slot.as_mut().and_then(Pixels::as_mut_unique).is_none() {
+        let lease = pixels::reserve(n).ok_or_else(|| io::Error::other("export frame budget"))?;
+        *slot = Some(Pixels::from_reserved(vec![0; n], lease));
+    }
+    Ok(slot.as_mut().unwrap().as_mut_unique().unwrap())
+}
+
+#[test]
+fn record_export_passthrough_preserves_alpha_contract_and_retained_frames() {
+    let stop = AtomicBool::new(false);
+    let mut fx = FrameEffectPipeline::new(
+        None,
+        [2, 2],
+        ExportEffects::default(),
+        None,
+        None,
+        None,
+        true,
+        &stop,
+    )
+    .unwrap();
+    let opaque: Pixels = [10, 20, 30, 255].repeat(4).into();
+    assert!(fx.apply(&opaque, 0, &stop).unwrap().same_storage(&opaque));
+    let retained = fx.apply(&[1, 2, 3, 0].repeat(4).into(), 1, &stop).unwrap();
+    let next = fx
+        .apply(&[4, 5, 6, 128].repeat(4).into(), 2, &stop)
+        .unwrap();
+    assert_eq!(&retained[..], &[1, 2, 3, 255].repeat(4));
+    assert_eq!(&next[..], &[4, 5, 6, 255].repeat(4));
+    drop(next);
+    let ptr = fx.output.as_ref().unwrap().as_ptr();
+    assert_eq!(
+        fx.apply(&[7, 8, 9, 0].repeat(4).into(), 3, &stop)
+            .unwrap()
+            .as_ptr(),
+        ptr
+    );
 }

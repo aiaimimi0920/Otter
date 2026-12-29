@@ -126,14 +126,15 @@ pub(super) unsafe fn show(hwnd: HWND, state: &State, position: LPARAM) -> Result
 }
 
 pub(super) unsafe fn build(state: &State) -> Result<Menu> {
-    build_with(state, false, |_| Ok(()))
+    build_with(state, false, |_| Ok(()), |_| Ok(()))
 }
 pub(super) unsafe fn build_with(
     state: &State,
     pair: bool,
+    stitch: impl FnOnce(HMENU) -> Result<()>,
     layout: impl FnOnce(HMENU) -> Result<()>,
 ) -> Result<Menu> {
-    let menu = pin::build_with(state, pair, layout)?;
+    let menu = pin::build_with(state, pair, stitch, layout)?;
     super::group_lock::restrict_menu(menu.0, state);
     Ok(menu)
 }

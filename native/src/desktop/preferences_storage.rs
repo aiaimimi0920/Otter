@@ -135,7 +135,7 @@ impl WindowHost {
 
 impl Session {
     pub(in crate::desktop) fn take_storage_request(&mut self) -> Option<Request> {
-        let state = &mut self.host.state;
+        let state = &mut self.host.borrow_mut().state;
         Some(Request {
             action: state.storage.pending.take()?,
             root: state.draft.storage_stats.profile_dir.clone(),
@@ -145,14 +145,14 @@ impl Session {
     }
 
     pub(in crate::desktop) fn applying(&self) -> bool {
-        self.host.state.result.is_some()
+        self.host.borrow().state.result.is_some()
     }
 
     #[cfg(test)]
-    pub(in crate::desktop) fn storage_display(&self) -> (&super::StorageStats, &str) {
+    pub(in crate::desktop) fn storage_display(&self) -> (super::StorageStats, String) {
         (
-            &self.host.state.draft.storage_stats,
-            &self.host.state.status,
+            self.host.borrow().state.draft.storage_stats.clone(),
+            self.host.borrow().state.status.clone(),
         )
     }
 
@@ -167,8 +167,9 @@ impl Session {
         };
         let mut client = RECT::default();
         GetClientRect(self.hwnd, &mut client).unwrap();
-        let state = &self.host.state;
-        let layout = super::preferences_geometry::compute_layout(state, client, self.host.dpi);
+        let state = &self.host.borrow().state;
+        let layout =
+            super::preferences_geometry::compute_layout(state, client, self.host.borrow().dpi);
         assert_eq!(layout.rows.len(), 4);
         let r = layout.rect_of(hit).unwrap();
         let x = (r.left + r.right) / 2;
@@ -189,7 +190,7 @@ impl Session {
         busy: bool,
         feedback: Option<Feedback>,
     ) {
-        let state = &mut self.host.state;
+        let state = &mut self.host.borrow_mut().state;
         let storage = &mut state.storage;
         let stats = &mut state.draft.storage_stats;
         let mut repaint =

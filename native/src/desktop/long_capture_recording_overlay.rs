@@ -13,6 +13,11 @@ pub(super) mod sidecar_ui;
 #[path = "long_capture_sidecar_zoom.rs"]
 pub(super) mod zoom;
 const BACKING: windows::core::PCWSTR = w!("Otter.LongCapture.Preview");
+
+pub(super) unsafe fn detach_properties(hwnd: HWND) {
+    let _ = RemovePropW(hwnd, w!("Otter.LongCapture.Tip"));
+    let _ = RemovePropW(hwnd, BACKING);
+}
 struct OwnedRegion(HRGN);
 impl Drop for OwnedRegion {
     fn drop(&mut self) {

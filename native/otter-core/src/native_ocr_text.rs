@@ -104,16 +104,13 @@ pub fn plan_steps(width: u32, height: u32, pixels: &[u8], max_dim: u32) -> Optio
     }
     let ceiling = max_dim.clamp(256, DEFAULT_MAX_DIM);
     let upscale = width.max(height) < TINY_MAX_EDGE || width.min(height) < TINY_MIN_EDGE;
-    if upscale {
+    if upscale && width.max(height).saturating_mul(2) <= ceiling - TINY_PAD * 2 {
         let pad = TINY_PAD;
-        let avail = ceiling.saturating_sub(pad * 2).max(64);
-        let dst_w = width.saturating_mul(2).min(avail).max(1);
-        let dst_h = height.saturating_mul(2).min(avail).max(1);
         return Some(vec![BandStep {
             src_top: 0,
             src_height: height,
-            dst_width: dst_w,
-            dst_height: dst_h,
+            dst_width: width * 2,
+            dst_height: height * 2,
             pad,
         }]);
     }
@@ -262,6 +259,7 @@ pub fn map_rect_to_source(
 /// Serialize `OcrDocument` into the bounded `neuro.official/ocr.result.v1` JSON schema consumed by
 /// sensitive-info scanning and `Alt`-drag redaction line snapping.
 pub fn to_attachment_payload(doc: &OcrDocument) -> Value {
+    let mut incomplete_words = false;
     let blocks: Vec<Value> = doc
         .lines
         .iter()
@@ -294,6 +292,7 @@ pub fn to_attachment_payload(doc: &OcrDocument) -> Value {
                         }
                     })
                     .collect();
+                incomplete_words |= words.len() != l.words.len();
                 if !words.is_empty() {
                     if let Value::Object(map) = &mut obj {
                         map.insert("words".into(), Value::Array(words));
@@ -307,7 +306,7 @@ pub fn to_attachment_payload(doc: &OcrDocument) -> Value {
         "fullText" => doc.full_text.as_str(),
         "sourceWidth" => doc.source_width,
         "sourceHeight" => doc.source_height,
-        "incomplete" => blocks.len() != doc.lines.len() || !doc.full_text.lines().eq(doc.lines.iter().map(|l| l.text.as_str())),
+        "incomplete" => incomplete_words || blocks.len() != doc.lines.len() || !doc.full_text.lines().eq(doc.lines.iter().map(|l| l.text.as_str())),
         "textBlocks" => blocks,
         "visible" => true,
     }
@@ -382,7 +381,12 @@ mod tests {
 
     #[test]
     fn plan_splits_tall_and_wide_images_within_max_dimension() {
-        for (w, h, min_steps) in [(1600u32, 4000u32, 3usize), (3200, 5000, 2)] {
+        for (w, h, min_steps) in [
+            (1600u32, 4000u32, 3usize),
+            (3200, 5000, 2),
+            (40, 6000, 4),
+            (3000, 40, 1),
+        ] {
             let pixels = vec![255u8; (w * h * 4) as usize];
             let steps = plan_steps(w, h, &pixels, 1600).unwrap();
             assert!(steps.len() >= min_steps, "{w}x{h} => {:?}", steps);
@@ -390,6 +394,7 @@ mod tests {
             assert_eq!(covered, h);
             for s in &steps {
                 assert!(s.dst_width <= 1600 && s.dst_height <= 1600);
+                assert!((s.dst_width * s.src_height).abs_diff(s.dst_height * w) <= w / 2);
             }
         }
     }
@@ -421,5 +426,10 @@ mod tests {
         assert_eq!(payload["sourceWidth"], 400);
         assert_eq!(payload["textBlocks"][0]["left"], 12.0);
         assert_eq!(payload["textBlocks"][0]["words"][0]["s"], 7);
+        assert_eq!(payload["incomplete"], false);
+        let mut doc = doc;
+        let word = doc.lines[0].words[0].clone();
+        doc.lines[0].words.resize(MAX_WORDS_PER_BLOCK + 1, word);
+        assert_eq!(to_attachment_payload(&doc)["incomplete"], true);
     }
 }

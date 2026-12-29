@@ -52,7 +52,12 @@ fn named_pipe_round_trip_handles_history_privacy_redline_and_oversized_frame() {
             }),
         )
     });
-    let pending = server.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let pending = server
+        .rx
+        .lock()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     let Action::History(query) = pending.action else {
         panic!("expected history");
     };
@@ -105,6 +110,11 @@ fn named_pipe_round_trip_handles_history_privacy_redline_and_oversized_frame() {
     .unwrap();
     assert!(!big_resp.ok);
     assert_eq!(big_resp.exit_code, EXIT_INVALID_ARGS);
+    let len = MAX_CLI_IPC_BYTES + 8;
+    let mut full = (len as u32).to_le_bytes().to_vec();
+    full.resize(len + 4, b'x');
+    let rejected = crate::cli_client::send_raw_to_pipe(&pipe, &full).unwrap();
+    assert_eq!(rejected.error_code.as_deref(), Some("E_FRAME_TOO_LARGE"));
 
     // 3. Verify privacy redline serialization over the pipe
     let pipe_priv = pipe.clone();
@@ -122,7 +132,12 @@ fn named_pipe_round_trip_handles_history_privacy_redline_and_oversized_frame() {
             }),
         )
     });
-    let pending2 = server.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let pending2 = server
+        .rx
+        .lock()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     let Action::Capture(req) = pending2.action else {
         panic!("expected capture");
     };
@@ -187,7 +202,12 @@ fn pipe_ocr_reads_a_local_png_without_ui_and_shutdown_interrupts_pending_ui() {
             }),
         )
     });
-    let _pending = server.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _pending = server
+        .rx
+        .lock()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     server.shutdown();
     assert!(!client.join().unwrap().is_ok_and(|r| r.ok));
 }

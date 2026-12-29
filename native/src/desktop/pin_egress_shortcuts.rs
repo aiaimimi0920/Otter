@@ -4,6 +4,7 @@ use super::{
     pin_palette_source::{Evidence, Source},
     pin_print_dialog, translation_layer, State,
 };
+use crate::shortcut_policy::{Chord, ALT, CTRL, SHIFT};
 use crate::ui_text::text as tr;
 use windows::{
     core::Result,
@@ -104,9 +105,36 @@ pub(super) fn shareable_ocr(state: &State) -> Option<zeroize::Zeroizing<String>>
     }
 }
 
-pub(super) unsafe fn key(hwnd: HWND, state: &State, key: u32, lp: LPARAM) -> bool {
+pub(super) unsafe fn pressed(key: u32) -> Option<Chord> {
     let held = |k: VIRTUAL_KEY| GetKeyState(i32::from(k.0)) < 0;
-    let Some(id) = shortcut(key, held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU)) else {
+    if held(VK_LWIN) || held(VK_RWIN) {
+        return None;
+    }
+    let modifiers = [(VK_MENU, ALT), (VK_CONTROL, CTRL), (VK_SHIFT, SHIFT)]
+        .into_iter()
+        .filter(|(key, _)| held(*key))
+        .fold(0, |bits, (_, bit)| bits | bit);
+    Some(Chord {
+        key: key.try_into().ok()?,
+        modifiers,
+    })
+}
+
+// Pin windows and direct editor-strip buttons must use the same policy.
+pub(super) unsafe fn key(hwnd: HWND, state: &State, pressed: Chord, lp: LPARAM) -> bool {
+    let id = if pressed
+        == (Chord {
+            key: b'P',
+            modifiers: CTRL,
+        }) {
+        PRINT
+    } else if state.shortcut_policy.borrow().chord("pin.copy-mcp") == Some(pressed)
+        && state.canvas.borrow().pinned
+        && !state.group_locked.get()
+        && !state.group_hidden.get()
+    {
+        PUSH
+    } else {
         return false;
     };
     if lp.0 & (1 << 30) == 0 {
@@ -115,30 +143,45 @@ pub(super) unsafe fn key(hwnd: HWND, state: &State, key: u32, lp: LPARAM) -> boo
     true
 }
 
-fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
-    match (key, ctrl, shift, alt) {
-        (0x50, true, false, false) => Some(PRINT),
-        (0x4c, true, true, false) => Some(PUSH),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn pin_print_and_push_shortcuts_only_claim_exact_modifiers() {
-        assert_eq!(shortcut(0x50, true, false, false), Some(PRINT));
-        assert_eq!(shortcut(0x4c, true, true, false), Some(PUSH));
-        for (key, ctrl, shift, alt) in [
-            (0x50, false, false, false),
-            (0x50, true, true, false),
-            (0x4c, true, false, false),
-            (0x4c, true, true, true),
-            (0x09, true, false, false),
+    fn pin_print_and_configured_mcp_only_claim_exact_modifiers() {
+        let state = State::new(None, true).unwrap();
+        let claims = |key_code, modifiers| unsafe {
+            key(
+                HWND::default(),
+                &state,
+                Chord {
+                    key: key_code,
+                    modifiers,
+                },
+                LPARAM(1 << 30),
+            )
+        };
+        assert!(claims(b'P', CTRL));
+        assert!(!claims(b'L', CTRL | SHIFT));
+        state.shortcut_policy.borrow_mut().set_chord(
+            "pin.copy-mcp",
+            Some(Chord {
+                key: b'K',
+                modifiers: CTRL | SHIFT,
+            }),
+        );
+        assert!(claims(b'K', CTRL | SHIFT));
+        for (k, modifiers) in [
+            (b'P', 0),
+            (b'P', CTRL | SHIFT),
+            (b'K', CTRL),
+            (b'K', CTRL | SHIFT | ALT),
+            (9, CTRL),
+            (b'L', CTRL | SHIFT),
         ] {
-            assert_eq!(shortcut(key, ctrl, shift, alt), None);
+            assert!(!claims(k, modifiers));
         }
+        state.group_locked.set(true);
+        assert!(!claims(b'K', CTRL | SHIFT));
     }
 }
 

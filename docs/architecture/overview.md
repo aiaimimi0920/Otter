@@ -63,7 +63,7 @@ applied palette. Repainting the same windows preserves the private capture
 boundary, editable timeline and source pixels. Video gradients are content, not theme colors.
 Device connection, Art confirmation and print preview refresh their existing controls in place.
 The Art document keeps its scroll position; neither thumbnails nor paper inherit the window
-palette. Ctrl+Shift+L queues a pointer request, not a push dialog. Its Graphite feedback
+palette. Copy MCP reference (`pin.copy-mcp`, unbound by default) queues a pointer request, not a push dialog. Its Graphite feedback
 distinguishes a copied prompt, a failed clipboard handoff and a failed request without replacing the separate image receipt.
 
 The startup path resolves the selected profile before a legacy workspace prompt or a standalone

@@ -59,9 +59,9 @@ fn check_face(bitmap: &Bitmap, rc: RECT, theme: Graphite, selected: bool, label:
 unsafe fn check_group(session: &mut Session, theme: Graphite, group: &[Hit]) {
     for &selected in group {
         click(session.hwnd, point_for(session, selected));
-        assert!(session.host.pending_popup.is_none());
+        assert!(session.host.borrow().pending_popup.is_none());
         if let Hit::Fullscreen(index) = selected {
-            let policy = session.host.state.draft.shortcuts.fullscreen;
+            let policy = session.host.borrow().state.draft.shortcuts.fullscreen;
             assert_eq!(policy.enabled, index != 0);
             assert_eq!(
                 policy.scope,
@@ -74,8 +74,11 @@ unsafe fn check_group(session: &mut Session, theme: Graphite, group: &[Hit]) {
         }
         // In clean capture mode the shadow switch also moves the segments.
         let (client, bitmap) = render(session.hwnd);
-        let layout =
-            preferences_geometry::compute_layout(&session.host.state, client, session.host.dpi);
+        let layout = preferences_geometry::compute_layout(
+            &session.host.borrow().state,
+            client,
+            session.host.borrow().dpi,
+        );
         let mut previous = None;
         for &hit in group {
             let rc = layout.rect_of(hit).unwrap();
@@ -98,8 +101,11 @@ unsafe fn check_group(session: &mut Session, theme: Graphite, group: &[Hit]) {
 unsafe fn bottom(session: &mut Session) {
     let mut client = RECT::default();
     GetClientRect(session.hwnd, &mut client).unwrap();
-    let layout =
-        preferences_geometry::compute_layout(&session.host.state, client, session.host.dpi);
+    let layout = preferences_geometry::compute_layout(
+        &session.host.borrow().state,
+        client,
+        session.host.borrow().dpi,
+    );
     wheel_to(
         session.hwnd,
         &mut session.host,
@@ -124,9 +130,10 @@ unsafe fn exercise(theme: Graphite, index: usize) {
     .unwrap();
     let hwnd = session.hwnd;
     resize(hwnd, 96, WIN_W, WIN_H);
-    SendMessageW(session.host.picker[index], BM_CLICK, None, None);
-    assert_eq!(session.host.form.theme(), theme);
-    for (i, radio) in session.host.picker.into_iter().enumerate() {
+    let picker = session.host.borrow().picker;
+    SendMessageW(picker[index], BM_CLICK, None, None);
+    assert_eq!(session.host.borrow().form.theme(), theme);
+    for (i, radio) in picker.into_iter().enumerate() {
         let (rc, bitmap) = render(radio);
         check_face(&bitmap, rc, theme, i == index, &format!("theme {i}"));
     }
@@ -163,10 +170,13 @@ unsafe fn exercise(theme: Graphite, index: usize) {
         None,
         Some(point_for(&session, HistoryClear)),
     );
-    assert_eq!(session.host.state.hover, Some(HistoryClear));
+    assert_eq!(session.host.borrow().state.hover, Some(HistoryClear));
     let (client, bitmap) = render(hwnd);
-    let layout =
-        preferences_geometry::compute_layout(&session.host.state, client, session.host.dpi);
+    let layout = preferences_geometry::compute_layout(
+        &session.host.borrow().state,
+        client,
+        session.host.borrow().dpi,
+    );
     let rc = layout.rect_of(HistoryClear).unwrap();
     let expected = if theme == Graphite::Dark {
         0x3d1d27

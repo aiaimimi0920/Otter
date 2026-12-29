@@ -215,6 +215,11 @@ pub fn recognize(
         return Err(NativeOcrError::InvalidGeometry);
     }
     let _com = MtaGuard::enter()?;
+    // Language enumeration is synchronous and STA-safe. The recognition
+    // poll loop must never wait without pumping an STA's message queue.
+    if !_com.0 {
+        return Err(NativeOcrError::Engine("OCR requires an MTA worker".into()));
+    }
     let engine = select_engine(prefer_zh)?;
     let max_dim = OcrEngine::MaxImageDimension()
         .unwrap_or(DEFAULT_MAX_DIM)

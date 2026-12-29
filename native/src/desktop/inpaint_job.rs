@@ -46,7 +46,7 @@ struct Pending {
 }
 
 thread_local! {
-    static JOBS: RefCell<Jobs<Outcome>> = const { RefCell::new(Jobs::new()) };
+    static JOBS: RefCell<Jobs<Outcome>> = const { RefCell::new(Jobs::independent()) };
     // The active worker owns the only image. Queued strokes hold geometry only.
     static QUEUE: RefCell<Option<(HWND,VecDeque<Pending>)>> = const {RefCell::new(None)};
 }

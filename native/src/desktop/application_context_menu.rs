@@ -209,7 +209,12 @@ impl Application {
                 .iter()
                 .find(|doc| doc.state.unit_id == pending.origin)
                 .unwrap();
-            let menu = ui::build_with(&doc.state, arts.pair(), |menu| layout.append(menu))?;
+            let menu = ui::build_with(
+                &doc.state,
+                arts.pair(),
+                |menu| layout.append_stitch(menu),
+                |menu| layout.append(menu),
+            )?;
             (
                 doc.window.0,
                 doc.state.file_dialog.clone(),

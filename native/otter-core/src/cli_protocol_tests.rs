@@ -151,6 +151,14 @@ fn enforces_16kib_bound_deny_unknown_and_privacy_exit_code() {
     }
     assert!(decode_response(br#"{"ok":true,"exitCode":4}"#).is_err());
     for args in [
+        vec!["history", "--search", "--release"],
+        vec!["pin", "C:/foo.png", "--group", "--work"],
+        vec!["history", "--search=--json", "--json"],
+    ] {
+        assert!(parse_cli_args(&s(&args)).unwrap().is_ok(), "{args:?}");
+    }
+    for args in [
+        vec!["history", "--search=a", "--search", "b"],
         vec!["capture", "--mode", "last", "--mode", "screen"],
         vec!["history", "--search", "--json"],
         vec!["history", "--search", "   "],

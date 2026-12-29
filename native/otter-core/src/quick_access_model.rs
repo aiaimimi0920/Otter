@@ -205,9 +205,8 @@ impl DockModel {
             },
         );
         self.scroll_offset = 0;
-        if !self.is_suspended() {
-            self.expanded = true;
-        }
+        // Suspension hides the dock, not the new item's post-resume viewport.
+        self.expanded = true;
         let evicted = self.trim_excess();
         self.reset_and_sync_timer(now_ms);
         evicted

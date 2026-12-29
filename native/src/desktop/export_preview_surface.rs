@@ -53,6 +53,13 @@ impl Draft {
             clock: &self.clock,
         })
     }
+    pub fn flatten_png(&self, stop: &AtomicBool) -> Result<Image> {
+        if self.format != codec::Format::Png {
+            return Err(Error::from(E_INVALIDARG));
+        }
+        self.source
+            .flatten_png(self.wrapper.as_ref(), self.watermark(), stop)
+    }
     pub fn encode(&self, stop: &AtomicBool) -> Result<crate::pixels::Pixels> {
         self.source.encode_wrapped(
             self.format,

@@ -1,4 +1,4 @@
-//! Complete 5-domain 63-item Otter shortcut catalog. Category names align with Loom's
+//! Complete 5-domain Otter shortcut catalog. Category names align with Loom's
 //! `otterShortcutCatalog.ts` (`全局捕获`, `贴图操作`, `截图标注`, `贴图编辑`, `Art 快捷`).
 use crate::{shortcut_policy::Policy, ui_text::text};
 
@@ -190,7 +190,7 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
         label_key: "shortcut-action-force-close",
         kind: BindingKind::Fixed(&["Esc × 3"]),
     },
-    // 2. Pin operations (13)
+    // 2. Pin operations (14)
     Entry {
         category: Category::Sticker,
         label_key: "shortcut-action-pin-group-new",
@@ -200,6 +200,11 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
         category: Category::Sticker,
         label_key: "shortcut-action-pin-export-vault",
         kind: BindingKind::Pin("pin.export-vault"),
+    },
+    Entry {
+        category: Category::Sticker,
+        label_key: "shortcut-action-pin-copy-mcp",
+        kind: BindingKind::Pin("pin.copy-mcp"),
     },
     Entry {
         category: Category::Sticker,

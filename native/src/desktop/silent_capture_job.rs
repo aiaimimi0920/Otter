@@ -73,6 +73,7 @@ struct Job<T> {
 }
 
 pub(super) struct Jobs<T> {
+    follows_capture: bool,
     active: Option<Job<T>>,
     retired: Vec<Job<T>>,
 }
@@ -80,6 +81,17 @@ pub(super) struct Jobs<T> {
 impl<T: Send + 'static> Jobs<T> {
     pub(super) const fn new() -> Self {
         Self {
+            follows_capture: true,
+            active: None,
+            retired: Vec::new(),
+        }
+    }
+
+    // Document edits and explicitly requested exports are retired by their
+    // own owner, not by the next unrelated silent capture.
+    pub(super) const fn independent() -> Self {
+        Self {
+            follows_capture: false,
             active: None,
             retired: Vec::new(),
         }
@@ -138,7 +150,10 @@ impl<T: Send + 'static> Jobs<T> {
         self.reap();
         // A cancelled codec or RPC may take time to reach its next checkpoint.
         // Never allow repeated captures to accumulate unbounded workers or frames.
-        if !ticket.current() || self.active.is_some() || self.retired.len() >= 2 {
+        if (self.follows_capture && !ticket.current())
+            || self.active.is_some()
+            || self.retired.len() >= 2
+        {
             return Err("Silent capture worker is still cancelling".into());
         }
         if SetTimer(Some(owner), timer, 50, None) == 0 {
@@ -183,7 +198,8 @@ impl<T: Send + 'static> Jobs<T> {
             .worker
             .join()
             .unwrap_or_else(|_| Err("Silent capture worker failed".into()));
-        (job.ticket.current() && IsWindow(Some(owner)).as_bool()).then_some((job.ticket, result))
+        ((!self.follows_capture || job.ticket.current()) && IsWindow(Some(owner)).as_bool())
+            .then_some((job.ticket, result))
     }
 
     pub(super) fn drain(&mut self) -> Vec<JoinHandle<Result<T, String>>> {

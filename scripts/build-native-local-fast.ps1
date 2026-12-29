@@ -59,7 +59,8 @@ if (-not $Jobs) {
         Where-Object { $_.Name -notin 'cl','link' -or $_.Path -match '\\VC\\Tools\\MSVC\\' } | Select-Object -First 1
     $freeKiB = try { (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory }
         catch { Write-Warning 'Free memory unavailable; using conservative concurrency.'; 0 }
-    $effectiveJobs = if ($busy -or $freeKiB -lt 6MB) { 3 } else { 6 }
+    $minimumFreeKiB = 6 * 1024 * 1024 # 6 GiB, in Win32_OperatingSystem.FreePhysicalMemory units
+    $effectiveJobs = if ($busy -or $freeKiB -lt $minimumFreeKiB) { 3 } else { 6 }
 }
 
 $exe = Join-Path $target 'x86_64-pc-windows-msvc\local-fast\otter-native.exe'

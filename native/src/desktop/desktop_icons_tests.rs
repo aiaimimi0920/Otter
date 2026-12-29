@@ -18,6 +18,11 @@ fn desktop_icon_marker_requires_ownership_and_records_the_restore_method() {
     assert_eq!(read_flag(profile), Some(HideMethod::ExplorerCommand));
     remove_flag(profile);
     assert!(!path.exists());
+    let mut partial = write_flag(profile).unwrap();
+    partial.write_all(b"expl").unwrap();
+    discard_marker(&partial);
+    drop(partial);
+    assert!(!path.exists());
     std::fs::write(&path, b"unrelated").unwrap();
     assert!(write_flag(profile).is_none());
     assert_eq!(read_flag(profile), None);

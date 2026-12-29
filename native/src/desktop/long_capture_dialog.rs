@@ -210,6 +210,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
             1
         }
         WM_DESTROY => {
+            overlay::detach_properties(hwnd);
             input.recording.cancel();
             input.finish.close();
             input.outline.borrow_mut().take();

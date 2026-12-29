@@ -151,11 +151,15 @@ pub(crate) fn run_tile(
             }
             let t = solve_eikonal(nx, ny, w, h, &flags, &dist);
             if flags[nidx] == INSIDE || t < dist[nidx] {
-                if heap.len() == area {
-                    return Err(false);
-                }
                 dist[nidx] = t;
                 flags[nidx] = BAND;
+                if heap.len() == area {
+                    // Discard superseded entries before charging more scratch.
+                    heap.retain(|entry| {
+                        let i = entry.idx as usize;
+                        flags[i] == BAND && entry.dist == dist[i]
+                    });
+                }
                 heap.push(HeapItem {
                     dist: t,
                     idx: nidx as u32,

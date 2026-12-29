@@ -129,19 +129,29 @@ fn pack(
 }
 
 pub(super) fn freeze(frames: &mut [SpatialFrame], vertical: bool, cancel: &AtomicBool) {
+    // Retry one older cold frame in addition to the new candidate. Keep the
+    // four live frames contiguous and bound packing work per admission.
     let Some(i) = frames.len().checked_sub(5) else {
         return;
     };
-    let (history, rest) = frames.split_at_mut(i);
-    let item = &mut rest[0];
-    if item.frame.archive.is_some() || item.frame.pixels.len() < 65536 {
-        return;
-    }
-    // Admission already succeeded. If temporary headroom is tight, keep the
-    // original; dropping a partially built grid releases every new lease.
-    if let Some(grid) = pack(history, item, vertical, cancel) {
-        item.frame.pixels = grid.tiles[0].clone();
-        item.frame.archive = Some(Arc::new(grid));
+    let retry = frames[..i]
+        .iter()
+        .position(|f| f.frame.archive.is_none() && f.frame.pixels.len() >= 65536);
+    for i in [Some(i), retry].into_iter().flatten() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let (history, rest) = frames.split_at_mut(i);
+        let item = &mut rest[0];
+        if item.frame.archive.is_some() || item.frame.pixels.len() < 65536 {
+            continue;
+        }
+        // Admission already succeeded. If temporary headroom is tight, keep the
+        // original; dropping a partially built grid releases every new lease.
+        if let Some(grid) = pack(history, item, vertical, cancel) {
+            item.frame.pixels = grid.tiles[0].clone();
+            item.frame.archive = Some(Arc::new(grid));
+        }
     }
 }
 

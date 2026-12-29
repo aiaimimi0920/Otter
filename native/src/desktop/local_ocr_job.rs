@@ -80,7 +80,7 @@ pub(super) use cache::seed_for_test;
 pub(super) use cache::{cached_full_text, copy_generation};
 
 thread_local! {
-    static JOBS: RefCell<Jobs<PinOutcome>> = const { RefCell::new(Jobs::new()) };
+    static JOBS: RefCell<Jobs<PinOutcome>> = const { RefCell::new(Jobs::independent()) };
 }
 
 pub(super) fn cached_payload(state: &State) -> Option<Value> {

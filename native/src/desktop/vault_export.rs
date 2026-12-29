@@ -44,7 +44,7 @@ struct Outcome {
 }
 
 thread_local! {
-    static JOBS: RefCell<Jobs<Outcome>> = const { RefCell::new(Jobs::new()) };
+    static JOBS: RefCell<Jobs<Outcome>> = const { RefCell::new(Jobs::independent()) };
 }
 
 pub(super) unsafe fn retire(owner: Option<HWND>) {
@@ -131,22 +131,10 @@ pub(super) unsafe fn start_pin(hwnd: HWND, state: &State) -> bool {
     )
 }
 
-// A protected card still goes through static-pin compositing, but does not
-// create a second window, add a history row or reuse the resident pin's pixels.
+// Only a real pin can have user-applied masks. A temporary empty editor
+// would just export the original card bytes under a protected policy.
 fn card_payload(image: Image, private: bool) -> Option<Payload> {
-    if !private {
-        return Some(Payload::Flat(image));
-    }
-    let pin = super::open_image::PreparedDocument::from_image(image, true).ok()?;
-    let state = State::from_prepared(pin).ok()?;
-    let canvas = state.canvas.borrow();
-    let (image, editor) = display_snapshot::capture(&canvas, None)?;
-    Some(Payload::Pin {
-        image,
-        editor,
-        style: export::style::Snapshot::capture_output(&canvas, None),
-        opacity: canvas.normal_opacity,
-    })
+    (!private).then_some(Payload::Flat(image))
 }
 
 pub(super) unsafe fn start_card(
@@ -185,7 +173,7 @@ pub(super) unsafe fn start_card(
         y: origin.y.saturating_add(image.height as i32 / 2),
     };
     let Some(payload) = card_payload(image, private) else {
-        finish_card(id, Receipt::Failed("qa-notice-encode"));
+        finish_card(id, Receipt::ReviewRequired);
         return false;
     };
     launch(
@@ -384,22 +372,33 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
         .and_then(|pending| publish(pending, &current, valid()))
     {
         Ok((_path, markdown)) => {
+            // Only the pre-write guard can distinguish an external copy from our own EmptyClipboard.
+            let superseded = std::cell::Cell::new(false);
             let copied = clipboard::copy_extension_text_guarded(
                 hwnd,
                 &markdown,
                 || {
-                    outcome.expected_sequence != 0
-                        && GetClipboardSequenceNumber() == outcome.expected_sequence
-                        && valid()
+                    let expected = outcome.expected_sequence;
+                    superseded.set(expected != 0 && GetClipboardSequenceNumber() != expected);
+                    expected != 0 && !superseded.get() && valid()
                 },
                 valid,
             );
             if copied.is_err() {
-                if let Some(id) = card {
-                    finish_card(id, Receipt::Failed("qa-notice-vault-copy"));
+                let key = if superseded.get() {
+                    "toast-vault-clipboard-changed"
                 } else {
-                    warn(hwnd, Some(outcome.anchor), text("toast-vault-copy-failed"));
+                    "toast-vault-copy-failed"
+                };
+                if let Some(id) = card {
+                    finish_card(id, Receipt::VaultSaved(Some(key)));
+                } else {
+                    warn(hwnd, Some(outcome.anchor), text(key));
                 }
+                return;
+            }
+            if let Some(id) = card {
+                finish_card(id, Receipt::VaultSaved(None));
                 return;
             }
             let _ = silent_capture_toast::show(

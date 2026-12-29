@@ -20,7 +20,25 @@ use windows::{
 };
 
 impl WindowHost {
+    pub(super) unsafe fn naming_changed(&mut self) {
+        self.state.draft.naming.sticker_save_pattern = self.read_edit(EditSlot::NameSave);
+        self.state.draft.naming.drag_export_pattern = self.read_edit(EditSlot::NameDrag);
+        self.state.draft.naming.clipboard_file_pattern = self.read_edit(EditSlot::NameClip);
+        if let Ok(len) = self.read_edit(EditSlot::NameTitleLen).trim().parse() {
+            self.state.draft.naming.title_max_length = len;
+        }
+        self.state.naming_preset_idx =
+            super::preferences_selects::detect_naming_preset(&self.state.draft.naming);
+        if self.state.naming_preset_idx == 0 {
+            self.state.custom_naming = self.state.draft.naming.clone();
+        }
+        self.refresh_naming_preview();
+    }
+
     pub(super) unsafe fn init_edits(&mut self, hwnd: HWND) {
+        // EDIT can synchronously send EN_CHANGE before its siblings have HWNDs.
+        // Reading the partially built form would replace draft values with empty text.
+        self.syncing_naming = true;
         let d = &self.state.draft;
         let initials = [
             d.naming.sticker_save_pattern.clone(),
@@ -79,6 +97,7 @@ impl WindowHost {
             }
             self.edits[i] = ctl;
         }
+        self.syncing_naming = false;
         self.refresh_naming_preview();
         self.sync_edits(hwnd);
     }
@@ -309,7 +328,8 @@ impl WindowHost {
                             Some(WPARAM(1)),
                             Some(LPARAM(wide.as_ptr() as isize)),
                         );
-                        self.refresh_naming_preview();
+                        // EN_CHANGE during EM_REPLACESEL cannot reborrow the active host.
+                        self.naming_changed();
                         let _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 }
@@ -334,7 +354,8 @@ impl WindowHost {
             }
             Hit::AboutOpenDir => preferences_actions::open_profile_dir(hwnd, &self.state),
             Hit::AboutGithub => preferences_actions::open_github(hwnd),
-            Hit::BeautifyConfig
+            Hit::VaultBrowse
+            | Hit::BeautifyConfig
             | Hit::WmConfig
             | Hit::LangSelect
             | Hit::ShortcutPresetSelect
@@ -357,22 +378,6 @@ impl WindowHost {
                     let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
                 }
             }
-            Hit::VaultBrowse => match super::preferences_vault::browse_folder(hwnd) {
-                Ok(None) => {}
-                Err(_) => {
-                    super::super::modal_message::show(
-                        Some(hwnd),
-                        text("preferences-vault-browse-failed"),
-                        text("preferences-vault-browse-title"),
-                        MB_OK | MB_ICONWARNING,
-                    );
-                }
-                Ok(Some(dir)) => {
-                    self.state.draft.runtime_prefs.vault_export.directory = dir.clone();
-                    self.set_edit(EditSlot::VaultDir, &dir);
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-            },
             Hit::Scrollbar => {}
             other => {
                 if matches!(

@@ -34,6 +34,7 @@ const NON_RUDE: PCWSTR = w!("NonRudeHWND");
 const REARM_COOLDOWN: Duration = Duration::from_millis(220);
 static REGISTER: Once = Once::new();
 
+#[derive(Clone, Copy)]
 struct PillData {
     owner: HWND,
     edge: Edge,
@@ -119,7 +120,7 @@ impl EdgePill {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut PillData;
         if !ptr.is_null() && (*ptr).accent_rgb != accent_rgb {
             (*ptr).accent_rgb = accent_rgb;
-            repaint_current(hwnd, &*ptr);
+            repaint_current(hwnd, *ptr);
         }
     }
 
@@ -165,7 +166,7 @@ unsafe fn register_class() {
 unsafe fn create_pill_hwnd(owner: HWND, edge: Edge, dpi: u32, accent_rgb: u32) -> Result<HWND> {
     register_class();
     let inst = GetModuleHandleW(None)?;
-    let data = Box::into_raw(Box::new(PillData {
+    let data = Box::new(PillData {
         owner,
         edge,
         dpi: dpi.max(96),
@@ -174,7 +175,7 @@ unsafe fn create_pill_hwnd(owner: HWND, edge: Edge, dpi: u32, accent_rgb: u32) -
         tracking: false,
         require_exit: false,
         shown_at: None,
-    }));
+    });
     let hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         CLASS_NAME,
@@ -187,19 +188,13 @@ unsafe fn create_pill_hwnd(owner: HWND, edge: Edge, dpi: u32, accent_rgb: u32) -
         None,
         None,
         Some(inst.into()),
-        Some(data.cast()),
-    );
-    match hwnd {
-        Ok(h) => {
-            let _ = SetPropW(h, NON_RUDE, Some(HANDLE(1usize as *mut _)));
-            let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
-            Ok(h)
-        }
-        Err(err) => {
-            drop(Box::from_raw(data));
-            Err(err)
-        }
-    }
+        None,
+    )?;
+    // Failed creation can itself dispatch WM_NCDESTROY. Transfer only after success.
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(data) as isize);
+    let _ = SetPropW(hwnd, NON_RUDE, Some(HANDLE(1usize as *mut _)));
+    let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    Ok(hwnd)
 }
 
 unsafe fn paint_pill(
@@ -375,7 +370,7 @@ unsafe fn paint_pill(
     )
 }
 
-unsafe fn repaint_current(hwnd: HWND, data: &PillData) {
+unsafe fn repaint_current(hwnd: HWND, data: PillData) {
     let mut rc = RECT::default();
     if GetWindowRect(hwnd, &mut rc).is_ok() {
         let rect = PinRect {
@@ -397,11 +392,6 @@ unsafe fn repaint_current(hwnd: HWND, data: &PillData) {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_NCCREATE => {
-            let cs = &*(lp.0 as *const CREATESTRUCTW);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
-            DefWindowProcW(hwnd, msg, wp, lp)
-        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut PillData;
@@ -424,10 +414,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
                 if !d.hovered {
                     d.hovered = true;
-                    repaint_current(hwnd, d);
-                    if IsWindow(Some(d.owner)).as_bool() {
+                    let owner = d.owner;
+                    repaint_current(hwnd, *d);
+                    if IsWindow(Some(owner)).as_bool() {
                         let _ = PostMessageW(
-                            Some(d.owner),
+                            Some(owner),
                             WM_EDGE_PILL_EVENT,
                             WPARAM(EVENT_HOVER),
                             LPARAM(0),
@@ -445,7 +436,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 d.require_exit = false;
                 if d.hovered {
                     d.hovered = false;
-                    repaint_current(hwnd, d);
+                    repaint_current(hwnd, *d);
                 }
             }
             LRESULT(0)
@@ -466,11 +457,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_NCDESTROY => {
+            let _ = RemovePropW(hwnd, NON_RUDE);
             let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut PillData;
             if !ptr.is_null() {
                 drop(Box::from_raw(ptr));
             }
-            LRESULT(0)
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }

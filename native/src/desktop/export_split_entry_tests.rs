@@ -6,11 +6,15 @@ use std::cell::RefCell;
 use windows::core::w;
 
 #[test]
-fn stopped_page_export_rejects_even_before_preview_decode() {
-    let bytes = vec![1, 2, 3].into();
+fn stopped_page_export_rejects_even_before_page_planning() {
+    let image = Image {
+        width: 1,
+        height: 1,
+        pixels: vec![1, 2, 3].into(),
+    };
     let failure = write_pages(
         Path::new("not-a-destination"),
-        bytes,
+        &image,
         Page::Wide,
         &AtomicBool::new(true),
     )
@@ -94,8 +98,7 @@ fn paginated_stitch_reconstructs_white_translucent_and_uncovered_pixels() {
             .unwrap()
     ));
     let stop = AtomicBool::new(false);
-    let png = export::png_raw(&image, &stop).unwrap();
-    write_pages(&dir.join("joined.png"), png, Page::Pixels(1000), &stop).unwrap();
+    write_pages(&dir.join("joined.png"), &image, Page::Pixels(1000), &stop).unwrap();
     let mut x = 0u32;
     for i in 1..=3 {
         let part = dir.join(format!("joined_part{i:02}.png"));

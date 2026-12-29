@@ -494,6 +494,10 @@ pub(super) unsafe fn draw_text(
     hex: u32,
     align: DRAW_TEXT_FORMAT,
 ) {
+    // DrawTextW can read the first UTF-16 unit even with a zero character count.
+    if value.is_empty() {
+        return;
+    }
     let old = SelectObject(dc, HGDIOBJ(font.0));
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, gdi_rgb(chrome::ink(hex)));
@@ -508,6 +512,9 @@ pub(super) unsafe fn draw_text(
 }
 
 pub(super) unsafe fn measure_text(dc: HDC, font: HFONT, value: &str) -> i32 {
+    if value.is_empty() {
+        return 0;
+    }
     let old = SelectObject(dc, HGDIOBJ(font.0));
     let u16s: Vec<u16> = value.encode_utf16().collect();
     let mut sz = SIZE::default();

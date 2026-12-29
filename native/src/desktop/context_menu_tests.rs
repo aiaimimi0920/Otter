@@ -101,26 +101,39 @@ fn actual_pin_builder_excludes_migration_and_editing_commands() {
         assert_eq!(t.len(), 12);
         for (row, id) in [
             (0, copy_job::COMMAND),
-            (1, copy_job::COMMAND_BEAUTIFIED),
             (2, EXPORT),
-            (3, crate::desktop::vault_export::COMMAND),
-            (8, r::SET),
-            (9, group_lock::pin::COMMAND),
+            (7, r::SET),
+            (8, group_lock::pin::COMMAND),
             (11, r::RECYCLE),
         ] {
             assert_eq!(t[row].command, id, "row {row}");
         }
-        assert!(t[4].separator && t[7].separator && t[10].separator);
+        assert!(t[4].separator && t[6].separator && t[10].separator);
         assert_eq!(
             t[5].children.as_ref().unwrap().last().unwrap().command,
             crate::desktop::capability_catalog::COMMAND
         );
         assert_eq!(
-            t[6].children.as_ref().unwrap()[0].command,
+            t[9].children.as_ref().unwrap()[0].command,
             crate::desktop::group_menu::CREATE
         );
-        assert!(t[..4].iter().all(|item| !item.enabled));
-        assert!(!t[9].checked);
+        assert!(!t[0].enabled && !t[2].enabled);
+        for (i, id) in [
+            (1, copy_job::COMMAND_BEAUTIFIED),
+            (3, crate::desktop::vault_export::COMMAND),
+        ] {
+            let sub = t[i].children.as_ref().unwrap();
+            assert_eq!(sub.len(), 1);
+            assert_eq!(sub[0].command, id);
+            assert!(!sub[0].enabled);
+        }
+        assert!(!t[8].checked);
+        state.pin_locked.set(true);
+        let locked = pin::build(&state).unwrap();
+        assert!(crate::native_menu::snapshot(locked.0).unwrap()[8].checked);
+        let children = [GetSubMenu(m.0, 1), GetSubMenu(m.0, 3)];
+        drop(m);
+        assert!(children.iter().all(|h| !IsMenu(*h).as_bool()));
     }
 }
 #[test]

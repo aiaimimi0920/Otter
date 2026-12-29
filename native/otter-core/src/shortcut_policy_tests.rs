@@ -1,5 +1,33 @@
 use super::*;
 
+#[test]
+fn copy_mcp_is_opt_in_conflict_checked_and_clearable() {
+    let mut policy = Policy::default();
+    let id = "pin.copy-mcp";
+    assert_eq!(policy.chord(id), None);
+    let chord = Chord {
+        key: b'L',
+        modifiers: CTRL | SHIFT,
+    };
+    policy.set_chord(id, Some(chord));
+    policy.validate().unwrap();
+    assert_eq!(policy.chord(id), Some(chord));
+    assert_eq!(policy.conflict_for("pin.export-vault", chord), Some(id));
+    for key in [b'P', b'4', b'E'] {
+        policy.set_chord(
+            id,
+            Some(Chord {
+                key,
+                modifiers: CTRL,
+            }),
+        );
+        assert_eq!(policy.validate(), Err("shortcut_reserved_key"));
+    }
+    policy.set_chord(id, None);
+    assert_eq!(policy.chord(id), None);
+    assert!(!policy.bindings.iter().any(|b| b.action == id));
+}
+
 fn binding(id: &str, key: u8, modifiers: u8) -> Binding {
     Binding {
         action: id.into(),

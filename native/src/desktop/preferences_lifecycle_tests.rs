@@ -32,16 +32,11 @@ fn preferences_anchor_places_dialog_near_tray_inside_work_area() {
     let (x, y) = place_near_anchor(POINT { x: 1840, y: 1030 }, work, w, h, m);
     assert!(x >= work.left + m && x + w <= work.right - m);
     assert!(y >= work.top + m && y + h <= work.bottom - m);
-    assert!(
-        x > 900 && y > 350,
-        "expected near bottom-right tray, got ({x}, {y})"
-    );
+    assert!(x > 900 && y > 350, "unexpected tray position: ({x}, {y})");
     let (tx, ty) = place_near_anchor(POINT { x: 40, y: 20 }, work, w, h, m);
-    assert_eq!(tx, 16);
-    assert_eq!(ty, 20 + m);
+    assert_eq!((tx, ty), (16, 20 + m));
     let (cx, cy) = place_near_anchor(POINT { x: 5, y: 5 }, work, w, h, m);
-    assert_eq!(cx, work.left + m);
-    assert_eq!(cy, 5 + m);
+    assert_eq!((cx, cy), (work.left + m, 5 + m));
 }
 
 fn draft() -> Draft {
@@ -109,24 +104,26 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             for requested in [96, 120, 144, 192] {
                 let fitted = resize(hwnd, requested, WIN_W, WIN_H);
-                assert_eq!(host.dpi, fitted);
+                assert_eq!(host.borrow().dpi, fitted);
                 let mut client = RECT::default();
                 GetClientRect(hwnd, &mut client).unwrap();
                 use neuro_mini_ui::theme::Graphite;
                 for (index, theme) in [(2, Graphite::Dark), (1, Graphite::Light)] {
                     for (i, page) in Page::TABS.into_iter().enumerate() {
-                        host.handle_hit(hwnd, Hit::Tab(i), RECT::default());
+                        host.borrow_mut()
+                            .handle_hit(hwnd, Hit::Tab(i), RECT::default());
                         if page == Page::General {
-                            SendMessageW(host.picker[index], BM_CLICK, None, None);
+                            let button = host.borrow().picker[index];
+                            SendMessageW(button, BM_CLICK, None, None);
                         } else if page == Page::About {
                             // The draft can differ from the live labels until Apply.
-                            host.state.draft.general.language = match language {
+                            host.borrow_mut().state.draft.general.language = match language {
                                 DisplayLanguage::English => DisplayLanguage::SimplifiedChinese,
                                 DisplayLanguage::SimplifiedChinese => DisplayLanguage::English,
                             };
                         }
                         let _ = UpdateWindow(hwnd);
-                        assert_eq!(host.form.theme(), theme, "{page:?} @ {requested}");
+                        assert_eq!(host.borrow().form.theme(), theme, "{page:?} @ {requested}");
                         crate::desktop::modal_bitmap_fixture::print_with_surface(
                             hwnd,
                             &format!("settings-{language:?}-{theme:?}-{page:?}-{requested}"),
@@ -136,7 +133,7 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
                             results::check_general(hwnd, &mut host, client, language, requested);
                         } else if page == Page::About {
                             results::check_version_label(hwnd, &host, client);
-                            host.state.draft.general.language = language;
+                            host.borrow_mut().state.draft.general.language = language;
                         }
                         if matches!(
                             page,
@@ -146,11 +143,14 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
                                 hwnd, &mut host, client, language, theme, requested,
                             );
                         }
-                        let layout =
-                            preferences_geometry::compute_layout(&host.state, client, host.dpi);
+                        let layout = preferences_geometry::compute_layout(
+                            &host.borrow().state,
+                            client,
+                            host.borrow().dpi,
+                        );
                         let rc = layout.rect_of(Hit::Tab(i)).unwrap();
                         let mut right = None;
-                        for child in host.picker {
+                        for child in host.borrow().picker {
                             assert_eq!(IsWindowVisible(child).as_bool(), page == Page::General);
                             if page == Page::General {
                                 let mut bounds = RECT::default();
@@ -159,19 +159,20 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
                                     assert_eq!(last, bounds.left);
                                 }
                                 right = Some(bounds.right);
-                                assert_eq!(bounds.bottom - bounds.top, px(host.dpi, 34));
+                                assert_eq!(bounds.bottom - bounds.top, px(host.borrow().dpi, 30));
                             }
                         }
                         let dc = GetDC(Some(hwnd));
                         let label = ui_text::text(page.tab_label_key());
-                        let width = preferences_theme::measure_text(dc, host.fonts.bold, label);
+                        let width =
+                            preferences_theme::measure_text(dc, host.borrow().fonts.bold, label);
                         let _ = ReleaseDC(Some(hwnd), dc);
                         assert!(
                             width > 0 && width <= rc.right - rc.left,
                             "{label} @ {requested}: {width} vs {rc:?}"
                         );
                         for ep in layout.edits.iter().filter(|e| e.visible) {
-                            let edit = host.edits[ep.slot as usize];
+                            let edit = host.borrow().edits[ep.slot as usize];
                             let mut rect = RECT::default();
                             GetWindowRect(edit, &mut rect).unwrap();
                             let mut origin = POINT::default();
@@ -193,8 +194,11 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
                             let font = SendMessageW(edit, WM_GETFONT, None, None).0;
                             assert!(
                                 font != 0
-                                    && [host.fonts.body.0 as isize, host.fonts.mono.0 as isize]
-                                        .contains(&font)
+                                    && [
+                                        host.borrow().fonts.body.0 as isize,
+                                        host.borrow().fonts.mono.0 as isize
+                                    ]
+                                    .contains(&font)
                             );
                         }
                     }
@@ -246,13 +250,14 @@ unsafe fn check_sheet_drafts() {
     )
     .unwrap();
     for (index, mode) in [(1, "light"), (2, "dark"), (0, "system")] {
-        SendMessageW(session.host.picker[index], BM_CLICK, None, None);
-        let colors = session.host.form.theme().colors();
+        let button = session.host.borrow().picker[index];
+        SendMessageW(button, BM_CLICK, None, None);
+        let colors = session.host.borrow().form.theme().colors();
         for (hit, name, w, h) in [
             (Hit::BeautifyConfig, "beautify", 580, 546),
             (Hit::WmConfig, "watermark", 620, 524),
         ] {
-            session.host.pending_popup = Some((hit, RECT::default()));
+            session.host.borrow_mut().pending_popup = Some((hit, RECT::default()));
             assert!(matches!(session.poll(), Poll::Open));
             let child = match hit {
                 Hit::BeautifyConfig => session.beautify.as_ref().unwrap().hwnd(),
@@ -339,7 +344,12 @@ unsafe fn check_sheet_drafts() {
                 assert_eq!(actual, expected, "{label}: background, field, text");
                 print_with_surface(child, &label, colors.background);
                 if requested == 96 {
-                    results::check_picker(child, sample, session.host.form.theme(), &label);
+                    results::check_picker(
+                        child,
+                        sample,
+                        session.host.borrow().form.theme(),
+                        &label,
+                    );
                 }
                 SendMessageW(child, WM_THEMECHANGED, None, None);
                 assert_eq!(GetWindow(child, GW_CHILD).unwrap(), edit);
@@ -348,9 +358,12 @@ unsafe fn check_sheet_drafts() {
             assert!(matches!(session.poll(), Poll::Open));
             assert!(IsWindowEnabled(session.hwnd).as_bool());
             assert!(!IsWindow(Some(child)).as_bool());
-            assert_eq!(session.host.state.draft.watermark, initial.watermark);
             assert_eq!(
-                session.host.state.draft.general.beautify_presets,
+                session.host.borrow().state.draft.watermark,
+                initial.watermark
+            );
+            assert_eq!(
+                session.host.borrow().state.draft.general.beautify_presets,
                 initial.general.beautify_presets
             );
         }
@@ -358,21 +371,19 @@ unsafe fn check_sheet_drafts() {
 }
 
 unsafe fn cycle(dpi: u32) {
-    let (hwnd, mut host) =
+    let (hwnd, host) =
         preferences_window::create_window(HWND::default(), Page::General, None, draft()).unwrap();
     let guard = crate::desktop::Window(hwnd);
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
     let fitted = resize(hwnd, dpi, WIN_W, WIN_H);
-    assert_eq!(host.dpi, fitted);
+    assert_eq!(host.borrow().dpi, fitted);
     assert!(GetWindow(hwnd, GW_OWNER).unwrap_or_default().0.is_null());
+    let initial = host.borrow().state.draft.clone();
+    let theme = initial.general.theme;
     for watermark in [false, true] {
         if watermark {
-            let sheet = preferences_watermark_modal::Sheet::open(
-                hwnd,
-                &host.state.draft.watermark,
-                host.state.draft.general.theme,
-            )
-            .unwrap();
+            let sheet =
+                preferences_watermark_modal::Sheet::open(hwnd, &initial.watermark, theme).unwrap();
             let child = sheet.hwnd();
             assert!(!IsWindowEnabled(hwnd).as_bool());
             let fitted = resize(child, dpi, 620, 524);
@@ -396,12 +407,8 @@ unsafe fn cycle(dpi: u32) {
             drop(sheet);
             assert!(!IsWindow(Some(child)).as_bool());
         } else {
-            let sheet = preferences_beautify_modal::Sheet::open(
-                hwnd,
-                &host.state.draft.general.beautify_presets,
-                host.state.draft.general.theme,
-            )
-            .unwrap();
+            let presets = &initial.general.beautify_presets;
+            let sheet = preferences_beautify_modal::Sheet::open(hwnd, presets, theme).unwrap();
             let child = sheet.hwnd();
             assert!(!IsWindowEnabled(hwnd).as_bool());
             resize(child, dpi, 580, 546);
@@ -418,7 +425,7 @@ unsafe fn cycle(dpi: u32) {
         right: 250,
         bottom: 95,
     };
-    let child = host.edits[0];
+    let child = host.borrow().edits[0];
     for key in [VK_ESCAPE, VK_RETURN] {
         PostMessageW(
             Some(child),
@@ -428,15 +435,15 @@ unsafe fn cycle(dpi: u32) {
         )
         .unwrap();
         PostMessageW(Some(child), WM_KEYDOWN, WPARAM(key.0 as usize), LPARAM(0)).unwrap();
-        assert!(preferences_selects::run(hwnd, &mut *host, Hit::LangSelect, rc).is_none());
+        assert!(preferences_selects::run(hwnd, &host, Hit::LangSelect, rc).is_none());
         assert_eq!(
-            host.state.draft.general.language == DisplayLanguage::English,
+            host.borrow().state.draft.general.language == DisplayLanguage::English,
             key == VK_RETURN
         );
-        assert!(host.state.open_select.is_none() && host.menu.is_none());
+        assert!(host.borrow().state.open_select.is_none() && host.borrow().menu.is_none());
     }
     PostMessageW(Some(child), WM_LBUTTONDOWN, WPARAM(0), LPARAM(3)).unwrap();
-    let click = preferences_selects::run(hwnd, &mut *host, Hit::LangSelect, rc).unwrap();
+    let click = preferences_selects::run(hwnd, &host, Hit::LangSelect, rc).unwrap();
     assert_eq!(
         (click.hwnd, click.message, click.lParam.0),
         (child, WM_LBUTTONDOWN, 3)
@@ -444,36 +451,25 @@ unsafe fn cycle(dpi: u32) {
     assert!(SetWindowSubclass(hwnd, Some(drive), 1, 0).as_bool());
     for event in [WM_CANCELMODE, WM_CLOSE] {
         PostMessageW(Some(hwnd), DRIVE, WPARAM(event as usize), LPARAM(0)).unwrap();
-        PostMessageW(
-            Some(hwnd),
-            WM_KEYDOWN,
-            WPARAM(VK_DOWN.0 as usize),
-            LPARAM(0),
-        )
-        .unwrap();
-        PostMessageW(
-            Some(hwnd),
-            WM_KEYDOWN,
-            WPARAM(VK_RETURN.0 as usize),
-            LPARAM(0),
-        )
-        .unwrap();
-        let _ = preferences_selects::run(hwnd, &mut *host, Hit::LangSelect, rc);
-        assert_eq!(host.state.done, event == WM_CLOSE);
-        assert!(host.state.draft.general.language == DisplayLanguage::English);
+        for key in [VK_DOWN, VK_RETURN] {
+            PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(key.0 as usize), LPARAM(0)).unwrap();
+        }
+        let _ = preferences_selects::run(hwnd, &host, Hit::LangSelect, rc);
+        assert_eq!(host.borrow().state.done, event == WM_CLOSE);
+        assert!(host.borrow().state.draft.general.language == DisplayLanguage::English);
         let mut pending = MSG::default();
-        assert!(
-            PeekMessageW(&mut pending, Some(hwnd), WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE).as_bool()
-        );
-        assert_eq!(pending.wParam.0, VK_DOWN.0 as usize);
-        assert!(
-            PeekMessageW(&mut pending, Some(hwnd), WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE).as_bool()
-        );
+        for key in [VK_DOWN, VK_RETURN] {
+            assert!(
+                PeekMessageW(&mut pending, Some(hwnd), WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE).as_bool()
+            );
+            assert_eq!(pending.wParam.0, key.0 as usize);
+        }
     }
     let _ = RemoveWindowSubclass(hwnd, Some(drive), 1);
     drop(guard);
-    assert!(!host.alive.load(std::sync::atomic::Ordering::Acquire));
-    assert!(host.edits.iter().all(|&e| !IsWindow(Some(e)).as_bool()));
+    let retired = host.borrow();
+    assert!(!retired.alive.load(std::sync::atomic::Ordering::Acquire));
+    assert!(retired.edits.iter().all(|&e| !IsWindow(Some(e)).as_bool()));
     assert!(!IsWindow(Some(hwnd)).as_bool());
 }
 

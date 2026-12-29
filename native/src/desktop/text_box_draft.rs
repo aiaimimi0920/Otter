@@ -119,11 +119,14 @@ impl View {
             positioning: Cell::new(false),
             composing: Cell::new(false),
         });
-        for hwnd in [edit, cover] {
+        // Install on the owned cover first: destroying it unwinds a partial install.
+        for hwnd in [cover, edit] {
             let raw = Rc::into_raw(view.clone());
             if !SetWindowSubclass(hwnd, Some(route), ID, raw as usize).as_bool() {
+                let error = Error::from_win32();
                 drop(Rc::from_raw(raw));
-                return Err(Error::from_win32());
+                let _ = DestroyWindow(cover);
+                return Err(error);
             }
         }
         Ok(view)

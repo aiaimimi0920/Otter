@@ -10,6 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 pub(in crate::desktop) enum Receipt {
     Copied,
     Saved(PathBuf),
+    VaultSaved(Option<&'static str>),
     QrCopied,
     // Only local, bounded reason keys. Never paint a clipboard payload, path or raw OS error.
     Failed(&'static str),
@@ -36,6 +37,9 @@ impl Receipt {
         use crate::ui_text::{format1, text};
         let (title, detail) = match self {
             Self::Copied => ("pin-text-copied", "qa-notice-image-copied"),
+            Self::VaultSaved(reason) => {
+                ("integration-saved", reason.unwrap_or("toast-vault-copied"))
+            }
             Self::QrCopied => ("qa-toast-qr-copied", "qa-notice-qr-copied"),
             Self::Failed(reason) => (*reason, "qa-notice-retry"),
             Self::Saved(path) => {
@@ -148,6 +152,7 @@ impl CardNotice {
                 None,
             )?;
             let window = Window(hwnd);
+            SetWindowSubclass(hwnd, Some(notice_proc), 1, usize::from(action.is_some())).ok()?;
             SetPropW(hwnd, NON_RUDE, Some(HANDLE(1usize as *mut _)))?;
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
             let mut affinity = 0;
@@ -155,7 +160,6 @@ impl CardNotice {
             if affinity != WDA_EXCLUDEFROMCAPTURE.0 {
                 return Err(Error::from(E_ACCESSDENIED));
             }
-            SetWindowSubclass(hwnd, Some(notice_proc), 1, usize::from(action.is_some())).ok()?;
             window
         };
         let hwnd = window.0;
@@ -224,7 +228,7 @@ unsafe fn paint(
     let c = theme.colors();
     let tint = match receipt {
         Receipt::Saving(_) | Receipt::Recognizing(_) => Feedback::Info.ink(theme),
-        Receipt::OcrWarning(_) | Receipt::ReviewRequired => c.accent,
+        Receipt::OcrWarning(_) | Receipt::ReviewRequired | Receipt::VaultSaved(Some(_)) => c.accent,
         Receipt::Failed(_) => Feedback::Danger.ink(theme),
         _ => Feedback::Success.ink(theme),
     };
@@ -267,7 +271,11 @@ unsafe fn paint(
         line(16.5, 15.6, 20.5, 18.);
     } else if matches!(
         receipt,
-        Receipt::Copied | Receipt::Saved(_) | Receipt::QrCopied | Receipt::OcrCopied(_)
+        Receipt::Copied
+            | Receipt::Saved(_)
+            | Receipt::VaultSaved(None)
+            | Receipt::QrCopied
+            | Receipt::OcrCopied(_)
     ) {
         line(13.4, 16., 16.4, 19.);
         line(15.5, 19., 21., 13.);
@@ -317,6 +325,7 @@ unsafe extern "system" fn notice_proc(
         }
         WM_KEYDOWN if matches!(wp.0, 13 | 32) => {}
         WM_NCDESTROY => {
+            let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(hwnd, Some(notice_proc), 1);
             let _ = RemovePropW(hwnd, NON_RUDE);
             return DefSubclassProc(hwnd, msg, wp, lp);
         }

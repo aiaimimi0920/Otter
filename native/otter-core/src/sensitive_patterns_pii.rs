@@ -135,62 +135,75 @@ fn valid_phone_parens(s: &str) -> bool {
     !open
 }
 
+// OCR may put unrelated numbers on either side of a match. Bound lookahead
+// per start and try whole space-separated prefixes, never part of a digit run.
+fn number_candidates(line: &str, allowed: fn(u8) -> bool) -> impl Iterator<Item = &str> {
+    let b = line.as_bytes();
+    let end = (1..b.len().min(48))
+        .find(|&i| {
+            !allowed(b[i])
+                || b[i..].starts_with(b"  ")
+                || b[i..].starts_with(b"--")
+                || b[i..].starts_with(b" - ")
+        })
+        .unwrap_or(b.len().min(48));
+    (1..=end).rev().filter_map(move |i| {
+        (b[i - 1].is_ascii_digit() && (i == end || matches!(b[i], b' ' | b')'))).then(|| &line[..i])
+    })
+}
+
+fn number_start(bytes: &[u8], i: usize) -> bool {
+    i == 0
+        || (!bytes[i - 1].is_ascii_alphanumeric()
+            && !matches!(bytes[i - 1], b'.' | b'_' | b'-' | b'/'))
+        || (i >= 2 && bytes[i - 1] == b'-' && bytes[i - 2].is_ascii_digit())
+}
+
 fn scan_phones(line: &str, out: &mut Vec<SensitiveSpan>) {
     let bytes = line.as_bytes();
     let mut i = 0;
     let is_ph = |b: u8| b.is_ascii_digit() || matches!(b, b'-' | b' ' | b'(' | b')');
     while i < bytes.len() {
-        let left_ok = i == 0
-            || (!bytes[i - 1].is_ascii_alphanumeric()
-                && !matches!(bytes[i - 1], b'.' | b'_' | b'-' | b'/'));
-        if left_ok && (bytes[i].is_ascii_digit() || bytes[i] == b'+') {
+        if number_start(bytes, i) && (bytes[i].is_ascii_digit() || bytes[i] == b'+') {
             let start = i;
             i += 1;
-            while i < bytes.len() && is_ph(bytes[i]) {
-                if (bytes[i] == b' ' && bytes.get(i + 1) == Some(&b' '))
-                    || (bytes[i] == b'-' && bytes.get(i + 1) == Some(&b'-'))
-                    || (bytes[i] == b' '
-                        && bytes.get(i + 1) == Some(&b'-')
-                        && bytes.get(i + 2) == Some(&b' '))
-                {
+            for trimmed in number_candidates(&line[start..], is_ph) {
+                if !valid_phone_parens(trimmed) {
+                    continue;
+                }
+                let end = start + trimmed.len();
+                let right_ok = end == bytes.len()
+                    || (!bytes[end].is_ascii_alphanumeric()
+                        && !matches!(bytes[end], b'.' | b'_' | b'/'));
+                if !right_ok {
+                    continue;
+                }
+                let digits: Vec<u8> = trimmed.bytes().filter(u8::is_ascii_digit).collect();
+                let groups = digit_groups(trimmed);
+                let cn11 = digits.len() == 11
+                    && digits[0] == b'1'
+                    && matches!(digits[1], b'3'..=b'9')
+                    && (groups.as_slice() == [11] || groups.as_slice() == [3, 4, 4]);
+                let cn13 = digits.len() == 13
+                    && digits.starts_with(b"86")
+                    && digits[2] == b'1'
+                    && matches!(digits[3], b'3'..=b'9')
+                    && matches!(groups.as_slice(), [13] | [2, 11] | [2, 3, 4, 4]);
+                let is_iso_date = groups.as_slice() == [4, 2, 2] && trimmed.contains('-');
+                let intl = trimmed.starts_with('+')
+                    && digits.first().copied().is_some_and(|d| d != b'0')
+                    && !is_iso_date
+                    && ((groups.len() >= 2 && (9..=15).contains(&digits.len()))
+                        || (groups.len() == 1 && (10..=15).contains(&digits.len())));
+                if cn11 || cn13 || intl {
+                    out.push(SensitiveSpan {
+                        kind: SensitiveKind::Phone,
+                        start,
+                        end,
+                    });
+                    i = end;
                     break;
                 }
-                i += 1;
-            }
-            let trimmed = line[start..i].trim_end_matches(|c: char| !c.is_ascii_digit());
-            if trimmed.is_empty() || !valid_phone_parens(trimmed) {
-                continue;
-            }
-            let end = start + trimmed.len();
-            let right_ok = end == bytes.len()
-                || (!bytes[end].is_ascii_alphanumeric()
-                    && !matches!(bytes[end], b'.' | b'_' | b'/'));
-            if !right_ok {
-                continue;
-            }
-            let digits: Vec<u8> = trimmed.bytes().filter(u8::is_ascii_digit).collect();
-            let groups = digit_groups(trimmed);
-            let cn11 = digits.len() == 11
-                && digits[0] == b'1'
-                && matches!(digits[1], b'3'..=b'9')
-                && (groups.as_slice() == [11] || groups.as_slice() == [3, 4, 4]);
-            let cn13 = digits.len() == 13
-                && digits.starts_with(b"86")
-                && digits[2] == b'1'
-                && matches!(digits[3], b'3'..=b'9')
-                && matches!(groups.as_slice(), [13] | [2, 11] | [2, 3, 4, 4]);
-            let is_iso_date = groups.as_slice() == [4, 2, 2] && trimmed.contains('-');
-            let intl = trimmed.starts_with('+')
-                && digits.first().copied().is_some_and(|d| d != b'0')
-                && !is_iso_date
-                && ((groups.len() >= 2 && (9..=15).contains(&digits.len()))
-                    || (groups.len() == 1 && (10..=15).contains(&digits.len())));
-            if cn11 || cn13 || intl {
-                out.push(SensitiveSpan {
-                    kind: SensitiveKind::Phone,
-                    start,
-                    end,
-                });
             }
         } else {
             i += 1;
@@ -346,54 +359,44 @@ fn valid_card_grouping(groups: &[usize], total: usize) -> bool {
 }
 
 fn scan_bank_cards(line: &str, out: &mut Vec<SensitiveSpan>) {
+    let is_card = |b: u8| b.is_ascii_digit() || matches!(b, b' ' | b'-');
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let left_ok = i == 0
-            || (!bytes[i - 1].is_ascii_alphanumeric()
-                && !matches!(bytes[i - 1], b'.' | b'_' | b'-' | b'/'));
-        if matches!(bytes[i], b'2' | b'3' | b'4' | b'5' | b'6') && left_ok {
+        if matches!(bytes[i], b'2'..=b'6') && number_start(bytes, i) {
             let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_digit() || matches!(bytes[i], b' ' | b'-'))
-            {
-                if (bytes[i] == b' ' && bytes.get(i + 1) == Some(&b' '))
-                    || (bytes[i] == b'-' && bytes.get(i + 1) == Some(&b'-'))
-                    || (bytes[i] == b' '
-                        && bytes.get(i + 1) == Some(&b'-')
-                        && bytes.get(i + 2) == Some(&b' '))
+            i += 1;
+            for trimmed in number_candidates(&line[start..], is_card) {
+                let end = start + trimmed.len();
+                let right_ok = end == bytes.len()
+                    || (!bytes[end].is_ascii_alphanumeric()
+                        && !matches!(bytes[end], b'.' | b'_' | b'-' | b'/'));
+                if !right_ok {
+                    continue;
+                }
+                let digits: Vec<u8> = trimmed
+                    .bytes()
+                    .filter(u8::is_ascii_digit)
+                    .map(|b| b - b'0')
+                    .collect();
+                let groups = digit_groups(trimmed);
+                let all_same = digits
+                    .first()
+                    .is_some_and(|first| digits.iter().all(|d| d == first));
+                if (15..=19).contains(&digits.len())
+                    && !all_same
+                    && valid_card_grouping(&groups, digits.len())
+                    && valid_card_iin(&digits)
+                    && luhn_ok(&digits)
                 {
+                    out.push(SensitiveSpan {
+                        kind: SensitiveKind::BankCard,
+                        start,
+                        end,
+                    });
+                    i = end;
                     break;
                 }
-                i += 1;
-            }
-            let trimmed = line[start..i].trim_end_matches(|c: char| !c.is_ascii_digit());
-            let end = start + trimmed.len();
-            let right_ok = end == bytes.len()
-                || (!bytes[end].is_ascii_alphanumeric()
-                    && !matches!(bytes[end], b'.' | b'_' | b'-' | b'/'));
-            if !right_ok {
-                continue;
-            }
-            let digits: Vec<u8> = trimmed
-                .bytes()
-                .filter(u8::is_ascii_digit)
-                .map(|b| b - b'0')
-                .collect();
-            let groups = digit_groups(trimmed);
-            let all_same = digits
-                .first()
-                .is_some_and(|first| digits.iter().all(|d| d == first));
-            if (15..=19).contains(&digits.len())
-                && !all_same
-                && valid_card_grouping(&groups, digits.len())
-                && valid_card_iin(&digits)
-                && luhn_ok(&digits)
-            {
-                out.push(SensitiveSpan {
-                    kind: SensitiveKind::BankCard,
-                    start,
-                    end,
-                });
             }
         } else {
             i += 1;

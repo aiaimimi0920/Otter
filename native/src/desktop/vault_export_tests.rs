@@ -43,7 +43,7 @@ fn execute_export(
 }
 
 #[test]
-fn protected_card_uses_selected_pin_composite_without_opening_a_window() {
+fn protected_card_cannot_stage_raw_pixels_but_regular_card_exports() {
     let _apt = crate::desktop::Apartment::new().unwrap();
     let dir = TempVault::new();
     let prefs = VaultExportPrefs {
@@ -54,8 +54,9 @@ fn protected_card_uses_selected_pin_composite_without_opening_a_window() {
         card_payload(sample_image(), false),
         Some(Payload::Flat(_))
     ));
-    let payload = card_payload(sample_image(), true).unwrap();
-    assert!(matches!(payload, Payload::Pin { .. }));
+    assert!(card_payload(sample_image(), true).is_none());
+    assert_eq!(dir.0.read_dir().unwrap().count(), 0);
+    let payload = card_payload(sample_image(), false).unwrap();
     let (path, _) = execute_export(&prefs, "card", payload, &AtomicBool::new(false)).unwrap();
     let saved = export::decode_png(fs::read(path).unwrap());
     assert_eq!((saved.width, saved.height), (32, 24));

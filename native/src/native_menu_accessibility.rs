@@ -43,6 +43,7 @@ pub enum Rejected {
 struct Snapshot {
     content_width: Option<i32>,
     columns: usize,
+    separators: u64,
     active: bool,
     location: Option<(usize, i32)>,
     parent: Option<links::WeakNode>,
@@ -82,6 +83,7 @@ impl Owner {
         Self(Arc::new(Mutex::new(Snapshot {
             content_width: None,
             columns: 1,
+            separators: 0,
             active: true,
             location: None,
             parent: None,
@@ -162,9 +164,10 @@ impl Owner {
             state.scroll = scroll;
         }
     }
-    pub(crate) fn set_columns(&self, columns: usize) {
+    pub(crate) fn set_layout(&self, columns: usize, separators: u64) {
         if let Ok(mut state) = self.0.lock() {
             state.columns = columns;
+            state.separators = separators;
         }
     }
     pub(crate) fn set_content_width(&self, width: i32) {
@@ -269,6 +272,7 @@ impl Snapshot {
         (
             super::layout::Layout {
                 columns: self.columns,
+                separators: self.separators,
                 row,
             },
             self.content_width

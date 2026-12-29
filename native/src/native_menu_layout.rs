@@ -5,8 +5,16 @@ use windows::Win32::Foundation::RECT;
 pub(super) struct Layout {
     pub columns: usize,
     pub row: i32,
+    // Full, non-scrolling lists have at most 64 slots. Scrollable pages use
+    // uniform rows so changing the first visible command never resizes a page.
+    pub separators: u64,
 }
 impl Layout {
+    pub fn height(self, rows: usize) -> i32 {
+        let before = 1u64.checked_shl(rows as u32).unwrap_or(0).wrapping_sub(1);
+        let compact = (self.separators & before).count_ones() as i32;
+        rows as i32 * self.row - compact * (self.row - (self.row / 3).max(1))
+    }
     pub fn delete_rect(self, slot: usize, width: i32) -> RECT {
         let card = self.rect(slot, width);
         let inset = (self.row / 20).max(1);
@@ -25,7 +33,8 @@ impl Layout {
     }
     pub fn rect(self, slot: usize, width: i32) -> RECT {
         let column = (slot % self.columns) as i32;
-        let top = (slot / self.columns) as i32 * self.row;
+        let row = slot / self.columns;
+        let top = self.height(row);
         let columns = self.columns as i32;
         let gap = if self.columns == 1 {
             0
@@ -36,12 +45,15 @@ impl Layout {
             left: width * column / columns + gap,
             right: (width * (column + 1) / columns - gap).max(width * column / columns + gap),
             top: top + gap,
-            bottom: top + self.row - gap,
+            bottom: self.height(row + 1) - gap,
         }
     }
     pub fn hit(self, x: i32, y: i32, width: i32, count: usize) -> Option<usize> {
         if x < 0 || x >= width || y < 0 || width <= 0 {
             return None;
+        }
+        if self.separators != 0 {
+            return (0..count.min(64)).find(|slot| y < self.height(slot + 1));
         }
         let slot = y as usize / self.row as usize * self.columns
             + ((x as i64 * self.columns as i64 / i64::from(width)) as usize);
@@ -64,6 +76,7 @@ mod tests {
     fn delete_button_stays_inside_the_selection_border_at_each_scale() {
         for dpi in [96, 120, 144, 192, 288] {
             let layout = Layout {
+                separators: 0,
                 columns: 3,
                 row: 80 * dpi / 96,
             };
@@ -86,6 +99,7 @@ mod tests {
     fn three_cards_share_a_row_and_gaps_or_empty_last_slots_do_not_activate() {
         for scale in [1, 2, 3] {
             let layout = Layout {
+                separators: 0,
                 columns: 3,
                 row: 80 * scale,
             };

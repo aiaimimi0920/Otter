@@ -368,8 +368,20 @@ fn watermark_native_export_restores_pattern_and_outlines_black_and_white() {
             let choice = picked.unwrap();
             assert_eq!(choice.path.parent(), Some(root.as_path()));
             let path = choice.path.clone();
+            let flattened = choice
+                .draft
+                .flatten_png(&std::sync::atomic::AtomicBool::new(false))
+                .unwrap();
             choice.commit().unwrap();
             let image = crate::desktop::export::decode_png(std::fs::read(&path).unwrap());
+            assert_eq!(
+                (flattened.width, flattened.height),
+                (image.width, image.height)
+            );
+            assert!(
+                flattened.pixels[..] == image.pixels[..],
+                "paginated pixels must include both watermarks exactly once"
+            );
             let (mut light, mut dark) = (0, 0);
             for (i, p) in image.pixels.chunks_exact(4).enumerate() {
                 let x = i % 192;

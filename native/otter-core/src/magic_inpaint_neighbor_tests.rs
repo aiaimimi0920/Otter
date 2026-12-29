@@ -2,6 +2,36 @@
 use super::*;
 
 #[test]
+fn solid_mask_propagates_from_either_end_across_tiles() {
+    let w = 1300;
+    for seed in [0, w - 1] {
+        let mut mask = vec![1; w * 3];
+        let mut buf = [0, 0, 0, 255u8].repeat(w * 3);
+        for y in 0..3 {
+            let i = y * w + seed;
+            mask[i] = 0;
+            buf[i * 4..i * 4 + 3].fill(170);
+        }
+        run_fmm_tiled(&mut buf, w, 3, &mask, &|| false).unwrap();
+        assert!(buf.chunks_exact(4).all(|p| p == [170, 170, 170, 255]));
+    }
+}
+
+#[test]
+fn tiled_checkerboard_preserves_known_pixels_and_fills_holes() {
+    let (w, h) = (530, 519);
+    let mask: Vec<u8> = (0..w * h).map(|i| ((i / w + i % w) % 2) as u8).collect();
+    let mut buf = [80, 80, 80, 255u8].repeat(w * h);
+    for (pixel, &hole) in buf.chunks_exact_mut(4).zip(&mask) {
+        if hole != 0 {
+            pixel[..3].fill(0);
+        }
+    }
+    run_fmm_tiled(&mut buf, w, h, &mask, &|| false).unwrap();
+    assert!(buf.chunks_exact(4).all(|p| p == [80, 80, 80, 255]));
+}
+
+#[test]
 fn brush_keeps_crossing_table_rules_on_flat_paper() {
     let mut raw = [24, 24, 24, 255].repeat(112 * 80);
     for y in 0..80 {

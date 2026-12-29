@@ -30,6 +30,49 @@ pub(in crate::desktop) fn save_pixels(name: &str, size: D2D_SIZE_U, pixels: &[[u
     png.write_header().unwrap().write_image_data(&rgb).unwrap();
 }
 
+/// Capture only the buffered paint of an isolated test menu, never desktop pixels.
+pub(in crate::desktop) unsafe fn menu(
+    owner: HWND,
+    name: &str,
+    rows: Vec<crate::native_menu::Item>,
+) {
+    use crate::native_menu::{cascade::Cascade, panel::PAINT_OBSERVER};
+    use neuro_mini_ui::theme::Preference;
+    use windows::Win32::Graphics::Gdi::{BitBlt, InvalidateRect, SRCCOPY};
+    let popup = Cascade::open(owner, rows, POINT { x: 80, y: 80 }).unwrap();
+    let window = popup.test_root().unwrap();
+    for (mode, suffix) in [(Preference::Light, "light"), (Preference::Dark, "dark")] {
+        super::publish(mode);
+        let filename = format!("{name}-{suffix}");
+        let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let done = captured.clone();
+        PAINT_OBSERVER.with_borrow_mut(|slot| {
+            *slot = Some(Box::new(move |dc, r| {
+                let size = D2D_SIZE_U {
+                    width: r.right as u32,
+                    height: r.bottom as u32,
+                };
+                if let Ok(dib) = crate::software_dib::Bitmap::new(size) {
+                    if BitBlt(dib.dc(), 0, 0, r.right, r.bottom, Some(dc), 0, 0, SRCCOPY).is_ok() {
+                        *done.borrow_mut() = Some((size, dib));
+                    }
+                }
+            }));
+        });
+        InvalidateRect(Some(window), None, false).ok().unwrap();
+        SendMessageW(window, WM_PAINT, None, None);
+        PAINT_OBSERVER.with_borrow_mut(|slot| *slot = None);
+        let (size, dib) = captured.borrow_mut().take().expect("menu paint");
+        let mut bytes = vec![0; (size.width * size.height * 4) as usize];
+        dib.copy_into(&mut bytes).unwrap();
+        let pixels: Vec<[u8; 4]> = bytes
+            .chunks_exact(4)
+            .map(|p| p.try_into().unwrap())
+            .collect();
+        save_pixels(&filename, size, &pixels);
+    }
+}
+
 pub(in crate::desktop) unsafe fn check(hwnd: HWND, name: &str, verify: impl Fn()) {
     let dir = std::env::var_os("OTTER_TEST_PANEL_DIR");
     let mut initial = RECT::default();

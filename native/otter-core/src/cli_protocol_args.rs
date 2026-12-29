@@ -9,12 +9,18 @@ pub fn parse_cli_args(args: &[String]) -> Option<Result<CliRequest, String>> {
     let rest = &args[1..];
     if matches!(sub, "capture" | "pin" | "ocr" | "history") {
         let mut seen = std::collections::HashSet::new();
-        if rest
-            .iter()
-            .filter(|a| a.starts_with("--"))
-            .any(|a| !seen.insert(a))
-        {
-            return Some(Err("Duplicate CLI option".into()));
+        let mut tokens = rest.iter();
+        while let Some(token) = tokens.next() {
+            let key = token.split_once('=').map_or(token.as_str(), |(k, _)| k);
+            if key.starts_with("--") && !seen.insert(key) {
+                return Some(Err("Duplicate CLI option".into()));
+            }
+            if matches!(
+                token.as_str(),
+                "--group" | "--search" | "--x" | "--y" | "--limit" | "--mode" | "--out"
+            ) {
+                tokens.next();
+            }
         }
     }
     let parsed = match sub {
@@ -31,7 +37,11 @@ fn next_val<'a>(args: &'a [String], i: &mut usize, flag: &str) -> Result<&'a str
     *i += 1;
     args.get(*i)
         .map(String::as_str)
-        .filter(|v| !v.starts_with("--"))
+        .filter(|v| match flag {
+            "--search" => !matches!(*v, "--json" | "--limit" | "--search"),
+            "--group" => !matches!(*v, "--json" | "--group" | "--x" | "--y"),
+            _ => !v.starts_with("--"),
+        })
         .ok_or_else(|| format!("Missing value for {flag}"))
 }
 
@@ -84,6 +94,7 @@ fn parse_pin(args: &[String]) -> Result<CliRequest, String> {
     while i < args.len() {
         match args[i].as_str() {
             "--group" => group = Some(next_val(args, &mut i, "--group")?.to_owned()),
+            arg if arg.starts_with("--group=") => group = Some(arg[8..].to_owned()),
             "--x" => {
                 x = Some(
                     next_val(args, &mut i, "--x")?
@@ -141,6 +152,7 @@ fn parse_history(args: &[String]) -> Result<CliRequest, String> {
     while i < args.len() {
         match args[i].as_str() {
             "--search" => search = Some(next_val(args, &mut i, "--search")?.to_owned()),
+            arg if arg.starts_with("--search=") => search = Some(arg[9..].to_owned()),
             "--limit" => {
                 limit = next_val(args, &mut i, "--limit")?
                     .parse::<usize>()

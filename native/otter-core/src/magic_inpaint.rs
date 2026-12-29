@@ -402,11 +402,24 @@ fn run_fmm_tiled(
         return fmm::run_tile(buf, w, h, mask, cancelled);
     }
     let step = fmm::FMM_TILE_LIMIT - TILE_OVERLAP * 2;
-    let mut y0 = 0;
-    while y0 < h {
+    // Start from a real seed. Each subsequent tile shares a solved strip
+    // with its predecessor, including tiles wholly inside a large mask.
+    let seed = mask.iter().position(|&v| v == 0).ok_or(false)?;
+    let starts = |len: usize, pos: usize| {
+        let last = len.saturating_sub(fmm::FMM_TILE_LIMIT).div_ceil(step);
+        let first = (pos / step).min(last);
+        (first..=last)
+            .chain((0..first).rev())
+            .map(move |i| i * step)
+    };
+    let _mask_lease = pixels::reserve(mask.len()).ok_or(false)?;
+    let mut pending = mask.to_vec();
+    for y0 in starts(h, seed / w) {
         let th = (h - y0).min(fmm::FMM_TILE_LIMIT);
-        let mut x0 = 0;
-        while x0 < w {
+        for x0 in starts(w, seed % w) {
+            if cancelled() {
+                return Err(true);
+            }
             let tw = (w - x0).min(fmm::FMM_TILE_LIMIT);
             let _tile_lease = pixels::reserve(tw * th * 5).ok_or(false)?;
             let mut tile = vec![0u8; tw * th * 4];
@@ -418,7 +431,7 @@ fn run_fmm_tiled(
                 tile[dst..dst + tw * 4].copy_from_slice(&buf[src..src + tw * 4]);
                 let msrc = (y0 + ty) * w + x0;
                 let mdst = ty * tw;
-                tmask[mdst..mdst + tw].copy_from_slice(&mask[msrc..msrc + tw]);
+                tmask[mdst..mdst + tw].copy_from_slice(&pending[msrc..msrc + tw]);
                 any |= tmask[mdst..mdst + tw].iter().any(|&v| v != 0);
             }
             if any {
@@ -433,21 +446,14 @@ fn run_fmm_tiled(
                     let msrc = ty * tw;
                     for tx in 0..tw {
                         if tmask[msrc + tx] != 0 {
+                            pending[dst / 4 + tx] = 0;
                             buf[dst + tx * 4..dst + tx * 4 + 4]
                                 .copy_from_slice(&tile[src + tx * 4..src + tx * 4 + 4]);
                         }
                     }
                 }
             }
-            if x0 + tw >= w {
-                break;
-            }
-            x0 += step;
         }
-        if y0 + th >= h {
-            break;
-        }
-        y0 += step;
     }
     Ok(())
 }

@@ -112,15 +112,14 @@ fn preferences_window_seven_segment_groups_share_native_and_custom_pixels_at_96_
             storage_stats: Default::default(),
             restart_for_update: None,
         };
-        let (hwnd, mut host) =
-            create_window(HWND::default(), Page::General, None, initial).unwrap();
+        let (hwnd, host) = create_window(HWND::default(), Page::General, None, initial).unwrap();
         let _window = Window(hwnd);
         for dpi in [96, 144] {
             // A hidden window can render the exact requested DPI independently of the
             // test monitor's work-area cap. The production resize route has separate tests.
-            host.dpi = dpi;
-            host.form.set_dpi(dpi).unwrap();
-            host.fonts = Fonts::create(dpi);
+            host.borrow_mut().dpi = dpi;
+            host.borrow_mut().form.set_dpi(dpi).unwrap();
+            host.borrow_mut().fonts = Fonts::create(dpi);
             SetWindowPos(
                 hwnd,
                 None,
@@ -137,10 +136,10 @@ fn preferences_window_seven_segment_groups_share_native_and_custom_pixels_at_96_
                 (1, Graphite::Light, 0x232d21),
                 (2, Graphite::Dark, 0x2b313a),
             ] {
-                host.switch_page(hwnd, Page::General);
-                let radio = host.picker[index];
+                host.borrow_mut().switch_page(hwnd, Page::General);
+                let radio = host.borrow().picker[index];
                 SendMessageW(radio, BM_CLICK, None, None);
-                assert_eq!(host.form.theme(), theme);
+                assert_eq!(host.borrow().form.theme(), theme);
                 assert_eq!(SendMessageW(radio, BM_GETCHECK, None, None).0, 1);
                 let (bounds, rgb) = client_rgb(radio);
                 check_active(bounds, &rgb, bounds, dpi, fill, "theme radio");
@@ -172,16 +171,18 @@ fn preferences_window_seven_segment_groups_share_native_and_custom_pixels_at_96_
                     ),
                     (Page::Naming, true, Hit::VaultFmtPng, Hit::VaultFmtWebp),
                 ] {
-                    host.switch_page(hwnd, page);
+                    host.borrow_mut().switch_page(hwnd, page);
                     if bottom {
-                        host.state.scroll = compute_layout(&host.state, client, dpi)
+                        let scroll = compute_layout(&host.borrow().state, client, dpi)
                             .scroll_thumb
                             .unwrap()
                             .2;
-                        host.sync_edits(hwnd);
+                        host.borrow_mut().state.scroll = scroll;
+                        host.borrow_mut().sync_edits(hwnd);
                     }
-                    host.handle_hit(hwnd, selected, RECT::default());
-                    let layout = compute_layout(&host.state, client, dpi);
+                    host.borrow_mut()
+                        .handle_hit(hwnd, selected, RECT::default());
+                    let layout = compute_layout(&host.borrow().state, client, dpi);
                     let rc = layout.rect_of(selected).unwrap();
                     let adjacent = layout.rect_of(neighbor).unwrap();
                     let y = (rc.top + rc.bottom) / 2;

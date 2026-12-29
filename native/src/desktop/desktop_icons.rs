@@ -11,6 +11,7 @@ use std::{
     cell::RefCell,
     fs::OpenOptions,
     io::Write,
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -232,10 +233,17 @@ unsafe fn hide_desktop(
         return None;
     }
     let mut flag = write_flag(profile)?;
-    if hide_list_view_direct(list, flush_dwm) {
+    let hidden = hide_list_view_direct(list, flush_dwm);
+    if !IsWindow(Some(list)).as_bool() {
+        discard_marker(&flag);
+        return None;
+    }
+    if hidden || !IsWindowVisible(list).as_bool() {
         return Some(HideMethod::ListViewWindow);
     }
-    if !IsWindow(Some(list)).as_bool() || flag.write_all(b"explorer\n").is_err() {
+    if flag.write_all(b"explorer\n").is_err() {
+        let _ = ShowWindowAsync(list, SW_SHOW);
+        discard_marker(&flag);
         return None;
     }
     drop(flag);
@@ -296,6 +304,12 @@ fn read_flag(profile_dir: Option<&Path>) -> Option<HideMethod> {
     }
 }
 
+fn discard_marker(marker: &std::fs::File) {
+    if let Err(err) = crate::session_file_rename::retire(marker) {
+        eprintln!("native-desktop-icons-marker: {err}");
+    }
+}
+
 fn write_flag(profile_dir: Option<&Path>) -> Option<std::fs::File> {
     let dir = profile_dir?;
     let _pins = crate::profile_directory::pin(dir).ok()?;
@@ -303,11 +317,12 @@ fn write_flag(profile_dir: Option<&Path>) -> Option<std::fs::File> {
     let mut f = OpenOptions::new()
         .create_new(true)
         .write(true)
+        .access_mode(GENERIC_WRITE.0 | windows::Win32::Storage::FileSystem::DELETE.0)
+        .share_mode(0)
         .open(&path)
         .ok()?;
     if f.write_all(b"hidden=1\n").is_err() {
-        drop(f);
-        let _ = std::fs::remove_file(path);
+        discard_marker(&f);
         return None;
     }
     Some(f)

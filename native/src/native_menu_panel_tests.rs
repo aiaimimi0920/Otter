@@ -113,6 +113,65 @@ fn notification_reentrancy_preserves_cancel_even_if_hwnd_and_capture_stay_unchan
 }
 
 #[test]
+fn plain_labels_use_only_padding_and_checks_paint_on_the_right() {
+    use crate::desktop::chrome_skin as skin;
+    use neuro_mini_ui::theme::Preference;
+    let owner = Owner::new();
+    let p = panel(owner.0);
+    let mut entries = rows();
+    entries[0].label = "锁定".into();
+    entries[0].checked = false;
+    let plain = Panel::preferred_width(owner.0, &entries).unwrap();
+    let dpi = p.data.dpi;
+    let metrics = columns::Metrics::new(dpi, false, false, &entries[0]);
+    let col = metrics.columns(
+        RECT {
+            right: plain,
+            ..Default::default()
+        },
+        0,
+    );
+    assert_eq!(col.mark.left, col.mark.right);
+    assert_eq!(col.label.left, font::scaled(10, dpi));
+    assert_eq!(col.label.right, plain - col.label.left);
+    entries[0].checked = true;
+    assert_eq!(
+        Panel::preferred_width(owner.0, &entries).unwrap() - plain,
+        font::scaled(16, dpi)
+    );
+    p.show().unwrap();
+    for pref in [Preference::Light, Preference::Dark] {
+        skin::test_mode(pref);
+        for radio in [true, false] {
+            entries[0].radio = radio;
+            let ink = skin::bgr(skin::accent());
+            let found = std::rc::Rc::new(std::cell::Cell::new(false));
+            let result = found.clone();
+            PAINT_OBSERVER.with_borrow_mut(|slot| {
+                *slot = Some(Box::new(move |dc, r| unsafe {
+                    // Allow antialiasing; no label or shortcut reaches this strip.
+                    let right = r.right - font::scaled(10, dpi);
+                    result.set((right - font::scaled(16, dpi)..right).any(|x| {
+                        (1..30).any(|y| {
+                            let pixel = GetPixel(dc, x, y).0;
+                            [0, 8, 16]
+                                .into_iter()
+                                .all(|s| ((pixel >> s) & 255u32).abs_diff((ink >> s) & 255u32) < 65)
+                        })
+                    }));
+                }))
+            });
+            p.update(entries.clone()).unwrap();
+            unsafe {
+                let _ = InvalidateRect(Some(p.hwnd), None, false);
+                let _ = UpdateWindow(p.hwnd);
+            }
+            PAINT_OBSERVER.with_borrow_mut(|slot| *slot = None);
+            assert!(found.get(), "{pref:?} radio={radio}");
+        }
+    }
+}
+#[test]
 fn menu_perimeter_survives_full_width_row_paint_in_both_themes() {
     use crate::desktop::chrome_skin as skin;
     use neuro_mini_ui::theme::Preference;

@@ -133,16 +133,16 @@ fn preferences_parse_draft_rejects_invalid_vault_dir_and_focuses_naming() {
         )
         .unwrap();
         let _window = crate::desktop::Window(hwnd);
-        host.set_edit(
+        host.borrow().set_edit(
             super::preferences_layout::EditSlot::VaultDir,
             "relative\\bad",
         );
-        assert_eq!(host.parse_draft().err(), Some(Page::Naming));
-        host.set_edit(
+        assert_eq!(host.borrow().parse_draft().err(), Some(Page::Naming));
+        host.borrow().set_edit(
             super::preferences_layout::EditSlot::VaultDir,
             r"D:\Obsidian\Assets",
         );
-        let parsed = host.parse_draft().unwrap();
+        let parsed = host.borrow().parse_draft().unwrap();
         assert_eq!(
             parsed.runtime_prefs.vault_export.directory,
             r"D:\Obsidian\Assets"

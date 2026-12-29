@@ -126,9 +126,10 @@ unsafe fn run_case(
     }
     let state = &app.documents[0].state;
     let menu = crate::desktop::context_menu::build(state).unwrap();
-    assert_ne!(
-        GetMenuState(menu.0, art_file::COMMAND as u32, MF_BYCOMMAND),
-        u32::MAX
+    let tree = crate::native_menu::snapshot(menu.0).unwrap();
+    assert_eq!(
+        tree[3].children.as_ref().unwrap().last().unwrap().command,
+        art_file::COMMAND
     );
     let results = state.execution_results.borrow();
     let output = results.image_source("output").unwrap().image;

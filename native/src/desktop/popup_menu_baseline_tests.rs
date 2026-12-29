@@ -21,45 +21,82 @@ fn final_pin_tree_retains_favorite_binding_without_tray_or_clipboard_roots() {
         let contents = contents(&state, menu.0, false).unwrap();
         assert!(contents.history.is_none() && contents.frozen.is_some());
         let t = contents.tree;
-        assert_eq!(t.len(), 17);
+        assert_eq!(t.len(), 13);
         for (i, id) in [
             (0, copy_job::COMMAND),
-            (1, copy_job::COMMAND_BEAUTIFIED),
-            (2, ai::COMMAND),
-            (3, ai::BUNDLE),
-            (4, out::PUSH),
-            (5, context_menu::EXPORT),
-            (6, vault_export::COMMAND),
-            (9, pin_palette_dock::COMMAND),
-            (10, out::PRINT),
-            (13, reference::SET),
-            (14, group_lock::pin::COMMAND),
-            (16, reference::RECYCLE),
+            (2, context_menu::EXPORT),
+            (6, pin_palette_dock::COMMAND),
+            (8, reference::SET),
+            (9, group_lock::pin::COMMAND),
+            (12, reference::RECYCLE),
         ] {
             assert_eq!(t[i].command, id, "row {i}");
         }
-        assert!(!t[13].enabled);
-        for i in [7, 12, 15] {
+        assert!(!t[8].enabled);
+        for i in [4, 7, 11] {
             assert!(t[i].separator)
         }
-        for (i, key) in [
-            (0, "Ctrl+C"),
-            (4, "Ctrl+Shift+L"),
-            (5, "Ctrl+S"),
-            (10, "Ctrl+P"),
-        ] {
+        let copy = t[1].children.as_ref().unwrap();
+        let save = t[3].children.as_ref().unwrap();
+        assert_eq!(
+            copy.iter().map(|i| i.command).collect::<Vec<_>>(),
+            [
+                copy_job::COMMAND_BEAUTIFIED,
+                ai::COMMAND,
+                ai::BUNDLE,
+                out::PUSH
+            ]
+        );
+        assert_eq!(
+            save.iter().map(|i| i.command).collect::<Vec<_>>(),
+            [vault_export::COMMAND, out::PRINT]
+        );
+        assert_eq!(copy[3].label, crate::ui_text::text("pin-mcp-menu"));
+        assert!(!copy[3].label.contains('\t') && !save[0].label.contains('\t'));
+        assert!(save[1].label.ends_with("\tCtrl+P"));
+        for (i, key) in [(0, "Ctrl+C"), (2, "Ctrl+S")] {
             assert!(
                 t[i].label.ends_with(&format!("\t{key}")),
                 "{:?}",
                 t[i].label
             )
         }
-        let arts = t[8].children.as_ref().unwrap();
+        let arts = t[5].children.as_ref().unwrap();
         assert_eq!(arts.len(), 1);
         assert_eq!(arts[0].command, crate::desktop::capability_catalog::COMMAND);
         assert!(arts[0].label.ends_with("\tShift+1"));
-        let groups = t[11].children.as_ref().unwrap();
+        let groups = t[10].children.as_ref().unwrap();
         assert_eq!(groups[0].command, crate::desktop::group_menu::CREATE);
-        assert_eq!(t.iter().filter(|i| i.children.is_some()).count(), 2);
+        assert_eq!(t.iter().filter(|i| i.children.is_some()).count(), 4);
+        state.group_locked.set(true);
+        let locked = context_menu::build(&state).unwrap();
+        let tree = crate::native_menu::snapshot(locked.0).unwrap();
+        assert!(tree[0].enabled && tree[2].enabled);
+        for i in [1, 3] {
+            assert!(t[i].children.as_ref().unwrap()[0].enabled);
+            assert!(!tree[i].children.as_ref().unwrap()[0].enabled);
+        }
+        state.group_locked.set(false);
+        let mut policy = state.pin_interaction.get();
+        policy.force_redaction = true;
+        state.pin_interaction.set(policy);
+        use crate::shortcut_policy::{Chord, CTRL, SHIFT};
+        for (action, key) in [("pin.copy-mcp", b'K'), ("pin.export-vault", b'J')] {
+            state.shortcut_policy.borrow_mut().set_chord(
+                action,
+                Some(Chord {
+                    key,
+                    modifiers: CTRL | SHIFT,
+                }),
+            );
+        }
+        let updated = context_menu::build(&state).unwrap();
+        let tree = crate::native_menu::snapshot(updated.0).unwrap();
+        let copy = tree[1].children.as_ref().unwrap();
+        assert_eq!(copy[2].label, crate::ui_text::text("ai-bundle-private"));
+        assert!(copy[3].label.ends_with("\tCtrl+Shift+K"));
+        assert!(tree[3].children.as_ref().unwrap()[0]
+            .label
+            .ends_with("\tCtrl+Shift+J"));
     }
 }

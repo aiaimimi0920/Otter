@@ -16,6 +16,8 @@ use windows::{
 };
 #[path = "native_menu_panel_uia.rs"]
 mod accessibility;
+#[path = "native_menu_panel_columns.rs"]
+mod columns;
 #[path = "native_menu_panel_draw.rs"]
 mod draw;
 #[path = "native_menu_panel_font.rs"]
@@ -71,6 +73,8 @@ struct Data {
     delete_hover: Cell<Option<usize>>,
     preview: RefCell<Option<Preview>>,
     columns: Cell<usize>,
+    separators: Cell<u64>,
+    thumbnails: Cell<bool>,
     notifications: RefCell<Option<super::uia::Snapshot>>,
     provider: RefCell<Option<windows::Win32::UI::Accessibility::IRawElementProviderSimple>>,
     accessibility: super::accessibility::Owner,
@@ -127,6 +131,8 @@ impl Panel {
                 delete_hover: Cell::new(None),
                 preview: RefCell::new(None),
                 columns: Cell::new(1),
+                separators: Cell::new(0),
+                thumbnails: Cell::new(false),
                 notifications: RefCell::new(None),
                 provider: RefCell::new(None),
                 accessibility: super::accessibility::Owner::new(&rows),
@@ -212,10 +218,13 @@ impl Panel {
     pub fn update(&self, rows: Vec<Row>) -> Result<()> {
         self.update_frame(rows, self.data.bar.get(), false)
     }
-    pub(crate) fn set_columns(&self, columns: usize) {
-        assert!(matches!(columns, 1 | 3));
-        self.data.columns.set(columns);
-        self.data.accessibility.set_columns(columns);
+    pub(super) fn set_layout(&self, layout: super::layout::Layout, thumbnails: bool) {
+        self.data.columns.set(layout.columns);
+        self.data.separators.set(layout.separators);
+        self.data.thumbnails.set(thumbnails);
+        self.data
+            .accessibility
+            .set_layout(layout.columns, layout.separators);
     }
     pub(crate) fn set_delete_hover(&self, key: Option<usize>) {
         if self.data.delete_hover.replace(key) != key {

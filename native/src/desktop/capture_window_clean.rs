@@ -377,7 +377,10 @@ pub(in crate::desktop) fn capture(
         },
     )?;
     target.check(cancel)?;
-    if radius > 0.0 {
+    // Whole-window shadow composition applies its own antialiased mask. Crops
+    // must instead retain the original window's corners, not round the cut edges.
+    let round_in_shadow = soft_shadow && target.rect == target.selection;
+    if radius > 0.0 && !round_in_shadow {
         let buf = sdr
             .pixels
             .as_mut_unique()
@@ -388,15 +391,7 @@ pub(in crate::desktop) fn capture(
     }
     let mut sdr = target.crop(sdr)?;
     if soft_shadow {
-        sdr = wrap_soft_shadow(
-            sdr,
-            if target.rect == target.selection {
-                radius
-            } else {
-                0.
-            },
-            cancel,
-        )?;
+        sdr = wrap_soft_shadow(sdr, if round_in_shadow { radius } else { 0. }, cancel)?;
     }
     if cancel.load(Ordering::Acquire) {
         return Err("Window capture cancelled".into());

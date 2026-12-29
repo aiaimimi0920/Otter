@@ -103,10 +103,11 @@ fn gallery_accessibility_uses_the_same_columns_and_excludes_the_scrollbar() {
         })
         .collect();
     let owner = crate::native_menu::accessibility::Owner::new(&rows);
-    owner.set_columns(3);
+    owner.set_layout(3, 0);
     owner.set_content_width(241);
     let view = owner.view();
     let layout = crate::native_menu::layout::Layout {
+        separators: 0,
         columns: 3,
         row: 80,
     };

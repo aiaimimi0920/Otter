@@ -37,7 +37,7 @@ pub(in crate::desktop) use proc::NODE_PAINTS;
 const NODE_SUBCLASS: usize = 0x4f54_4e49;
 pub(in crate::desktop) const NODE_CTRL_ID: i32 = 0x4f55;
 const NODE_EDIT_ID: i32 = 0x4f56;
-const CACHED_NODE: windows::core::PCWSTR = w!("Otter.PinSettings.NodeInspector");
+pub(super) const CACHED_NODE: windows::core::PCWSTR = w!("Otter.PinSettings.NodeInspector");
 
 pub(super) struct ScrubState {
     pub row_idx: usize,
@@ -53,6 +53,7 @@ pub(super) struct ScrubState {
 }
 
 pub(super) struct NodeHost {
+    pub root: HWND,
     pub viewport: HWND,
     pub tab: HWND,
     pub owner: Cell<HWND>,
@@ -69,6 +70,14 @@ pub(super) struct NodeHost {
     pub editing: RefCell<Option<(usize, Rc<ParamSnapshot>, usize)>>,
     pub scrub: RefCell<Option<ScrubState>>,
     pub snapshot: RefCell<NodeSnapshot>,
+}
+
+// Each installed subclass owns one strong reference. Hold another across dispatch,
+// including synchronous focus changes and teardown triggered by the parent.
+pub(super) unsafe fn retain(raw: usize) -> Rc<NodeHost> {
+    let ptr = raw as *const NodeHost;
+    Rc::increment_strong_count(ptr);
+    Rc::from_raw(ptr)
 }
 
 unsafe fn visible_bit(hwnd: HWND) -> bool {
@@ -102,7 +111,7 @@ pub(in crate::desktop) unsafe fn escape(root: HWND) -> bool {
     {
         return false;
     }
-    let host = &*(ptr as *const NodeHost);
+    let host = &*retain(ptr);
     if host.editing.borrow().is_some() {
         proc::commit_inline_edit(host, false);
         return true;
@@ -123,7 +132,7 @@ pub(in crate::desktop) unsafe fn hide_if_present(root: HWND) {
         if GetWindowSubclass(hwnd, Some(proc::node_proc), NODE_SUBCLASS, Some(&mut ptr)).as_bool()
             && ptr != 0
         {
-            proc::commit_inline_edit(&*(ptr as *const NodeHost), true);
+            proc::commit_inline_edit(&retain(ptr), true);
         }
     }
 }
@@ -136,7 +145,7 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
         {
             return None;
         }
-        let host = &*(ptr as *const NodeHost);
+        let host = &*retain(ptr);
         (IsChild(root, host.viewport).as_bool() && IsChild(host.viewport, host.tab).as_bool())
             .then_some((host.tab, host.viewport))
     });
@@ -152,7 +161,7 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
     let dpi = GetDpiForWindow(owner).max(96);
 
     let mut panel = HWND(GetPropW(root, CACHED_NODE).0);
-    if panel.is_invalid() || !IsChild(viewport, panel).as_bool() {
+    if !is_node_window(panel) || !IsChild(viewport, panel).as_bool() {
         let created = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             w!("STATIC"),
@@ -170,6 +179,7 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
             None,
             None,
         )?;
+        let guard = crate::desktop::Window(created);
         let edit = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             w!("EDIT"),
@@ -208,6 +218,7 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
         );
         let tip = create_tooltip(root, created);
         let host = Rc::new(NodeHost {
+            root,
             viewport,
             tab: tab_hwnd,
             owner: Cell::new(owner),
@@ -225,14 +236,32 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
             scrub: RefCell::new(None),
             snapshot: RefCell::new(capture(state)),
         });
-        let raw = Rc::into_raw(host) as usize;
+        let raw = Rc::into_raw(host.clone()) as usize;
         if !SetWindowSubclass(created, Some(proc::node_proc), NODE_SUBCLASS, raw).as_bool() {
             drop(Rc::from_raw(raw as *const NodeHost));
-            let _ = DestroyWindow(created);
+            drop(guard);
+            if !font.is_invalid() {
+                let _ = windows::Win32::Graphics::Gdi::DeleteObject(font.into());
+            }
+            if !tip.is_invalid() {
+                let _ = DestroyWindow(tip);
+            }
             return Err(Error::new(E_FAIL, "Cannot subclass node inspector"));
         }
-        let _ = SetWindowSubclass(edit, Some(proc::edit_proc), proc::EDIT_SUBCLASS, raw);
+        let edit_raw = Rc::into_raw(host);
+        if !SetWindowSubclass(
+            edit,
+            Some(proc::edit_proc),
+            proc::EDIT_SUBCLASS,
+            edit_raw as usize,
+        )
+        .as_bool()
+        {
+            drop(Rc::from_raw(edit_raw));
+            return Err(Error::new(E_FAIL, "Cannot subclass node editor"));
+        }
         SetPropW(root, CACHED_NODE, Some(HANDLE(created.0)))?;
+        std::mem::forget(guard);
         panel = created;
     }
 
@@ -284,7 +313,7 @@ pub(in crate::desktop) unsafe fn sync(root: HWND, owner: HWND, state: &State) ->
     if GetWindowSubclass(panel, Some(proc::node_proc), NODE_SUBCLASS, Some(&mut ptr)).as_bool()
         && ptr != 0
     {
-        let host = &*(ptr as *const NodeHost);
+        let host = &*retain(ptr);
         host.owner.set(owner);
         host.state_ptr.set(state as *const State);
         if host.scrub.borrow().is_none() && host.editing.borrow().is_none() {

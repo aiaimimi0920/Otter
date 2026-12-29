@@ -10,12 +10,17 @@ pub(super) struct PaintRows {
 pub(super) struct PaintText {
     pub(super) full: Vec<u16>,
     tab: Option<usize>,
+    pub(super) width: i32,
 }
 impl PaintText {
     fn new(label: &str) -> Self {
         let full: Vec<_> = label.encode_utf16().collect();
         let tab = full.iter().position(|&unit| unit == u16::from(b'\t'));
-        Self { full, tab }
+        Self {
+            full,
+            tab,
+            width: 0,
+        }
     }
     pub(super) fn parts(&mut self) -> (&mut [u16], &mut [u16]) {
         match self.tab {
@@ -59,16 +64,16 @@ impl PaintRows {
             return Some(width);
         }
         let mut width = 0;
-        for shortcut in self
-            .text
-            .iter()
-            .map(PaintText::shortcut)
-            .filter(|text| !text.is_empty())
-        {
+        for text in &mut self.text {
+            let shortcut = text.shortcut();
+            if shortcut.is_empty() {
+                continue;
+            }
             let mut size = SIZE::default();
             if !GetTextExtentPoint32W(dc, shortcut, &mut size).as_bool() {
                 return None;
             }
+            text.width = size.cx;
             width = width.max(size.cx);
         }
         self.shortcut_width = Some(width);

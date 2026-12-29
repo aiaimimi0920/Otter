@@ -81,21 +81,16 @@ impl Source {
     pub fn encode(&self, fmt: Format, stop: &AtomicBool) -> Result<Pixels> {
         self.encode_wrapped(fmt, None, None, stop, |_, _| Ok(()))
     }
-    pub(in crate::desktop) fn encode_wrapped(
+    fn composite(
         &self,
-        fmt: Format,
+        wic: &IWICImagingFactory,
         wrapper: Option<&source_resolution::beautify::Settings>,
         mark: Option<watermark::Layer<'_>>,
         stop: &AtomicBool,
-        thumbnail: impl FnOnce(&IWICImagingFactory, &IWICBitmap) -> Result<()>,
-    ) -> Result<Pixels> {
-        check(stop)?;
-        let _apt = Apartment::new()?;
-        let wic: IWICImagingFactory =
-            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+    ) -> Result<ComposedImage> {
         let composed =
             self.style
-                .compose_cancellable(&self.image, &self.editor, &wic, self.opacity, stop)?;
+                .compose_cancellable(&self.image, &self.editor, wic, self.opacity, stop)?;
         let composed = if let Some(settings) = wrapper {
             let wrapped = source_resolution::beautify::apply(&composed.bitmap, settings, stop)?;
             drop(composed);
@@ -121,6 +116,65 @@ impl Source {
                 unsafe { watermark::paint(&composed.bitmap, mark, stop)? };
             }
         }
+        Ok(composed)
+    }
+
+    /// Page planning sees the same fully flattened pixels as PNG, including
+    /// invisible marks embedded once in the full image, never the raw source.
+    pub(super) fn flatten_png(
+        &self,
+        wrapper: Option<&source_resolution::beautify::Settings>,
+        mark: Option<watermark::Layer<'_>>,
+        stop: &AtomicBool,
+    ) -> Result<Image> {
+        check(stop)?;
+        let _apt = Apartment::new()?;
+        let wic =
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+        let composed = self.composite(&wic, wrapper, mark, stop)?;
+        let (mut width, mut height) = (0, 0);
+        unsafe {
+            composed.bitmap.GetSize(&mut width, &mut height)?;
+        }
+        let n = checked_image_bytes(width, height).ok_or_else(budget)?;
+        check(stop)?;
+        let mut lease = crate::pixels::reserve(n).ok_or_else(budget)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(n).map_err(|_| budget())?;
+        if !lease.grow_to(bytes.capacity()) {
+            return Err(budget());
+        }
+        bytes.resize(n, 0);
+        unsafe {
+            composed
+                .bitmap
+                .CopyPixels(std::ptr::null(), width * 4, &mut bytes)?;
+        }
+        drop(composed);
+        check(stop)?;
+        if let Some(layer) = mark.filter(|m| m.settings.invisible.enabled) {
+            watermark::embed_invisible_bgra(&mut bytes, [width, height], layer, false)?;
+        }
+        Ok(Image {
+            width,
+            height,
+            pixels: Pixels::from_reserved(bytes, lease),
+        })
+    }
+
+    pub(in crate::desktop) fn encode_wrapped(
+        &self,
+        fmt: Format,
+        wrapper: Option<&source_resolution::beautify::Settings>,
+        mark: Option<watermark::Layer<'_>>,
+        stop: &AtomicBool,
+        thumbnail: impl FnOnce(&IWICImagingFactory, &IWICBitmap) -> Result<()>,
+    ) -> Result<Pixels> {
+        check(stop)?;
+        let _apt = Apartment::new()?;
+        let wic: IWICImagingFactory =
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+        let composed = self.composite(&wic, wrapper, mark, stop)?;
         thumbnail(&wic, &composed.bitmap)?;
         let (mut w, mut h) = (0, 0);
         unsafe {

@@ -73,10 +73,13 @@ impl Preference {
 impl Choice {
     pub(in crate::desktop::export_job) fn commit(self) -> Result<Outcome, String> {
         let stop = AtomicBool::new(false);
-        let bytes = self.draft.encode(&stop).map_err(|e| e.to_string())?;
         if let Some(page) = self.split {
-            super::split::write_pages(&self.path, bytes, page, &stop)?;
-        } else if let Some(replace) = self.replace {
+            let image = self.draft.flatten_png(&stop).map_err(|e| e.to_string())?;
+            super::split::write_pages(&self.path, &image, page, &stop)?;
+            return Ok(Outcome::Saved);
+        }
+        let bytes = self.draft.encode(&stop).map_err(|e| e.to_string())?;
+        if let Some(replace) = self.replace {
             return replace.publish(&self.path, &bytes, &stop);
         } else {
             crate::session_file_write::Staged::prepare_bytes(&self.path, bytes, &stop)

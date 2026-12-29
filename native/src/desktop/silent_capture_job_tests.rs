@@ -67,6 +67,13 @@ fn newest_request_retires_both_workers_and_stale_results_cannot_publish() {
         assert!(ticket.current());
         assert_eq!(result.unwrap(), 43);
         assert!(save.take_result(hwnd, 101).is_none());
+        let mut export = Jobs::independent();
+        export
+            .start(hwnd, third, 102, "export-fixture", |_| Ok(44_u8))
+            .unwrap();
+        supersede();
+        wait_finished(|| export.pending());
+        assert_eq!(export.take_result(hwnd, 102).unwrap().1.unwrap(), 44);
         for worker in ocr.drain() {
             worker.join().unwrap().unwrap();
         }

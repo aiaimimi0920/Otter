@@ -1,6 +1,24 @@
 use super::super::*;
 
 #[test]
+fn detects_whole_numbers_next_to_unrelated_ocr_columns() {
+    for (line, expected) in [
+        ("14:30 13812345678", "13812345678"),
+        ("01 13812345678 09", "13812345678"),
+        ("01-13812345678", "13812345678"),
+        ("(13812345678)", "13812345678"),
+        ("3-4111111111111111", "4111111111111111"),
+        ("2026-05-01 4111 1111 1111 1111", "4111 1111 1111 1111"),
+        ("3 4111111111111111 2", "4111111111111111"),
+    ] {
+        let spans = find_spans(line);
+        assert_eq!(spans.len(), 1, "{line}");
+        assert_eq!(&line[spans[0].start..spans[0].end], expected);
+    }
+    assert!(find_spans("0138123456789 041111111111111119").is_empty());
+}
+
+#[test]
 fn word_level_spans_preserve_labels_and_detect_expanded_patterns() {
     let auth = "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.abcdef1234";
     let spans = find_spans(auth);

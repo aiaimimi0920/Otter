@@ -117,7 +117,7 @@ fn extract(
 }
 pub(super) fn write_pages(
     base: &Path,
-    bytes: Pixels,
+    image: &Image,
     page: Page,
     stop: &AtomicBool,
 ) -> Result<(), String> {
@@ -125,8 +125,6 @@ pub(super) fn write_pages(
     let stopped = crate::blur::cancel_check(stop);
     check(&stopped).map_err(|e| before(e.to_string()))?;
     let _apt = Apartment::new().map_err(|e| before(e.to_string()))?;
-    let image = Image::from_encoded(&bytes).map_err(|e| before(e.to_string()))?;
-    drop(bytes);
     let plan = page
         .plan_cancellable(image.width, image.height, &image.pixels, stopped)
         .map_err(|error| {
@@ -146,7 +144,7 @@ pub(super) fn write_pages(
         let path = part_path(i + 1);
         let save = || {
             let tile = extract(
-                &image,
+                image,
                 plan.horizontal,
                 range,
                 stopped,

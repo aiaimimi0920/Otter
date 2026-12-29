@@ -89,6 +89,7 @@ pub struct Cascade {
     slim: bool,
     row: i32,
     width: i32,
+    gallery_width: i32,
     closed: bool,
     command: Option<usize>,
     pending_surrogate: Option<u16>,
@@ -101,7 +102,7 @@ impl Cascade {
     }
     #[cfg(test)]
     pub(crate) fn test_open_compact(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Self> {
-        Self::open_sized(owner, tree, point, false, 120)
+        Self::open(owner, tree, point)
     }
     #[cfg(test)]
     pub(crate) fn test_open_slim(owner: HWND, tree: Vec<Item>, point: POINT) -> Result<Self> {
@@ -116,16 +117,7 @@ impl Cascade {
         point: POINT,
         tray_mode: bool,
     ) -> Result<Self> {
-        Self::open_sized(owner, tree, point, tray_mode, 320)
-    }
-    fn open_sized(
-        owner: HWND,
-        tree: Vec<Item>,
-        point: POINT,
-        tray_mode: bool,
-        width: u32,
-    ) -> Result<Self> {
-        Self::open_sized_with(owner, tree, point, tray_mode, width, false)
+        Self::open_sized_with(owner, tree, point, tray_mode, 120, false)
     }
     fn open_sized_with(
         owner: HWND,
@@ -150,12 +142,8 @@ impl Cascade {
             tray_mode,
             slim,
             row: ((row_dip * dpi) / 96) as i32,
-            // Tray and slim pages measure their own labels and shortcuts, not the pin gallery's width.
-            width: if tray_mode || slim {
-                0
-            } else {
-                (width * dpi / 96) as i32
-            },
+            width: (width.min(120) * dpi / 96) as i32,
+            gallery_width: (248 * dpi / 96) as i32,
             closed: false,
             command: None,
             pending_surrogate: None,
@@ -259,7 +247,12 @@ impl Cascade {
             layout.row,
             self.rows(&path, 0, visible, None),
         )?;
-        panel.set_columns(layout.columns);
+        panel.set_layout(
+            layout,
+            self.items(&path)
+                .iter()
+                .any(|item| item.thumbnail.is_some()),
+        );
         panel.set_slim(self.slim);
         self.pages.push(Page {
             delete_pressed: None,

@@ -54,7 +54,7 @@ fn shortcuts(layout: &Layout) {
             .map(|c| c.section_title_key())
             .collect::<Vec<_>>()
     );
-    assert_eq!(items.len(), 63);
+    assert_eq!(items.len(), 64);
     items.sort_unstable();
     assert_eq!(items, (0..CATALOG.len()).collect::<Vec<_>>());
     for hit in (0..6)

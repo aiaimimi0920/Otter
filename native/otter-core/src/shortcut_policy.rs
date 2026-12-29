@@ -51,9 +51,9 @@ crate::impl_json_object! {
 
 impl Chord {
     pub fn is_valid(self, global: bool) -> bool {
-        // Historical profiles allowed Ctrl+4. Retain them, but do not offer a
-        // new local binding shadowed by the fixed OCR command.
-        self.valid(global) && (global || self.key != b'4' || self.modifiers != CTRL)
+        // Keep historical profiles readable, but never offer new bindings
+        // shadowed by the fixed OCR and print commands.
+        self.valid(global) && (global || !matches!(self.key, b'4' | b'P') || self.modifiers != CTRL)
     }
 
     fn valid(self, global: bool) -> bool {
@@ -124,7 +124,11 @@ pub const GLOBAL: &[(&str, u8)] = &[
     ("capture.quick-access", 0),
     ("capture.tutorial", 0),
 ];
-pub const PIN: &[(&str, u8)] = &[("pin.group-new", b'G'), ("pin.export-vault", 0)];
+pub const PIN: &[(&str, u8)] = &[
+    ("pin.group-new", b'G'),
+    ("pin.export-vault", 0),
+    ("pin.copy-mcp", 0),
+];
 pub const CANVAS: &[(&str, u8)] = &[
     ("tool.pan", b'V'),
     ("tool.select", b'S'),
@@ -304,7 +308,13 @@ impl Policy {
             if !global && !known_local {
                 return Err("shortcut_unknown_action");
             }
-            if b.chord.is_some_and(|chord| !chord.valid(global)) {
+            if b.chord.is_some_and(|chord| {
+                if b.action == "pin.copy-mcp" {
+                    !chord.is_valid(false)
+                } else {
+                    !chord.valid(global)
+                }
+            }) {
                 return Err("shortcut_reserved_key");
             }
             if self.bindings[..index].iter().any(|previous| {

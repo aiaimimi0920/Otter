@@ -62,6 +62,17 @@ fn shared_countdown_resets_on_hover_and_folds_without_deleting() {
 }
 
 #[test]
+fn suspended_push_reveals_new_card_with_fresh_timeout_on_resume() {
+    let mut model = DockModel::default();
+    model.suspend(0);
+    model.push(1, 1);
+    assert!(model.is_suspended());
+    model.resume(50_000);
+    assert!(model.is_expanded());
+    assert_eq!(model.tick(54_000), TickOutcome::Tick(0.5));
+}
+
+#[test]
 fn lock_drag_ocr_and_suspend_freeze_shared_countdown() {
     let mut model = DockModel::default();
     model.push(1, 0);

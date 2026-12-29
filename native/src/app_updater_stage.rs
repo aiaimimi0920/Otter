@@ -193,28 +193,46 @@ const APPLY: &str = r#"
 $ErrorActionPreference = 'Stop'
 $dir = $env:OTTER_STAGE
 $exe = $env:OTTER_EXE
-function Check-Payload($path, $expected) {
+function Payload-Hash($path) {
     if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { throw 'unsafe payload' }
     $stream = [IO.File]::OpenRead($path)
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        if ($stream.Length -gt 64MB -or [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') -ne $expected) { throw 'payload changed' }
+        if ($stream.Length -gt 64MB) { throw 'payload too large' }
+        return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')
     } finally { $stream.Dispose(); $sha.Dispose() }
 }
-$cleanup = $true
+function Check-Payload($path, $expected) {
+    if ((Payload-Hash $path) -ne $expected) { throw 'payload changed' }
+}
+function Start-Otter {
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $exe
+    $start.WorkingDirectory = [IO.Path]::GetDirectoryName($exe)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    if (![Diagnostics.Process]::Start($start)) { throw 'restart failed' }
+}
+$cleanup = $false
 try {
     $parent = Get-Process -Id $env:OTTER_PARENT -ErrorAction SilentlyContinue
     if ($parent -and !$parent.WaitForExit(60000)) { throw 'shutdown timeout' }
     if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) { $cleanup = $false; throw 'unsafe stage' }
+    $cleanup = $true
     $dll = 'otter_live_hover_hook.dll'
     $target = [IO.Path]::Combine([IO.Path]::GetDirectoryName($exe),$dll)
     $source = [IO.Path]::Combine($dir,$dll)
     $backup = [IO.Path]::Combine($dir,'old.dll')
-    $existed = [IO.File]::Exists($target)
-    if ($existed) { [IO.File]::Replace($source,$target,$backup) }
-    else { [IO.File]::Move($source,$target) }
     $newExe = [IO.Path]::Combine($dir,'otter-native.exe')
     $oldExe = [IO.Path]::Combine($dir,'old.exe')
+    Check-Payload $newExe $env:OTTER_EXE_SHA
+    Check-Payload $source $env:OTTER_DLL_SHA
+    $existed = [IO.File]::Exists($target)
+    $previousExe = Payload-Hash $exe
+    if ($existed) { $previousDll = Payload-Hash $target }
+    $cleanup = $false
+    if ($existed) { [IO.File]::Replace($source,$target,$backup) }
+    else { [IO.File]::Move($source,$target) }
     $installed = $false
     try {
         [IO.File]::Replace($newExe,$exe,$oldExe)
@@ -222,23 +240,32 @@ try {
         # Check what was actually installed, after the parent exit wait and both renames.
         Check-Payload $exe $env:OTTER_EXE_SHA
         Check-Payload $target $env:OTTER_DLL_SHA
-        $start = New-Object Diagnostics.ProcessStartInfo
-        $start.FileName = $exe
-        $start.WorkingDirectory = [IO.Path]::GetDirectoryName($exe)
-        $start.UseShellExecute = $false
-        $start.CreateNoWindow = $true
-        if (![Diagnostics.Process]::Start($start)) { throw 'restart failed' }
+        Start-Otter
+        $cleanup = $true
     } catch {
         # A loader failure is a failed update, too. Preserve backups if restoration itself fails.
         $cleanup = $false
-        if ($installed) { [IO.File]::Replace($oldExe,$exe,$newExe) }
-        if ($existed) { [IO.File]::Replace($backup,$target,$source) }
+        if ($installed) {
+            Check-Payload $oldExe $previousExe
+            [IO.File]::Replace($oldExe,$exe,$newExe)
+        }
+        elseif ([IO.File]::Exists($oldExe)) { throw 'incomplete exe replacement; backups retained' }
+        if ($existed) {
+            Check-Payload $backup $previousDll
+            [IO.File]::Replace($backup,$target,$source)
+            Check-Payload $target $previousDll
+        }
         else { [IO.File]::Move($target,$source) }
+        Check-Payload $exe $previousExe
         $cleanup = $true
+        if ($installed) { Start-Otter }
         throw
     }
 } finally {
-    if ($cleanup) { [IO.Directory]::Delete($dir,$true) }
+    if ($cleanup) {
+        try { [IO.Directory]::Delete($dir,$true) }
+        catch { [Console]::Error.WriteLine('Update stage cleanup deferred') }
+    }
 }
 "#;
 

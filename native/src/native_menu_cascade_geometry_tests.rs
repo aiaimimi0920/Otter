@@ -80,6 +80,54 @@ fn pointer(menu: &mut Cascade, hwnd: HWND, message: u32) {
 }
 
 #[test]
+fn compact_pin_pages_fit_all_commands_and_measure_children_independently() {
+    let owner = Owner::new();
+    for count in [15, 16] {
+        let mut tree: Vec<_> = (1..=count).map(item).collect();
+        for index in [4, count - 8, count - 2] {
+            let separator = &mut tree[index];
+            separator.separator = true;
+            separator.label.clear();
+            separator.command = 0;
+            separator.enabled = false;
+        }
+        tree[0].label = "复制当前缩放视图\tCtrl+Shift+C".into();
+        tree[1].children = Some(vec![item(99)]);
+        let menu = Cascade::open(owner.0, tree, POINT::default()).unwrap();
+        let row = menu.row;
+        let work = RECT {
+            right: row * 40,
+            bottom: row * 14,
+            ..Default::default()
+        };
+        let (layout, visible, size) = menu.page_size(&[], work).unwrap();
+        assert_eq!(visible, count);
+        assert_eq!(size.cy, (count as i32 - 3) * row + 3 * (row / 3));
+        assert!(size.cx < row * 11);
+        assert!(menu.page_size(&[1], work).unwrap().2.cx < size.cx);
+        for slot in 0..count {
+            let rect = layout.rect(slot, size.cx);
+            for y in [rect.top, rect.bottom - 1] {
+                assert_eq!(layout.hit(1, y, size.cx, count), Some(slot));
+            }
+        }
+        if menu.pages[0].visible == count {
+            assert!(menu.bar(0).is_none());
+        }
+        let (small, visible, size) = menu
+            .page_size(
+                &[],
+                RECT {
+                    bottom: row * 5,
+                    ..work
+                },
+            )
+            .unwrap();
+        assert_eq!((small.separators, visible, size.cy), (0, 5, row * 5));
+    }
+}
+
+#[test]
 fn relocated_child_routes_click_to_actual_hwnd_and_rejects_old_press() {
     let owner = Owner::new();
     let mut parent = item(1);

@@ -86,10 +86,12 @@ pub(super) fn width(owner: HWND, rows: &[Row], slim: bool) -> Result<i32> {
         return Err(Error::from_win32());
     }
     let _dc = MeasureDc(owner, dc, saved);
-    let mut label_width = 0;
-    let mut shortcut_width = 0;
+    let thumbnails = rows.iter().any(|row| row.thumbnail.is_some());
+    let mut width = scaled(20, dpi);
     let mut units = Vec::new();
     for row in rows.iter().filter(|row| !row.separator) {
+        let mut label_width = 0;
+        let mut shortcut_width = 0;
         let (label, shortcut) = row.label.split_once('\t').unwrap_or((&row.label, ""));
         for (index, (value, bold, flags, target)) in [
             (label, row.default, DT_LEFT, &mut label_width),
@@ -115,23 +117,16 @@ pub(super) fn width(owner: HWND, rows: &[Row], slim: bool) -> Result<i32> {
                 }
             }
             let extra = if index == 0 && row.accent.is_some() && row.thumbnail.is_none() {
-                scaled(14, dpi)
+                scaled(7, dpi).clamp(5, 28) + scaled(7, dpi).max(4)
             } else {
                 0
             };
             *target = (*target).max(rect.right - rect.left + extra);
         }
+        let metrics = columns::Metrics::new(dpi, slim, thumbnails, row);
+        width = width.max(metrics.width(label_width, shortcut_width));
     }
-    let chrome = if slim {
-        if shortcut_width > 0 {
-            30
-        } else {
-            22
-        }
-    } else {
-        72
-    };
-    Ok(label_width + shortcut_width + scaled(chrome, dpi))
+    Ok(width)
 }
 
 #[cfg(test)]
