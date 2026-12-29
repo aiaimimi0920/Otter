@@ -146,6 +146,11 @@ windows = { version = "=0.60.0", features = [
     "Win32_UI_Shell_Common",
 ] }
 
+# The unoptimized MSVC interpreter consumes over 200 KiB for a normal Canvas
+# service call. Match the shipped C VM without relaxing the 256 KiB JS stack.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
+
 [profile.release]
 lto = true
 codegen-units = 1
