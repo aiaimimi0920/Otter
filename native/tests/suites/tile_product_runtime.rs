@@ -93,8 +93,7 @@ fn run(stages: &[&str]) {
     assert!(!old.0.is_null());
     let _dpi = Dpi(old);
     let product =
-        product::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter-native")))
-            .unwrap();
+        product::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter"))).unwrap();
     let outputs = process::run(
         Command::new(product.path())
             .arg("--tile-outputs")

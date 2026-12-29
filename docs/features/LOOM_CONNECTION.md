@@ -141,7 +141,7 @@ administration tokens, private keys or device identity.
 
 Place the output directory beside the Otter package's `payload` directory on the receiver's
 local `C:` drive. Exit Otter instances using that profile, then double-click `Connect-Otter.cmd`
-in the output directory. After import, the script launches the adjacent `payload/otter-native.exe`;
+in the output directory. After import, the script launches the adjacent `payload/otter.exe`;
 errors return a nonzero code and leave the terminal open.
 The default profile is `%LOCALAPPDATA%/OtterNative`, or `OTTER_NATIVE_PROFILE_DIR` when set.
 `loom-remote.json` and `loom-autoconnect-paused.json` are backed up individually only if they exist;

@@ -34,8 +34,9 @@ def write(path, data):
 
 def product(path, expected):
     path = path.resolve(strict=True)
-    if path.drive.upper() != "C:" or path.name.casefold() != "otter-native.exe":
-        raise ValueError("An explicit local C: otter-native.exe is required")
+    # Historical baselines still use the previous executable name.
+    if path.drive.upper() != "C:" or path.name.casefold() not in ("otter.exe", "otter-native.exe"):
+        raise ValueError("An explicit local C: Otter executable is required")
     if not expected or not re.fullmatch(r"[a-fA-F0-9]{64}", expected) or digest(path) != expected.lower():
         raise ValueError(f"Executable SHA-256 mismatch: {path}")
     return dict(path=str(path), sha256=expected.lower(), bytes=path.stat().st_size)

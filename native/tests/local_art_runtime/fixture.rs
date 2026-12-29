@@ -56,7 +56,7 @@ impl Fixture {
     ) -> Product {
         let exe = std::env::var_os("OTTER_ART_PRODUCT_EXE")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_otter-native")));
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_otter")));
         assert!(exe.is_absolute());
         if let Ok(expected) = std::env::var("OTTER_ART_PRODUCT_SHA256") {
             use sha2::{Digest, Sha256};

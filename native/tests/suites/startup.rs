@@ -45,9 +45,8 @@ fn assert_paste_placement(stdout: &str) {
 fn capture_rejects_conflicting_sources_before_reading_desktop() {
     for capture in ["--capture", "--capture-region"] {
         for extra in ["--smoke-test", "unused-image.png"] {
-            let output = run_bounded(
-                Command::new(env!("CARGO_BIN_EXE_otter-native")).args([capture, extra]),
-            );
+            let output =
+                run_bounded(Command::new(env!("CARGO_BIN_EXE_otter")).args([capture, extra]));
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(!output.status.success(), "{capture} {extra}");
             assert!(
@@ -166,7 +165,7 @@ fn hidden_window_applies_explicit_settings_renders_and_destroys() {
 fn wic_image_upload_survives_two_paints() {
     let image = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/branding/32x32.png");
     let output = run_bounded(
-        Command::new(env!("CARGO_BIN_EXE_otter-native"))
+        Command::new(env!("CARGO_BIN_EXE_otter"))
             .arg(image)
             .arg("--smoke-test"),
     );
@@ -246,8 +245,7 @@ fn wic_image_upload_survives_two_paints() {
 
 #[test]
 fn unknown_flags_fail_before_starting_a_window() {
-    let output =
-        run_bounded(Command::new(env!("CARGO_BIN_EXE_otter-native")).arg("--unknown-option"));
+    let output = run_bounded(Command::new(env!("CARGO_BIN_EXE_otter")).arg("--unknown-option"));
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Usage:"));
 }
@@ -257,7 +255,7 @@ fn unknown_flags_fail_before_starting_a_window() {
 fn transparent_pin_creates_compositor_and_rebuilds_device_resources() {
     let image = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/branding/32x32.png");
     let output = run_bounded(
-        Command::new(env!("CARGO_BIN_EXE_otter-native"))
+        Command::new(env!("CARGO_BIN_EXE_otter"))
             .arg(image)
             .arg("--pin")
             .arg("--smoke-test"),
@@ -342,7 +340,7 @@ fn transparent_pin_creates_compositor_and_rebuilds_device_resources() {
 
 #[test]
 fn pin_requires_an_image() {
-    let output = run_bounded(Command::new(env!("CARGO_BIN_EXE_otter-native")).arg("--pin"));
+    let output = run_bounded(Command::new(env!("CARGO_BIN_EXE_otter")).arg("--pin"));
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("requires an image"));
 }
@@ -352,7 +350,7 @@ fn pin_requires_an_image() {
 fn invalid_image_does_not_fall_back_to_fake_success() {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let output = run_bounded(
-        Command::new(env!("CARGO_BIN_EXE_otter-native"))
+        Command::new(env!("CARGO_BIN_EXE_otter"))
             .arg(file)
             .arg("--smoke-test"),
     );
@@ -370,7 +368,7 @@ fn release_smoke_is_rejected_before_loading_explicit_inputs() {
         vec!["missing-image.png", "--pin"],
     ] {
         let output = run_bounded(
-            Command::new(env!("CARGO_BIN_EXE_otter-native"))
+            Command::new(env!("CARGO_BIN_EXE_otter"))
                 .arg("--smoke-test")
                 .args(extra),
         );

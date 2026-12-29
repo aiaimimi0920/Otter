@@ -1,4 +1,4 @@
-//! Public CLI argument parser for `otter-native` (`capture`, `pin`, `ocr`, `history`).
+//! Public CLI argument parser for `otter` (`capture`, `pin`, `ocr`, `history`).
 use super::{
     CaptureMode, CaptureReq, CliRequest, HistoryReq, OcrReq, PinReq, DEFAULT_HISTORY_LIMIT,
 };

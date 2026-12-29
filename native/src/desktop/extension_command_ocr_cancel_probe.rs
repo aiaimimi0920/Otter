@@ -80,7 +80,7 @@ pub(super) unsafe fn verify(
     let original = fixture.state().extension_document.borrow().store.stamp();
     let copies = super::super::super::super::clipboard::capture_extension_copy(|| {
         let before = process.cpu_100ns();
-        fixture.begin_button(false, identity.clone());
+        fixture.begin_overlay(false, identity.clone());
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
             let pending = fixture
@@ -112,7 +112,7 @@ pub(super) unsafe fn verify(
             .cancel
             .clone();
         let started = Instant::now();
-        fixture.click_button(false);
+        fixture.toggle_overlay(false);
         assert!(cancelled.load(Ordering::Acquire));
         fixture.finish();
         // Wait on the original process handle so a reused PID cannot pass this check.
@@ -131,7 +131,7 @@ pub(super) unsafe fn verify(
         crate::image_decode::Image::open(small_image).unwrap()
     });
     let copies = super::super::super::super::clipboard::capture_extension_copy(|| {
-        retry.begin_button(false, identity);
+        retry.begin_overlay(false, identity);
         retry.finish();
     });
     let clipboard = format!("{}\0", expected.replace('\n', "\r\n"));

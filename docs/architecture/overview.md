@@ -28,10 +28,10 @@ AI context excludes labels intersecting a privacy mask and labels whose corners 
 All commands require a running Otter in the same Windows session. The client preserves redirected output, otherwise attaching to the parent console without allocating a window. Append `--json` for a structured response on stdout.
 
 ```text
-otter-native.exe capture --mode region|window|screen|last [--out <absolute-path>] [--copy] [--quick-access] [--ocr] [--redact] [--json]
-otter-native.exe pin <absolute-image-path> [--group <name>] [--x <x> --y <y>] [--json]
-otter-native.exe ocr <absolute-image-path> [--json]
-otter-native.exe history --search <query> [--limit 20] [--json]
+otter.exe capture --mode region|window|screen|last [--out <absolute-path>] [--copy] [--quick-access] [--ocr] [--redact] [--json]
+otter.exe pin <absolute-image-path> [--group <name>] [--x <x> --y <y>] [--json]
+otter.exe ocr <absolute-image-path> [--json]
+otter.exe history --search <query> [--limit 20] [--json]
 ```
 
 `region` uses the interactive selector; `last` needs a restorable region. Without an output flag, capture creates a pin. `--out` writes PNG without replacing an existing file. Inputs and outputs require local absolute paths outside protected directories. `ocr` returns `fullText`, `textBlocks` and `codes`. `history` searches the resident Capture History data (the existing local JSON store and OCR text, not a separate SQLite database); the limit is 1–100, default 20.

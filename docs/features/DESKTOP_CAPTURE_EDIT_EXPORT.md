@@ -215,7 +215,7 @@ installed PDF driver. If a long image cannot fit, use HTML or Markdown instead.
 
 ## Administrator capture
 
-Double-click `otter-native.exe` for normal use. For a local administrator window,
+Double-click `otter.exe` for normal use. For a local administrator window,
 choose **Exit** from Otter's tray, then right-click the same EXE in Explorer and
 choose **Run as administrator**. Confirm Windows' prompt and use the usual capture
 shortcut. The tray shows the current process's actual privilege. Exit and
@@ -232,12 +232,12 @@ may block drag-and-drop from ordinary Explorer into the elevated window; use
 cancel a right-click launch at UAC, then repeat and accept. Verify administrator
 status and capture a non-sensitive administrator window with `Ctrl+1`. Exit and
 double-click again: the workspace and ordinary tray status should return.
-Compare `otter-native.exe --check-login-startup` before and after; the ordinary
+Compare `otter.exe --check-login-startup` before and after; the ordinary
 Run setting must not change. The hidden package probes do not exercise UAC.
 
 ## Read-only workspace checkpoint check
 
-`otter-native.exe --check-restart-checkpoint REVISION SHA256` checks the
+`otter.exe --check-restart-checkpoint REVISION SHA256` checks the
 published workspace checkpoint without starting a resident desktop. Supply an
 explicit, existing test profile via `OTTER_NATIVE_PROFILE_DIR`, a positive
 decimal revision and the lowercase digest of the *previously published* bytes.

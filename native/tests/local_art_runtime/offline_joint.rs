@@ -130,7 +130,7 @@ fn ordinary_product_offline_two_loom_send_receive_reset_flip_reopen_and_stop() {
     let _dpi = Dpi(old);
     let root = files::root();
     let product_pin =
-        pinned::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter-native"))).unwrap();
+        pinned::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter"))).unwrap();
     assert_eq!(
         product_pin.path(),
         std::path::PathBuf::from(std::env::var_os("OTTER_ART_PRODUCT_EXE").unwrap())

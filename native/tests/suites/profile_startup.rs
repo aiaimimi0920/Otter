@@ -38,7 +38,7 @@ impl Fixture {
         file.write_all(bytes).unwrap();
     }
     fn run(&self, profile: &std::path::Path, explicit: Option<&str>) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_otter"));
         command
             .current_dir(&self.root)
             .env("OTTER_NATIVE_PROFILE_DIR", profile)

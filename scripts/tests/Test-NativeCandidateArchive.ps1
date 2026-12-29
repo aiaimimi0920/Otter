@@ -80,7 +80,7 @@ foreach ($case in @('tamper', 'missing', 'hook-missing', 'hook-tamper', 'extra',
             'missing' { $archive.GetEntry('README.txt').Delete(); break }
             'hook-missing' { $archive.GetEntry('otter_live_hover_hook.dll').Delete(); break }
             'hook-tamper' { $name = 'otter_live_hover_hook.dll'; $archive.GetEntry($name).Delete(); $text = 'wrong hook'; break }
-            'tamper' { $name = 'otter-native.exe'; $archive.GetEntry($name).Delete(); $text = 'wrong executable'; break }
+            'tamper' { $name = 'otter.exe'; $archive.GetEntry($name).Delete(); $text = 'wrong executable'; break }
             'extra' { $name = 'extra.txt'; $text = 'extra'; break }
             'second-exe' { $name = 'nested/Capture-Helper.EXE'; $text = 'unexpected'; break }
             'traversal' { $name = '../escape.txt'; $text = 'escape'; break }

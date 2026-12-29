@@ -37,5 +37,5 @@ $outside = Join-Path $fixture 'outside'
 [void][IO.Directory]::CreateDirectory($outside)
 $redirect = Join-Path $fixture 'local-fast'
 [void](New-Item -ItemType Junction -Path $redirect -Target $outside)
-Assert-Rejected { Assert-LocalPath "$redirect\absent\otter-native.exe" } 'Reparse points'
+Assert-Rejected { Assert-LocalPath "$redirect\absent\otter.exe" } 'Reparse points'
 Write-Output 'LOCAL_FAST_PLAN_TESTS_OK'

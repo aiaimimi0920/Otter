@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ([IO.Path]::GetFullPath($ProfileDirectory) -eq [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'OtterNative')) -and (Get-Process -Name 'otter-native' -ErrorAction SilentlyContinue)) { throw 'Exit Otter before importing the connection' }
+if ([IO.Path]::GetFullPath($ProfileDirectory) -eq [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'OtterNative')) -and (Get-Process -Name 'otter','otter-native' -ErrorAction SilentlyContinue)) { throw 'Exit Otter before importing the connection' }
 $limit = 40KB
 $inputFile = [IO.File]::OpenRead([IO.Path]::GetFullPath($ConnectionFile))
 try {

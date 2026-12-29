@@ -32,7 +32,8 @@ unsafe fn resource(module: &Module, kind: PCWSTR, id: usize) -> Vec<u8> {
 }
 #[test]
 fn built_executable_contains_brand_icon_and_package_version() {
-    let path: Vec<u16> = std::ffi::OsStr::new(env!("CARGO_BIN_EXE_otter-native"))
+    assert!(std::path::Path::new(env!("CARGO_BIN_EXE_otter")).ends_with("otter.exe"));
+    let path: Vec<u16> = std::ffi::OsStr::new(env!("CARGO_BIN_EXE_otter"))
         .encode_wide()
         .chain([0])
         .collect();
@@ -71,6 +72,13 @@ fn built_executable_contains_brand_icon_and_package_version() {
             assert_eq!(resource(&module, RT_ICON, id), image);
         }
         let version = resource(&module, RT_VERSION, 1);
+        let filename: Vec<u8> = "otter.exe\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(version
+            .windows(filename.len())
+            .any(|bytes| bytes == filename));
         let key: Vec<u8> = "VS_VERSION_INFO"
             .encode_utf16()
             .chain([0])

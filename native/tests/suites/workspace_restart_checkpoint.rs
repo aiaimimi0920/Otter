@@ -11,7 +11,7 @@ use std::{
 };
 
 fn probe(root: Option<&Path>, revision: &str, digest: &str) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_otter-native"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_otter"));
     cmd.args(["--check-restart-checkpoint", revision, digest])
         .env_remove("OTTER_NATIVE_PROFILE_DIR");
     if let Some(path) = root {

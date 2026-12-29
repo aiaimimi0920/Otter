@@ -197,7 +197,7 @@ fn real_loom_ocr_button_uploads_and_commits_attachment() {
         let original = fixture.state().extension_document.borrow().store.stamp();
         let started = Instant::now();
         let discarded = clipboard::capture_extension_copy(|| {
-            fixture.begin_button(false, identity.clone());
+            fixture.begin_overlay(false, identity.clone());
             // Stop at the real model's Apply packet, not at the earlier input/image requests.
             let end = Instant::now() + Duration::from_secs(12);
             loop {
@@ -228,7 +228,7 @@ fn real_loom_ocr_button_uploads_and_commits_attachment() {
                 available(fixture.state(), false),
                 "repeat OCR must remain reachable"
             );
-            fixture.click_button(false);
+            fixture.toggle_overlay(false);
             assert!(flag.load(Ordering::Acquire), "repeat OCR did not cancel");
             fixture.finish();
         });
@@ -237,7 +237,7 @@ fn real_loom_ocr_button_uploads_and_commits_attachment() {
         // Capture only the UTF-16 payload at the OS clipboard boundary, after the authority fence.
         let retried = Instant::now();
         let copies = clipboard::capture_extension_copy(|| {
-            fixture.begin_button(false, identity.clone());
+            fixture.begin_overlay(false, identity.clone());
             fixture.finish();
         });
         verify_result(fixture.state(), &stamp, &data);

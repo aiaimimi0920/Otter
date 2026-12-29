@@ -49,7 +49,7 @@ impl Fixture {
         file.write_all(bytes).unwrap();
     }
     fn run(&self) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_otter"));
         command.current_dir(&self.root).args([
             "--settings",
             "config.json",

@@ -123,7 +123,7 @@ def main():
     parser.add_argument("--evidence-dir", required=True, type=Path)
     args = parser.parse_args()
     exe, root = args.exe.resolve(strict=True), args.evidence_dir.resolve()
-    if exe.name.lower() != "otter-native.exe" or any(p.drive.upper() != "C:" for p in (exe, root)):
+    if exe.name.lower() != "otter.exe" or any(p.drive.upper() != "C:" for p in (exe, root)):
         parser.error("Use a reviewed Otter EXE and a fresh evidence directory on local C:")
     root.mkdir(parents=True, exist_ok=False)
     receipt = check(exe, args.sha256.lower(), root)

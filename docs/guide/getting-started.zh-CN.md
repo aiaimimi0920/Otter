@@ -28,7 +28,7 @@
 输入尺寸或日期即可筛选。焦点在历史卡片上时，`Enter` 或空格钉出当前卡片；
 选中多张后，`Ctrl+Enter` 批量钉出所选卡片。
 
-- Windows 10 或 11 x64。从 GitHub Releases 下载便携 ZIP，核对 SHA-256 后完整解压，运行 `otter-native.exe`，并保留同目录的 `otter_live_hover_hook.dll`。便携版 EXE 未做 Windows 代码签名；以 `-internal.zip` 结尾的是开发包，不是公开发行版。
+- Windows 10 或 11 x64。从 GitHub Releases 下载便携 ZIP，核对 SHA-256 后完整解压，运行 `otter.exe`，并保留同目录的 `otter_live_hover_hook.dll`。便携版 EXE 未做 Windows 代码签名；以 `-internal.zip` 结尾的是开发包，不是公开发行版。
 - 截图、钉图、标注和本机 Windows OCR 可独立使用。翻译和 Art 需要当前 Loom、对应能力包及授权。
 - 默认工作区和设置位于 `%LOCALAPPDATA%/OtterNative`，与历史版目录独立。测试可用 `OTTER_NATIVE_PROFILE_DIR` 指定独立的绝对路径；不要覆盖使用中的目录或转移设备凭据。
 

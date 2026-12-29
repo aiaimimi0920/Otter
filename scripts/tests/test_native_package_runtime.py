@@ -43,14 +43,14 @@ class PackageRuntimeTests(unittest.TestCase):
             digest = hashlib.sha256(exe).hexdigest()
             bundle = package / ("Otter-native-v1.2.3-windows-x64.zip" if public else "Otter-native-test-windows-x64-internal.zip")
             with zipfile.ZipFile(bundle, "w") as archive:
-                archive.writestr("otter-native.exe", exe)
+                archive.writestr("otter.exe", exe)
                 archive.writestr("otter_live_hover_hook.dll", dll)
             (package / "archive-verification.json").write_text(
                 json.dumps({"executableSha256": digest, "archive": bundle.name,
                             "archiveSha256": hashlib.sha256(bundle.read_bytes()).hexdigest()}), encoding="utf-8")
             payload = package / "payload"
             payload.mkdir()
-            payload_files = {"otter-native.exe": exe, "otter_live_hover_hook.dll": dll}
+            payload_files = {"otter.exe": exe, "otter_live_hover_hook.dll": dll}
             entries = []
             for name, content in payload_files.items():
                 (payload / name).write_bytes(content)
@@ -65,7 +65,7 @@ class PackageRuntimeTests(unittest.TestCase):
             def run_job(command, work, env, out, err, timeout, **options):
                 label = work.name
                 calls.append(label)
-                self.assertEqual(Path(command[0]), evidence / "unpacked/otter-native.exe")
+                self.assertEqual(Path(command[0]), evidence / "unpacked/otter.exe")
                 self.assertEqual((evidence / "unpacked/otter_live_hover_hook.dll").read_bytes(), dll)
                 arguments = {
                     "workspace-check": ["--workspace-check"],

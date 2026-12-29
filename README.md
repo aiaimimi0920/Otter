@@ -39,7 +39,7 @@ Development build: [freeze, compare, review and share](./docs/FEATURES.md). Use 
 - **Desktop pinbench & pixel tools.** Keep references pinned above your work, lock pin geometry (`L`), toggle mouse pass-through (`Ctrl+Alt+4`), adjust opacity (`Alt+Scroll` with an optional 5% floor lock), measure pixel runs and angles (`Alt+R`), stitch 2–16 pins, run A/B pixel comparisons (wipe, blink, heatmap), and filter history or favorites instantly.
 - **Live pinned views.** Turn any window or screen region into a live pin (`Ctrl+2`) that keeps updating even when the source window minimizes, annotate live feeds at 60 fps (`Alt+B` OverlayBoard), and forward input to supported windows.
 - **Rich editing & irreversible redaction.** Press `Ctrl+E` to crop, erase, paint and draw vector shapes or Bézier curves; add wrapped text, 3-stage callout leader bubbles, review stamps (`✓`, `✗`, `!`, `?` and serial badges `N`), spotlights and detail magnifiers. Protect sensitive content with blur, mosaic or **solid pixel redaction** (`Alt`-drag snaps to cached OCR lines).
-- **Offline OCR & automation.** Press `Ctrl+4` on a static pin to read [text, QR codes and barcodes](./docs/features/QR_BARCODE_RECOGNITION.md) locally. With Otter running, use the [CLI](./docs/architecture/overview.md#local-command-line-interface), for example `otter-native.exe ocr "C:\Images\shot.png" --json`.
+- **Offline OCR & automation.** Press `Ctrl+4` on a static pin to read [text, QR codes and barcodes](./docs/features/QR_BARCODE_RECOGNITION.md) locally. With Otter running, use the [CLI](./docs/architecture/overview.md#local-command-line-interface), for example `otter.exe ocr "C:\Images\shot.png" --json`.
 - **Vault & AI handoff.** Set a local Vault folder and Markdown template in Naming, then right-click a pin or Quick Access card to save an image and copy its link. On a pin, **Copy flattened PNG path for AI** trims solid margins and limits the long edge to 1568 px by default, without uploading or changing normal exports.
 - **Loom visual nodes.** Connect to Loom for structured table and LaTeX preview/export, translation (`Ctrl+5` / `Alt+5`) and node-wired Art pipelines (`Shift+1`, `Tab` live parameters).
 - **Cross-device projection & beautified export.** Send static pins or LiveRelay streams to paired, authorized Otter devices (or via QR/link invitations) with opt-in two-way annotation sync. Press `Ctrl+S` for beautified frames, custom gradients, visible or invisible watermarks, and smart paged splitting for long pins — or hold `Shift` and drag a pin straight into File Explorer as a PNG.
@@ -52,7 +52,7 @@ Development build: [freeze, compare, review and share](./docs/FEATURES.md). Use 
 
 | Setup mode | What to do |
 | --- | --- |
-| **Standalone** ([GitHub Releases](https://github.com/aiaimimi0920/Otter/releases)) | Download the Windows 10/11 x64 portable ZIP and its `.sha256` checksum. Extract the entire archive so `otter-native.exe` stays alongside `otter_live_hover_hook.dll`, then run `otter-native.exe`. Capture, pinning, editing, rulers, stitching, recording and export work immediately. *(Portable ZIPs are unsigned executables, not installers.)* |
+| **Standalone** ([GitHub Releases](https://github.com/aiaimimi0920/Otter/releases)) | Download the Windows 10/11 x64 portable ZIP and its `.sha256` checksum. Extract the entire archive so `otter.exe` stays alongside `otter_live_hover_hook.dll`, then run `otter.exe`. Capture, pinning, editing, rulers, stitching, recording and export work immediately. *(Portable ZIPs are unsigned executables, not installers.)* |
 | **With Loom** *(optional)* | Start Loom, install the OCR, translation or Art capability packages you want, then [connect and authorize Otter](./docs/features/LOOM_CONNECTION.md). |
 
 ### 2. Core shortcuts at a glance
@@ -67,7 +67,7 @@ Development build: [freeze, compare, review and share](./docs/FEATURES.md). Use 
 | **`Ctrl+S`** / **`Shift` + Drag** | Open export & beautify workbench *(PNG, JPEG, WebP, paged split)* / Drag a PNG copy into Explorer |
 
 - **Interface language:** Right-click the tray icon and choose **Language / 语言 → English / 简体中文** to switch immediately without restarting.
-- **Capturing administrator windows:** Normally launch `otter-native.exe` by double-clicking. When you need to capture an elevated window, exit Otter from the tray, right-click the same `otter-native.exe` and choose **Run as administrator**. This applies only to that run and does not alter sign-in startup; return to a normal launch for Loom and device projection ([session details](./docs/features/DESKTOP_CAPTURE_EDIT_EXPORT.md#administrator-capture)).
+- **Capturing administrator windows:** Normally launch `otter.exe` by double-clicking. When you need to capture an elevated window, exit Otter from the tray, right-click the same `otter.exe` and choose **Run as administrator**. This applies only to that run and does not alter sign-in startup; return to a normal launch for Loom and device projection ([session details](./docs/features/DESKTOP_CAPTURE_EDIT_EXPORT.md#administrator-capture)).
 
 [**Complete usage guide →**](./docs/guide/getting-started.md)
 

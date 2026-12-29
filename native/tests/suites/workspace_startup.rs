@@ -25,7 +25,7 @@ impl Fixture {
     }
     fn run(&self) -> std::process::Output {
         process::run(
-            Command::new(env!("CARGO_BIN_EXE_otter-native"))
+            Command::new(env!("CARGO_BIN_EXE_otter"))
                 .arg("--workspace-check")
                 .env("OTTER_NATIVE_PROFILE_DIR", &self.0),
             Duration::from_secs(30),
@@ -61,7 +61,7 @@ fn check_never_discovers_real_profile_or_combines_with_other_inputs() {
         ),
     ] {
         let output = process::run(
-            Command::new(env!("CARGO_BIN_EXE_otter-native")).args(&args),
+            Command::new(env!("CARGO_BIN_EXE_otter")).args(&args),
             Duration::from_secs(15),
         )
         .unwrap();
@@ -77,7 +77,7 @@ fn login_startup_readback_does_not_acquire_profile_or_read_settings() {
     let fixture = Fixture::new();
     let missing = fixture.0.join("not-a-profile");
     let result = process::run(
-        Command::new(env!("CARGO_BIN_EXE_otter-native"))
+        Command::new(env!("CARGO_BIN_EXE_otter"))
             .arg("--check-login-startup")
             .env("OTTER_NATIVE_PROFILE_DIR", &missing),
         Duration::from_secs(15),
@@ -102,7 +102,7 @@ fn manually_elevated_desktop_restores_workspace_without_changing_login() {
     let fixture = Fixture::new();
     let read_login = || {
         let result = process::run(
-            Command::new(env!("CARGO_BIN_EXE_otter-native"))
+            Command::new(env!("CARGO_BIN_EXE_otter"))
                 .arg("--check-login-startup")
                 .env("OTTER_NATIVE_PROFILE_DIR", &fixture.0),
             Duration::from_secs(15),
@@ -158,7 +158,7 @@ fn session_named_like_workspace_check_uses_the_session_mode() {
     let path = fixture.0.join(name);
     std::fs::write(&path, SESSION).unwrap();
     let output = process::run(
-        Command::new(env!("CARGO_BIN_EXE_otter-native"))
+        Command::new(env!("CARGO_BIN_EXE_otter"))
             .current_dir(&fixture.0)
             .args(["--session", name, "--session-check"])
             .env("OTTER_NATIVE_PROFILE_DIR", &fixture.0),

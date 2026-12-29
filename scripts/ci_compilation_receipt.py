@@ -8,7 +8,7 @@ import subprocess
 
 
 BUILD_COMMAND = "cargo build --locked --release --workspace --manifest-path native/Cargo.toml"
-OUTPUTS = ("native/target/release/otter-native.exe",
+OUTPUTS = ("native/target/release/otter.exe",
            "native/target/release/otter_live_hover_hook.dll")
 
 

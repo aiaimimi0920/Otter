@@ -18,7 +18,7 @@ function source() {
 function fixture() {
   const root = fs.mkdtempSync(path.join(base, 'contract-'));
   fs.mkdirSync(path.join(root, 'payload'));
-  fs.writeFileSync(path.join(root, 'payload/otter-native.exe'), 'synthetic binary; not a runtime test');
+  fs.writeFileSync(path.join(root, 'payload/otter.exe'), 'synthetic binary; not a runtime test');
   fs.writeFileSync(path.join(root, 'payload/otter_live_hover_hook.dll'), 'synthetic hook; not a runtime test');
   fs.writeFileSync(path.join(root, 'build.log'), 'synthetic successful build');
   write(root, 'metadata.json', {});
@@ -29,7 +29,7 @@ function fixture() {
   for (const phase of ['before', 'after']) write(root, `tools-${phase}.json`, tools);
   write(root, 'build.json', { exitCode: 0, channel: 'internal', profile: 'release', target: 'x86_64-pc-windows-msvc',
     gitDirty: true, gitCommit: 'a'.repeat(40), arguments: ['build', '--manifest-path', 'native/Cargo.toml', '--locked',
-      '--offline', '--release', '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter-native', '--target', 'x86_64-pc-windows-msvc'] });
+      '--offline', '--release', '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter', '--target', 'x86_64-pc-windows-msvc'] });
   write(root, 'provenance.json', create(root));
   return root;
 }
@@ -40,6 +40,7 @@ test('internal candidate binds content without granting release or runtime accep
   assert.equal(receipt.signed, false);
   assert.equal(receipt.gitDirty, true);
   assert.equal(receipt.files.length, 9);
+  assert.equal(receipt.files[0].path, 'payload/otter.exe');
 });
 test('public receipts require a fresh clean tagged build, never an internal ZIP or static approval', () => {
   const root = fixture();
@@ -100,7 +101,7 @@ test('final staging check refuses a differently sealed but valid candidate', () 
   assert.deepEqual(verify(root), replacement);
   assert.throws(() => verify(root, first), /provenance changed during staging/);
 });
-for (const name of ['payload/otter-native.exe', 'payload/otter_live_hover_hook.dll', 'build.log', 'metadata.json']) {
+for (const name of ['payload/otter.exe', 'payload/otter_live_hover_hook.dll', 'build.log', 'metadata.json']) {
   test(`tampering is rejected: ${name}`, () => {
     const root = fixture();
     const file = path.join(root, name);

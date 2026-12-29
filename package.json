@@ -1,6 +1,6 @@
 {
   "name": "otter",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "Windows-native desktop capture, sticker editing, and visual workflow workspace.",
   "type": "module",
   "author": "yamiyu",
@@ -18,7 +18,7 @@
     "workflow"
   ],
   "scripts": {
-    "dev": "cargo build --locked --workspace --manifest-path native/Cargo.toml && cargo run --locked --manifest-path native/Cargo.toml --bin otter-native",
+    "dev": "cargo build --locked --workspace --manifest-path native/Cargo.toml && cargo run --locked --manifest-path native/Cargo.toml --bin otter",
     "build": "cargo build --locked --release --workspace --manifest-path native/Cargo.toml",
     "check:effective-lines": "node scripts/effective-code-lines.mjs --mode ratchet --json artifacts/effective-code-lines.json",
     "check:effective-lines:strict": "node scripts/effective-code-lines.mjs --mode strict --json artifacts/effective-code-lines-strict.json",

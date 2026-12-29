@@ -39,7 +39,7 @@ Otter 是一款免费开源的 Windows 原生桌面截图与视觉创作工作�
 - **桌面钉图工作台与像素级测量。** 将参考图常驻桌面，按 `L` 锁定位置与尺寸，按 `Ctrl+Alt+4` 恢复鼠标穿透输入，`Alt+滚轮` 调节不透明度（可选 5% 保底锁）；支持 `Alt+R` 像素与角度标尺、2–16 张钉图自适应拼接、A/B 像素级对比（擦除/闪烁/热力图），以及历史记录与收藏夹即时检索。
 - **实时钉图（Live Pin）。** 用 `Ctrl+2` 将窗口或局部屏幕化为实时钉图，即使源窗口最小化或收入托盘仍可持续跟踪画面；支持 `Alt+B` 开启 60 fps 实时画板标注，并可向兼容源窗口转发交互操作。
 - **丰富标注与不可逆实心脱敏。** 按 `Ctrl+E` 裁剪、擦除、修图及绘制矢量图形与贝塞尔曲线；支持自动折行文本框、三段式**引线气泡**、**审阅图章**（`✓`、`✗`、`!`、`?` 与序号 `N`）、聚光灯与局部放大镜。除模糊与马赛克外，提供物理像素级覆盖的**实心遮挡**（按住 `Alt` 起笔可直接吸附已有 OCR 文字行）。
-- **离线 OCR 与自动化。** 在静态钉图上按 `Ctrl+4`，可在本机同时识别[文字、二维码和条形码](./docs/features/QR_BARCODE_RECOGNITION.md)。Otter 运行时，可通过[命令行](./docs/architecture/overview.md#local-command-line-interface)调用常驻实例，例如 `otter-native.exe ocr "C:\Images\shot.png" --json`。
+- **离线 OCR 与自动化。** 在静态钉图上按 `Ctrl+4`，可在本机同时识别[文字、二维码和条形码](./docs/features/QR_BARCODE_RECOGNITION.md)。Otter 运行时，可通过[命令行](./docs/architecture/overview.md#local-command-line-interface)调用常驻实例，例如 `otter.exe ocr "C:\Images\shot.png" --json`。
 - **Vault 与本地 AI 协同。** 在命名设置中指定本地 Vault 目录和 Markdown 模板，右键钉图或快速访问卡片即可保存图片并复制链接。右键钉图选择**「复制扁平 PNG 路径供 AI 使用」**，默认裁掉多余纯色边缘，长边不超过 1568 像素，不上传图片，也不改变普通导出。
 - **Loom 节点连线。** 连接并授权 Loom 后，还可预览导出结构化表格与 LaTeX 公式、叠加译文（`Ctrl+5` / `Alt+5`）和组装 Art 节点（`Shift+1` 添加节点，`Tab` 实时调节参数）。
 - **跨设备双向投射与美化导出。** 将钉图或实时画面投射至已连接配对的 Otter 设备（亦支持二维码/链接邀请），可开启双向标注实时同步；按 `Ctrl+S` 打开美化导出工作台（背景画框、自定义渐变、显式/隐形盲水印、超长图静音扫描线智能分页切分），或按住 `Shift` 直接把钉图拖入资源管理器生成 PNG。
@@ -52,7 +52,7 @@ Otter 是一款免费开源的 Windows 原生桌面截图与视觉创作工作�
 
 | 使用方式 | 操作步骤 |
 | --- | --- |
-| **独立使用**（[GitHub Releases](https://github.com/aiaimimi0920/Otter/releases)） | 下载 Windows 10/11 x64 便携版 ZIP 及配套 `.sha256` 校验文件。**完整解压整个压缩包**，保持 `otter-native.exe` 与 `otter_live_hover_hook.dll` 位于同一目录，双击 `otter-native.exe` 即可使用截图、钉图、标注、标尺、拼接、录屏与导出。*（便携版为未做 Windows 代码签名的免安装程序。）* |
+| **独立使用**（[GitHub Releases](https://github.com/aiaimimi0920/Otter/releases)） | 下载 Windows 10/11 x64 便携版 ZIP 及配套 `.sha256` 校验文件。**完整解压整个压缩包**，保持 `otter.exe` 与 `otter_live_hover_hook.dll` 位于同一目录，双击 `otter.exe` 即可使用截图、钉图、标注、标尺、拼接、录屏与导出。*（便携版为未做 Windows 代码签名的免安装程序。）* |
 | **配合 Loom 拓展**（可选） | 启动 Loom，按需安装并启用 OCR、翻译或 Art 能力包，随后[连接并授权 Otter](./docs/features/LOOM_CONNECTION.md)。 |
 
 ### 2. 常用快捷键速览
@@ -67,7 +67,7 @@ Otter 是一款免费开源的 Windows 原生桌面截图与视觉创作工作�
 | **`Ctrl+S`** / **`Shift` + 拖动** | 打开美化导出与长图分页对话框（PNG / JPEG / WebP）/ 直接将 PNG 副本拖入文件夹 |
 
 - **切换界面语言：** 右键系统托盘中的 Otter 图标，选择 **Language / 语言 → English / 简体中文**，无需重启即可生效。
-- **截取管理员权限窗口：** 日常直接双击 `otter-native.exe` 运行。若需截取管理员窗口，先从托盘退出 Otter，再右键同一个 `otter-native.exe` 选择**以管理员身份运行**（仅影响当次运行，不改变开机自启；使用 Loom 与设备投射时请退出并双击恢复普通模式，详见[权限说明](./docs/features/DESKTOP_CAPTURE_EDIT_EXPORT.md#administrator-capture)）。
+- **截取管理员权限窗口：** 日常直接双击 `otter.exe` 运行。若需截取管理员窗口，先从托盘退出 Otter，再右键同一个 `otter.exe` 选择**以管理员身份运行**（仅影响当次运行，不改变开机自启；使用 Loom 与设备投射时请退出并双击恢复普通模式，详见[权限说明](./docs/features/DESKTOP_CAPTURE_EDIT_EXPORT.md#administrator-capture)）。
 
 [**完整使用教程 →**](./docs/guide/getting-started.zh-CN.md)
 

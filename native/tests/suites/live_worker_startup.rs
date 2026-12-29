@@ -12,7 +12,7 @@ use windows::{
 };
 
 fn product() -> crate::native_product::Product {
-    crate::native_product::Product::resolve(Path::new(env!("CARGO_BIN_EXE_otter-native")))
+    crate::native_product::Product::resolve(Path::new(env!("CARGO_BIN_EXE_otter")))
         .expect("resolve exact Live worker product")
 }
 

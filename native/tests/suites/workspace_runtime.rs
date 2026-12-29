@@ -42,8 +42,7 @@ impl Fixture {
     }
     fn launch(&self, name: &str) -> OwnedChild {
         let product =
-            product::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter-native")))
-                .unwrap();
+            product::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter"))).unwrap();
         let error = OpenOptions::new()
             .write(true)
             .create_new(true)

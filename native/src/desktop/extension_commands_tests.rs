@@ -96,7 +96,7 @@ impl Fixture {
                 Source::Fixed(identity)
             });
     }
-    unsafe fn begin_button(
+    unsafe fn begin_overlay(
         &mut self,
         translation: bool,
         identity: crate::loom_bridge_identity::Identity,
@@ -108,7 +108,7 @@ impl Fixture {
             .canvas
             .borrow_mut()
             .select_tool(crate::editor::Tool::Brush);
-        self.click_button(translation);
+        self.toggle_overlay(translation);
         assert_eq!(
             self.state().canvas.borrow().tool,
             crate::editor::Tool::Select
@@ -120,14 +120,17 @@ impl Fixture {
                 Source::Fixed(identity)
             });
     }
-    unsafe fn click_button(&self, translation: bool) {
+    unsafe fn toggle_overlay(&self, translation: bool) {
         let document = &self.documents[0];
-        // Real edit-strip controls, without global mouse/keyboard injection.
-        let child = GetDlgItem(
-            Some(document.panel.0),
-            if translation { 0x6109 } else { 0x6108 },
-        )
-        .unwrap();
+        // Static pins use local OCR on the strip. Exercise the Loom overlay explicitly;
+        // edit_strip_overlay_tests covers the real local button and its separate queue.
+        if !translation {
+            let hwnd = document.window.0;
+            super::super::edit_mode::execute(hwnd, self.state(), true).unwrap();
+            super::super::extension_overlay::toggle(hwnd, self.state(), false).unwrap();
+            return;
+        }
+        let child = GetDlgItem(Some(document.panel.0), 0x6109).unwrap();
         assert!(windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(child).as_bool());
         SendMessageW(child, BM_CLICK, None, None);
         let mut message = MSG::default();
@@ -251,7 +254,7 @@ fn first_ocr_prepares_real_png_after_authorization_and_commits_into_the_canvas()
             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
             assert_eq!(&png[16..24], &[0, 0, 0, 64, 0, 0, 0, 32]);
         });
-        f.begin_button(false, identity);
+        f.begin_overlay(false, identity);
         f.finish();
         server.join().unwrap();
         assert_eq!(

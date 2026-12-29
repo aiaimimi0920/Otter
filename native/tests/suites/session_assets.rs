@@ -95,7 +95,7 @@ impl Drop for Fixture {
     }
 }
 fn run(session: &Path, assets: Option<&Path>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_otter"));
     command.arg("--session").arg(session).arg("--session-check");
     if let Some(assets) = assets {
         command.arg("--session-assets").arg(assets);

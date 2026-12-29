@@ -1,13 +1,13 @@
 # Tile wall terminal
 
-Tile is a separate wall mode of the same `otter-native.exe`; it does not start the normal capture
+Tile is a separate wall mode of the same `otter.exe`; it does not start the normal capture
 workspace and is neither an ordinary projection pin nor a LiveRelay viewer. Configure the wall
 and its authorization in the current Loom first, then select an output on the Otter machine.
 
 ```powershell
-.\otter-native.exe --tile-outputs
-.\otter-native.exe --tile --loom $AuthorizedLoomOrigin
-.\otter-native.exe --tile-output $MonitorId --loom $AuthorizedLoomOrigin --profile $AbsoluteTileProfile
+.\otter.exe --tile-outputs
+.\otter.exe --tile --loom $AuthorizedLoomOrigin
+.\otter.exe --tile-output $MonitorId --loom $AuthorizedLoomOrigin --profile $AbsoluteTileProfile
 ```
 
 `--tile-outputs` lists available output IDs; `--tile-output` takes one of those `monitor-…` IDs.

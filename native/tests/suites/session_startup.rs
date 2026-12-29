@@ -69,7 +69,7 @@ impl Drop for Fixture {
     }
 }
 fn run(fixture: &Fixture, scale: &str) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_otter"));
     command.arg("--session").arg(&fixture.0).args([
         "--session-origin",
         "-1920,-200",
@@ -80,7 +80,7 @@ fn run(fixture: &Fixture, scale: &str) -> Output {
     process::run(&mut command, Duration::from_secs(30)).unwrap()
 }
 fn run_embedded(fixture: &Fixture) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_otter"));
     command
         .arg("--session")
         .arg(&fixture.0)

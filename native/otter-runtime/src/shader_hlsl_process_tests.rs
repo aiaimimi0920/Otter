@@ -203,7 +203,7 @@ fn actual_product_private_entry_backends_pixels_peak_and_reaping() {
         .unwrap()
         .parent()
         .unwrap()
-        .join("otter-native.exe");
+        .join("otter.exe");
     assert!(
         executable.is_file(),
         "Build same target/profile product first"

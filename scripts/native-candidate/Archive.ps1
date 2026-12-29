@@ -30,7 +30,7 @@ function Test-NativeCandidateArchiveIndex {
     $entries = @($Index.Keys | ForEach-Object { $_.Replace('/', '\') })
     # Native product packages must not reintroduce retired ANGLE DLLs; reject them whether listed in the manifest or not.
     foreach ($name in $entries) {
-        if ([IO.Path]::GetExtension($name) -ieq '.exe' -and $name -cne 'otter-native.exe') {
+        if ([IO.Path]::GetExtension($name) -ieq '.exe' -and $name -cne 'otter.exe') {
             throw 'Unexpected executable in single-EXE native package'
         }
         if ([IO.Path]::GetFileName($name) -imatch '^lib(EGL|GLESv2)\.dll$') {
@@ -61,16 +61,16 @@ function Test-NativeCandidateArchiveIndex {
         $records[$name] = $file
     }
     if (-not $expected.SetEquals([string[]]$entries)) { throw 'Native ZIP has missing or extra files' }
-    foreach ($required in @('otter-native.exe', 'otter_live_hover_hook.dll', 'README.txt', 'build-provenance.json', 'licenses\inventory.json')) {
+    foreach ($required in @('otter.exe', 'otter_live_hover_hook.dll', 'README.txt', 'build-provenance.json', 'licenses\inventory.json')) {
         if (-not $records.ContainsKey($required)) { throw "Missing native package component: $required" }
     }
     $receipt = (Read-OtterArchiveEntryText -Index $Index -EntryName 'build-provenance.json' -MaxBytes 4MB) | ConvertFrom-Json
-    $exe = $records['otter-native.exe']
+    $exe = $records['otter.exe']
     if ($receipt.kind -cne "otter-native-$channel-candidate" -or $receipt.channel -cne $channel -or $receipt.buildVersion -cne $manifest.buildVersion -or
         $receipt.sourceSha256 -cne $manifest.sourceSha256 -or $receipt.publishable -isnot [bool] -or
         $receipt.signed -isnot [bool] -or $receipt.runtimeVerified -isnot [bool] -or $receipt.publishable -cne $false -or
         $receipt.signed -cne $false -or $receipt.runtimeVerified -cne $false -or
-        $receipt.files[0].path -cne 'payload/otter-native.exe' -or
+        $receipt.files[0].path -cne 'payload/otter.exe' -or
         $receipt.files[0].sha256 -cne $exe.sha256 -or $receipt.files[0].bytes -ne $exe.bytes) { throw 'Native ZIP build identity mismatch' }
     $hook = $records['otter_live_hover_hook.dll']
     if ($PublicRelease -and ($receipt.gitDirty -isnot [bool] -or $receipt.gitDirty -or $receipt.gitCommit -cnotmatch '^[0-9a-f]{40}$' -or

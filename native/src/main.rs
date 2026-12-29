@@ -250,7 +250,7 @@ fn parse_host_cli(
             image = Some(std::path::PathBuf::from(argument));
         } else {
             return Err(invalid_arg(
-                &"Usage: otter-native [image-path] [--pin] [--smoke-test] [--settings path] | otter-native (--capture | --capture-region) [--pin] [--settings path]",
+                &"Usage: otter [image-path] [--pin] [--smoke-test] [--settings path] | otter (--capture | --capture-region) [--pin] [--settings path]",
             ));
         }
     }

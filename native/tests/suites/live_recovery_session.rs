@@ -124,10 +124,9 @@ fn recovery_session_child() {
 #[test]
 fn production_cli_rejects_invalid_or_unpiped_private_mode_without_desktop_startup() {
     use otter_native::live_recovery_runtime::FLAG;
-    let product = crate::native_product::Product::resolve(std::path::Path::new(env!(
-        "CARGO_BIN_EXE_otter-native"
-    )))
-    .expect("resolve exact Live recovery product");
+    let product =
+        crate::native_product::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter")))
+            .expect("resolve exact Live recovery product");
     for args in [
         vec![FLAG.to_string(), "0".to_string()],
         vec![FLAG.to_string(), std::process::id().to_string()],

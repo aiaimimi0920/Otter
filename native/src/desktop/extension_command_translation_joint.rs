@@ -35,7 +35,7 @@ pub(super) unsafe fn verify(
     )
     .unwrap();
     let run = |fixture: &mut Fixture, identity, cached: bool| {
-        fixture.begin_button(true, identity);
+        fixture.begin_overlay(true, identity);
         if cached {
             // The button authorizes the overlay command first; the worker falls
             // through to translation when no translated attachment can be toggled.

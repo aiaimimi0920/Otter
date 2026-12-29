@@ -20,8 +20,8 @@ BEGIN
             VALUE "CompanyName", "Otter contributors\0"
             VALUE "FileDescription", "Otter Native\0"
             VALUE "FileVersion", OTTER_VERSION_TEXT
-            VALUE "InternalName", "otter-native\0"
-            VALUE "OriginalFilename", "otter-native.exe\0"
+            VALUE "InternalName", "otter\0"
+            VALUE "OriginalFilename", "otter.exe\0"
             VALUE "ProductName", "Otter\0"
             VALUE "ProductVersion", OTTER_VERSION_TEXT
         END

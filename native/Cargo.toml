@@ -1,10 +1,14 @@
 [package]
 name = "otter-native"
-version = "0.3.8"
+version = "0.3.9"
 edition = "2021"
 license = "MIT"
 publish = false
 description = "Otter Windows native migration host"
+
+[[bin]]
+name = "otter"
+path = "src/main.rs"
 
 [workspace]
 members = ["hover-hook", "otter-core", "otter-media", "otter-runtime"]
@@ -26,9 +30,9 @@ test-canvas = ["scoped-tests"]
 smoke-test = []
 
 [dependencies]
-otter-core = { path = "otter-core", version = "=0.3.8" }
-otter-media = { path = "otter-media", version = "=0.3.8" }
-otter-runtime = { path = "otter-runtime", version = "=0.3.8" }
+otter-core = { path = "otter-core", version = "=0.3.9" }
+otter-media = { path = "otter-media", version = "=0.3.9" }
+otter-runtime = { path = "otter-runtime", version = "=0.3.9" }
 base64 = "=0.22.1"
 fluent-bundle = "=0.16.0"
 fluent-syntax = "=0.12.0"
@@ -59,16 +63,16 @@ rxing = { git = "https://github.com/rxing-core/rxing", rev = "912b1083ffd164b29e
 fluent-syntax = "=0.12.0"
 
 [dev-dependencies]
-otter-core = { path = "otter-core", version = "=0.3.8", features = ["test-support"] }
-otter-media = { path = "otter-media", version = "=0.3.8", features = ["test-support"] }
-otter-runtime = { path = "otter-runtime", version = "=0.3.8", features = ["test-support"] }
+otter-core = { path = "otter-core", version = "=0.3.9", features = ["test-support"] }
+otter-media = { path = "otter-media", version = "=0.3.9", features = ["test-support"] }
+otter-runtime = { path = "otter-runtime", version = "=0.3.9", features = ["test-support"] }
 rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "=0.60.0", features = ["Win32_UI_Input_Pointer"] }
 
 [target.'cfg(windows)'.dependencies]
-otter-live-hover-hook = { path = "hover-hook", version = "=0.3.8" }
+otter-live-hover-hook = { path = "hover-hook", version = "=0.3.9" }
 neuro-mini-ui = { git = "https://github.com/aiaimimi0920/NeuroDesign", rev = "a7459106da860fc369ceae885dc3dd257e9561b6", version = "=0.1.0" }
 rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
 windows-core = "=0.60.1"

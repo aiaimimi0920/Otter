@@ -135,7 +135,7 @@ python -m unittest discover -s scripts/tests -p 'test_ci_*.py'
 ## Compilation-only CI
 
 `Compile Windows (no package)` (`.github/workflows/compile-windows.yml`) runs by manual dispatch (`workflow_dispatch`) so pushes to `main` do not duplicate `Build Otter EXE` compilations. It executes `npm run build`'s locked Release workspace
-command with Rust 1.95.0, compiling both `otter-native.exe` and `otter_live_hover_hook.dll`.
+command with Rust 1.95.0, compiling both `otter.exe` and `otter_live_hover_hook.dll`.
 Only a JSON receipt is uploaded: the exact GitHub/checkout commit, lockfile digest and
 the nonempty EXE/DLL sizes and SHA-256 digests. No executable, ZIP or Release is uploaded.
 This lane does not run or approve product tests, packaging or runtime acceptance.

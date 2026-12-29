@@ -4,8 +4,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 fn assert_gui_product() {
     let product =
-        product::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter-native")))
-            .unwrap();
+        product::Product::resolve(std::path::Path::new(env!("CARGO_BIN_EXE_otter"))).unwrap();
     let mut file = std::fs::File::open(product.path()).unwrap();
     let mut dos = [0u8; 64];
     file.read_exact(&mut dos).unwrap();

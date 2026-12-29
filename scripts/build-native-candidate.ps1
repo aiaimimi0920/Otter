@@ -84,7 +84,7 @@ try {
     $sourceScript = Join-Path $PSScriptRoot 'native-candidate/source.cjs'
     & $commands['node'] $sourceScript $repo $metadata (Join-Path $output 'source-before.json') $version.channel
     if ($LASTEXITCODE -ne 0) { throw 'Native source preflight failed.' }
-    $arguments = @('build', '--manifest-path', 'native/Cargo.toml', '--locked', '--offline', '--release', '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter-native', '--target', 'x86_64-pc-windows-msvc')
+    $arguments = @('build', '--manifest-path', 'native/Cargo.toml', '--locked', '--offline', '--release', '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter', '--target', 'x86_64-pc-windows-msvc')
     Write-Output "Building $($version.buildVersion); log will be retained in $output"
     if ($ScopedDefender) {
         if ($dirtyLines.Count -or $env:GITHUB_SHA -cne $commit) { throw 'Scoped Defender requires the exact clean candidate source.' }
@@ -112,9 +112,9 @@ try {
         $build.releaseSource = [ordered]@{ repository = $env:GITHUB_REPOSITORY; tag = $version.buildVersion; runId = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT }
     }
     Write-NativeCandidateJson -Path (Join-Path $output 'build.json') -Value $build
-    $exe = Join-Path $target 'x86_64-pc-windows-msvc/release/otter-native.exe'
+    $exe = Join-Path $target 'x86_64-pc-windows-msvc/release/otter.exe'
     [void](Assert-OtterAbsolutePathNoReparsePoints -Path $exe -TrustedRootPath $target)
-    Copy-Item -LiteralPath $exe -Destination (Join-Path $output 'payload/otter-native.exe')
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $output 'payload/otter.exe')
     $hook = Join-Path $target 'x86_64-pc-windows-msvc/release/otter_live_hover_hook.dll'
     [void](Assert-OtterAbsolutePathNoReparsePoints -Path $hook -TrustedRootPath $target)
     Copy-Item -LiteralPath $hook -Destination (Join-Path $output 'payload/otter_live_hover_hook.dll')

@@ -157,7 +157,7 @@ try {
     if ($archive.Entries.Count -gt 4096) { throw 'entry count' }
     $seen = @{}
     $total = 0L
-    $required = @('otter-native.exe','otter_live_hover_hook.dll')
+    $required = @('otter.exe','otter_live_hover_hook.dll')
     foreach ($entry in $archive.Entries) {
         $name = $entry.FullName
         if ($name -match '[\\:\x00-\x1f]|(^|/)(\.{1,2}|[^/]*[ .]|)(/|$)' -or $seen.ContainsKey($name)) { throw 'unsafe name' }
@@ -223,7 +223,7 @@ try {
     $target = [IO.Path]::Combine([IO.Path]::GetDirectoryName($exe),$dll)
     $source = [IO.Path]::Combine($dir,$dll)
     $backup = [IO.Path]::Combine($dir,'old.dll')
-    $newExe = [IO.Path]::Combine($dir,'otter-native.exe')
+    $newExe = [IO.Path]::Combine($dir,'otter.exe')
     $oldExe = [IO.Path]::Combine($dir,'old.exe')
     Check-Payload $newExe $env:OTTER_EXE_SHA
     Check-Payload $source $env:OTTER_DLL_SHA
@@ -304,7 +304,7 @@ mod tests {
                 fs::remove_file(&dll).unwrap();
             }
             fs::write(stage.dir.join("otter_live_hover_hook.dll"), b"new dll").unwrap();
-            let source = stage.dir.join("otter-native.exe");
+            let source = stage.dir.join("otter.exe");
             match payload {
                 Some(true) => {
                     fs::copy(&system, &source).unwrap();
@@ -354,7 +354,7 @@ mod tests {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip=[IO.Compression.ZipFile]::Open([IO.Path]::Combine($env:OTTER_STAGE,'release.zip'),'Create')
         try {
-            foreach ($name in @('otter-native.exe',$env:OTTER_ENTRY,'licenses/x/LICENSE')) {
+            foreach ($name in @('otter.exe',$env:OTTER_ENTRY,'licenses/x/LICENSE')) {
                 $s=$zip.CreateEntry($name).Open()
                 $s.WriteByte(42)
                 $s.Dispose()
@@ -366,6 +366,7 @@ mod tests {
         fs::create_dir(&special).unwrap();
         for (entry, ok) in [
             ("../escape", false),
+            ("otter.exe", false),
             ("otter-native.exe", false),
             ("README.txt", false),
             ("otter_live_hover_hook.dll", true),
@@ -394,6 +395,7 @@ mod tests {
                 assert_eq!(exe, dll);
             }
             if ok {
+                assert_eq!(fs::read(path.join("otter.exe")).unwrap(), [42]);
                 assert_eq!(fs::read(path.join(entry)).unwrap(), [42]);
             }
             assert!(!special.join("escape").exists());

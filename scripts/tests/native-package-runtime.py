@@ -46,7 +46,7 @@ def unpack_verified(package, unpacked, public_release):
             if not (unpacked / name).resolve().is_relative_to(unpacked):
                 raise ValueError("Archive entry escapes the isolated destination")
         bundle.extractall(unpacked)
-    digest = hash_file(unpacked / "otter-native.exe")
+    digest = hash_file(unpacked / "otter.exe")
     if digest.lower() != verification["executableSha256"].lower():
         raise ValueError("Extracted executable does not match archive verification")
     if not (unpacked / "otter_live_hover_hook.dll").is_file():
@@ -60,13 +60,13 @@ def stage_candidate(candidate, unpacked, repo):
                     "verify", str(candidate), "internal"], check=True)
     receipt = json.loads((candidate / "provenance.json").read_text(encoding="utf-8"))
     digests = {entry["path"]: entry["sha256"] for entry in receipt["files"]}
-    for name in ("otter-native.exe", "otter_live_hover_hook.dll"):
+    for name in ("otter.exe", "otter_live_hover_hook.dll"):
         relative = f"payload/{name}"
         dest = unpacked / name
         shutil.copyfile(candidate / relative, dest)
         if hash_file(dest) != digests[relative]:
             raise ValueError(f"Staged {name} does not match the candidate receipt")
-    return digests["payload/otter-native.exe"], None
+    return digests["payload/otter.exe"], None
 
 
 def load_module(name, path):
@@ -137,7 +137,7 @@ def main():
         digest, archive_digest = stage_candidate(args.candidate_dir.resolve(strict=True), unpacked, repo)
     else:
         digest, archive_digest = unpack_verified(args.package_dir.resolve(strict=True), unpacked, args.public_release)
-    exe = unpacked / "otter-native.exe"
+    exe = unpacked / "otter.exe"
     job = load_module("build_job", repo / "scripts/native-angle/build_job.py")
     checks = []
     assets_dir = root / "assets"

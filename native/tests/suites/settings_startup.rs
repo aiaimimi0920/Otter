@@ -32,7 +32,7 @@ impl Fixture {
             .unwrap();
     }
     pub(super) fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_otter"));
         command.current_dir(&self.0).args(args);
         command
     }

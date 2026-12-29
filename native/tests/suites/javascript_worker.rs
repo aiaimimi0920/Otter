@@ -6,7 +6,7 @@ mod process;
 #[test]
 fn javascript_private_product_entry_requires_job_before_reading_input_or_profile() {
     let output = process::run(
-        Command::new(env!("CARGO_BIN_EXE_otter-native")).arg("--native-javascript-worker"),
+        Command::new(env!("CARGO_BIN_EXE_otter")).arg("--native-javascript-worker"),
         Duration::from_secs(5),
     )
     .unwrap();
@@ -24,7 +24,7 @@ fn javascript_private_product_mode_rejects_mixed_flags_without_creating_profile(
         "--native-svg-worker",
         "--native-javascript-worker",
     ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_otter-native"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_otter"));
         command
             .args(["--native-javascript-worker", flag])
             .env("OTTER_NATIVE_PROFILE_DIR", &path);

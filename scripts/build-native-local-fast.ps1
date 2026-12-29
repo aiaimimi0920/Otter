@@ -63,7 +63,7 @@ if (-not $Jobs) {
     $effectiveJobs = if ($busy -or $freeKiB -lt $minimumFreeKiB) { 3 } else { 6 }
 }
 
-$exe = Join-Path $target 'x86_64-pc-windows-msvc\local-fast\otter-native.exe'
+$exe = Join-Path $target 'x86_64-pc-windows-msvc\local-fast\otter.exe'
 $dll = Join-Path $target 'x86_64-pc-windows-msvc\local-fast\otter_live_hover_hook.dll'
 $lockPath = Join-Path $target '.otter-local-fast.lock'
 $outputs = @($exe, $dll, $lockPath, (Join-Path $target 'local-fast'), (Join-Path $target 'cargo-timings'))
@@ -78,7 +78,7 @@ $arguments = @(
     '--profile', 'local-fast', '--config', $config,
     '--target', 'x86_64-pc-windows-msvc', '--target-dir', $target,
     '--jobs', "$effectiveJobs",
-    '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter-native'
+    '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter'
 )
 if ($Timings) { $arguments += '--timings' }
 

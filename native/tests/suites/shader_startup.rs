@@ -16,7 +16,7 @@ mod peer;
 mod process;
 fn run(args: &[&str]) -> Output {
     process::run(
-        Command::new(env!("CARGO_BIN_EXE_otter-native")).args(args),
+        Command::new(env!("CARGO_BIN_EXE_otter")).args(args),
         Duration::from_secs(15),
     )
     .unwrap()

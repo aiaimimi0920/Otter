@@ -1,4 +1,4 @@
-//! Real button to remote checkOnly to cache visibility; authorization rejection/source changes leave attachments unchanged, with no image upload/model calls.
+//! Loom overlays require remote checkOnly before changing visibility, without uploads or inference.
 use super::*;
 use crate::desktop::extension_command_route::{OCR_OVERLAY, TRANSLATION_OVERLAY};
 unsafe fn cached() -> Fixture {
@@ -71,7 +71,7 @@ fn cached_buttons_only_change_presentation_after_remote_check_and_preserve_sourc
                     "cache toggle invoked a model or uploaded resources"
                 );
             });
-            f.begin_button(translation, identity);
+            f.begin_overlay(translation, identity);
             wait.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(visibility(&f), [!expected[0], !expected[1]]);
             assert_eq!(saved_attachments(&f), saved);
@@ -113,7 +113,7 @@ fn remote_denial_and_source_change_while_checking_never_toggle_the_cached_result
                     check(p, OCR_OVERLAY, false);
                 }
             });
-            f.begin_button(false, identity);
+            f.begin_overlay(false, identity);
             if change {
                 wait.recv_timeout(Duration::from_secs(5)).unwrap();
                 f.crop_source();
