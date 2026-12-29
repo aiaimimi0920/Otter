@@ -34,6 +34,6 @@
     return output;
   };
   const encode = value => stringify(copy(value));
-  return { encode, encodeCanvas: (value, isPrivateCanvasPath) => stringify(copy(value, isPrivateCanvasPath)),
+  return { encode, canvasEncoder: isPrivateCanvasPath => value => stringify(copy(value, isPrivateCanvasPath)),
     decode: value => copy(parse(value)), clone: value => parse(encode(value)), payload: stringify };
 })()

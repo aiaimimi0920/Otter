@@ -2,7 +2,8 @@
 ((dom, fail, values, json, makePath, images) => {
   "use strict";
   const op = dom.ops, states = new op.Weak(), define = Object.defineProperties, seal = Object.seal, from = Array.from;
-  const pathSnapshots = new op.Weak(), isPathSnapshot = value => op.weakHas(pathSnapshots, value);
+  // Bind before plugin code runs; avoid nested JS wrappers on the 256 KiB service-call stack.
+  const pathSnapshots = new op.Weak(), isPathSnapshot = WeakMap.prototype.has.bind(pathSnapshots);
   const copy = list => op.map(list, value => value);
   const defaults = () => ({ transform: [1,0,0,1,0,0], fillStyle: "#000000", strokeStyle: "#000000", globalAlpha: 1,
     lineWidth: 1, lineCap: "butt", lineJoin: "miter", miterLimit: 10, lineDashOffset: 0, dash: op.array(), font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", imageSmoothingEnabled: true });
@@ -108,7 +109,7 @@
     return text;
   });
   return { CanvasRenderingContext2D, defaults, begin() { commands = 0; },
-    encode: batch => json.encodeCanvas(batch, isPathSnapshot),
+    encode: json.canvasEncoder(isPathSnapshot),
     create(owner) { return new CanvasRenderingContext2D(key,owner); },
     reset(owner) { owner.state = defaults(); owner.stack = op.array(); owner.path = op.array(); owner.pathTransform = null; owner.commands = op.array(); },
   };
