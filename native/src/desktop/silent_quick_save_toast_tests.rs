@@ -78,10 +78,11 @@ unsafe fn drag_key_intent(
     tab: bool,
 ) -> Option<Intent> {
     let mut keys = [0u8; 256];
+    // Enter refinement with bare Tab, not Ctrl+Tab or the Shift+Tab loupe shortcut.
+    SetKeyboardState(&keys).unwrap();
     for modifier in modifiers {
         keys[modifier.0 as usize] = 0x80;
     }
-    SetKeyboardState(&keys).unwrap();
     let screen = RECT {
         left: -300,
         top: -100,
@@ -98,6 +99,7 @@ unsafe fn drag_key_intent(
             SendMessageW(hwnd, WM_LBUTTONUP, None, end);
         }
         if vk != 0 {
+            SetKeyboardState(&keys).unwrap();
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(vk)), Some(LPARAM(0)));
         } else {
             SendMessageW(hwnd, WM_LBUTTONUP, None, end);

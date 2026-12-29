@@ -331,7 +331,7 @@ fn video_scene_displays_video_processing_copy_while_capture_keeps_screenshot_cop
                 crate::ui_text::DisplayLanguage::SimplifiedChinese,
                 "record-wait-progress",
             ),
-            "正在视频处理......"
+            "正在处理视频…"
         );
     }
 }
