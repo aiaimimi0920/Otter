@@ -11,9 +11,9 @@ fs.mkdirSync(base, { recursive: true });
 function fixture() {
   const root = fs.mkdtempSync(path.join(base, 'javascript-licenses-'));
   const packages = ['rquickjs', 'rquickjs-core', 'rquickjs-sys'].map(name => {
-    const original = metadata.packages.find(p => p.name === name && p.version === '0.14.0');
+    const original = metadata.packages.find(p => p.name === name && p.version === '0.15.0');
     assert.ok(original);
-    const directory = path.join(root, `${name}-0.14.0`);
+    const directory = path.join(root, `${name}-0.15.0`);
     fs.mkdirSync(directory);
     if (name === 'rquickjs' || name === 'rquickjs-sys') {
       const relative = name === 'rquickjs' ? 'LICENSE' : 'quickjs/LICENSE';
@@ -36,7 +36,7 @@ test('reviewed core/sys share original MIT and sys retains original QuickJS noti
   assert.deepEqual(javascriptLicenses({ name: 'unrelated' }, {}, f.root), []);
 });
 test('changed original MIT or nested QuickJS bytes fail closed', () => {
-  for (const name of ['rquickjs-0.14.0/LICENSE', 'rquickjs-sys-0.14.0/quickjs/LICENSE']) {
+  for (const name of ['rquickjs-0.15.0/LICENSE', 'rquickjs-sys-0.15.0/quickjs/LICENSE']) {
     const f = fixture();
     fs.appendFileSync(path.join(f.root, name), 'modified');
     assert.throws(() => javascriptLicenses(f.sys, f.metadata, f.root), /original mismatch/);
@@ -44,7 +44,7 @@ test('changed original MIT or nested QuickJS bytes fail closed', () => {
 });
 test('different versions, license expressions and registry sources are not aliases', () => {
   const f = fixture();
-  for (const change of [{ version: '0.14.1' }, { license: 'MIT OR Apache-2.0' }, { source: 'git+untrusted' }]) {
+  for (const change of [{ version: '0.14.0' }, { license: 'MIT OR Apache-2.0' }, { source: 'git+untrusted' }]) {
     assert.throws(() => javascriptLicenses({ ...f.core, ...change }, f.metadata, f.root), /Unreviewed/);
   }
 });

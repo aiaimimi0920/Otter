@@ -74,7 +74,7 @@ windows = { version = "=0.60.0", features = ["Win32_UI_Input_Pointer"] }
 [target.'cfg(windows)'.dependencies]
 otter-live-hover-hook = { path = "hover-hook", version = "=0.3.9" }
 neuro-mini-ui = { git = "https://github.com/aiaimimi0920/NeuroDesign", rev = "a7459106da860fc369ceae885dc3dd257e9561b6", version = "=0.1.0" }
-rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 windows-core = "=0.60.1"
 windows = { version = "=0.60.0", features = [
     "ApplicationModel_DataTransfer",

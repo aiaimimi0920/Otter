@@ -1,4 +1,4 @@
-// Two rquickjs 0.14.0 subcrates omit the repository-level MIT license; consume only exact reviewed original bytes, with no generic fallback.
+// Two rquickjs 0.15.0 subcrates omit the repository-level MIT license; consume only exact reviewed original bytes, with no generic fallback.
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { checkedPath } = require('../release/third-party-sources.cjs');
@@ -6,11 +6,11 @@ const { readBytes } = require('./input-bytes.cjs');
 const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index';
 const RQUICKJS = {
   sha256: '976ad3d07927343ab99b31510625acba89eac8e0e517c712925620ddeda91b70',
-  upstream: 'https://raw.githubusercontent.com/DelSkayn/rquickjs/d7ef5eeae702fea24c03643064de454f1c1dd4b0/LICENSE',
+  upstream: 'https://raw.githubusercontent.com/DelSkayn/rquickjs/65683b3eb73a1818287357ddf2c3fddd23d281d4/LICENSE',
 };
 const QUICKJS = {
   sha256: '96f73f9d2a16c21a36b418f06073be26e7d6d5e7c1bc99756b21a4f2c74ef171',
-  upstream: 'https://raw.githubusercontent.com/quickjs-ng/quickjs/0fdea21ff1090084e91dad812b343d92e79ba9d9/LICENSE',
+  upstream: 'https://raw.githubusercontent.com/quickjs-ng/quickjs/d06a85c11f3cb8827be25414bcfe14eca40faf4e/LICENSE',
 };
 function original(pkg, registryRoot, name, pin) {
   const relative = path.relative(registryRoot, path.dirname(pkg.manifest_path)).split(path.sep).join('/');
@@ -24,10 +24,10 @@ function original(pkg, registryRoot, name, pin) {
 }
 function javascriptLicenses(pkg, metadata, registryRoot) {
   if (!['rquickjs-core', 'rquickjs-sys'].includes(pkg.name)) return [];
-  if (pkg.version !== '0.14.0' || pkg.license !== 'MIT' || pkg.source !== REGISTRY) {
+  if (pkg.version !== '0.15.0' || pkg.license !== 'MIT' || pkg.source !== REGISTRY) {
     throw new Error('Unreviewed JavaScript license identity');
   }
-  const peers = metadata.packages.filter(p => p.name === 'rquickjs' && p.version === '0.14.0' &&
+  const peers = metadata.packages.filter(p => p.name === 'rquickjs' && p.version === '0.15.0' &&
     p.source === REGISTRY && p.license === 'MIT');
   if (peers.length !== 1) throw new Error('Missing or duplicate reviewed JavaScript license peer');
   const files = [original(peers[0], registryRoot, 'LICENSE', RQUICKJS)];
