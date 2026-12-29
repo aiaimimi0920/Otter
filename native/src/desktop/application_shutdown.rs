@@ -26,6 +26,7 @@ impl Application {
             self.chrome.close();
         }
         self.preferences_window.take();
+        self.storage_cleanup.take();
         self.close_history_window();
         for doc in &self.documents {
             crate::desktop::capture_history_ui::sync_annotations(&doc.state);

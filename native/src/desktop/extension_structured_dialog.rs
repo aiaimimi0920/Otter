@@ -89,19 +89,21 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isi
                 refresh(h, d)?;
             }
             WM_TIMER => protected(h)?,
-            WM_COMMAND if wp.0 == 20 => {
-                d.index.set((d.index.get() + 1) % d.blocks.len());
+            WM_COMMAND if matches!(wp.0, 19 | 20) => {
+                let count = d.blocks.len();
+                let delta = if wp.0 == 19 { count - 1 } else { 1 };
+                d.index.set((d.index.get() + delta) % count);
                 d.sheet.set(Default::default());
                 refresh(h, d)?;
             }
-            WM_COMMAND if (21..=23).contains(&wp.0) => {
+            WM_COMMAND if matches!(wp.0, 21..=23 | 26 | 27) => {
                 if let Block::Table(g) = &d.blocks[d.index.get()] {
                     let mut s = d.sheet.get();
                     if wp.0 == 23 {
                         s = Default::default()
                     } else {
                         let (r, c) = g.size();
-                        s.page([r, c], wp.0 - 21);
+                        s.page([r, c], usize::from(matches!(wp.0, 22 | 27)), wp.0 >= 26);
                     }
                     d.sheet.set(s);
                     refresh(h, d)?;

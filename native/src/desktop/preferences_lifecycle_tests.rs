@@ -1,5 +1,7 @@
 //! Real HWNDs on a private desktop; never move the user's cursor or switch displays.
 
+#[path = "preferences_page_matrix_tests.rs"]
+mod pages;
 #[path = "preferences_result_tests.rs"]
 mod results;
 use super::{
@@ -53,7 +55,6 @@ fn draft() -> Draft {
         shortcuts: Default::default(),
         runtime_prefs: Default::default(),
         storage_stats: Default::default(),
-        storage_clears: Default::default(),
         restart_for_update: None,
     };
     draft.runtime_prefs.auto_update = false;
@@ -132,10 +133,18 @@ fn preferences_bilingual_tabs_reflow_native_edits_and_fit_measured_fonts() {
                             theme.colors().background,
                         );
                         if page == Page::General {
-                            results::check_general(hwnd, &mut host, client, language, theme);
+                            results::check_general(hwnd, &mut host, client, language, requested);
                         } else if page == Page::About {
                             results::check_version_label(hwnd, &host, client);
                             host.state.draft.general.language = language;
+                        }
+                        if matches!(
+                            page,
+                            Page::General | Page::Shortcuts | Page::Interactions | Page::Naming
+                        ) {
+                            results::check_scroll_limits(
+                                hwnd, &mut host, client, language, theme, requested,
+                            );
                         }
                         let layout =
                             preferences_geometry::compute_layout(&host.state, client, host.dpi);

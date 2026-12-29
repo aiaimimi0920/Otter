@@ -95,7 +95,7 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
     let sw_w = px(dpi, 38);
     let sw_h = px(dpi, 22);
     let sel_w = px(dpi, 210);
-    let sb_pad = if state.page == Page::General {
+    let sb_pad = if matches!(state.page, Page::Interactions | Page::Naming) {
         px(dpi, 12)
     } else {
         0
@@ -105,7 +105,6 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
     let mut sheet = r(sheet_l, sheet_t, sheet_r, max_sheet_b);
     let mut grid_viewport = r(sheet_l, sheet_t, sheet_r, max_sheet_b);
     let mut cards = Vec::new();
-    let mut extras_start = None;
 
     let push_row = |rows: &mut Vec<RECT>, y: &mut i32, rh: i32| {
         let rc = r(sheet_l, *y, card_r, *y + rh);
@@ -118,8 +117,8 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
     match state.page {
         Page::General => {
             let mut y = sheet_t;
-            // Ten rows plus the card gap fit the initial 452 DIP viewport.
-            let rh = px(dpi, 44);
+            // Leave room for fractional-DPI rounding in the 452 DIP viewport.
+            let rh = px(dpi, 54);
             // The theme row hosts a native radio group; no duplicate parent hit targets.
             push_row(&mut rows, &mut y, rh);
             let r0 = push_row(&mut rows, &mut y, rh);
@@ -140,53 +139,11 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
                 r(in_r - sw_w, cy(r2, sw_h), in_r, cy(r2, sw_h) + sw_h),
             ));
 
-            let r3 = push_row(&mut rows, &mut y, rh);
-            hits.push((
-                Hit::FullscreenSelect,
-                r(in_r - sel_w, cy(r3, ctl_h), in_r, cy(r3, ctl_h) + ctl_h),
-            ));
+            let dnd = push_row(&mut rows, &mut y, rh);
+            super::preferences_fullscreen::layout(dpi, dnd, in_r, &mut hits);
             cards.push(r(sheet_l, sheet_t, card_r, y));
-
-            // Container 2: Special & feature-specific preferences (detail modals hold watermark/beautify params).
-            // Absorb fractional-DPI rounding in the gap so neither scroll limit
-            // exposes a sliver of the adjacent card. Keep nonstandard heights bounded.
-            y += (max_sheet_b - sheet_t - 10 * rh).clamp(px(dpi, 8), px(dpi, 16));
+            y += px(dpi, 12);
             let card1_top = y;
-
-            let r4 = push_row(&mut rows, &mut y, rh);
-            hits.push((
-                Hit::RedactToggle,
-                r(in_r - sw_w, cy(r4, sw_h), in_r, cy(r4, sw_h) + sw_h),
-            ));
-
-            let r5 = push_row(&mut rows, &mut y, rh);
-            hits.push((
-                Hit::OpacityLockToggle,
-                r(in_r - sw_w, cy(r5, sw_h), in_r, cy(r5, sw_h) + sw_h),
-            ));
-
-            let r6 = push_row(&mut rows, &mut y, rh);
-            let s_top = cy(r6, sw_h);
-            let single_rc = r(in_r - sw_w, s_top, in_r, s_top + sw_h);
-            hits.push((Hit::RulerSingleToggle, single_rc));
-            let vis_w = px(dpi, 166);
-            let vis_r = single_rc.left - px(dpi, 134);
-            hits.push((
-                Hit::RulerVisSelect,
-                r(vis_r - vis_w, cy(r6, ctl_h), vis_r, cy(r6, ctl_h) + ctl_h),
-            ));
-            let kind_w = px(dpi, 92);
-            let kind_r = vis_r - vis_w - px(dpi, 8);
-            hits.push((
-                Hit::RulerKindSelect,
-                r(
-                    kind_r - kind_w,
-                    cy(r6, ctl_h),
-                    kind_r,
-                    cy(r6, ctl_h) + ctl_h,
-                ),
-            ));
-
             let r7 = push_row(&mut rows, &mut y, rh);
             let cfg_w = px(dpi, 92);
             let bsw_rc = r(in_r - sw_w, cy(r7, sw_h), in_r, cy(r7, sw_h) + sw_h);
@@ -206,25 +163,11 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
             ));
             hits.push((Hit::WmToggle, sw_rc));
 
-            extras_start = Some(rows.len());
-            super::preferences_interactions_tab::layout_general_extras(
-                state, dpi, sheet_l, &mut y, card_r, in_r, rh, &mut rows, &mut hits,
+            super::preferences_ai_vision::layout_rows(
+                dpi, sheet_l, &mut y, card_r, in_r, rh, &mut rows, &mut hits,
             );
             cards.push(r(sheet_l, card1_top, card_r, y));
-            sheet.bottom = y.min(max_sheet_b);
-            scroll_thumb = apply_sheet_scroll(
-                state.scroll,
-                dpi,
-                sheet_t,
-                max_sheet_b,
-                y,
-                sheet_r,
-                sheet_hit_start,
-                &mut rows,
-                &mut cards,
-                &mut hits,
-                &mut edits,
-            );
+            sheet.bottom = y;
         }
         Page::Shortcuts => {
             let sg = layout_shortcuts(
@@ -242,12 +185,12 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
         }
         Page::Interactions => {
             sheet.bottom = super::preferences_interactions_tab::layout(
-                state, dpi, sheet_l, sheet_t, sheet_r, in_r, &mut rows, &mut hits,
+                state, dpi, sheet_l, sheet_t, card_r, in_r, &mut rows, &mut hits, &mut cards,
             );
         }
         Page::Naming => {
             let mut y = sheet_t;
-            let rh = px(dpi, 46);
+            let rh = px(dpi, 52);
             let r0 = push_row(&mut rows, &mut y, rh);
             let rst_w = px(dpi, 58);
             let pre_w = px(dpi, 176);
@@ -300,9 +243,13 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
                 cx -= cw + px(dpi, 6);
             }
             let _ = push_row(&mut rows, &mut y, rh);
+            cards.push(r(sheet_l, sheet_t, card_r, y));
+            y += px(dpi, 12);
+            let vault_top = y;
             super::preferences_vault::layout_rows(
-                dpi, sheet_l, &mut y, sheet_r, in_r, rh, &mut rows, &mut hits, &mut edits,
+                dpi, sheet_l, &mut y, card_r, in_r, rh, &mut rows, &mut hits, &mut edits,
             );
+            cards.push(r(sheet_l, vault_top, card_r, y));
             sheet.bottom = y;
         }
         Page::Cache | Page::Recycle => {
@@ -352,8 +299,6 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
                 Hit::HistoryClear,
                 r(in_r - clr_w, cy(r3, ctl_h), in_r, cy(r3, ctl_h) + ctl_h),
             ));
-            let qa = push_row(&mut rows, &mut y, rh);
-            super::preferences_quick_access::layout_cache(dpi, qa, in_r, &mut hits);
             sheet.bottom = y;
         }
         Page::Network => {
@@ -448,6 +393,22 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
         }
     }
 
+    if !cards.is_empty() {
+        scroll_thumb = apply_sheet_scroll(
+            state.scroll,
+            dpi,
+            sheet_t,
+            max_sheet_b,
+            sheet.bottom,
+            sheet_r,
+            sheet_hit_start,
+            &mut rows,
+            &mut cards,
+            &mut hits,
+            &mut edits,
+        );
+        sheet.bottom = sheet.bottom.min(max_sheet_b);
+    }
     Layout {
         dpi,
         header,
@@ -458,7 +419,6 @@ pub(super) fn compute_layout(state: &PrefsState, client: RECT, dpi: u32) -> Layo
         edits,
         rows,
         cards,
-        extras_start,
         shortcut_rows,
         scroll_thumb,
     }

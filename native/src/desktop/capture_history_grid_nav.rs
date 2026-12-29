@@ -5,7 +5,12 @@ pub(super) fn reconcile(state: &State) {
     let data = state.data.borrow();
     let filter = state.filter.borrow();
     let mut grid = state.grid.borrow_mut();
-    grid.selected.retain(|key| data.by_key(key).is_some());
+    if state.library.is_some() {
+        // Never apply a destructive batch to hidden matches or a new source.
+        grid.selected.clear();
+    } else {
+        grid.selected.retain(|key| data.by_key(key).is_some());
+    }
     grid.focus = match grid.focus {
         Focus::Color(i) if !filter.colors.is_empty() => {
             Focus::Color(i.min(filter.colors.len() - 1))
@@ -19,8 +24,8 @@ pub(super) fn reconcile(state: &State) {
 }
 
 pub(super) fn update_selection(state: &State, rank: usize, ctrl: bool, shift: bool) {
-    let shots = state.filter.borrow().shots.clone();
-    let data = state.data.borrow();
+    let filter = state.filter.borrow();
+    let shots = &filter.shots;
     let mut grid = state.grid.borrow_mut();
     grid.focus = Focus::Card(rank);
     if shift {
@@ -28,16 +33,16 @@ pub(super) fn update_selection(state: &State, rank: usize, ctrl: bool, shift: bo
         let end = grid.anchor.unwrap_or(rank).max(rank);
         grid.selected.clear();
         for i in start..=end {
-            if let Some(shot) = shots.get(i).and_then(|&slot| data.screenshots.get(slot)) {
-                grid.selected.push(shot.key.clone());
+            if let Some(key) = shots.get(i).and_then(|&slot| state.key(slot)) {
+                grid.selected.push(key);
             }
         }
     } else if ctrl {
-        if let Some(shot) = shots.get(rank).and_then(|&slot| data.screenshots.get(slot)) {
-            if let Some(pos) = grid.selected.iter().position(|k| Arc::ptr_eq(k, &shot.key)) {
+        if let Some(key) = shots.get(rank).and_then(|&slot| state.key(slot)) {
+            if let Some(pos) = grid.selected.iter().position(|k| Arc::ptr_eq(k, &key)) {
                 grid.selected.remove(pos);
             } else {
-                grid.selected.push(shot.key.clone());
+                grid.selected.push(key);
             }
             grid.anchor = Some(rank);
         }
@@ -48,6 +53,10 @@ pub(super) unsafe fn key_down(hwnd: HWND, state: &State, wp: WPARAM) -> bool {
     let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
     let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
     let key = wp.0 as u16;
+    if ctrl && key == b'H' as u16 && state.library.is_some() {
+        state.view.borrow_mut().open = Some((state.origin.clone(), Page::History));
+        return true;
+    }
     if key == VK_ESCAPE.0 || (ctrl && key == b'H' as u16) {
         let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         return true;
@@ -62,18 +71,27 @@ pub(super) unsafe fn key_down(hwnd: HWND, state: &State, wp: WPARAM) -> bool {
         return true;
     }
     if ctrl && key == b'A' as u16 {
-        let slots = state.filter.borrow().shots.clone();
-        let data = state.data.borrow();
-        state.grid.borrow_mut().selected = slots
+        state.grid.borrow_mut().selected = state
+            .filter
+            .borrow()
+            .shots
             .iter()
-            .filter_map(|&slot| data.screenshots.get(slot).map(|s| s.key.clone()))
+            .filter_map(|&slot| state.key(slot))
             .collect();
-        drop(data);
         let _ = layout::clamp_and_invalidate(hwnd, state);
         return true;
     }
     let cur = state.grid.borrow().focus;
     if key == VK_DELETE.0 {
+        if let Some(lib) = &state.library {
+            let grid = state.grid.borrow();
+            if !grid.selected.is_empty() {
+                if let Some(action) = lib.action(&grid.selected, true) {
+                    state.view.borrow_mut().action = Some((state.origin.clone(), action));
+                }
+                return true;
+            }
+        }
         if let Focus::Card(rank) = cur {
             if let Some(action) = delete_action(state, rank) {
                 state.view.borrow_mut().action = Some((state.origin.clone(), action));
@@ -186,6 +204,9 @@ pub(super) fn color_action(state: &State, rank: usize) -> Option<Action> {
 
 pub(super) fn reuse_action(state: &State, rank: usize) -> Option<Action> {
     let slot = *state.filter.borrow().shots.get(rank)?;
+    if let Some(lib) = &state.library {
+        return lib.action(&[state.key(slot)?], false);
+    }
     let data = state.data.borrow();
     let entry = data.screenshots.get(slot)?;
     let image = state.view.borrow().previews.get(entry)?.image.clone();
@@ -197,6 +218,9 @@ pub(super) fn batch_reuse_action(state: &State) -> Option<Action> {
     let keys = &grid.selected;
     if keys.len() < 2 {
         return None;
+    }
+    if let Some(lib) = &state.library {
+        return lib.action(keys, false);
     }
     let mut items = Vec::new();
     let ready = visit_batch(state, keys, |key, preview| {
@@ -210,6 +234,9 @@ pub(super) fn batch_reuse_action(state: &State) -> Option<Action> {
 }
 
 pub(super) fn batch_ready(state: &State, keys: &[Arc<()>]) -> bool {
+    if let Some(lib) = &state.library {
+        return keys.len() >= 2 && lib.ready(keys);
+    }
     visit_batch(state, keys, |_, _| {})
 }
 
@@ -236,6 +263,9 @@ fn visit_batch(
 
 pub(super) fn delete_action(state: &State, rank: usize) -> Option<Action> {
     let slot = *state.filter.borrow().shots.get(rank)?;
+    if let Some(lib) = &state.library {
+        return lib.action(&[state.key(slot)?], true);
+    }
     let data = state.data.borrow();
     Some(Action::Delete(data.screenshots.get(slot)?.key.clone()))
 }

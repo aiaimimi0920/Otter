@@ -9,6 +9,27 @@ pub struct AnnotationReplacement {
     points: usize,
 }
 impl Editor {
+    /// A board owns only vectors. Its host cancels gestures first; pins must
+    /// keep their raster nodes and annotations in the same scene tree.
+    pub fn clear_board_annotations(&mut self) -> bool {
+        if self.elements.is_empty()
+            || self.draft.is_some()
+            || self.raster.is_some()
+            || self.pin_layers.is_some()
+        {
+            return false;
+        }
+        // Transfer, don't clone: these points stay charged until history eviction.
+        let previous = Entry::annotations(Annotations {
+            elements: std::mem::take(&mut self.elements),
+            serial: std::mem::take(&mut self.serial_count),
+        })
+        .with_scene(std::mem::take(&mut self.scene));
+        self.retained_points -= self.history.record(previous);
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
     pub fn prepare_annotation_replacement(
         &self,
         source: &Editor,

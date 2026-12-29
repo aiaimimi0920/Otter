@@ -41,6 +41,7 @@ pub(super) unsafe fn paint_modal(
     auto_balance: bool,
     lay: &MLayout,
     hover: Option<MHit>,
+    key_hit: Option<MHit>,
     focused: Option<MSlot>,
     error: &str,
 ) {
@@ -104,7 +105,7 @@ pub(super) unsafe fn paint_modal(
         }
         if let Some(rc) = lay.rect_of(MHit::AutoBalance) {
             let kind = if auto_balance {
-                BtnKind::TabActive
+                BtnKind::Choice
             } else {
                 BtnKind::Secondary
             };
@@ -157,7 +158,7 @@ pub(super) unsafe fn paint_modal(
         for (i, &rat) in RATIOS.iter().enumerate() {
             if let Some(rc) = lay.rect_of(MHit::Ratio(i)) {
                 let kind = if tpl.ratio == rat {
-                    BtnKind::TabActive
+                    BtnKind::Choice
                 } else {
                     BtnKind::Secondary
                 };
@@ -167,7 +168,7 @@ pub(super) unsafe fn paint_modal(
         for (i, &hdr) in HEADERS.iter().enumerate() {
             if let Some(rc) = lay.rect_of(MHit::Header(i)) {
                 let kind = if tpl.header == hdr {
-                    BtnKind::TabActive
+                    BtnKind::Choice
                 } else {
                     BtnKind::Secondary
                 };
@@ -205,6 +206,9 @@ pub(super) unsafe fn paint_modal(
                 dpi,
             );
         }
+        if let Some(rc) = key_hit.and_then(|hit| lay.rect_of(hit)) {
+            super::preferences_focus::paint_ring(rt, rc, dpi);
+        }
         stroke_rr(rt, local, pxf(dpi, 8.0), LINE, pxf(dpi, 1.0));
         let _ = rt.EndDraw(None, None);
 
@@ -218,11 +222,7 @@ pub(super) unsafe fn paint_modal(
         );
         paint_preset_strip_text(mem, &fonts, lay, presets, hover);
         if let Some(rc) = lay.rect_of(MHit::AutoBalance) {
-            let col = if auto_balance || hover == Some(MHit::AutoBalance) {
-                TEXT
-            } else {
-                MUTED
-            };
+            let col = sheet_ink(auto_balance, hover == Some(MHit::AutoBalance));
             draw_text(
                 mem,
                 fonts.small,
@@ -251,21 +251,13 @@ pub(super) unsafe fn paint_modal(
         }
         for (i, &rat) in RATIOS.iter().enumerate() {
             if let Some(rc) = lay.rect_of(MHit::Ratio(i)) {
-                let col = if tpl.ratio == rat || hover == Some(MHit::Ratio(i)) {
-                    TEXT
-                } else {
-                    MUTED
-                };
+                let col = sheet_ink(tpl.ratio == rat, hover == Some(MHit::Ratio(i)));
                 draw_text(mem, fonts.small, rc, ratio_label(rat), col, DT_CENTER);
             }
         }
         for (i, &hdr) in HEADERS.iter().enumerate() {
             if let Some(rc) = lay.rect_of(MHit::Header(i)) {
-                let col = if tpl.header == hdr || hover == Some(MHit::Header(i)) {
-                    TEXT
-                } else {
-                    MUTED
-                };
+                let col = sheet_ink(tpl.header == hdr, hover == Some(MHit::Header(i)));
                 draw_text(
                     mem,
                     fonts.small,
@@ -294,7 +286,7 @@ pub(super) unsafe fn paint_modal(
                 mem,
                 fonts.bold,
                 rc,
-                text("preferences-save"),
+                text("common-ok"),
                 ON_PRIMARY,
                 DT_CENTER,
             );

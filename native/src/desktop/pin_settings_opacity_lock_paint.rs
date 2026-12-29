@@ -1,4 +1,5 @@
-//! Direct2D owner-draw padlock glyph for the inline PinSettings opacity-floor lock toggle button.
+//! Square Graphite opacity-floor toggle with an independent face and keyboard focus cue.
+use crate::desktop::button_visual_scheme::SIGNAL;
 use windows::{
     core::Result,
     Win32::{
@@ -6,7 +7,10 @@ use windows::{
             Direct2D::{Common::*, *},
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
         },
-        UI::{Controls::DRAWITEMSTRUCT, Input::KeyboardAndMouse::IsWindowEnabled},
+        UI::{
+            Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_SELECTED},
+            Input::KeyboardAndMouse::IsWindowEnabled,
+        },
     },
 };
 
@@ -28,9 +32,11 @@ pub(super) unsafe fn paint_lock_button(
     })?;
     let w = (draw.rcItem.right - draw.rcItem.left).max(1) as f32;
     let h = (draw.rcItem.bottom - draw.rcItem.top).max(1) as f32;
-    let s = (w.min(h) / 20.0).max(0.75);
+    let scale = w.min(h) / 28.0;
+    let s = w.min(h) / 24.0;
     let enabled = IsWindowEnabled(draw.hwndItem).as_bool();
-    let pressed = (draw.itemState.0 & 1) != 0;
+    let pressed = draw.itemState.0 & ODS_SELECTED.0 != 0;
+    let focused = draw.itemState.0 & ODS_FOCUS.0 != 0;
     let rgb = |hex: u32, a: f32| D2D1_COLOR_F {
         r: ((hex >> 16) & 255) as f32 / 255.0,
         g: ((hex >> 8) & 255) as f32 / 255.0,
@@ -39,47 +45,43 @@ pub(super) unsafe fn paint_lock_button(
     };
     let shackle = build_shackle(&factory, w * 0.5, h * 0.5, s, locked)?;
     target.BindDC(draw.hDC, &draw.rcItem)?;
-    let (surface, latched, accent, hover, muted, text) = {
-        let c = crate::desktop::strip_theme::current().colors();
-        (c.panel, c.control, c.accent, c.hot, c.muted, c.text)
-    };
-    let brush = target.CreateSolidColorBrush(&rgb(surface, 1.0), None)?;
+    let c = crate::desktop::strip_theme::current().colors();
+    let brush = target.CreateSolidColorBrush(&rgb(c.panel, 1.0), None)?;
     target.BeginDraw();
-    target.Clear(Some(&rgb(surface, 1.0)));
+    target.Clear(Some(&rgb(c.panel, 1.0)));
     let face = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
-            left: 1.0 * s,
-            top: 1.0 * s,
-            right: w - 1.0 * s,
-            bottom: h - 1.0 * s,
+            left: 0.5 * scale,
+            top: 0.5 * scale,
+            right: w - 0.5 * scale,
+            bottom: h - 0.5 * scale,
         },
-        radiusX: 3.5 * s,
-        radiusY: 3.5 * s,
+        radiusX: 4.0 * scale,
+        radiusY: 4.0 * scale,
     };
-    if locked {
-        brush.SetColor(&rgb(latched, if enabled { 1.0 } else { 0.5 }));
-        target.FillRoundedRectangle(&face, &brush);
-        brush.SetColor(&rgb(accent, if enabled { 0.9 } else { 0.4 }));
-        target.DrawRoundedRectangle(&face, &brush, 1.0 * s, None);
-    } else if (hot || pressed) && enabled {
-        brush.SetColor(&rgb(hover, 1.0));
-        target.FillRoundedRectangle(&face, &brush);
-        brush.SetColor(&rgb(muted, 0.45));
-        target.DrawRoundedRectangle(&face, &brush, 1.0 * s, None);
+    let (fill, ink, edge) = if enabled && locked {
+        (
+            0x232d21,
+            SIGNAL,
+            if hot || focused || pressed {
+                SIGNAL
+            } else {
+                0x6e8228
+            },
+        )
     } else {
-        brush.SetColor(&rgb(muted, 0.24));
-        target.DrawRoundedRectangle(&face, &brush, 0.9 * s, None);
-    }
-    let ink = if !enabled {
-        rgb(muted, 0.45)
-    } else if locked {
-        rgb(accent, 1.0)
-    } else if hot {
-        rgb(text, 1.0)
-    } else {
-        rgb(muted, 1.0)
+        let hover = enabled && (hot || pressed);
+        (
+            if hover { c.hot } else { c.control },
+            if hover { c.text } else { c.muted },
+            if enabled && focused { c.accent } else { c.edge },
+        )
     };
-    brush.SetColor(&ink);
+    brush.SetColor(&rgb(fill, 1.0));
+    target.FillRoundedRectangle(&face, &brush);
+    brush.SetColor(&rgb(edge, 1.0));
+    target.DrawRoundedRectangle(&face, &brush, scale, None);
+    brush.SetColor(&rgb(ink, if enabled { 1.0 } else { 0.45 }));
     let (cx, cy) = (w * 0.5, h * 0.5);
     let body = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {

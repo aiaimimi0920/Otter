@@ -7,6 +7,7 @@ pub(super) const ID: usize = 401;
 pub(super) struct Filter {
     pub colors: Vec<usize>,
     pub shots: Vec<usize>,
+    pub filtered: bool,
 }
 #[cfg(test)]
 impl Filter {
@@ -28,6 +29,7 @@ mod tests {
         let view = Filter {
             colors: vec![0, 23],
             shots: vec![1, 22],
+            filtered: true,
         };
         for (id, visible) in [
             (99, false),
@@ -50,7 +52,7 @@ mod tests {
         }
     }
 }
-pub(super) unsafe fn create(hwnd: HWND) -> Result<()> {
+pub(super) unsafe fn create(hwnd: HWND, page: Page) -> Result<()> {
     let edit = CreateWindowExW(
         WINDOW_EX_STYLE::default(),
         w!("EDIT"),
@@ -66,12 +68,13 @@ pub(super) unsafe fn create(hwnd: HWND) -> Result<()> {
         None,
     )?;
     SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(256)), None);
-    cue(edit, crate::ui_text::current_language());
+    crate::native_menu::cascade::side_edit::attach(edit)?;
+    cue(edit, crate::ui_text::current_language(), page);
     position(hwnd);
     Ok(())
 }
-pub(super) unsafe fn cue(edit: HWND, lang: crate::ui_text::DisplayLanguage) {
-    let hint = HSTRING::from(crate::ui_text::text_for(lang, "library-search-label"));
+pub(super) unsafe fn cue(edit: HWND, lang: crate::ui_text::DisplayLanguage, page: Page) {
+    let hint = HSTRING::from(crate::ui_text::text_for(lang, page.search()));
     SendMessageW(
         edit,
         EM_SETCUEBANNER,
@@ -98,9 +101,22 @@ pub(super) unsafe fn position(hwnd: HWND) {
 pub(super) unsafe fn refresh(hwnd: HWND, state: &State) {
     let mut buf = [0u16; 257];
     let len = GetDlgItemTextW(hwnd, ID as i32, &mut buf) as usize;
-    let q = Query::new(&String::from_utf16_lossy(&buf[..len]));
+    let query = String::from_utf16_lossy(&buf[..len]);
+    let q = Query::new(&query);
     let data = state.data.borrow();
     let mut f = state.filter.borrow_mut();
-    let Filter { colors, shots } = &mut *f;
-    data.filter(&q, colors, shots);
+    f.filtered = !query.trim().is_empty();
+    let Filter { colors, shots, .. } = &mut *f;
+    if let Some(library) = &state.library {
+        let rows = library.rows.borrow();
+        shots.clear();
+        shots.extend(
+            rows.entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, row)| row.keywords.matches(&q).then_some(i)),
+        );
+    } else {
+        data.filter(&q, colors, shots);
+    }
 }

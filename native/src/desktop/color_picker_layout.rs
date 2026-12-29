@@ -8,6 +8,9 @@ pub(super) const WIDTH: i32 = 248;
 pub(super) const BODY_HEIGHT: i32 = 278;
 pub(super) const TIP_HEIGHT: i32 = 6;
 pub(super) const TOTAL_HEIGHT: i32 = BODY_HEIGHT + TIP_HEIGHT;
+pub(super) const COLUMNS: usize = 8;
+const ROW_STEP: i32 = 25;
+const COLUMN_STEP: i32 = 29;
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
@@ -123,6 +126,31 @@ impl Layout {
             .then(|| rect(left, self.body_top() + 131, 238 - left, 9))
     }
 
+    /// Hit the whole thumb at either endpoint. The two 15-DIP bands touch
+    /// at a half-open boundary; neither can steal a press from the other.
+    pub fn drag_at(self, p: POINT) -> Option<u8> {
+        let rail = |r: RECT| {
+            inside(
+                rect(
+                    r.left - 6,
+                    r.top - 3,
+                    r.right - r.left + 12,
+                    r.bottom - r.top + 6,
+                ),
+                p,
+            )
+        };
+        if inside(self.sv(), p) {
+            Some(0)
+        } else if rail(self.hue_bar()) {
+            Some(1)
+        } else if self.alpha_bar().is_some_and(rail) {
+            Some(2)
+        } else {
+            None
+        }
+    }
+
     pub fn mode_btn(self) -> RECT {
         rect(10, self.body_top() + 150, 48, 26)
     }
@@ -154,23 +182,54 @@ impl Layout {
     }
 
     pub fn swatch(self, index: usize, scroll: i32) -> RECT {
-        let col = (index % 8) as i32;
-        let row = (index / 8) as i32;
+        let col = (index % COLUMNS) as i32;
+        let row = (index / COLUMNS) as i32;
         rect(
-            10 + col * 29,
-            self.body_top() + 192 + row * 25 - scroll,
+            self.palette_area().left + col * COLUMN_STEP,
+            self.palette_area().top + 1 + row * ROW_STEP - scroll,
             22,
             21,
         )
     }
 
     pub fn swatch_remove(self, swatch: RECT) -> RECT {
-        rect(swatch.right - 8, swatch.top - 3, 11, 11)
+        rect(swatch.right - 11, swatch.top + 1, 10, 10)
+    }
+
+    pub fn swatch_at(self, count: usize, scroll: i32, p: POINT) -> Option<(usize, bool)> {
+        let area = self.palette_area();
+        if !inside(area, p) {
+            return None;
+        }
+        let col = (p.x - area.left) / COLUMN_STEP;
+        let row = (p.y - area.top - 1 + scroll) / ROW_STEP;
+        let index = row as usize * COLUMNS + col as usize;
+        let cell = self.swatch(index, scroll);
+        if index > count || !inside(cell, p) {
+            return None;
+        }
+        // Match the round delete badge, not its bounding square (which would
+        // take a normal click in the middle of a small color sample).
+        let del = self.swatch_remove(cell);
+        let dx = 2 * p.x + 1 - del.left - del.right;
+        let dy = 2 * p.y + 1 - del.top - del.bottom;
+        Some((index, dx * dx + dy * dy <= (del.right - del.left).pow(2)))
+    }
+
+    pub fn first_row(scroll: i32) -> usize {
+        (scroll / ROW_STEP) as usize * COLUMNS
+    }
+
+    pub fn reveal(self, index: usize, scroll: i32) -> i32 {
+        let area = self.palette_area();
+        let cell = self.swatch(index, 0);
+        scroll.clamp(cell.bottom + 1 - area.bottom, cell.top - 1 - area.top)
     }
 
     pub fn max_scroll(count: usize) -> i32 {
-        let rows = (count + 1).div_ceil(8) as i32;
-        (rows * 25 - 48).max(0)
+        // Include the trailing Add cell. Two complete rows already fit.
+        let rows = (count + 1).div_ceil(COLUMNS) as i32;
+        (rows - 2).max(0) * ROW_STEP
     }
 
     pub fn cancel_btn(self) -> RECT {

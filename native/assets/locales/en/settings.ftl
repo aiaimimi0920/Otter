@@ -15,7 +15,6 @@ tray-autostart-unavailable = Start with Windows (unavailable)
 tray-autostart-failed = Could not update startup settings. The entry may have changed or access was denied. Reopen the tray menu to check.
 display-language-save-failed = Display language was not changed. Settings could not be saved.
 display-language-save-warning = Display language was saved, but an old recovery file could not be removed.
-tool-panel-title = Otter · Tools (Ctrl+E / F4)
 export-policy-settings = General settings
 export-policy-watermark = Watermark on image exports
 export-policy-off = Off

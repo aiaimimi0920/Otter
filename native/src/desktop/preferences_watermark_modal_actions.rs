@@ -1,20 +1,22 @@
 //! Child EDIT synchronization, validation, blind-watermark detection lifecycle, and click
 //! actions for `Otter.PrefsWatermarkModal`.
 use super::{
-    preferences_watermark_modal::{ModalHost, DETECTOR_TIMER},
-    preferences_watermark_modal_layout::{
-        WHit, WLayout, WSlot, COLOR_PRESETS, INV_CHIPS, VIS_CHIPS,
-    },
+    preferences_watermark_modal::{ModalHost, DETECTOR_TIMER, PREVIEW_TIMER},
+    preferences_watermark_modal_layout::{WHit, WSlot, COLOR_PRESETS, INV_CHIPS, VIS_CHIPS},
 };
 use crate::{
-    desktop::{color_dialog, watermark_detector},
+    desktop::{color_dialog, export::watermark::Settings as Mark, watermark_detector},
     stroke_style::Color,
     ui_text::{format as tr_fmt, text},
 };
 use otter_core::invisible_watermark::{Algorithm, Strength};
 use windows::{
     core::{w, HSTRING},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::InvalidateRect,
+        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
+    },
 };
 
 fn key_style(slot: WSlot) -> u32 {
@@ -36,7 +38,7 @@ fn export_and_detection_keys_are_password_edits() {
 }
 
 impl ModalHost {
-    pub(super) unsafe fn init_edits(&mut self, hwnd: HWND) {
+    pub(super) unsafe fn init_edits(&mut self, hwnd: HWND) -> windows::core::Result<()> {
         let m = &self.mark;
         let vals = [
             m.pattern.clone(),
@@ -48,20 +50,26 @@ impl ModalHost {
             m.invisible.pattern.clone(),
             m.invisible.key.clone(),
             m.invisible.key.clone(),
+            String::new(),
         ];
         for (i, &slot) in WSlot::ALL.iter().enumerate() {
-            let align = if slot.is_numeric() {
-                ES_CENTER
+            let style = if slot == WSlot::DetOut {
+                // A real soft-wrapping EDIT supports selection, native copy and
+                // vertical scrolling. ES_AUTOHSCROLL would disable wrapping.
+                WS_VSCROLL | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32)
             } else {
-                ES_LEFT
-            } as u32;
-            let Ok(ctl) = CreateWindowExW(
+                let align = if slot.is_numeric() {
+                    ES_CENTER
+                } else {
+                    ES_LEFT
+                };
+                WINDOW_STYLE((ES_AUTOHSCROLL | align) as u32 | key_style(slot))
+            };
+            let ctl = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("EDIT"),
                 &HSTRING::from(vals[i].as_str()),
-                WS_CHILD
-                    | WS_TABSTOP
-                    | WINDOW_STYLE(ES_AUTOHSCROLL as u32 | align | key_style(slot)),
+                WS_CHILD | WS_TABSTOP | style,
                 0,
                 0,
                 10,
@@ -70,10 +78,8 @@ impl ModalHost {
                 Some(HMENU(slot.id() as usize as _)),
                 None,
                 None,
-            ) else {
-                continue;
-            };
-            let font = if slot.is_numeric() {
+            )?;
+            let font = if slot.is_numeric() || slot == WSlot::DetOut {
                 self.fonts.mono
             } else {
                 self.fonts.body
@@ -84,16 +90,19 @@ impl ModalHost {
                 Some(WPARAM(font.0 as usize)),
                 Some(LPARAM(0)),
             );
-            SendMessageW(ctl, 0x00c5, Some(WPARAM(slot.max_chars())), Some(LPARAM(0)));
+            if slot != WSlot::DetOut {
+                SendMessageW(ctl, 0x00c5, Some(WPARAM(slot.max_chars())), Some(LPARAM(0)));
+            }
             self.edits[i] = ctl;
         }
         self.sync_edits(hwnd);
+        Ok(())
     }
 
     pub(super) unsafe fn sync_edits(&self, hwnd: HWND) {
         let mut rc = RECT::default();
         let _ = GetClientRect(hwnd, &mut rc);
-        let lay = WLayout::compute(self.tab, &self.mark, rc, self.dpi);
+        let lay = self.layout(rc);
         for &slot in &WSlot::ALL {
             let ctl = self.edits[slot as usize];
             if ctl.is_invalid() {
@@ -136,100 +145,84 @@ impl ModalHost {
         }
     }
 
-    pub(super) unsafe fn sync_live_from_edits(&mut self, changed: WSlot) {
-        match changed {
-            WSlot::VisPattern => self.mark.pattern = self.read_edit(WSlot::VisPattern),
-            WSlot::VisSize => {
-                if let Ok(v) = self.read_edit(WSlot::VisSize).trim().parse::<u8>() {
-                    if (8..=96).contains(&v) {
-                        self.mark.size = v;
-                    }
+    // Preview and both commit actions consume the same validated fields. A
+    // hidden tile draft must not block selecting a corner or poison its values.
+    unsafe fn read_draft(&self) -> Option<Mark> {
+        let mut next = self.mark.clone();
+        next.pattern = self.read_edit(WSlot::VisPattern);
+        next.size = self.read_edit(WSlot::VisSize).trim().parse().ok()?;
+        next.opacity = self.read_edit(WSlot::VisOpacity).trim().parse().ok()?;
+        if next.position == 0 {
+            next.angle = self.read_edit(WSlot::VisAngle).trim().parse().ok()?;
+            next.step = [
+                self.read_edit(WSlot::VisStepX).trim().parse().ok()?,
+                self.read_edit(WSlot::VisStepY).trim().parse().ok()?,
+            ];
+        }
+        next.invisible.pattern = self.read_edit(WSlot::InvPayload);
+        next.invisible.key = self.read_edit(WSlot::InvKey);
+        next.valid().then_some(next)
+    }
+
+    pub(super) unsafe fn refresh_draft(&mut self, hwnd: HWND) {
+        self.error.clear();
+        let Some(next) = self.read_draft() else {
+            self.valid = false;
+            let _ = KillTimer(Some(hwnd), PREVIEW_TIMER);
+            return;
+        };
+        self.valid = true;
+        self.mark = next;
+        if let Some(context) = &mut self.context {
+            context.update(&self.mark, self.tab == 1);
+            if context.poll() {
+                if SetTimer(Some(hwnd), PREVIEW_TIMER, 30, None) == 0 {
+                    self.error = text("watermark-lens-unavailable").into();
                 }
+            } else {
+                let _ = KillTimer(Some(hwnd), PREVIEW_TIMER);
             }
-            WSlot::VisOpacity => {
-                if let Ok(v) = self.read_edit(WSlot::VisOpacity).trim().parse::<u8>() {
-                    if (5..=80).contains(&v) {
-                        self.mark.opacity = v;
-                    }
-                }
-            }
-            WSlot::VisAngle => {
-                if let Ok(v) = self.read_edit(WSlot::VisAngle).trim().parse::<i16>() {
-                    if (-45..=45).contains(&v) {
-                        self.mark.angle = v;
-                    }
-                }
-            }
-            WSlot::VisStepX => {
-                if let Ok(v) = self.read_edit(WSlot::VisStepX).trim().parse::<u32>() {
-                    if (48..=1_000_000).contains(&v) {
-                        self.mark.step[0] = v;
-                    }
-                }
-            }
-            WSlot::VisStepY => {
-                if let Ok(v) = self.read_edit(WSlot::VisStepY).trim().parse::<u32>() {
-                    if (48..=1_000_000).contains(&v) {
-                        self.mark.step[1] = v;
-                    }
-                }
-            }
-            WSlot::InvPayload => self.mark.invisible.pattern = self.read_edit(WSlot::InvPayload),
-            WSlot::InvKey => self.mark.invisible.key = self.read_edit(WSlot::InvKey),
-            WSlot::DetKey => {}
         }
     }
 
-    pub(super) unsafe fn confirm(&mut self, hwnd: HWND) {
-        let mut next = self.mark.clone();
-        next.pattern = self.read_edit(WSlot::VisPattern);
-        let parse_u8 = |s: String| s.trim().parse::<u8>().ok();
-        let parse_i16 = |s: String| s.trim().parse::<i16>().ok();
-        let parse_u32 = |s: String| s.trim().parse::<u32>().ok();
-        let tile = next.position == 0;
-        let (Some(sz), Some(op), Some(ang), Some(sx), Some(sy)) = (
-            parse_u8(self.read_edit(WSlot::VisSize)),
-            parse_u8(self.read_edit(WSlot::VisOpacity)),
-            if tile {
-                parse_i16(self.read_edit(WSlot::VisAngle))
-            } else {
-                Some(next.angle)
-            },
-            if tile {
-                parse_u32(self.read_edit(WSlot::VisStepX))
-            } else {
-                Some(next.step[0])
-            },
-            if tile {
-                parse_u32(self.read_edit(WSlot::VisStepY))
-            } else {
-                Some(next.step[1])
-            },
-        ) else {
+    pub(super) unsafe fn poll_preview(&mut self, hwnd: HWND) {
+        if self.valid && self.context.as_mut().is_some_and(|context| context.poll()) {
+            return;
+        }
+        let _ = KillTimer(Some(hwnd), PREVIEW_TIMER);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+
+    pub(super) unsafe fn confirm(&mut self, hwnd: HWND, save_default: bool) {
+        let Some(next) = self.read_draft() else {
             self.error = text("watermark-invalid").into();
             let _ = InvalidateRect(Some(hwnd), None, false);
             return;
         };
-        next.size = sz;
-        next.opacity = op;
-        next.angle = ang;
-        next.step = [sx, sy];
-        next.invisible.pattern = self.read_edit(WSlot::InvPayload);
-        next.invisible.key = self.read_edit(WSlot::InvKey);
-        if !next.valid() {
-            self.error = text("watermark-invalid").into();
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            return;
+        self.mark = next;
+        if save_default {
+            let Some(context) = &mut self.context else {
+                return;
+            };
+            if let Err(error) = context.save_default(&self.mark) {
+                self.error = error;
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                return;
+            }
         }
-        self.result = Some(next);
+        self.result = Some(self.mark.clone());
         self.done = true;
         let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
     }
 
-    unsafe fn start_detect(&mut self, hwnd: HWND, input: watermark_detector::Input) {
+    pub(super) unsafe fn start_detect(&mut self, hwnd: HWND, input: watermark_detector::Input) {
         self.det_payload.clear();
         self.det_meta.clear();
         self.det_ok = false;
+        if SetWindowTextW(self.edits[WSlot::DetOut as usize], w!("")).is_err() {
+            self.det_status = text("watermark-detect-worker-failed").into();
+            return;
+        }
         let key = self.read_edit(WSlot::DetKey);
         if SetTimer(Some(hwnd), DETECTOR_TIMER, 50, None) == 0 {
             self.det_status = text("watermark-detect-worker-failed").into();
@@ -239,6 +232,7 @@ impl ModalHost {
             Ok(job) => {
                 self.det_job = Some(job);
                 self.det_status = text("watermark-detect-running").into();
+                let _ = EnableWindow(self.edits[WSlot::DetKey as usize], false);
             }
             Err(err) => {
                 let _ = KillTimer(Some(hwnd), DETECTOR_TIMER);
@@ -257,8 +251,19 @@ impl ModalHost {
         };
         self.det_job = None;
         let _ = KillTimer(Some(hwnd), DETECTOR_TIMER);
+        let _ = EnableWindow(self.edits[WSlot::DetKey as usize], true);
         match outcome {
             Ok(Some(hit)) => {
+                if SetWindowTextW(
+                    self.edits[WSlot::DetOut as usize],
+                    &HSTRING::from(hit.payload.as_str()),
+                )
+                .is_err()
+                {
+                    self.det_status = text("watermark-detect-worker-failed").into();
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    return;
+                }
                 self.det_ok = true;
                 self.det_payload = hit.payload;
                 self.det_status = text("watermark-detect-crc-ok").into();
@@ -280,23 +285,47 @@ impl ModalHost {
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
 
-    pub(super) unsafe fn handle_hit(&mut self, hwnd: HWND, hit: WHit) {
+    pub(super) unsafe fn dispatch_hit(ptr: *mut Self, hwnd: HWND, hit: WHit) {
+        if hit != WHit::DetFile {
+            return (*ptr).handle_hit(hwnd, hit);
+        }
+        if (*ptr).det_selecting || (*ptr).det_job.is_some() {
+            return;
+        }
+        // The native picker pumps messages: let the preview timer run without
+        // borrowing the sheet across it, and reject a destroyed/replaced owner.
+        (*ptr).det_selecting = true;
+        let picked = watermark_detector::pick_image_file(hwnd);
+        if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+            return;
+        }
+        (*ptr).det_selecting = false;
+        if !(*ptr).done {
+            if let Some(path) = picked {
+                (*ptr).start_detect(hwnd, watermark_detector::Input::File(path));
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+    }
+
+    unsafe fn handle_hit(&mut self, hwnd: HWND, hit: WHit) {
         match hit {
             WHit::Close | WHit::Cancel => {
                 self.done = true;
                 let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
             }
-            WHit::Confirm => self.confirm(hwnd),
+            WHit::Confirm | WHit::SaveDefault => {
+                return self.confirm(hwnd, hit == WHit::SaveDefault)
+            }
+            WHit::LensEye | WHit::LensXray => self.xray = hit == WHit::LensXray,
             WHit::Tab(i) => {
                 self.tab = i.min(2) as u8;
-                self.error.clear();
                 self.sync_edits(hwnd);
             }
             WHit::VisToggle => self.mark.enabled = !self.mark.enabled,
             WHit::VisChip(i) => {
                 if let Some(&tok) = VIS_CHIPS.get(i) {
                     self.insert_token(WSlot::VisPattern, tok);
-                    self.mark.pattern = self.read_edit(WSlot::VisPattern);
                 }
             }
             WHit::VisPos(i) => {
@@ -331,22 +360,9 @@ impl ModalHost {
             WHit::InvChip(i) => {
                 if let Some(&tok) = INV_CHIPS.get(i) {
                     self.insert_token(WSlot::InvPayload, tok);
-                    self.mark.invisible.pattern = self.read_edit(WSlot::InvPayload);
                 }
             }
-            WHit::DetFile => {
-                if !self.det_selecting && self.det_job.is_none() {
-                    self.det_selecting = true;
-                    let picked = watermark_detector::pick_image_file(hwnd);
-                    self.det_selecting = false;
-                    if self.done || !IsWindow(Some(hwnd)).as_bool() {
-                        return;
-                    }
-                    if let Some(path) = picked {
-                        self.start_detect(hwnd, watermark_detector::Input::File(path));
-                    }
-                }
-            }
+            WHit::DetFile => return, // Dispatched before borrowing the sheet.
             WHit::DetClip => {
                 if !self.det_selecting && self.det_job.is_none() {
                     self.start_detect(hwnd, watermark_detector::Input::clipboard());
@@ -357,6 +373,14 @@ impl ModalHost {
                     watermark_detector::copy_text(hwnd, &self.det_payload);
                 }
             }
+        }
+        if !self.done
+            && !matches!(
+                hit,
+                WHit::DetClip | WHit::DetCopy | WHit::LensEye | WHit::LensXray
+            )
+        {
+            self.refresh_draft(hwnd);
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
     }

@@ -1,15 +1,17 @@
 //! Application-wide preferences transaction: modal drafts leave the source baseline unchanged,
 //! confirmation live-applies general/watermark/shortcut/interaction/naming/storage/network/about
-//! changes and queues any requested library clears through the single save-worker slot.
+//! changes. One-shot storage actions are independent of this transaction.
 use super::*;
 use crate::desktop::preferences_dialog::{
-    self, Draft, GeneralDraft, InteractionsDraft, Page, StorageClears, StorageStats,
+    self, Draft, GeneralDraft, InteractionsDraft, Page, StorageStats,
 };
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 use crate::session_library::recycle::policy::Policy;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "application_recycle_settings_smoke.rs"]
 pub(in crate::desktop::application) mod smoke;
+#[path = "application_preferences_storage.rs"]
+pub(in crate::desktop::application) mod storage;
 
 impl Application {
     pub(in crate::desktop::application) fn preferences_profile_dir(
@@ -40,21 +42,12 @@ impl Application {
             .as_deref()
             .map(crate::clipboard_cache::inspect_usage)
             .unwrap_or((0, 0));
-        let (recycle_count, favorite_count) = self
-            .restored_session
-            .as_ref()
-            .map(|record| {
-                let count = |kind| {
-                    crate::session_library::decode(&record.original, kind)
-                        .map(|lib| lib.entries().len())
-                        .unwrap_or(0)
-                };
-                (
-                    count(crate::session_library::Kind::RecycleBin),
-                    count(crate::session_library::Kind::ReferenceLibrary),
-                )
-            })
-            .unwrap_or((0, 0));
+        let (recycle_count, favorite_count) =
+            preferences_dialog::preferences_storage::library_counts(
+                self.restored_session
+                    .as_ref()
+                    .map(|record| &record.original),
+            );
         let history_count = self.capture_history.view.borrow().data.screenshots.len();
         let (beautify_template, beautify_presets) = self
             .naming_document
@@ -90,7 +83,6 @@ impl Application {
                 favorite_count,
                 history_count,
             },
-            storage_clears: StorageClears::default(),
             restart_for_update: None,
         })
     }
@@ -138,6 +130,16 @@ impl Application {
                     }
                 }
             }
+        }
+        self.process_preferences_storage(visible)?;
+        // A simultaneous Apply must not lose the draft to our own save-slot busy check.
+        if self.clearing_preferences_library()
+            && self
+                .preferences_window
+                .as_ref()
+                .is_some_and(|session| session.applying())
+        {
+            return Ok(());
         }
         let outcome = self
             .preferences_window
@@ -242,7 +244,6 @@ impl Application {
             && (persist
                 || next.general.autostart != before.general.autostart
                 || next.watermark != before.watermark
-                || next.storage_clears != StorageClears::default()
                 || next.restart_for_update.is_some())
         {
             return Err(Error::new(E_ABORT, "Settings save in progress"));
@@ -422,16 +423,6 @@ impl Application {
         if next.recycle != before.recycle && self.recycle_policy == before.recycle {
             self.recycle_policy = next.recycle;
             self.schedule_recycle_maintenance();
-        }
-        if next.storage_clears.history {
-            self.capture_history.view.borrow_mut().clear_screenshots();
-            self.capture_history.poll();
-        }
-        if next.storage_clears.recycle {
-            self.schedule_library_clear(crate::session_library::Kind::RecycleBin);
-        }
-        if next.storage_clears.favorites {
-            self.schedule_library_clear(crate::session_library::Kind::ReferenceLibrary);
         }
     }
 }

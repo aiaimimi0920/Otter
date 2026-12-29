@@ -34,11 +34,17 @@ impl Sheet {
     pub fn ready(self) -> bool {
         !self.invalid && self.anchor.is_none() && self.corner.is_none()
     }
-    pub fn page(&mut self, size: [usize; 2], axis: usize) {
-        self.offset[axis] += PAGE;
-        if self.offset[axis] >= size[axis] {
-            self.offset[axis] = 0;
-        }
+    pub fn page(&mut self, size: [usize; 2], axis: usize, back: bool) {
+        let current = self.offset[axis];
+        self.offset[axis] = if back {
+            current
+                .checked_sub(PAGE)
+                .unwrap_or_else(|| size[axis].saturating_sub(1) / PAGE * PAGE)
+        } else if current + PAGE < size[axis] {
+            current + PAGE
+        } else {
+            0
+        };
         let [r, c] = self.offset;
         self.range = if let Some([y, x]) = self.corner {
             Some([y, x, y + 1, x + 1])

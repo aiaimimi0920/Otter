@@ -11,6 +11,7 @@ pub(super) const MOSAIC: usize = 0x104b;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
     Width,
+    OutlineWidth,
     EraserWidth,
     EffectWidth,
     MosaicCell,
@@ -21,7 +22,9 @@ pub(super) enum Kind {
 impl Kind {
     pub(super) fn title(self) -> &'static str {
         crate::ui_text::text(match self {
-            Self::Width | Self::EraserWidth | Self::EffectWidth => "workspace-numeric-width",
+            Self::Width | Self::OutlineWidth | Self::EraserWidth | Self::EffectWidth => {
+                "workspace-numeric-width"
+            }
             Self::MosaicCell => "workspace-numeric-cell",
             Self::Opacity => "workspace-numeric-opacity",
             Self::BlurStrength => "workspace-numeric-blur-selected",
@@ -31,6 +34,7 @@ impl Kind {
     pub(super) fn hint(self) -> &'static str {
         crate::ui_text::text(match self {
             Self::Width => "workspace-numeric-width-hint",
+            Self::OutlineWidth => "workspace-numeric-outline-hint",
             Self::EraserWidth => "workspace-numeric-eraser-hint",
             Self::EffectWidth => "workspace-numeric-effect-hint",
             Self::MosaicCell => "workspace-numeric-cell-hint",
@@ -49,6 +53,15 @@ impl Kind {
     }
     pub(super) fn width(tool: Tool) -> Self {
         match tool {
+            Tool::Rectangle
+            | Tool::RoundedRectangle
+            | Tool::Ellipse
+            | Tool::Triangle
+            | Tool::Polygon
+            | Tool::Line
+            | Tool::Arrow
+            | Tool::Polyline
+            | Tool::Bezier => Self::OutlineWidth,
             Tool::Eraser => Self::EraserWidth,
             Tool::Blur | Tool::Mosaic => Self::EffectWidth,
             _ => Self::Width,
@@ -56,7 +69,8 @@ impl Kind {
     }
     pub(super) fn bounds(self) -> (f32, f32) {
         match self {
-            Self::Width => (1.0, 256.0),
+            Self::Width => (1.0, 999.0),
+            Self::OutlineWidth => (0.0, 999.0),
             Self::EraserWidth => (4.0, 96.0),
             Self::EffectWidth => (4.0, 200.0),
             Self::MosaicCell => (2.0, 64.0),
@@ -68,7 +82,9 @@ impl Kind {
     fn initial(self, style: StrokeStyle) -> Option<String> {
         match self {
             Self::Opacity => Some((style.opacity() * 100.0).to_string()),
-            Self::Width | Self::EraserWidth | Self::EffectWidth => Some(style.width().to_string()),
+            Self::Width | Self::OutlineWidth | Self::EraserWidth | Self::EffectWidth => {
+                Some(style.width().to_string())
+            }
             Self::MosaicCell => Some(style.mosaic_cell().to_string()),
             Self::BlurStrength | Self::BlurDefaultStrength => None,
         }
@@ -107,7 +123,9 @@ impl Pending {
         };
         let style = match self.kind {
             Kind::Opacity => self.style.with_opacity(value / 100.0),
-            Kind::Width | Kind::EraserWidth | Kind::EffectWidth => self.style.with_width(value),
+            Kind::Width | Kind::OutlineWidth | Kind::EraserWidth | Kind::EffectWidth => {
+                self.style.with_width_value(value)
+            }
             Kind::MosaicCell => self.style.with_mosaic_cell_value(value),
             Kind::BlurStrength | Kind::BlurDefaultStrength => return false,
         };
@@ -185,6 +203,8 @@ mod tests {
     fn accepts_decimal_boundaries_and_rejects_nonfinite_or_out_of_range_values() {
         for (kind, good, bad) in [
             (Kind::Width, "1.25", "0.99"),
+            (Kind::Width, "999", "999.1"),
+            (Kind::OutlineWidth, "0", "-0.1"),
             (Kind::EraserWidth, "96", "96.1"),
             (Kind::EffectWidth, "199.5", "200.1"),
             (Kind::MosaicCell, "2.4", "1.99"),
@@ -200,6 +220,31 @@ mod tests {
         assert_eq!(Kind::Opacity.parse(" 0 "), Some(0.0));
         assert_eq!(Kind::Opacity.parse("100"), Some(100.0));
         assert!(Kind::Width.parse(&"1".repeat(33)).is_none());
+    }
+    #[test]
+    fn exact_entry_and_adjustments_share_the_property_bar_domain() {
+        let mut canvas = Canvas::new(None).unwrap();
+        for (tool, lo) in [(Tool::Rectangle, 0.), (Tool::Brush, 1.), (Tool::Line, 0.)] {
+            canvas.select_tool(tool);
+            assert!(Pending::capture(&canvas, WIDTH)
+                .unwrap()
+                .apply(&mut canvas, "998.5"));
+            assert_eq!(canvas.editor.style().width(), 998.5);
+            assert!(!Pending::capture(&canvas, WIDTH)
+                .unwrap()
+                .apply(&mut canvas, "1000"));
+            assert_eq!(canvas.editor.style().width(), 998.5);
+            assert!(Pending::capture(&canvas, WIDTH)
+                .unwrap()
+                .apply(&mut canvas, "1"));
+            assert_eq!(
+                Pending::capture(&canvas, WIDTH)
+                    .unwrap()
+                    .apply(&mut canvas, "0"),
+                lo == 0.
+            );
+            assert_eq!(canvas.editor.style().width(), lo);
+        }
     }
     #[test]
     fn pending_change_preserves_other_fields_and_rejects_stale_document_tool_or_style() {

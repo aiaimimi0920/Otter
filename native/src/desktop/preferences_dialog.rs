@@ -30,6 +30,10 @@ mod preferences_beautify_modal_presets;
 mod preferences_dpi;
 #[path = "preferences_dropdown.rs"]
 mod preferences_dropdown;
+#[path = "preferences_focus.rs"]
+mod preferences_focus;
+#[path = "preferences_fullscreen.rs"]
+mod preferences_fullscreen;
 #[path = "preferences_geometry.rs"]
 mod preferences_geometry;
 #[path = "preferences_geometry_shortcuts.rs"]
@@ -52,16 +56,23 @@ mod preferences_paint_tabs_text;
 mod preferences_placement;
 #[path = "preferences_quick_access.rs"]
 mod preferences_quick_access;
+#[path = "preferences_scroll.rs"]
+mod preferences_scroll;
 #[path = "preferences_selects.rs"]
 mod preferences_selects;
 #[path = "preferences_shortcuts_catalog.rs"]
 mod preferences_shortcuts_catalog;
+#[path = "preferences_storage.rs"]
+pub(in crate::desktop) mod preferences_storage;
 #[path = "preferences_theme.rs"]
 mod preferences_theme;
+#[path = "preferences_update.rs"]
+mod preferences_update;
 #[path = "preferences_vault.rs"]
 mod preferences_vault;
 #[path = "preferences_watermark_modal.rs"]
 mod preferences_watermark_modal;
+pub(in crate::desktop) use preferences_watermark_modal::Sheet as WatermarkSheet;
 #[path = "preferences_watermark_modal_actions.rs"]
 mod preferences_watermark_modal_actions;
 #[path = "preferences_watermark_modal_layout.rs"]
@@ -74,9 +85,12 @@ mod preferences_watermark_modal_text;
 mod preferences_window;
 #[path = "preferences_window_edits.rs"]
 mod preferences_window_edits;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+#[path = "watermark_sheet_window_tests.rs"]
+pub(in crate::desktop) mod watermark_sheet_window_tests;
 
 pub(in crate::desktop) use preferences_layout::{
-    Draft, GeneralDraft, InteractionsDraft, Page, StorageClears, StorageStats,
+    Draft, GeneralDraft, InteractionsDraft, Page, StorageStats,
 };
 
 pub(in crate::desktop) enum Poll {
@@ -142,6 +156,7 @@ impl Session {
             return;
         }
         if IsWindow(Some(self.hwnd)).as_bool() {
+            self.host.key_hit = None;
             self.host.switch_page(self.hwnd, page);
             if visible {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
@@ -162,9 +177,12 @@ impl Session {
             && (msg.hwnd == self.hwnd || IsChild(self.hwnd, msg.hwnd).as_bool())
             && self.host.state.armed_slot.is_none()
         {
+            if self.host.focus_key(self.hwnd, msg) {
+                return true;
+            }
             let vk = msg.wParam.0 as u16;
             if vk == VK_ESCAPE.0 {
-                self.host.state.done = true;
+                self.host.state.cancel();
                 return true;
             }
             if vk == VK_RETURN.0 {

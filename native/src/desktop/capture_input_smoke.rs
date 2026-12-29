@@ -13,12 +13,15 @@ pub(in crate::desktop) unsafe fn shared(
     first: &crate::desktop::document_window::DocumentWindow,
     second: &crate::desktop::document_window::DocumentWindow,
 ) -> Result<()> {
-    let windows = [
-        first.window.0,
-        first.panel.0,
-        second.window.0,
-        second.panel.0,
-    ];
+    let windows = [first.window.0, second.window.0];
+    require(
+        first.panel.0.is_invalid() && second.panel.0.is_invalid() && windows[0] != windows[1],
+        "Unpinned hosts must have distinct windows and no tool panels",
+    )?;
+    let default_enabled = || {
+        crate::desktop::tool_panel_availability::Availability::capture(&first.state)
+            .is_some_and(|available| available.allows(DEFAULT))
+    };
     require(
         windows.iter().all(|hwnd| !IsWindowVisible(*hwnd).as_bool()),
         "Shared capture smoke requires hidden fixtures",
@@ -26,7 +29,7 @@ pub(in crate::desktop) unsafe fn shared(
     {
         let guard = Hidden::for_state(first.window.0, &first.state);
         require(
-            guard.0.len() == 4
+            guard.0.len() == windows.len()
                 && windows
                     .iter()
                     .all(|hwnd| guard.0.iter().any(|entry| entry.0 == *hwnd)),
@@ -64,24 +67,22 @@ pub(in crate::desktop) unsafe fn shared(
             !exclusive_available(&first.state) && !exclusive_available(&second.state),
             "Screenshot bypassed another document's modal state",
         )?;
-        SendMessageW(first.panel.0, WM_MOUSEACTIVATE, None, None);
         require(
-            !IsWindowEnabled(GetDlgItem(Some(first.panel.0), DEFAULT as i32)?).as_bool(),
-            "Default capture button ignored another document's modal gate",
+            !default_enabled(),
+            "Default capture command ignored another document's modal gate",
         )?;
     }
     require(
         exclusive_available(&first.state) && exclusive_available(&second.state),
         "Screenshot remained blocked after modal release",
     )?;
-    SendMessageW(first.panel.0, WM_MOUSEACTIVATE, None, None);
     require(
-        IsWindowEnabled(GetDlgItem(Some(first.panel.0), DEFAULT as i32)?).as_bool(),
-        "Default capture button stayed disabled after modal release",
+        default_enabled() && DEFAULT == NEW_PIN,
+        "Default new-pin command stayed disabled after modal release",
     )?;
     println!("native-default-capture-smoke: new-pin=true modal-disabled=true recovered=true desktop-access=false");
     println!("native-shared-modal-smoke: capture-blocked=true local-independent=true released=true desktop-access=false");
-    println!("native-shared-capture-smoke: windows=4 unique=true hidden-preserved=true shared-gate=true desktop-access=false");
+    println!("native-shared-capture-smoke: windows={} unique=true hidden-preserved=true shared-gate=true desktop-access=false", windows.len());
     Ok(())
 }
 

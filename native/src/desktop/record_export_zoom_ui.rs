@@ -87,7 +87,10 @@ pub(super) fn handle_command(s: &State, id: u16) -> bool {
         }
         ID_ZOOM_DELETE => {
             if let Some(idx) = s.selected_zoom.take() {
-                s.zoom.borrow_mut().remove(idx);
+                let mut plan = s.zoom.borrow_mut();
+                plan.remove(idx);
+                s.selected_zoom
+                    .set(plan.len().checked_sub(1).map(|last| idx.min(last)));
             }
             true
         }
@@ -173,28 +176,15 @@ pub(super) unsafe fn install_subclasses(h: HWND, s: &State) -> Result<()> {
     SetWindowSubclass(pv, Some(preview_input::preview_proc), PREVIEW_SUB, raw).ok()
 }
 
-unsafe fn bar_px(bar: HWND, ms: u32, duration: u32) -> i32 {
-    let mut rc = RECT::default();
-    let _ = GetClientRect(bar, &mut rc);
-    let pad = modal_shell::px(bar, 6);
-    let span = (rc.right - rc.left - pad * 2).max(1) as i64;
-    rc.left + pad + ((i64::from(ms) * span) / i64::from(duration.max(1))) as i32
-}
-
-unsafe fn px_to_ms(bar: HWND, x: i32, duration: u32) -> u32 {
-    segments_ui::px_to_ms(bar, x, duration)
-}
-
 unsafe fn paint_zoom_track(bar: HWND, out_dc: HDC, dialog: HWND, s: &State) {
-    let mut rc = RECT::default();
-    let _ = GetClientRect(bar, &mut rc);
-    let _ = neuro_mini_ui::paint_batch::control(out_dc, rc, |dc| {
+    let axis = seek::Axis::new(bar, s.preview.duration);
+    let rc = axis.rail(bar);
+    let _ = neuro_mini_ui::paint_batch::control(out_dc, axis.bounds, |dc| {
         let t = crate::desktop::strip_theme::current();
         let c = t.colors();
         let ink = neuro_mini_ui::theme::Feedback::Info.ink(t);
-        aa::fill(dc, rc, c.panel);
+        aa::fill(dc, axis.bounds, c.panel);
         aa::rounded(dc, rc, modal_shell::px(bar, 4), c.low, c.line);
-        let dur = s.preview.duration.max(1);
         let font = SendMessageW(dialog, WM_GETFONT, None, None);
         if font.0 != 0 {
             SelectObject(dc, HGDIOBJ(font.0 as _));
@@ -205,8 +195,8 @@ unsafe fn paint_zoom_track(bar: HWND, out_dc: HDC, dialog: HWND, s: &State) {
             |drag| drag.preview(bar, s),
         );
         for (i, seg) in plan.segments().iter().enumerate() {
-            let x0 = bar_px(bar, seg.start_ms, dur);
-            let x1 = bar_px(bar, seg.end_ms, dur).max(x0 + 6);
+            let x0 = axis.px(seg.start_ms);
+            let x1 = axis.px(seg.end_ms).max(x0 + 6);
             let cap_rc = RECT {
                 left: x0,
                 top: rc.top + modal_shell::px(bar, 5),
@@ -232,19 +222,8 @@ unsafe fn paint_zoom_track(bar: HWND, out_dc: HDC, dialog: HWND, s: &State) {
                 );
             }
         }
-        if let ScrubFocus::Playhead(t) = s.focus.get() {
-            let xp = bar_px(bar, t, dur);
-            aa::fill(
-                dc,
-                RECT {
-                    left: xp,
-                    top: rc.top + 1,
-                    right: xp + 1,
-                    bottom: rc.bottom - 1,
-                },
-                c.text,
-            );
-        }
+        let span = range(dialog, s).unwrap_or([0, s.preview.duration]);
+        axis.paint(bar, dc, s, span, false);
         Ok(())
     });
 }
@@ -261,6 +240,9 @@ unsafe extern "system" fn zoom_track_proc(
     let Ok(dialog) = GetParent(bar) else {
         return DefSubclassProc(bar, msg, wp, lp);
     };
+    if seek::message(bar, dialog, s, msg, lp) {
+        return LRESULT(0);
+    }
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
@@ -293,6 +275,9 @@ unsafe extern "system" fn zoom_track_proc(
             if let Some(mut drag) = s.zoom_drag.get() {
                 drag.x = lp.0 as i16 as i32;
                 s.zoom_drag.set(Some(drag));
+                if drag.scrubbing(bar) {
+                    seek::move_to(bar, dialog, s, drag.x);
+                }
                 let _ = InvalidateRect(Some(bar), None, false);
             }
             LRESULT(0)
@@ -316,7 +301,7 @@ unsafe extern "system" fn zoom_track_proc(
             LRESULT(0)
         }
         WM_KEYDOWN if wp.0 == VK_DELETE.0 as usize => {
-            if s.zoom_drag.get().is_none() {
+            if s.zoom_drag.get().is_none() && s.seeking.get().is_none() {
                 handle_command(s, ID_ZOOM_DELETE);
             }
             update(dialog, s);

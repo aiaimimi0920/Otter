@@ -33,8 +33,10 @@ mod tests;
 // The host dispatches drag_input (0x4F62) before procedure_tasks.
 pub(super) const TIMER: usize = 0x4F7A;
 
+// Only the localised stage key crosses onto the card; keep raw OS details off the overlay.
+type Failure = (&'static str, String);
 thread_local! {
-    static JOBS: RefCell<Jobs<(Result<PathBuf, String>, POINT)>> = const { RefCell::new(Jobs::new()) };
+    static JOBS: RefCell<Jobs<(Result<PathBuf, Failure>, POINT)>> = const { RefCell::new(Jobs::new()) };
 }
 struct Pidl(*mut ITEMIDLIST);
 impl Drop for Pidl {
@@ -56,10 +58,10 @@ fn resolve_profile_root() -> Result<PathBuf, String> {
         .map_err(str::to_owned)
 }
 
-unsafe fn warn(hwnd: HWND, anchor: POINT, card: Option<u64>, error: &str) {
+unsafe fn warn(hwnd: HWND, anchor: POINT, card: Option<u64>, reason: &'static str, error: &str) {
     eprintln!("native-silent-quick-save: {error}");
     if let Some(id) = card {
-        finish_card(id, Receipt::SaveFailed);
+        finish_card(id, Receipt::Failed(reason));
         return;
     }
     let _ = silent_capture_toast::show(
@@ -97,13 +99,19 @@ pub(super) unsafe fn start_card(
     let root = match resolve_profile_root() {
         Ok(root) => root,
         Err(err) => {
-            warn(hwnd, anchor, card, &err);
+            warn(hwnd, anchor, card, "qa-notice-folder", &err);
             return;
         }
     };
     let Some(stem) = super::export_naming::render_capture_stem(state, (image.width, image.height))
     else {
-        warn(hwnd, anchor, card, "Cannot render PNG filename");
+        warn(
+            hwnd,
+            anchor,
+            card,
+            "qa-notice-filename",
+            "Cannot render PNG filename",
+        );
         return;
     };
     let launch = JOBS.with_borrow_mut(|jobs| {
@@ -117,7 +125,7 @@ pub(super) unsafe fn start_card(
         )
     });
     if let Err(error) = launch {
-        warn(hwnd, anchor, card, &error);
+        warn(hwnd, anchor, card, "qa-notice-worker", &error);
     } else if let Some(id) = card {
         finish_card(id, Receipt::Saving(ticket));
     }
@@ -128,23 +136,30 @@ fn save_to_profile(
     stem: String,
     image: Image,
     stop: &AtomicBool,
-) -> Result<PathBuf, String> {
-    let io_error = |e: std::io::Error| e.to_string();
+) -> Result<PathBuf, Failure> {
+    let io_error = |e: std::io::Error| ("qa-notice-write", e.to_string());
     if stop.load(Ordering::Acquire) {
-        return Err("Quick-save cancelled".into());
+        return Err(("qa-notice-cancelled", "Quick-save cancelled".into()));
     }
     let directory = root.join("saved");
     for path in [&root, &directory] {
-        crate::profile_directory::validate(path).map_err(|e| e.to_string())?;
+        crate::profile_directory::validate(path)
+            .map_err(|e| ("qa-notice-folder", e.to_string()))?;
     }
-    let pins = crate::profile_directory::pin(&directory).map_err(io_error)?;
+    let pins = crate::profile_directory::pin(&directory)
+        .map_err(|e| ("qa-notice-folder", e.to_string()))?;
     for path in [&root, &directory] {
-        crate::profile_directory::validate(path).map_err(|e| e.to_string())?;
+        crate::profile_directory::validate(path)
+            .map_err(|e| ("qa-notice-folder", e.to_string()))?;
     }
-    let mark = super::export_job::ExportPreference::load(Some(&root))?.mark;
-    let raw = super::export::png_raw(&image, stop).map_err(|e| e.to_string())?;
+    let mark = super::export_job::ExportPreference::load(Some(&root))
+        .map_err(|e| ("qa-notice-settings", e.to_string()))?
+        .mark;
+    let raw =
+        super::export::png_raw(&image, stop).map_err(|e| ("qa-notice-encode", e.to_string()))?;
     drop(image);
-    let png = super::export::watermark::disk_png_with(raw, &mark, &Default::default(), stop)?;
+    let png = super::export::watermark::disk_png_with(raw, &mark, &Default::default(), stop)
+        .map_err(|e| ("qa-notice-watermark", e.to_string()))?;
     let stage = super::export_image_autosave::archive_file::Staged::new(
         pins.last().expect("profile pins include saved directory"),
     )
@@ -160,7 +175,12 @@ pub(super) unsafe fn poll(hwnd: HWND, _state: &State) {
     let Some((_, result)) = JOBS.with_borrow_mut(|jobs| jobs.take_result(hwnd, TIMER)) else {
         return;
     };
-    let (result, anchor) = result.unwrap_or_else(|err| (Err(err), silent_capture_toast::cursor()));
+    let (result, anchor) = result.unwrap_or_else(|err| {
+        (
+            Err(("qa-notice-worker", err)),
+            silent_capture_toast::cursor(),
+        )
+    });
     match result {
         Ok(path) => {
             if let Some(id) = card {
@@ -182,7 +202,7 @@ pub(super) unsafe fn poll(hwnd: HWND, _state: &State) {
                 Some(2000),
             );
         }
-        Err(err) => warn(hwnd, anchor, card, &err),
+        Err((reason, err)) => warn(hwnd, anchor, card, reason, &err),
     }
 }
 
@@ -244,4 +264,26 @@ pub(super) fn shutdown() {
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 fn test_wait_finished() {
     silent_capture_job::wait_finished(|| JOBS.with_borrow(Jobs::pending));
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[test]
+fn quick_save_distinguishes_cancellation_from_an_invalid_folder_before_encoding() {
+    // The test executable is a file, never a profile. No settings, directory or PNG is created.
+    let root = std::env::current_exe().unwrap();
+    for (cancel, reason) in [(true, "qa-notice-cancelled"), (false, "qa-notice-folder")] {
+        let image = Image {
+            width: 1,
+            height: 1,
+            pixels: vec![255; 4].into(),
+        };
+        let result = save_to_profile(
+            root.clone(),
+            "fixture".into(),
+            image,
+            &AtomicBool::new(cancel),
+        );
+        assert_eq!(result.unwrap_err().0, reason);
+        assert!(root.is_file());
+    }
 }

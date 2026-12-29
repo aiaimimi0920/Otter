@@ -412,7 +412,6 @@ mod text_input;
 mod text_pin_builder;
 mod tool_commands;
 mod tool_panel;
-mod tool_panel_actions;
 mod tool_panel_availability;
 mod transform_handle_layout;
 mod transform_mode;

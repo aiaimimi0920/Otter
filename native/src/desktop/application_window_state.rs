@@ -4,18 +4,10 @@ impl Application {
     pub(super) unsafe fn add_window(&mut self, visible: bool) -> Result<()> {
         self.add_state(State::new(None, false)?, visible)
     }
-    pub(super) unsafe fn add_state(&mut self, state: State, visible: bool) -> Result<()> {
-        self.add_state_inner(state, visible, true)
-    }
     pub(super) unsafe fn add_empty_resident_state(&mut self, state: State) -> Result<()> {
-        self.add_state_inner(state, false, false)
+        self.add_state(state, false)
     }
-    unsafe fn add_state_inner(
-        &mut self,
-        state: State,
-        visible: bool,
-        eager_panel_controls: bool,
-    ) -> Result<()> {
+    pub(super) unsafe fn add_state(&mut self, state: State, visible: bool) -> Result<()> {
         if self.documents.len() >= crate::workspace::MAX_UNITS {
             return Err(Error::new(
                 E_OUTOFMEMORY,
@@ -25,12 +17,7 @@ impl Application {
         self.documents
             .try_reserve(1)
             .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot allocate document owner"))?;
-        let document = if eager_panel_controls {
-            self.prepare_window(state, visible)?
-        } else {
-            let state = self.bind_window_state(state);
-            DocumentWindow::create_empty_host(self.instance, state)?
-        };
+        let document = self.prepare_window(state, visible)?;
         self.workspace
             .add_units([document.state.unit_id.clone()])
             .map_err(|error| {
@@ -42,7 +29,9 @@ impl Application {
         self.sync_capture_windows();
         if visible {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-            let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
+            if !panel.is_invalid() {
+                let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
+            }
         }
         Ok(())
     }
@@ -193,7 +182,9 @@ impl Application {
         let state = self.bind_window_state(state);
         let document = DocumentWindow::create(self.instance, state, false)?;
         if observe {
-            crate::desktop::tool_panel::prepare(document.panel.0, &document.state)?;
+            if !document.panel.0.is_invalid() {
+                crate::desktop::tool_panel::prepare(document.panel.0, &document.state)?;
+            }
             document.observe_priority()?;
         }
         Ok(document)

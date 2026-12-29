@@ -377,20 +377,29 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
                 let n = GetWindowTextW(notice, &mut buf);
                 String::from_utf16_lossy(&buf[..n as usize])
             };
-            for (outcome, label, copied) in [
+            for (outcome, label, sequence, copied) in [
                 (
                     Ok(None),
                     crate::ui_text::text("qa-notice-empty").to_owned(),
+                    20,
                     false,
                 ),
                 (
                     Err(NativeOcrError::NoLanguagePack),
                     crate::ui_text::text("qa-notice-no-pack").to_owned(),
+                    20,
+                    false,
+                ),
+                (
+                    Ok(Some("private".into())),
+                    crate::ui_text::text("qa-notice-ocr-not-copied").to_owned(),
+                    21,
                     false,
                 ),
                 (
                     Ok(Some("private".into())),
                     crate::ui_text::format1("qa-notice-ocr-done", "count", "7"),
+                    20,
                     true,
                 ),
             ] {
@@ -407,7 +416,7 @@ fn silent_ocr_separates_offline_empty_and_runtime_failure_while_preserving_clipb
                     );
                     assert!(title().contains(crate::ui_text::text("qa-notice-recognizing")));
                     test_wait_finished();
-                    poll_with_sequence(doc.window.0, || 20);
+                    poll_with_sequence(doc.window.0, || sequence);
                 });
                 assert_eq!(writes.len(), usize::from(copied));
                 if copied {
@@ -461,7 +470,10 @@ fn silent_ocr_rejects_later_external_copy_without_losing_pin_fallback() {
             Snapshot::parse(&serde_json::to_vec(&data).unwrap()).unwrap(),
         ));
         let doc = DocumentWindow::create(instance, state, false).unwrap();
-        for (expected, actual) in [(41, 42), (0, 0)] {
+        for (expected, actual, reason) in [
+            (41, 42, "toast-ocr-clipboard-changed"),
+            (0, 0, "toast-ocr-copy-failed"),
+        ] {
             let (id, server) = serve_ocr_bands(data.clone(), vec![Ok("old OCR result")], false);
             let writes = capture_extension_copy(|| {
                 start_with_sequence(
@@ -481,6 +493,10 @@ fn silent_ocr_rejects_later_external_copy_without_losing_pin_fallback() {
                 "clipboard sequence {expected} -> {actual}"
             );
             assert_eq!(silent_capture_toast::test_snapshot().1, Tone::Warning);
+            assert_eq!(
+                silent_capture_toast::test_title(),
+                crate::ui_text::text(reason)
+            );
             assert!(silent_capture_toast::pin_staged(doc.window.0, &doc.state));
             let pins = doc.state.new_pin.borrow_mut().take().unwrap();
             assert_eq!(pins.len(), 1);

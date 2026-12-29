@@ -165,7 +165,6 @@ impl Application {
                 == Some(&doc.state.unit_id)
             {
                 let _ = ShowWindow(doc.window.0, SW_SHOWNOACTIVATE);
-                let _ = ShowWindow(doc.panel.0, SW_SHOWNOACTIVATE);
             }
         }
         Ok(())

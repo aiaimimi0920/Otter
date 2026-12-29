@@ -13,6 +13,33 @@ pub(super) unsafe fn hidden_document(instance: HINSTANCE) -> Result<DocumentWind
     DocumentWindow::create(instance, State::new(None, false)?, false)
 }
 
+// Hidden fixtures and pasted pins have no optional settings/parameter windows.
+// Validate each registered owner, not a fixed two-HWND multiplier per document.
+pub(super) unsafe fn capture_owners_match(app: &Application) -> bool {
+    let mut expected: Vec<_> = app
+        .chrome
+        .handles()
+        .into_iter()
+        .filter(|h| !h.is_invalid())
+        .collect();
+    for doc in &app.documents {
+        let panel = doc.state.tool_panel.get();
+        if !doc.is_alive() || panel != doc.panel.0 {
+            return false;
+        }
+        expected.push(doc.window.0);
+        if doc.state.canvas.borrow().pinned {
+            if !neuro_mini_ui::is_toolbar(panel) {
+                return false;
+            }
+            expected.push(panel);
+        } else if !panel.is_invalid() {
+            return false;
+        }
+    }
+    *app.capture_windows.borrow() == expected
+}
+
 pub(in crate::desktop) unsafe fn run(
     instance: HINSTANCE,
     shader: crate::desktop::startup_entry::shader::Loaded,
@@ -43,6 +70,11 @@ pub(in crate::desktop) unsafe fn run(
     })?;
     timed("frozen-menu", || super::frozen_menu::smoke::run(instance))?;
     timed("groups", || super::groups_smoke::run(instance))?;
+    workspace_lifecycle(instance)
+}
+
+#[inline(never)]
+unsafe fn workspace_lifecycle(instance: HINSTANCE) -> Result<()> {
     let first = hidden_document(instance)?;
     let mut app = Application::new(instance, first);
     timed("save-context", || super::save_context::verify(&mut app))?;
@@ -175,21 +207,9 @@ pub(in crate::desktop) unsafe fn run(
             "Closing document did not retire execution request",
         ));
     }
-    // Visible paste creates shared chrome; closing its host removes only that document, not HWNDs still owned by the workspace.
-    let expected_capture: Vec<_> = app
-        .chrome
-        .handles()
-        .into_iter()
-        .chain(
-            app.documents
-                .iter()
-                .flat_map(|doc| [doc.window.0, doc.panel.0]),
-        )
-        .filter(|hwnd| !hwnd.is_invalid())
-        .collect();
+    // Closing the paste host must preserve shared chrome.
     if app.documents.len() != 1
-        || !app.documents[0].is_alive()
-        || *app.capture_windows.borrow() != expected_capture
+        || !capture_owners_match(&app)
         || app.workspace.units().len() != 1
         || !app.workspace.links().is_empty()
         || app.workspace.group_of(&original_id).is_some()

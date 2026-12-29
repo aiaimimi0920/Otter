@@ -77,7 +77,7 @@ fn whiteboard_capture_pin_button_names_the_actual_action_in_both_languages() {
     let _restore = RestoreLanguage(ui_text::current_language());
     for (language, expected) in [
         (DisplayLanguage::English, "Capture screen as pin"),
-        (DisplayLanguage::SimplifiedChinese, "截屏并创建钉图"),
+        (DisplayLanguage::SimplifiedChinese, "截屏并创建贴图"),
     ] {
         ui_text::set_language(language);
         let label = |show| {
@@ -196,6 +196,115 @@ fn interrupted_pointer_gestures_discard_drafts_without_undoing_committed_ink() {
             let board = state.board.borrow();
             assert!(stamp.matches(board.editor()), "cancel message {cancel:#x}");
         }
+    });
+}
+
+#[test]
+fn board_clear_roundtrips_all_strokes_through_canvas_and_strip_shortcuts() {
+    use crate::desktop::overlay_board::ID_CLEAR;
+
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        let bounds = RECT {
+            left: 0,
+            top: 0,
+            right: 240,
+            bottom: 160,
+        };
+        let session =
+            OverlayWindowSession::spawn(HWND::default(), bounds, true, true, true).unwrap();
+        let hwnd = session.canvas_hwnd();
+        let panel = session.state.strip.borrow().as_ref().unwrap().panel;
+        let button = |id: u16| GetDlgItem(Some(panel), i32::from(id)).unwrap();
+        let enabled = |id| IsWindowEnabled(button(id)).as_bool();
+        let send = |msg, flags, lp| {
+            SendMessageW(hwnd, msg, Some(WPARAM(flags)), Some(LPARAM(lp)));
+        };
+        let ink = || {
+            session
+                .state
+                .board
+                .borrow()
+                .editor()
+                .elements()
+                .iter()
+                .map(|s| (s.annotation_id().to_owned(), s.points.clone(), s.style()))
+                .collect::<Vec<_>>()
+        };
+        for y in [25isize, 60] {
+            send(WM_LBUTTONDOWN, 1, 30 | (y << 16));
+            send(WM_LBUTTONUP, 0, 80 | (y << 16));
+        }
+        let before = ink();
+        let style = session.state.board.borrow().editor().style();
+        assert_eq!(before.len(), 2);
+        assert!(enabled(ID_CLEAR));
+
+        // A queued button command must discard a new draft, not include it in undo.
+        SendMessageW(button(ID_CLEAR), BM_CLICK, None, None);
+        let mut msg = MSG::default();
+        while PeekMessageW(
+            &mut msg,
+            Some(hwnd),
+            STRIP_EXEC_MSG,
+            STRIP_EXEC_MSG,
+            PM_REMOVE,
+        )
+        .as_bool()
+        {
+            if msg.wParam.0 == usize::from(ID_CLEAR) {
+                break;
+            }
+            DispatchMessageW(&msg);
+        }
+        assert_eq!(msg.wParam.0, usize::from(ID_CLEAR));
+        send(WM_LBUTTONDOWN, 1, 30 | (90 << 16));
+        assert!(session.state.board.borrow().editor().draft().is_some());
+        DispatchMessageW(&msg);
+        send(WM_LBUTTONUP, 0, 80 | (90 << 16));
+        assert!(session.state.board.borrow().editor().draft().is_none());
+        assert!(ink().is_empty());
+        assert!(!enabled(ID_CLEAR));
+        assert!(enabled(0x1007));
+        assert!(!enabled(0x1008));
+        send(STRIP_EXEC_MSG, usize::from(ID_CLEAR), 0); // stale repeat
+
+        // Simulate modifiers on the private desktop thread only, never the user's keyboard.
+        struct Keys([u8; 256]);
+        impl Drop for Keys {
+            fn drop(&mut self) {
+                unsafe { SetKeyboardState(&self.0).unwrap() };
+            }
+        }
+        let key = |vk: u8, ctrl| {
+            let mut original = [0; 256];
+            GetKeyboardState(&mut original).unwrap();
+            let _restore = Keys(original);
+            let mut held = [0; 256];
+            if ctrl {
+                held[VK_CONTROL.0 as usize] = 0x80;
+            }
+            SetKeyboardState(&held).unwrap();
+            send(WM_KEYDOWN, usize::from(vk), 0);
+        };
+        key(b'Z', false);
+        assert!(ink().is_empty());
+        key(b'Z', true);
+        assert_eq!(ink(), before);
+        assert!(enabled(ID_CLEAR) && enabled(0x1008));
+        key(b'Y', true);
+        assert!(ink().is_empty());
+        assert_eq!(session.state.board.borrow().editor().style(), style);
+
+        // The outer loop also forwards shortcuts when focus is on the strip.
+        assert!(session.dispatch_global_key(usize::from(b'Z'), true));
+        assert_eq!(ink(), before);
+        assert!(session.dispatch_global_key(usize::from(b'Z'), true));
+        assert_eq!(ink(), before[..1]);
+        assert!(session.dispatch_global_key(usize::from(b'Y'), true));
+        assert_eq!(ink(), before);
+        assert!(session.dispatch_global_key(usize::from(b'Y'), true));
+        assert!(ink().is_empty());
     });
 }
 

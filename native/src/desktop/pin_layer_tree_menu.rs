@@ -8,9 +8,7 @@ use windows::{
         Foundation::{HWND, POINT, RECT},
         UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{
-                GetActiveWindow, GetCapture, GetFocus, SetActiveWindow, SetFocus,
-            },
+            Input::KeyboardAndMouse::{GetCapture, GetFocus, SetFocus},
             WindowsAndMessaging::*,
         },
     },
@@ -33,16 +31,11 @@ pub(super) unsafe fn active_state<'a>(host: &TreeHost) -> Option<&'a State> {
     state.lifetime.owns(owner).then_some(state)
 }
 
-pub(super) unsafe fn focus_owner(host: &TreeHost) {
-    if active_state(host).is_none() {
-        return;
-    }
-    let owner = host.owner.get();
-    if GetActiveWindow() != owner {
-        let _ = SetActiveWindow(owner);
-    }
-    if GetFocus() != owner {
-        let _ = SetFocus(Some(owner));
+pub(super) unsafe fn focus_tree(hwnd: HWND, host: &TreeHost) {
+    // The pin handles F2 and Delete as canvas commands. Leave keyboard focus
+    // on the actual tree until the user deliberately returns to the canvas.
+    if active_state(host).is_some() && GetFocus() != hwnd && IsWindowVisible(hwnd).as_bool() {
+        let _ = SetFocus(Some(hwnd));
     }
 }
 
@@ -87,6 +80,9 @@ pub(super) unsafe fn show_context_menu(hwnd: HWND, host: &TreeHost, screen_pt: P
         menu_items(avail)
             .and_then(|items| crate::native_menu::cascade::track_slim(owner, items, screen_pt))
     };
+    if IsWindow(Some(hwnd)).as_bool() {
+        focus_tree(hwnd, host);
+    }
     match command {
         Ok(Some(cmd))
             if IsWindow(Some(hwnd)).as_bool()
@@ -204,10 +200,7 @@ pub(in crate::desktop) unsafe fn dispatch_menu_command_for_test(tree: HWND, cmd:
     }
 }
 
-pub(super) unsafe fn handle_non_row_click(host: &TreeHost, hit: Option<HitPart>, is_down: bool) {
-    if !is_down {
-        return;
-    }
+pub(super) unsafe fn handle_non_row_click(host: &TreeHost, hit: Option<HitPart>) {
     let Some(state) = active_state(host) else {
         return;
     };

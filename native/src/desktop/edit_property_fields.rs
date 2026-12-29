@@ -35,17 +35,8 @@ pub(in crate::desktop) fn view(c: &Canvas) -> Option<View> {
     };
     let (tool, style) = if let Some(index) = selected {
         let s = &c.editor.elements()[index];
-        if !s.tool.spotlight()
-            && !matches!(
-                s.tool,
-                Tool::Text
-                    | Tool::Serial
-                    | Tool::Line
-                    | Tool::Arrow
-                    | Tool::Bezier
-                    | Tool::Magnifier
-            )
-        {
+        // Inpaint controls configure a future raster operation, not its committed pixels.
+        if matches!(s.tool, Tool::MagicEraser | Tool::Simplify | Tool::Eraser) {
             return None;
         }
         (s.tool, s.style())
@@ -86,6 +77,7 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
     };
     let style = v.style;
     let tool = v.tool;
+    let selected = v.selected.map(|i| &c.editor.elements()[i]);
     let profiles = &c.tool_profiles;
     let stroke = || {
         color(
@@ -105,19 +97,11 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
             false,
         )
     };
-    let width = || number(WIDTH, "edit-line-width", style.width(), 0, 999);
-    let dash = || {
-        action(
-            DASH,
-            "edit-line-style",
-            match style.dash() {
-                crate::stroke_style::DashPattern::Solid => "━",
-                crate::stroke_style::DashPattern::Dash => "╌",
-                _ => "┄",
-            },
-            false,
-        )
+    let width = |label| {
+        let (min, max) = crate::desktop::numeric_style::Kind::width(tool).bounds();
+        number(WIDTH, label, style.width(), min as i32, max as i32)
     };
+    let opacity = || number(OPACITY, "common-opacity", style.opacity() * 100., 0, 100);
     let mut result = match tool {
         Tool::Magnifier => {
             let lens = v
@@ -186,7 +170,7 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
         | Tool::Ellipse
         | Tool::Triangle
         | Tool::Polygon => {
-            let mut f = vec![fill(), stroke(), width()];
+            let mut f = vec![fill(), stroke(), width("edit-line-width")];
             if tool != Tool::Ellipse {
                 f.push(number(
                     RADIUS,
@@ -196,8 +180,11 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                     999,
                 ));
             }
-            f.push(dash());
-            if crate::shape_options::ShapeOptions::supports_ratio(tool) {
+            f.push(dash::field(style.dash()));
+            // Constraints and step size are drawing gestures, not properties of an existing shape.
+            if selected.is_some() {
+                f.push(opacity());
+            } else if crate::shape_options::ShapeOptions::supports_ratio(tool) {
                 f.push(field(
                     RATIO,
                     "edit-aspect-ratio",
@@ -221,23 +208,27 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                     profiles.shapes.lock_aspect,
                 ));
             }
-            f.push(number(
-                STEP,
-                "edit-step",
-                profiles.shapes.step() as f32,
-                0,
-                999,
-            ));
+            if selected.is_none() {
+                f.push(number(
+                    STEP,
+                    "edit-step",
+                    profiles.shapes.step() as f32,
+                    0,
+                    999,
+                ));
+            }
             if tool == Tool::Polygon {
                 f.push(number(SIDES, "edit-sides", style.sides() as f32, 3, 12));
             }
             f
         }
+        // Polyline is rendered as a continuous sampled path, without a dash pattern or arrow.
+        Tool::Polyline if selected.is_some() => vec![stroke(), width("edit-line-width"), opacity()],
         Tool::Line | Tool::Arrow | Tool::Bezier | Tool::Polyline => {
             let mut f = vec![
                 stroke(),
-                width(),
-                dash(),
+                width("edit-line-width"),
+                dash::field(style.dash()),
                 action(
                     ARROW,
                     "edit-arrow",
@@ -245,7 +236,9 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                     tool == Tool::Arrow || style.arrow(),
                 ),
             ];
-            if v.selected.is_none() && matches!(tool, Tool::Line | Tool::Arrow) {
+            if selected.is_some() {
+                f.push(opacity());
+            } else if matches!(tool, Tool::Line | Tool::Arrow) {
                 f.push(action(
                     ANGLE,
                     "edit-angle-snap",
@@ -264,16 +257,15 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                     style.paint_alpha().stroke(),
                     false,
                 ),
-                number(WIDTH, "edit-width", style.width(), 1, 999),
+                width("edit-width"),
             ];
-            if tool != Tool::Highlighter {
-                f.push(number(
-                    OPACITY,
-                    "common-opacity",
-                    style.opacity() * 100.0,
-                    0,
-                    100,
-                ));
+            if tool != Tool::Highlighter || selected.is_some() {
+                f.push(opacity());
+            }
+            // Smoothing is baked into points at commit. Only ordinary brush paths support dashes.
+            if selected.is_some() && tool == Tool::Brush {
+                f.push(dash::field(style.dash()));
+            } else if selected.is_none() && tool != Tool::Highlighter {
                 f.push(number(
                     SMOOTH,
                     "edit-smoothing",
@@ -287,7 +279,10 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                     GLOW,
                     "edit-highlighter",
                     "",
-                    profiles.brush_highlighter_enabled(),
+                    selected.map_or_else(
+                        || profiles.brush_highlighter_enabled(),
+                        |s| s.tool == Tool::Highlighter,
+                    ),
                 ));
             }
             f
@@ -389,26 +384,41 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
             f
         }
         Tool::Mosaic | Tool::Blur => {
-            let shape = action(EFFECT_RECT, "edit-rect-mask", "", profiles.effect_rect);
-            let brush = number(WIDTH, "edit-brush-size", style.width(), 4, 200);
+            let mut f = Vec::with_capacity(3);
+            if selected.is_none() {
+                f.push(action(
+                    EFFECT_RECT,
+                    "edit-rect-mask",
+                    "",
+                    profiles.effect_rect,
+                ));
+            }
+            // Rectangular redactions keep their four corners; brush width cannot change their footprint.
+            if !selected.is_some_and(|s| s.effect_rect) {
+                f.push(width("edit-brush-size"));
+            }
             let solid = style.solid_mask();
             let parameter = if tool == Tool::Blur {
-                number(
-                    STRENGTH,
-                    "edit-blur-strength",
-                    profiles.blur_strength(),
-                    2,
-                    64,
-                )
+                let (strength, min) = match selected {
+                    Some(s) => {
+                        let Some(image) = s.blur.as_ref() else {
+                            return f;
+                        };
+                        (image.strength(), 1)
+                    }
+                    None => (profiles.blur_strength(), 2),
+                };
+                number(STRENGTH, "edit-blur-strength", strength, min, 64)
             } else if solid.is_some() {
                 color(SOLID_COLOR, "edit-solid-color", solid, 1., false)
             } else {
                 number(CELL, "edit-mosaic-cell", style.mosaic_cell(), 2, 64)
             };
-            vec![shape, brush, parameter]
+            f.push(parameter);
+            f
         }
         Tool::Eraser => vec![
-            number(WIDTH, "edit-eraser-size", style.width(), 4, 96),
+            width("edit-eraser-size"),
             action(
                 ONLY_MARKS,
                 "edit-erase-annotations",
@@ -427,3 +437,7 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
     }
     result
 }
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
+#[path = "edit_property_selection_tests.rs"]
+mod selection_tests;

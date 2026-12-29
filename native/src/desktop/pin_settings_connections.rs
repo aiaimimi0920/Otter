@@ -4,6 +4,7 @@ use super::super::device_authorization_ui::{
     settings::{self, Section},
 };
 use super::*;
+use crate::projection_edit::{workspace::Role, Mode};
 #[path = "pin_settings_connection_fields.rs"]
 mod projection_fields;
 #[path = "pin_settings_targets.rs"]
@@ -15,6 +16,7 @@ mod tests;
 pub(super) struct Session {
     pub receive: bool,
     pub snapshot_mode: bool,
+    receive_flow: Option<(DocumentStamp, Mode)>,
     snapshot: Option<settings::Snapshot>,
     fields: Vec<Vec<(Field, bool)>>,
     targets: Option<target_list::Popup>,
@@ -22,7 +24,7 @@ pub(super) struct Session {
 const LOOM: u16 = 201;
 const SEND: u16 = 202;
 const RECEIVE: u16 = 203;
-const FLOW: u16 = 204;
+const CONFLICT: u16 = 221;
 const SNAPSHOT: u16 = 212;
 const ONE_WAY: u16 = 205;
 const TWO_WAY: u16 = 206;
@@ -31,6 +33,41 @@ const DEVICES: u16 = 208;
 const GROUPS: u16 = 209;
 const COPY: u16 = 210;
 const UNLINK: u16 = 211;
+
+impl Session {
+    // Receiver preference is local to this pin, not an instruction to change the
+    // source's mode. A refreshed collaboration owner can still be the same editor.
+    fn receive_mode(&self, state: &State) -> Mode {
+        if let Some((stamp, mode)) = &self.receive_flow {
+            if stamp.same_document(&state.canvas.borrow().editor) {
+                return *mode;
+            }
+        }
+        state
+            .projection_edit
+            .borrow()
+            .as_ref()
+            .map(|owner| owner.authoritative())
+            .filter(|snapshot| snapshot.role() == Role::Receiver)
+            .map_or(Mode::OneWay, |snapshot| snapshot.document().mode())
+    }
+}
+
+impl State {
+    pub(in crate::desktop) fn choose_receive_flow(&self, mode: Mode) {
+        let stamp = self.canvas.borrow().editor.document_stamp();
+        self.pin_settings.borrow_mut().connections.receive_flow = Some((stamp, mode));
+    }
+
+    // This may narrow automatic writes, never grant them. Explicit recovery,
+    // conflict resolution and incoming reads retain their own admission checks.
+    pub(in crate::desktop) fn wants_automatic_return(&self) -> bool {
+        self.pin_settings
+            .try_borrow()
+            .is_ok_and(|s| s.connections.receive_mode(self) == Mode::TwoWay)
+    }
+}
+
 pub(super) enum ReceiveSource {
     Lan(std::sync::Arc<crate::projection_delivery::journal::Ticket>),
     Account(crate::projection_account::scene::Binding),
@@ -127,12 +164,8 @@ pub(super) unsafe fn refresh(state: &State, session: &mut super::Session) -> Res
     if state.projection_edit.borrow().is_some() {
         session.connections.snapshot_mode = false
     }
-    let projection = projection_fields::fields_mode(
-        state,
-        session.connections.receive,
-        session.connections.snapshot_mode,
-    )?;
     let c = &mut session.connections;
+    let projection = projection_fields::fields_mode(state, c, c.receive)?;
     if !projection_fields::same_commands(&c.fields, &projection.sections)
         || !c.snapshot.as_ref().is_some_and(|s| s.same_inputs(state))
     {
@@ -163,9 +196,6 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<bool
     if !current(state, id) {
         return Ok(true);
     }
-    if id == FLOW {
-        return Ok(true);
-    }
     if id == SNAPSHOT {
         if state.projection_edit.borrow().is_none() {
             state.pin_settings.borrow_mut().connections.snapshot_mode = true;
@@ -174,18 +204,23 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<bool
         return Ok(true);
     }
     if matches!(id, ONE_WAY | TWO_WAY) {
-        state.pin_settings.borrow_mut().connections.snapshot_mode = false;
-        auth::editing::choose_mode(
-            state,
-            if id == ONE_WAY {
-                crate::projection_edit::Mode::OneWay
-            } else {
-                crate::projection_edit::Mode::TwoWay
-            },
-        )?;
+        let mode = if id == ONE_WAY {
+            Mode::OneWay
+        } else {
+            Mode::TwoWay
+        };
+        if state.pin_settings.borrow().connections.receive {
+            state.choose_receive_flow(mode);
+        } else {
+            auth::editing::choose_mode(state, mode)?;
+            state.pin_settings.borrow_mut().connections.snapshot_mode = false;
+        }
         return Ok(true);
     }
     if id == 227 || id == 228 {
+        if state.authorization.borrow().sender.retry.as_ref() != Some(&state.unit_id) {
+            return Ok(true);
+        }
         auth::execute(
             owner,
             state,
@@ -212,7 +247,16 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<bool
         return Ok(true);
     }
     if matches!(id, 222 | 223) {
-        let receive = state.pin_settings.borrow().connections.receive;
+        // The previous frame may still admit a queued click. Invitations create
+        // ongoing projections, never a one-time snapshot to a fixed target.
+        let receive = {
+            let session = state.pin_settings.borrow();
+            let c = &session.connections;
+            if !c.receive && c.snapshot_mode {
+                return Ok(true);
+            }
+            c.receive
+        };
         auth::share::show(owner, state, receive, id == 222)?;
         return Ok(true);
     }
@@ -267,24 +311,20 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<bool
     }
     let section = match id {
         LOOM => Section::Loom,
-        FLOW | ONE_WAY | TWO_WAY => Section::Flow,
+        CONFLICT => Section::Conflict,
         POLICY => Section::Policy,
         DEVICES => Section::Devices,
         GROUPS => Section::Groups,
         UNLINK => Section::Receive,
         _ => return Ok(true),
     };
-    let command = match id {
-        ONE_WAY => Some(auth::editing::ONE_WAY),
-        TWO_WAY => Some(auth::editing::TWO_WAY),
-        UNLINK => unlink(state),
-        _ => None,
-    };
-    if let Some(command) = command {
-        super::super::tool_panel::popup::preserve(state, || {
-            settings::choose_with(owner, state, section, |_| Ok(Some(command)))
-        })?;
-    } else if id != UNLINK {
+    if id == UNLINK {
+        if let Some(command) = unlink(state) {
+            super::super::tool_panel::popup::preserve(state, || {
+                settings::choose_with(owner, state, section, |_| Ok(Some(command)))
+            })?;
+        }
+    } else {
         let panel = state.pin_settings.borrow().panel.clone();
         if let Some(anchor) = panel.and_then(|p| p.anchor(id)) {
             super::super::tool_panel::popup::preserve(state, || {

@@ -12,14 +12,14 @@ fn device_connection_does_not_supply_or_hide_local_commands() {
     let state = State::new(None, false).unwrap();
     let projected = || {
         let fields = unsafe { projection_fields::fields(&state, false) }.unwrap();
-        assert_eq!(fields.len(), 1);
-        let ids: Vec<_> = fields[0].iter().map(|(f, _)| f.id).collect();
+        assert_eq!(fields.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 8]);
+        let ids: Vec<_> = fields.iter().flatten().map(|(f, _)| f.id).collect();
         assert!(!ids.contains(&230));
         assert_eq!(
             ids,
-            [217, 201, 202, 203, 204, 212, 205, 206, 222, 223, 219, 208, 209, 218]
+            [217, 201, 202, 203, 212, 205, 206, 222, 223, 208, 209, 218]
         );
-        let Kind::Label { value, width: 82 } = &fields[0][0].0.kind else {
+        let Kind::Label { value, width: 119 } = &fields[0][0].0.kind else {
             panic!("expected Loom status")
         };
         value.clone()
@@ -80,6 +80,121 @@ fn presentation_labels_do_not_change_command_identity_but_eligibility_does() {
     ));
     assert!(!projection_fields::same_commands(&source, &[]));
 }
+
+#[test]
+fn snapshot_blocks_queued_invitation_commands_before_the_controls_refresh() {
+    unsafe {
+        let state = State::new(None, false).unwrap();
+        state.pin_settings.borrow_mut().open = true;
+        state.authorization.borrow_mut().origin = Some(ORIGIN.into());
+        refresh(&state, &mut state.pin_settings.borrow_mut()).unwrap();
+        assert!(execute(HWND::default(), &state, SNAPSHOT).unwrap());
+        assert!(state.pin_settings.borrow().connections.snapshot_mode);
+        for id in [222, 223] {
+            assert!(current(&state, id), "the old frame still admits {id}");
+            assert!(execute(HWND::default(), &state, id).unwrap());
+            let view = state.authorization.borrow();
+            assert!(view.share.is_none() && view.request.is_none(), "{id}");
+        }
+    }
+}
+
+#[test]
+fn receiver_flow_is_local_to_the_editor_and_stale_origin_cannot_change_it() {
+    unsafe {
+        let state = State::new(None, false).unwrap();
+        let project = || refresh(&state, &mut state.pin_settings.borrow_mut()).unwrap();
+        {
+            let mut s = state.pin_settings.borrow_mut();
+            s.open = true;
+            s.connections.receive = true;
+        }
+        let active = || {
+            let fields = project();
+            fields.sections[2]
+                .iter()
+                .filter_map(|(f, enabled)| {
+                    (*enabled && matches!(f.kind, Kind::Action { active: true, .. }))
+                        .then_some(f.id)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(active(), [ONE_WAY]);
+        execute(HWND::default(), &state, TWO_WAY).unwrap();
+        assert_eq!(active(), [TWO_WAY]);
+        state.authorization.borrow_mut().origin = Some(ORIGIN.into());
+        execute(HWND::default(), &state, ONE_WAY).unwrap();
+        assert_eq!(active(), [TWO_WAY]);
+        execute(HWND::default(), &state, ONE_WAY).unwrap();
+        assert_eq!(active(), [ONE_WAY]);
+        execute(HWND::default(), &state, TWO_WAY).unwrap();
+        assert_eq!(active(), [TWO_WAY]);
+        state.canvas.borrow_mut().editor = Default::default();
+        assert_eq!(active(), [ONE_WAY]);
+        assert!(state.projection_mode.borrow().is_none());
+        assert!(state.authorization.borrow().request.is_none());
+    }
+}
+
+#[test]
+fn receive_policy_changes_badge_and_tooltip_without_replacing_the_square_action() {
+    use crate::projection_receive_policy::Policy;
+    let state = State::new(None, false).unwrap();
+    let mut icons = Vec::new();
+    for (policy, paused, key) in [
+        (Policy::Confirm, false, "pin-policy-confirm"),
+        (Policy::Auto, false, "pin-policy-auto"),
+        (Policy::Reject, false, "pin-policy-reject"),
+        (Policy::Reject, true, "pin-paused"),
+    ] {
+        {
+            let mut view = state.authorization.borrow_mut();
+            view.consent.install(policy);
+            view.consent.install_paused(paused);
+        }
+        let fields = unsafe { projection_fields::fields(&state, true) }.unwrap();
+        let (badge, enabled) = &fields[2][2];
+        assert!(*enabled, "{key}");
+        assert_eq!(badge.id, POLICY);
+        assert_eq!(badge.label, crate::ui_text::text(key));
+        assert!(matches!(&badge.kind, Kind::Action { value, width: 28, .. } if value.is_empty()));
+        let icon = badge.icon.unwrap();
+        assert!(!icons.contains(&icon), "{key}");
+        icons.push(icon);
+    }
+    state.authorization.borrow_mut().consent.begin_save();
+    let fields = unsafe { projection_fields::fields(&state, true) }.unwrap();
+    assert!(!fields[2][2].1);
+    assert!(state.authorization.borrow().request.is_none());
+}
+
+#[test]
+fn target_counts_match_the_current_directory_not_its_delivery_receipts() {
+    use crate::projection_delivery::targets::{tests::body, Directory};
+    let state = State::new(None, false).unwrap();
+    let directory = Directory::parse(&serde_json::to_vec(&body()).unwrap(), ORIGIN).unwrap();
+    let counts = [
+        directory.targets().len(),
+        directory.groups().map_or(0, |groups| groups.len()),
+        directory.users().len(),
+    ];
+    assert!(counts[0] > 0);
+    state.authorization.borrow_mut().targets.directory = Some(Arc::new(directory));
+    for (origin, expected) in [(ORIGIN, counts), ("https://other.example", [0; 3])] {
+        state.authorization.borrow_mut().origin = Some(origin.into());
+        let fields = unsafe { projection_fields::fields(&state, false) }.unwrap();
+        let row = &fields[2][5..];
+        assert_eq!(row.len(), 3);
+        for ((field, _), count) in row.iter().zip(expected) {
+            assert!(
+                matches!(&field.kind, Kind::Action { value, width: 47, .. } if value == &count.to_string()),
+                "{origin}: {}",
+                field.id
+            );
+        }
+    }
+}
+
 #[test]
 fn source_id_uses_current_unit_and_exit_requires_exact_saved_receipt() {
     unsafe {

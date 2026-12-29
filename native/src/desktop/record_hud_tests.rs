@@ -11,15 +11,15 @@ fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
     }
 }
 #[test]
-fn placement_rejects_overlap_and_uses_signed_physical_bounds() {
+fn placement_prefers_top_then_bottom_and_clamps_signed_physical_bounds() {
     let b = rect(-1600, -900, 0, 0);
     for (r, p) in [
-        (rect(-1500, -800, -100, -200), Some((-1500, -860))),
-        (rect(-1500, -900, -100, -100), Some((-1500, -100))),
-        (rect(-1000, -900, -800, 0), Some((-1400, -900))),
-        (b, None),
+        (rect(-1500, -800, -100, -200), (-1500, -860, false)),
+        (rect(-1500, -900, -100, -100), (-1500, -100, true)),
+        (rect(-1000, -900, -800, 0), (-1000, -60, true)),
+        (b, (-1600, -60, true)),
     ] {
-        assert_eq!(outside(r, b, 400, 60), p);
+        assert_eq!(layout::anchor(r, b, 400, 60, 0), p);
     }
 }
 #[test]
@@ -77,7 +77,7 @@ fn recording_hud_stale_drag_cannot_move_window_or_release_new_capture() {
         };
         for cancel in [WM_CANCELMODE, WM_CAPTURECHANGED] {
             send(WM_LBUTTONDOWN, 2, 4);
-            assert_eq!(GetCapture(), window.0);
+            assert_ne!(GetCapture(), window.0);
             if cancel == WM_CANCELMODE {
                 send(cancel, 0, 0);
                 assert_ne!(GetCapture(), window.0);
@@ -87,7 +87,7 @@ fn recording_hud_stale_drag_cannot_move_window_or_release_new_capture() {
             let before = bounds();
             send(WM_MOUSEMOVE, 140, 120);
             send(WM_LBUTTONUP, 140, 120);
-            assert!(hud.ui.dragging.get().is_none());
+            assert!(GetDlgItem(Some(window.0), 21).is_err());
             assert_eq!(bounds(), before);
             assert_eq!(GetCapture(), other.0);
             ReleaseCapture().unwrap();

@@ -3,6 +3,11 @@ use super::*;
 use crate::desktop::modal_bitmap_fixture::print_with_surface;
 use preferences_layout::EditSlot;
 
+#[path = "preferences_segment_window_tests.rs"]
+mod segments;
+#[path = "preferences_sheet_commit_tests.rs"]
+mod sheets;
+
 // A private desktop may have no foreground window, so sample the real popup
 // before the normal foreground guard can cancel its nested loop.
 thread_local! {
@@ -121,17 +126,23 @@ pub(super) unsafe fn check_beautify_labels(
     print_with_surface(child, &format!("beautify-en-{mode}-{dpi}"), surface);
 }
 
+// ON_OPEN receives the fitted DPI; different requests can fit to the same value.
+thread_local! {
+    static MENU_REQUEST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) unsafe fn check_general(
     hwnd: HWND,
     host: &mut preferences_window::WindowHost,
     client: RECT,
     language: DisplayLanguage,
-    theme: neuro_mini_ui::theme::Graphite,
+    requested: u32,
 ) {
     use super::preferences_dropdown::ON_OPEN;
     let dpi = host.dpi;
     let layout = preferences_geometry::compute_layout(&host.state, client, dpi);
     let anchor = layout.rect_of(Hit::LangSelect).unwrap();
+    MENU_REQUEST.set(requested);
     ON_OPEN.set(Some(sample_dropdown));
     PostMessageW(
         Some(hwnd),
@@ -143,26 +154,79 @@ pub(super) unsafe fn check_general(
     assert!(preferences_selects::run(hwnd, host, Hit::LangSelect, anchor).is_none());
     assert!(ON_OPEN.take().is_none());
     assert_eq!(host.state.draft.general.language, language);
-    // Exercise both scroll limits without moving the desktop cursor.
-    for (step, end) in [(-1i16, true), (1, false)] {
+}
+
+// Drive the real WM_TIMER branch without sleeping or moving the user's cursor.
+unsafe fn wheel_to(
+    hwnd: HWND,
+    host: &mut Box<preferences_window::WindowHost>,
+    delta: i16,
+    target: i32,
+) {
+    let start = host.state.scroll;
+    SendMessageW(
+        hwnd,
+        WM_MOUSEWHEEL,
+        Some(WPARAM((delta as u16 as usize) << 16)),
+        None,
+    );
+    let mut remaining = host.state.scroll.abs_diff(target);
+    if start != target {
+        assert!(
+            remaining > 0 && remaining < start.abs_diff(target),
+            "expected an intermediate frame"
+        );
+    }
+    for _ in 0..32 {
+        if remaining == 0 {
+            break;
+        }
         SendMessageW(
             hwnd,
-            WM_MOUSEWHEEL,
-            Some(WPARAM(((step * 1200) as u16 as usize) << 16)),
+            WM_TIMER,
+            Some(WPARAM(preferences_scroll::TIMER)),
             None,
         );
-        assert_eq!(
-            host.state.scroll,
-            if end {
-                layout.scroll_thumb.unwrap().2
-            } else {
-                0
-            }
-        );
-        if end {
+        let next = host.state.scroll.abs_diff(target);
+        assert!(next < remaining, "scroll stalled on {:?}", host.state.page);
+        remaining = next;
+    }
+    assert_eq!(
+        host.state.scroll, target,
+        "{:?} @ {}",
+        host.state.page, host.dpi
+    );
+}
+
+pub(super) unsafe fn check_scroll_limits(
+    hwnd: HWND,
+    host: &mut Box<preferences_window::WindowHost>,
+    client: RECT,
+    language: DisplayLanguage,
+    theme: neuro_mini_ui::theme::Graphite,
+    requested: u32,
+) {
+    let dpi = host.dpi;
+    let page = host.state.page;
+    let first = preferences_geometry::compute_layout(&host.state, client, dpi);
+    let max = first.scroll_thumb.map_or(0, |(_, _, max)| max);
+    assert_eq!(max == 0, page == Page::General);
+    assert_eq!(host.state.scroll, 0);
+    for (delta, target) in [(i16::MIN, max), (i16::MAX, 0)] {
+        wheel_to(hwnd, host, delta, target);
+        let layout = preferences_geometry::compute_layout(&host.state, client, dpi);
+        for ep in layout.edits {
+            assert_eq!(
+                IsWindowVisible(host.edits[ep.slot as usize]).as_bool(),
+                ep.visible,
+                "{:?} at {target}",
+                ep.slot
+            );
+        }
+        if target > 0 {
             print_with_surface(
                 hwnd,
-                &format!("extras-{language:?}-{theme:?}-{dpi}"),
+                &format!("settings-bottom-{page:?}-{language:?}-{theme:?}-{requested}"),
                 theme.colors().background,
             );
         }
@@ -171,10 +235,11 @@ pub(super) unsafe fn check_general(
 
 fn sample_dropdown(hwnd: HWND, dpi: u32, theme: neuro_mini_ui::theme::Graphite) {
     let language = ui_text::current_language();
+    let requested = MENU_REQUEST.take();
     unsafe {
         print_with_surface(
             hwnd,
-            &format!("menu-{language:?}-{theme:?}-{dpi}"),
+            &format!("menu-{language:?}-{theme:?}-{requested}"),
             theme.colors().panel,
         );
         let (bounds, rgb) = crate::desktop::modal_bitmap_fixture::client_rgb(hwnd);

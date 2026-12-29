@@ -10,16 +10,26 @@ use super::{
 use crate::ui_text::text;
 use windows::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::GetClientRect};
 
-pub(super) unsafe fn paint(hwnd: HWND, state: &PrefsState, dpi: u32) {
+pub(super) unsafe fn paint(hwnd: HWND, state: &PrefsState, dpi: u32, key_hit: Option<Hit>) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
-    paint_to_dc(hwnd, state, dpi, hdc);
+    paint_to_dc(hwnd, state, dpi, key_hit, hdc);
     let _ = EndPaint(hwnd, &ps);
 }
 
-pub(super) unsafe fn paint_to_dc(hwnd: HWND, state: &PrefsState, dpi: u32, hdc: HDC) {
+pub(super) unsafe fn paint_to_dc(
+    hwnd: HWND,
+    state: &PrefsState,
+    dpi: u32,
+    key_hit: Option<Hit>,
+    hdc: HDC,
+) {
     let mut rc = RECT::default();
     let _ = GetClientRect(hwnd, &mut rc);
+    paint_client(rc, state, dpi, key_hit, hdc);
+}
+
+unsafe fn paint_client(rc: RECT, state: &PrefsState, dpi: u32, key_hit: Option<Hit>, hdc: HDC) {
     let (w, h) = ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1));
     let local = RECT {
         left: 0,
@@ -40,6 +50,8 @@ pub(super) unsafe fn paint_to_dc(hwnd: HWND, state: &PrefsState, dpi: u32, hdc: 
         rt.BeginDraw();
         // Canvas & chrome hairlines
         fill_rect(rt, local, SURFACE);
+        fill_rect(rt, lay.header, BAR);
+        fill_rect(rt, lay.footer, BAR);
         draw_line(
             rt,
             0.0,
@@ -117,6 +129,9 @@ pub(super) unsafe fn paint_to_dc(hwnd: HWND, state: &PrefsState, dpi: u32, hdc: 
         if state.page != Page::Shortcuts {
             preferences_paint_tabs::paint_d2d(rt, state, &lay);
         }
+        if let Some(rc) = key_hit.and_then(|hit| lay.rect_of(hit)) {
+            super::preferences_focus::paint_ring(rt, rc, dpi);
+        }
         // Subtle 1px outer border framing the borderless window
         stroke_rr(rt, local, pxf(dpi, 8.0), LINE, pxf(dpi, 1.0));
         let _ = rt.EndDraw(None, None);
@@ -188,3 +203,7 @@ pub(super) unsafe fn paint_to_dc(hwnd: HWND, state: &PrefsState, dpi: u32, hdc: 
     let _ = DeleteObject(HGDIOBJ(bmp.0));
     let _ = DeleteDC(mem);
 }
+
+#[cfg(test)]
+#[path = "preferences_pixels_tests.rs"]
+mod pixels;

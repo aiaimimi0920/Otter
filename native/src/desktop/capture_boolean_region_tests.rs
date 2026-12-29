@@ -56,10 +56,40 @@ fn mid_drag_tab_enters_boolean_mode_resizes_with_locked_hole_adds_island_and_com
             |hwnd| {
                 let s = state(hwnd);
                 assert!(s.dim.get().is_invalid(), "fast path must not create dim");
+                s.hud.install(hwnd).unwrap();
+                let hud = s.hud.get().unwrap();
+                hud.use_boolean_tab();
+                let format = hud.format();
+                keys[VK_SHIFT.0 as usize] = 0x80;
+                SetKeyboardState(&keys).unwrap();
+                key(hwnd, VK_TAB.0);
+                SendMessageW(
+                    hwnd,
+                    WM_KEYDOWN,
+                    Some(WPARAM(VK_TAB.0 as usize)),
+                    Some(LPARAM(1 << 30)),
+                );
+                assert_eq!(hud.format(), format.next());
+                assert!(!s.boolean.borrow().active && !s.done.get());
+                keys[VK_SHIFT.0 as usize] = 0;
+                SetKeyboardState(&keys).unwrap();
                 SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), at(20, 20));
                 SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), at(100, 100));
                 key(hwnd, VK_TAB.0);
+                SendMessageW(
+                    hwnd,
+                    WM_KEYDOWN,
+                    Some(WPARAM(VK_TAB.0 as usize)),
+                    Some(LPARAM(1 << 30)),
+                );
+                assert_eq!(hud.format(), format.next());
                 assert!(s.boolean.borrow().active && !s.done.get());
+                keys[VK_SHIFT.0 as usize] = 0x80;
+                SetKeyboardState(&keys).unwrap();
+                key(hwnd, VK_TAB.0);
+                assert_eq!(hud.format(), format.next().next());
+                keys[VK_SHIFT.0 as usize] = 0;
+                SetKeyboardState(&keys).unwrap();
                 SendMessageW(hwnd, WM_LBUTTONUP, None, at(100, 100));
                 assert!(
                     !s.done.get(),

@@ -1,4 +1,4 @@
-//! DPI-scaled 117 DIP layout and hit-testing for PinSettings Tab 3 (`节点`):
+//! DPI-scaled viewport layout and hit-testing for PinSettings Tab 3 (`节点`):
 //! - Fixed top `3 × 2` pure-icon button grid
 //! - Vertically scrollable 26 DIP single-row property list with front 19 DIP eye toggle column and 3px scrollbar.
 use super::pin_node_inspector_model::{RowControl, TopSlot};
@@ -104,6 +104,78 @@ pub(in crate::desktop) fn row_rect(layout: &Layout, idx: usize, scroll: i32) -> 
         right: layout.list.right,
         bottom: top + layout.row_h,
     }
+}
+
+pub(super) struct TriggerLayout {
+    pub label: RECT,
+    pub button: RECT,
+    pub value: RECT,
+    pub swatch: Option<(RECT, u32)>,
+}
+
+/// GDI and D2D must agree on the same rounded pixel boundaries, even with a scrollbar.
+pub(super) fn trigger_layout(
+    layout: &Layout,
+    r: RECT,
+    control: &RowControl,
+    dpi: u32,
+) -> TriggerLayout {
+    let start = r.left + layout.eye_w;
+    let button = RECT {
+        left: (start + px(42, dpi))
+            .min(r.right - px(78, dpi))
+            .max(start + px(2, dpi)),
+        top: r.top + px(3, dpi),
+        right: r.right - px(3, dpi),
+        bottom: r.bottom - px(3, dpi),
+    };
+    let swatch = if let RowControl::Trigger {
+        swatch: Some(rgb), ..
+    } = control
+    {
+        let size = px(12, dpi);
+        let left = button.left + px(6, dpi);
+        let top = (button.top + button.bottom - size) / 2;
+        Some((
+            RECT {
+                left,
+                top,
+                right: left + size,
+                bottom: top + size,
+            },
+            *rgb,
+        ))
+    } else {
+        None
+    };
+    TriggerLayout {
+        button,
+        label: RECT {
+            left: start + px(1, dpi),
+            right: button.left - px(2, dpi),
+            ..r
+        },
+        value: RECT {
+            left: swatch.map_or(button.left, |(chip, _)| chip.right) + px(4, dpi),
+            right: button.right - px(4, dpi),
+            ..r
+        },
+        swatch,
+    }
+}
+
+pub(super) fn value_split(layout: &Layout, row: RECT, dpi: u32) -> i32 {
+    let left = row.left + layout.eye_w + px(1, dpi);
+    left + ((row.right - left) * 42 / 100).max(px(26, dpi))
+}
+
+/// Open at the visible bottom of the clicked value cell, not the first list row.
+pub(super) fn select_anchor(layout: &Layout, idx: usize, scroll: i32, dpi: u32) -> Option<POINT> {
+    let row = row_rect(layout, idx, scroll);
+    (row.bottom > layout.list.top && row.top < layout.list.bottom).then(|| POINT {
+        x: value_split(layout, row, dpi) + px(2, dpi),
+        y: row.bottom.min(layout.list.bottom),
+    })
 }
 
 pub(in crate::desktop) fn edit_rect(layout: &Layout, idx: usize, scroll: i32, dpi: u32) -> RECT {

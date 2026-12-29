@@ -1,6 +1,7 @@
 //! Buffered owner-drawn modern controls (header, close, segmented pill, toggle switch,
 //! primary/ghost CTA buttons, color swatch, and variable insertion chip) for modals.
 use super::*;
+use neuro_mini_ui::theme::{Face, Interaction, Style as FaceStyle, SIGNAL};
 use windows::{core::w, Win32::UI::Controls::*};
 #[path = "modal_swatch.rs"]
 mod swatch;
@@ -110,15 +111,78 @@ mod header;
 pub(in crate::desktop) use header::{draw_close, draw_header};
 
 pub(in crate::desktop) unsafe fn draw(item: &DRAWITEMSTRUCT, style: Style, bg_hint: u32) {
+    draw_using(item, style, bg_hint, Graphite::style);
+}
+
+pub(in crate::desktop) const EXPORT_INK: u32 = 0x10150e;
+
+// Only export opts in: other modal owners keep the library's palette. Preserve
+// native disabled and focus feedback even when the selected face is recolored.
+fn export_palette(t: Graphite, face: Face, state: Interaction, focused: bool) -> FaceStyle {
+    let mut p = t.style(face, state, focused);
+    if state != Interaction::Disabled {
+        match face {
+            Face::Primary => p.ink = EXPORT_INK,
+            Face::Segment { selected: true } | Face::Switch { on: true }
+                if t == Graphite::Light =>
+            {
+                p.fill = 0x232d21;
+                p.edge = p.fill;
+                p.ink = SIGNAL;
+            }
+            Face::Segment { selected: true } => {
+                p.fill = 0x2b313a;
+                p.edge = p.fill;
+            }
+            _ => {}
+        }
+    }
+    p
+}
+
+pub(in crate::desktop) unsafe fn draw_export(item: &DRAWITEMSTRUCT, style: Style, bg_hint: u32) {
+    draw_using(item, style, bg_hint, export_palette);
+}
+
+type Palette = fn(Graphite, Face, Interaction, bool) -> FaceStyle;
+
+#[cfg(test)]
+#[test]
+fn export_graphite_selection_keeps_focus_and_disabled_feedback() {
+    for (t, fill) in [(Graphite::Light, 0x232d21), (Graphite::Dark, 0x2b313a)] {
+        let face = Face::Segment { selected: true };
+        let p = export_palette(t, face, Interaction::Idle, true);
+        assert_eq!((p.fill, p.ink), (fill, 0xd9ff38));
+        assert!(p.focus.is_some());
+        let disabled = export_palette(t, face, Interaction::Disabled, true);
+        assert_eq!(disabled.ink, t.colors().disabled);
+        assert!(disabled.focus.is_none());
+    }
+    let light = export_palette(
+        Graphite::Light,
+        Face::Switch { on: true },
+        Interaction::Idle,
+        false,
+    );
+    assert_eq!((light.fill, light.ink), (0x232d21, 0xd9ff38));
+}
+
+unsafe fn draw_using(item: &DRAWITEMSTRUCT, style: Style, bg_hint: u32, palette: Palette) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        paint_styled(dc, item, style, bg_hint);
+        paint_styled(dc, item, style, bg_hint, palette);
         Ok(())
     });
 }
 
-unsafe fn paint_styled(dc: HDC, item: &DRAWITEMSTRUCT, style: Style, bg_hint: u32) {
+unsafe fn paint_styled(
+    dc: HDC,
+    item: &DRAWITEMSTRUCT,
+    style: Style,
+    bg_hint: u32,
+    palette: Palette,
+) {
     let rc = item.rcItem;
-    use neuro_mini_ui::theme::{Face, Feedback, Interaction};
+    use neuro_mini_ui::theme::Feedback;
     let theme = theme(item.hwndItem);
     let bg_hint = theme.map_or(bg_hint, |t| t.colors().panel);
     let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
@@ -191,7 +255,7 @@ unsafe fn paint_styled(dc: HDC, item: &DRAWITEMSTRUCT, style: Style, bg_hint: u3
                 bottom: cy + (sw_h + 1) / 2,
             };
             let (t_fill, t_border, knob_rgb) = if let Some(t) = theme {
-                let p = t.style(Face::Switch { on }, state, focused);
+                let p = palette(t, Face::Switch { on }, state, focused);
                 (p.fill, p.focus.map_or(p.edge, |f| f.0), p.ink)
             } else if disabled {
                 (ctrl_bg, BORDER_FIELD, mu)
@@ -385,7 +449,7 @@ unsafe fn paint_styled(dc: HDC, item: &DRAWITEMSTRUCT, style: Style, bg_hint: u3
             }
             _ => Face::Secondary,
         };
-        let p = t.style(face, state, focused);
+        let p = palette(t, face, state, focused);
         let ink = match style {
             Style::Danger if !disabled => Feedback::Danger.ink(t),
             Style::Chip if !disabled => t.colors().accent,

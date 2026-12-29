@@ -73,6 +73,7 @@ fn ruler_visibility_popup_buffers_real_paint_and_accepts_keyboard_selection() {
             assert!(frames.borrow().len() >= count + 1);
             // The DIB stores the low three bytes of RGB in little-endian order.
             let colors = theme.colors();
+            let edge = colors.edge.to_le_bytes();
             let panel = colors.panel.to_le_bytes();
             let hot = colors.hot.to_le_bytes();
             let mut hovered = [false; 3];
@@ -80,6 +81,10 @@ fn ruler_visibility_popup_buffers_real_paint_and_accepts_keyboard_selection() {
                 let mut visible_ink = [0; 3];
                 for y in 0..*h {
                     let p = &pixels[((y * w + w - 3) * 4) as usize..][..3];
+                    if y == 0 || y == *h - 1 {
+                        assert_eq!(p, &edge[..3], "{theme:?} frame {i} row {y} outline");
+                        continue;
+                    }
                     assert!(
                         p == &panel[..3] || p == &hot[..3],
                         "{theme:?} menu frame {i} row {y} leaked a non-themed background: {p:?}"

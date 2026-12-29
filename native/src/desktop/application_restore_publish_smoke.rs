@@ -113,7 +113,7 @@ pub(in crate::desktop::application::restore_batch) unsafe fn run(
         || record.original.as_ptr() != original_address
         || record.annotation_ids.len() != 2
         || record.transient_host.is_some()
-        || app.capture_windows.borrow().len() != 4
+        || !crate::desktop::application::smoke::capture_owners_match(&app)
         || !app.executions.is_idle()
         || targets.iter().any(|(id, hwnd)| {
             app.source_window(id) != Some(*hwnd) || IsWindowVisible(*hwnd).as_bool()

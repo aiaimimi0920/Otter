@@ -179,7 +179,6 @@ pub(super) unsafe fn adjust_radius(hwnd: HWND, state: &State, increment: f32) {
         return;
     }
     let style = canvas.editor.style();
-    let radius = (style.corner_radius() + increment).clamp(0.0, 256.0);
     if canvas.tool == crate::editor::Tool::Mosaic {
         if let Some(style) = mosaic_style(style, increment) {
             canvas.editor.set_style(style);
@@ -187,12 +186,17 @@ pub(super) unsafe fn adjust_radius(hwnd: HWND, state: &State, increment: f32) {
         }
         return;
     }
-    canvas
-        .editor
-        .set_style(style.with_corner_radius(radius).unwrap());
+    canvas.editor.set_style(radius_style(style, increment));
     state.appearance.remember_from_canvas(&mut canvas);
 }
 
+fn radius_style(
+    style: crate::stroke_style::StrokeStyle,
+    increment: f32,
+) -> crate::stroke_style::StrokeStyle {
+    let radius = (style.corner_radius() + increment).clamp(0.0, 999.0);
+    style.with_corner_radius_value(radius).unwrap()
+}
 fn width_style(
     tool: crate::editor::Tool,
     style: crate::stroke_style::StrokeStyle,
@@ -202,7 +206,7 @@ fn width_style(
         return None;
     }
     let (min, max) = super::numeric_style::Kind::width(tool).bounds();
-    style.with_width((style.width() + increment).clamp(min, max))
+    style.with_width_value((style.width() + increment).clamp(min, max))
 }
 fn mosaic_style(
     style: crate::stroke_style::StrokeStyle,
@@ -260,6 +264,20 @@ mod tests {
         assert_eq!(width_style(Tool::Brush, style, 1.0).unwrap().width(), 200.5);
         assert_eq!(width_style(Tool::Eraser, style, 1.0).unwrap().width(), 96.0);
         assert!(width_style(Tool::Blur, style, f32::NAN).is_none());
+    }
+    #[test]
+    fn plus_after_an_exact_large_entry_never_shrinks_the_shape() {
+        let style = StrokeStyle::default()
+            .with_width_value(600.5)
+            .unwrap()
+            .with_corner_radius_value(998.5)
+            .unwrap();
+        let up = width_style(Tool::Rectangle, style, 1.).unwrap();
+        assert_eq!((up.width(), up.corner_radius()), (601.5, 998.5));
+        assert_eq!(radius_style(up, 1.).corner_radius(), 999.);
+        assert_eq!(radius_style(up, -1.).corner_radius(), 997.5);
+        assert_eq!(width_style(Tool::Ellipse, up, -999.).unwrap().width(), 0.);
+        assert_eq!(width_style(Tool::Brush, up, -999.).unwrap().width(), 1.);
     }
     #[test]
     fn mosaic_adjustment_does_not_truncate_fraction_or_change_other_fields() {

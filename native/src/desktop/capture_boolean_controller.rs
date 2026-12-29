@@ -92,8 +92,17 @@ pub(super) unsafe fn intercept_tab(
     wp: WPARAM,
     lp: LPARAM,
 ) -> bool {
-    if msg != WM_KEYDOWN || wp.0 != VK_TAB.0 as usize || (lp.0 & (1 << 30)) != 0 {
+    // Bare Tab keeps a live drag. Shift+Tab belongs to the loupe, even during refinement.
+    if msg != WM_KEYDOWN
+        || wp.0 != VK_TAB.0 as usize
+        || [VK_CONTROL, VK_SHIFT, VK_MENU]
+            .iter()
+            .any(|key| GetKeyState(key.0 as i32) < 0)
+    {
         return false;
+    }
+    if lp.0 & (1 << 30) != 0 {
+        return true;
     }
     let mut ctrl = state.boolean.borrow_mut();
     if !ctrl.active {

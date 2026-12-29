@@ -323,6 +323,19 @@ impl Target {
         })
     }
 
+    /// Spatial editing is bound to the selected, connected Loom. Never fall
+    /// through to a different local daemon when the selected one is remote.
+    pub(crate) fn discover_for(loom_id: &str, cancel: &Cancel) -> Result<Self> {
+        let target = Self::discover(cancel)?;
+        if target.loom_id != loom_id {
+            return Err(Fault::Changed);
+        }
+        if target.caps.operations.is_empty() {
+            return Err(Fault::Denied);
+        }
+        Ok(target)
+    }
+
     #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
     pub(crate) fn execute(
         &self,

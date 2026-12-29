@@ -4,10 +4,10 @@ use crate::desktop::application::group_switch;
 
 /// A restored group can suppress the first show without ever going through hide_with.
 /// Never claim a pin that was already sent to the tray independently.
-pub(in crate::desktop) fn defer_initial_show(state: &State, pinned: bool) {
+pub(in crate::desktop) fn defer_initial_show(state: &State) {
     if !state.tray.hidden.replace(true) {
         state.tray.hidden_by_group.set(true);
-        state.tray.panel_visible.set(!pinned);
+        state.tray.panel_visible.set(false);
     }
 }
 

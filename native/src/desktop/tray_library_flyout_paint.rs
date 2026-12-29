@@ -1,5 +1,4 @@
-//! No child controls, activation or capture. The subclass reads only a local
-//! snapshot and never borrows the application's document or storage state.
+//! The EDIT paints its own clipped text. Everything else uses a local snapshot.
 use super::*;
 use crate::desktop::{chrome_skin as skin, strip_theme};
 use crate::ui_text::text as tr;
@@ -15,7 +14,7 @@ fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     }
 }
 
-unsafe fn make_font(height: i32, weight: i32) -> HFONT {
+pub(super) unsafe fn make_font(height: i32, weight: i32) -> HFONT {
     CreateFontW(
         -height.max(8),
         0,
@@ -184,11 +183,7 @@ unsafe fn draw_footer(dc: HDC, m: &Model, ui: HGDIOBJ, badge: HGDIOBJ) {
         c.control
     };
     rounded(dc, batch_rc, m.px(4), batch_bg, c.edge);
-    let batch_key = if m.lib == 0 {
-        "tray-files"
-    } else {
-        "tray-delete"
-    };
+    let batch_key = Page::flyout(m.lib).batch();
     draw_text(dc, badge, batch_rc, tr(batch_key), c.text, DT_CENTER);
     let paste_rc = m.rect(244, 360, 104, 24);
     let paste = skin::command(
@@ -197,11 +192,7 @@ unsafe fn draw_footer(dc: HDC, m: &Model, ui: HGDIOBJ, badge: HGDIOBJ) {
         false,
     );
     rounded(dc, paste_rc, m.px(4), paste.fill, paste.edge);
-    let paste_key = if m.lib == 0 {
-        "tray-paste"
-    } else {
-        "tray-restore"
-    };
+    let paste_key = Page::flyout(m.lib).paste();
     draw_text(dc, badge, paste_rc, tr(paste_key), paste.ink, DT_CENTER);
 }
 
@@ -231,14 +222,6 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
     let search_bd = if m.focus { c.accent } else { c.edge };
     rounded(dc, m.rect(8, 6, 286, 32), r, c.background, search_bd);
     draw_text(dc, ui_obj, m.rect(12, 6, 18, 32), "⌕", c.dim, DT_CENTER);
-    let (q, q_col) = if m.query.is_empty() {
-        (tr("tray-find"), c.dim)
-    } else if m.all {
-        (m.query.as_str(), c.accent)
-    } else {
-        (m.query.as_str(), c.text)
-    };
-    draw_text(dc, ui_obj, m.rect(30, 6, 232, 32), q, q_col, DT_LEFT);
     if !m.query.is_empty() {
         let clear_col = if m.hot == Some(Hit::Clear) {
             c.text
@@ -254,24 +237,20 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
             DT_CENTER,
         );
     }
-    let title = match m.lib {
-        0 => "↗".into(),
-        1 => "⚙".into(),
-        _ => m.slots.len().to_string(),
-    };
+    let page = Page::flyout(m.lib);
     let (hdr_bg, hdr_bd) = if m.hot == Some(Hit::Header) {
         (c.hot, c.accent)
     } else {
         (c.panel, c.edge)
     };
     rounded(dc, m.rect(302, 6, 46, 32), r, hdr_bg, hdr_bd);
-    let hdr_txt = if m.busy { "…" } else { &title };
+    let hdr_txt = if m.busy { "…" } else { "↗" };
     draw_text(
         dc,
-        badge_obj,
+        ui_obj,
         m.rect(302, 6, 46, 32),
         hdr_txt,
-        c.accent,
+        c.text,
         DT_CENTER,
     );
     let hdr_y = m.px(44) - 1;
@@ -294,11 +273,11 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
             _ => {}
         }
     }
-    if m.slots.is_empty() {
-        let empty = if m.busy {
-            tr("common-loading")
+    if m.slots.is_empty() && m.colors.is_empty() {
+        let empty = if m.busy || m.loading {
+            tr("library-loading")
         } else {
-            tr("library-empty")
+            tr(page.empty(!m.query.trim().is_empty()))
         };
         draw_text(
             dc,
@@ -319,6 +298,11 @@ pub(super) unsafe fn paint(dc: HDC, m: &Model) {
     let _ = RestoreDC(dc, saved);
     if !m.selected.is_empty() {
         draw_footer(dc, m, ui_obj, badge_obj);
+    }
+    if m.hot == Some(Hit::Header) && !m.busy {
+        let tip = m.rect(90, 45, 258, 26);
+        rounded(dc, tip, r, c.background, c.edge);
+        draw_text(dc, ui_obj, tip, tr(page.open_tip()), c.text, DT_CENTER);
     }
     SetDCBrushColor(dc, bgr(c.edge));
     FrameRect(dc, &shell, HBRUSH(GetStockObject(DC_BRUSH).0));

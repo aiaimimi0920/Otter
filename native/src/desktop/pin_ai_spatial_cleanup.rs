@@ -7,7 +7,7 @@ use crate::{
         image::Image,
         pin_ai_spatial::{
             self,
-            model::{AiTask, InPlaceReview, TaskRegionOutput, TaskStatus},
+            model::{AiTask, InPlaceReview, TaskFailure, TaskRegionOutput, TaskStatus},
         },
         pin_palette_source::Evidence,
         State,
@@ -146,19 +146,25 @@ pub(super) unsafe fn present(
         } else {
             for t in &mut s.tasks {
                 if t.is_review() {
-                    t.status = TaskStatus::Failed;
+                    t.fail(TaskFailure::Source);
                 }
             }
         }
     }
+    let first = s
+        .tasks
+        .iter()
+        .position(|t| items.iter().any(|item| item.task_id == t.id));
     for item in items {
         if let Some(t) = s.tasks.iter_mut().find(|t| t.id == item.task_id) {
             t.status = TaskStatus::Review { approved: true };
+            t.failure = None;
             outputs.retain(|o| o.task_id != item.task_id);
             outputs.push(item);
         }
     }
-    if evidence.current(state) {
+    let current = evidence.current(state);
+    if current {
         s.review = InPlaceReview::new(
             guide.unwrap_or_else(|| clean.clone()),
             clean,
@@ -169,10 +175,17 @@ pub(super) unsafe fn present(
         );
     }
     s.panel_open = true;
+    if let Some(i) = first {
+        s.reveal(i);
+    }
     if s.review.is_none() {
         for t in &mut s.tasks {
             if t.is_review() {
-                t.status = TaskStatus::Failed;
+                t.fail(if current {
+                    TaskFailure::Apply
+                } else {
+                    TaskFailure::Source
+                });
             }
         }
         let ab = s.ab_overlay.clone();
@@ -180,7 +193,7 @@ pub(super) unsafe fn present(
         if let Some(ab) = ab {
             ab.hide();
         }
-        pin_ai_spatial::refresh_ui(hwnd, state);
+        let _ = pin_ai_spatial::open_panel(hwnd, state);
     } else {
         drop(s);
         pin_ai_spatial::present_in_place_review(hwnd, state);
@@ -235,13 +248,14 @@ pub(super) unsafe fn execute_apply_all(app: &mut Application, hwnd: HWND) {
     {
         let mut s = doc.state.pin_ai_spatial.borrow_mut();
         if committed {
-            s.tasks.clear();
-            s.editing_task_id = None;
+            // Applying (or rejecting) a review must not discard unrelated
+            // errors, pending sends, active workers or an unfinished draft.
+            s.tasks.retain(|t| !t.is_review());
             s.scroll_index = 0;
         } else {
             for t in &mut s.tasks {
                 if t.is_review() {
-                    t.status = TaskStatus::Failed;
+                    t.fail(TaskFailure::Apply);
                 }
             }
         }
@@ -276,6 +290,7 @@ mod tests {
             preset: PresetFlow::None,
             references: vec![],
             status: TaskStatus::Review { approved },
+            failure: None,
         }
     }
     fn image(c: u8) -> Image {

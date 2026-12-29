@@ -1,6 +1,6 @@
 //! Range sliders, dynamic visibility, and click/drag event dispatch for Collapsible Beautify Frame.
 use super::*;
-use crate::app_settings_document::{MAX_PADDING, MAX_RADIUS, MAX_STRENGTH};
+use crate::app_settings_document::{MAX_BEAUTIFY_PRESETS, MAX_PADDING, MAX_RADIUS, MAX_STRENGTH};
 use crate::desktop::{
     modal_shell::BG_CARD,
     modal_slider::{RangeSlider, SLIDER_CHANGED},
@@ -12,6 +12,55 @@ pub(super) struct Sliders {
     pub(super) padding: RangeSlider,
     pub(super) radius: RangeSlider,
     pub(super) shadow: RangeSlider,
+}
+
+/// Body coordinates are relative to the card header so scrolling only changes the origin.
+fn layout_body(
+    preset_count: usize,
+    on: bool,
+    custom_bg: bool,
+    mut place: impl FnMut(i32, [i32; 4], bool),
+) {
+    // Keep the four built-ins full width. Extra slots share the background caption's
+    // space, leaving both custom colors accessible without growing the scroll range.
+    let count = preset_count.min(MAX_BEAUTIFY_PRESETS) as i32;
+    for (start, end, width, y) in [(0, count.min(4), 186, 4), (4, count, 96, 21)] {
+        for index in start..end {
+            let stride = (width + 2) / (end - start);
+            let x = 17 + (index - start) * stride;
+            place(PRESET_BASE + index, [x, y, stride - 2, 14], on);
+        }
+    }
+    for index in count..MAX_BEAUTIFY_PRESETS as i32 {
+        place(PRESET_BASE + index, [0; 4], false);
+    }
+    place(BACKGROUND_LABEL, [16, 23, 96, 11], on && count <= 4);
+    place(FIRST_COLOR, [120, 21, 16, 14], on && custom_bg);
+    place(LAST_COLOR, [139, 21, 16, 14], on && custom_bg);
+    place(BG_BASE + 9, [160, 21, 44, 14], on);
+    for i in 0..9 {
+        place(BG_BASE + i, [16 + i * 21, 37, 19, 15], on);
+    }
+
+    place(RATIO_LABEL, [0; 4], false);
+    let ratios = [(17, 38), (57, 35), (94, 35), (131, 35), (168, 35)];
+    for (i, (x, w)) in ratios.into_iter().enumerate() {
+        place(RATIO_BASE + i as i32, [x, 55, w, 14], on);
+    }
+    for (x, caption, slider) in [
+        (16, PADDING_LABEL, PADDING),
+        (81, RADIUS_LABEL, RADIUS),
+        (146, SHADOW_LABEL, SHADOW_SLIDER),
+    ] {
+        place(caption, [x, 72, 58, 10], on);
+        place(slider, [x, 82, 58, 11], on);
+    }
+
+    let y = BODY_H - 19;
+    place(HEADER_BASE, [17, y, 35, 14], on);
+    place(HEADER_BASE + 1, [54, y, 35, 14], on);
+    place(HEADER_BASE + 2, [91, y, 43, 14], on);
+    place(AUTO_BALANCE, [140, y, 64, 14], on);
 }
 
 impl Controls {
@@ -46,8 +95,14 @@ impl Controls {
             )?,
         };
         self.sliders = Some(sliders);
-        for (i, slot) in self.presets.slots.iter().take(6).enumerate() {
-            let _ = label(h, PRESET_BASE + i as i32, &slot.display_label());
+        for (i, slot) in self
+            .presets
+            .slots
+            .iter()
+            .take(MAX_BEAUTIFY_PRESETS)
+            .enumerate()
+        {
+            label(h, PRESET_BASE + i as i32, &slot.display_label())?;
         }
         self.sync_labels(h)?;
         Ok(())
@@ -97,7 +152,7 @@ impl Controls {
         on: bool,
         custom_bg: bool,
     ) {
-        use super::super::layout::{place_dlu, place_hwnd_dlu, ACTION_H, BEAUTIFY_HEADER_H};
+        use super::super::layout::{place_dlu, ACTION_H, BEAUTIFY_HEADER_H};
         let row_y = card_y + (BEAUTIFY_HEADER_H - ACTION_H) / 2;
         place_dlu(h, TOGGLE, 16, row_y, 116, ACTION_H, true);
         place_dlu(
@@ -112,49 +167,19 @@ impl Controls {
         place_dlu(h, NOTE, 0, 0, 0, 0, false);
 
         let body_y = card_y + BEAUTIFY_HEADER_H;
-        let sy = body_y + 4;
-        place_dlu(h, BACKGROUND_LABEL, 16, sy + 2, 72, 11, on);
-        place_dlu(h, FIRST_COLOR, 120, sy, 16, 14, on && custom_bg);
-        place_dlu(h, LAST_COLOR, 139, sy, 16, 14, on && custom_bg);
-        place_dlu(h, BG_BASE + 9, 160, sy, 44, 14, on);
-        for i in 0..9 {
-            place_dlu(h, BG_BASE + i, 16 + i * 21, sy + 16, 19, 15, on);
-        }
-
-        let ry = body_y + 37;
-        place_dlu(h, RATIO_LABEL, 16, ry, 188, 10, on);
-        let rx = [(17, 38), (57, 35), (94, 35), (131, 35), (168, 35)];
-        for (i, (x, w)) in rx.into_iter().enumerate() {
-            place_dlu(h, RATIO_BASE + i as i32, x, ry + 12, w, 14, on);
-        }
-        let py = body_y + 68;
-        place_dlu(h, PADDING_LABEL, 16, py, 58, 11, on);
-        place_dlu(h, RADIUS_LABEL, 81, py, 58, 11, on);
-        place_dlu(h, SHADOW_LABEL, 146, py, 58, 11, on);
-
+        layout_body(
+            self.presets.slots.len(),
+            on,
+            custom_bg,
+            |id, [x, y, w, height], visible| {
+                place_dlu(h, id, x, body_y + y, w, height, visible);
+            },
+        );
         if let Some(sl) = &self.sliders {
-            place_hwnd_dlu(h, sl.padding.hwnd(), 16, py + 11, 58, 11, on);
-            place_hwnd_dlu(h, sl.radius.hwnd(), 81, py + 11, 58, 11, on);
-            place_hwnd_dlu(h, sl.shadow.hwnd(), 146, py + 11, 58, 11, on);
             sl.padding.set_visible(on);
             sl.radius.set_visible(on);
             sl.shadow.set_visible(on);
         }
-
-        let hy = body_y + 94;
-        place_dlu(h, HEADER_BASE, 17, hy, 60, 13, on);
-        place_dlu(h, HEADER_BASE + 1, 80, hy, 60, 13, on);
-        place_dlu(h, HEADER_BASE + 2, 143, hy, 60, 13, on);
-
-        let pry = body_y + 111;
-        let count = self.presets.slots.len().clamp(1, 6) as i32;
-        let gap = 2;
-        let cw = (186 - gap * (count - 1)) / count;
-        for i in 0..6 {
-            let show = on && i < count;
-            place_dlu(h, PRESET_BASE + i, 17 + i * (cw + gap), pry, cw, 13, show);
-        }
-        place_dlu(h, AUTO_BALANCE, 16, body_y + 127, 130, 14, on);
     }
 
     pub(in super::super) unsafe fn event(&mut self, h: HWND, id: i32, notify: u16) -> bool {
@@ -215,6 +240,87 @@ impl Controls {
             }
             FIRST_COLOR | LAST_COLOR => self.choose_color(h, id),
             _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn compact_body_keeps_presets_first_and_balance_beside_headers() {
+        let mut visible = BTreeMap::new();
+        for count in 1..=MAX_BEAUTIFY_PRESETS {
+            for custom in [true, false] {
+                let case = format!("{count} presets, custom={custom}");
+                // Reuse the previous set to catch stale controls after a layout change.
+                layout_body(count, true, custom, |id, rect, show| {
+                    if show {
+                        visible.insert(id, rect);
+                    } else {
+                        visible.remove(&id);
+                    }
+                });
+                for i in 0..MAX_BEAUTIFY_PRESETS {
+                    let button = visible.get(&(PRESET_BASE + i as i32));
+                    assert_eq!(button.is_some(), i < count, "{case}: slot {i}");
+                    if let Some(&[_, y, w, _]) = button {
+                        assert!(w >= 45, "{case}: compressed slot {i}");
+                        assert_eq!(y, if i < 4 { 4 } else { 21 }, "{case}: slot {i}");
+                    }
+                }
+                for id in [FIRST_COLOR, LAST_COLOR] {
+                    assert_eq!(visible.contains_key(&id), custom, "{case}: color {id}");
+                }
+                assert_eq!(
+                    visible.contains_key(&BACKGROUND_LABEL),
+                    count <= 4,
+                    "{case}"
+                );
+                for id in (BG_BASE..BG_BASE + 10)
+                    .chain(RATIO_BASE..RATIO_BASE + 5)
+                    .chain([
+                        PADDING,
+                        RADIUS,
+                        SHADOW_SLIDER,
+                        PADDING_LABEL,
+                        RADIUS_LABEL,
+                        SHADOW_LABEL,
+                    ])
+                {
+                    assert!(visible.contains_key(&id), "{case}: missing {id}");
+                }
+                let [balance_x, y, width, height] = visible[&AUTO_BALANCE];
+                assert!(width >= 64, "{case}: switch and caption");
+                for id in HEADER_BASE..HEADER_BASE + 3 {
+                    let [x, top, w, h] = visible[&id];
+                    assert_eq!((top, h), (y, height), "{case}: header {id}");
+                    assert!(x + w < balance_x, "{case}: header {id}");
+                }
+                for (&id, &[x, y, w, h]) in &visible {
+                    assert!(x >= 16 && x + w <= 204 && w > 0, "{case}: width {id}");
+                    assert!(
+                        y >= 4 && y + h <= BODY_H - 4 && h > 0,
+                        "{case}: height {id}"
+                    );
+                    for (&other, &[left, top, width, height]) in visible.range(..id) {
+                        assert!(
+                            x + w <= left || left + width <= x || y + h <= top || top + height <= y,
+                            "{case}: {id} overlaps {other}"
+                        );
+                    }
+                }
+            }
+            layout_body(count, false, true, |id, _, show| {
+                assert!(!show, "{count} presets: {id} still visible after collapse");
+                visible.remove(&id);
+            });
+            assert!(
+                visible.is_empty(),
+                "{count} presets: stale controls {visible:?}"
+            );
         }
     }
 }

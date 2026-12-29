@@ -1,11 +1,8 @@
 //! Desktop UI/UX & delivery regressions for Item 7 (Region Recording 2.0):
-//! frame presets & clamping, countdown exclusion/cancel, mini-pill collapse state,
+//! frame presets & clamping, countdown exclusion/cancel, fixed recording strip,
 //! right-handle player scrub, and default-saved atomic delivery.
 use super::*;
-use crate::desktop::{
-    modal_shell, overlay_board_dock::DockEdge,
-    workspace_window_fixture::with_private_input_desktop, Window,
-};
+use crate::desktop::{modal_shell, workspace_window_fixture::with_private_input_desktop, Window};
 use otter_core::record_frame_presets::FramePreset;
 use otter_runtime::record_session::Session;
 use std::{cell::Cell, fs, path::PathBuf};
@@ -64,13 +61,9 @@ fn frame_overlay_edge_pan_and_preset_clamps_within_monitor() {
         let monitor = rect(0, 0, 1280, 720);
         let fo = hud::frame::FrameOverlay::spawn(owner.0, rect(100, 100, 700, 500), monitor, true)
             .unwrap();
-        for hwnd in [fo.hwnd(), fo.header_hwnd().unwrap()] {
-            let mut aff = 0;
-            GetWindowDisplayAffinity(hwnd, &mut aff).unwrap();
-            assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0);
-        }
-        let header = fo.header_hwnd().unwrap();
-        crate::desktop::modal_bitmap_fixture::recording_pair(header, "record-frame-header", true);
+        let mut aff = 0;
+        GetWindowDisplayAffinity(fo.hwnd(), &mut aff).unwrap();
+        assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0);
         assert_eq!(fo.current_rect(), rect(100, 100, 700, 500));
         fo.apply_preset(FramePreset::FullHd1080);
         let full = fo.current_rect();
@@ -85,8 +78,6 @@ fn frame_overlay_edge_pan_and_preset_clamps_within_monitor() {
                 && sq.bottom <= monitor.bottom
         );
         fo.set_recording_state(true, false);
-        assert!(fo.header_hwnd().is_none());
-        assert!(!appearance::tracks(header));
         assert_ne!(
             (GetWindowLongPtrW(fo.hwnd(), GWL_EXSTYLE) as u32) & WS_EX_TRANSPARENT.0,
             0
@@ -95,7 +86,7 @@ fn frame_overlay_edge_pan_and_preset_clamps_within_monitor() {
 }
 
 #[test]
-fn frame_header_never_overlaps_recording_hud_across_region_positions() {
+fn merged_recording_hud_anchors_dimensions_to_frame_across_region_positions() {
     with_private_input_desktop(|| unsafe {
         let work = rect(0, 0, 1920, 1080);
         for region in [
@@ -130,20 +121,36 @@ fn frame_header_never_overlaps_recording_hud_across_region_positions() {
             )
             .unwrap();
             let _win = Window(h);
-            let hdr = hud_state
-                .ui
-                .frame_overlay
-                .borrow()
-                .as_ref()
-                .and_then(|f| f.header_hwnd())
-                .unwrap();
-            let (mut hrc, mut frc, mut inter) = (RECT::default(), RECT::default(), RECT::default());
+            let dim = GetDlgItem(Some(h), 22).unwrap();
+            let (mut hrc, mut frc) = (RECT::default(), RECT::default());
             GetWindowRect(h, &mut hrc).unwrap();
-            GetWindowRect(hdr, &mut frc).unwrap();
-            assert!(
-                !IntersectRect(&mut inter, &hrc, &frc).as_bool(),
-                "HUD {hrc:?} overlapped {frc:?} for {region:?}"
+            GetWindowRect(dim, &mut frc).unwrap();
+            let gap = modal_shell::px(h, 8);
+            let height = modal_shell::px(h, 40);
+            let above = region.top - gap - height;
+            assert_eq!(
+                hrc.left,
+                region
+                    .left
+                    .min(work.right - modal_shell::px(h, hud::STRIP_W_DIP))
+                    .max(work.left)
             );
+            assert_eq!(
+                hrc.top,
+                if above < work.top {
+                    (region.bottom + gap).min(work.bottom - height)
+                } else {
+                    above
+                }
+            );
+            assert_eq!(frc.right - frc.left, modal_shell::px(h, 104));
+            assert!(
+                frc.left >= hrc.left
+                    && frc.right <= hrc.right
+                    && frc.top >= hrc.top
+                    && frc.bottom <= hrc.bottom
+            );
+            assert!(GetDlgItem(Some(h), 21).is_err());
         }
     });
 }
@@ -173,7 +180,7 @@ fn countdown_overlay_enforces_exclude_from_capture_and_cancels_cleanly() {
 }
 
 #[test]
-fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
+fn fixed_recording_strip_preserves_slots_mic_and_timer_across_capture_and_dpi() {
     let dir = TempDir::new("otter-pill");
     let dir_path = dir.0.clone();
     let ui = hud::UiState::default();
@@ -225,7 +232,7 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
         click(20);
         assert!(hud_state.flags.effective_audio_sources().microphone);
         let positions = || {
-            [0, 23, 38, 40, 34, 35, 39, 36, 37, 32, 29, 12, 13, 2].map(|id| {
+            [0, 22, 31, 38, 34, 35, 39, 36, 37, 32, 41, 12, 13, 2].map(|id| {
                 let mut rc = RECT::default();
                 GetWindowRect(
                     if id == 0 {
@@ -246,7 +253,7 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
             .as_bool()
         };
         let before = positions();
-        assert!(!enabled(32) && !enabled(13) && enabled(40));
+        assert!(!enabled(32) && !enabled(13) && enabled(40) && enabled(41));
         click(38);
         click(40);
         assert!(hud_state.flags.follow_enabled.load(Ordering::Acquire));
@@ -255,6 +262,7 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
         click(12);
         assert_eq!(positions(), before);
         assert!(enabled(32) && enabled(13) && enabled(38) && !enabled(40));
+        assert!(!enabled(22) && !enabled(31) && !enabled(41));
         hud_state.flags.elapsed.store(14_000, Ordering::Release);
         crate::desktop::modal_bitmap_fixture::recording_pair(h, "record-hud-active", true);
         click(12);
@@ -268,28 +276,17 @@ fn collapsed_mini_pill_preserves_timer_and_mic_state_and_expands_on_hover() {
         // is the separately routed ID_AUDIO_MIC (35).
         click(35);
         assert!(hud_state.flags.live_mix.is_mic_muted());
-        hud_state.ui.dock_edge.set(Some(DockEdge::Top));
-        hud::collapse::set_capsule_collapsed(h, &hud_state, true);
+        SendMessageW(h, WM_DPICHANGED, Some(WPARAM(144 | (144 << 16))), None);
+        assert!(hud_state.job.borrow().is_some());
+        assert!(!hud_state.closing.get());
         let mut rc = RECT::default();
-        GetWindowRect(h, &mut rc).unwrap();
-        assert_eq!(
-            (rc.right - rc.left, rc.bottom - rc.top),
-            (modal_shell::px(h, 124), modal_shell::px(h, 24))
-        );
-        crate::desktop::modal_bitmap_fixture::recording_pair(h, "record-hud-mini", true);
         assert_eq!(hud_state.flags.elapsed.load(Ordering::Acquire), 14_000);
         assert!(hud_state.flags.live_mix.is_mic_muted());
         SendMessageW(h, WM_MOUSEMOVE, None, Some(LPARAM(1 | (1 << 16))));
-        let entered = hud_state.ui.hover_since.get().unwrap();
-        for (elapsed, collapsed) in [(149, true), (150, false)] {
-            let now = entered + Duration::from_millis(elapsed);
-            hud::collapse::tick_collapse_at(h, &hud_state, now, || true);
-            assert_eq!(hud_state.ui.collapsed.get(), collapsed);
-        }
         GetWindowRect(h, &mut rc).unwrap();
         assert_eq!(
             (rc.right - rc.left, rc.bottom - rc.top),
-            (modal_shell::px(h, hud::STRIP_W_DIP), modal_shell::px(h, 38))
+            (modal_shell::px(h, hud::STRIP_W_DIP), modal_shell::px(h, 40))
         );
         assert_eq!(positions(), before);
         click(13);

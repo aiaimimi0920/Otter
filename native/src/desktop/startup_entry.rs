@@ -15,10 +15,31 @@ pub(super) struct Runtime {
     pub(super) workspace: Option<super::workspace_profile::Profile>,
     pub(super) workspace_check: bool,
 }
-/// The sole initial-window handoff to Application, extracted from desktop entry while preserving installation and failure-cleanup order.
-pub(super) unsafe fn run_window(
+// Do not retain State construction and move temporaries under the nested Win32
+// message loop or smoke callbacks on the executable's 1 MiB main stack.
+#[inline(never)]
+unsafe fn initial_document(
     instance: HINSTANCE,
-    state: State,
+    image: Option<image::Image>,
+    pinned: bool,
+    capture: bool,
+    resident: bool,
+    settings: &settings_startup::Loaded,
+) -> Result<document_window::DocumentWindow> {
+    let state = State::new(image, pinned)?;
+    capture_history_ui::record_initial(&state, capture);
+    settings.install(&state)?;
+    if resident && !state.canvas.borrow().pinned && state.canvas.borrow().image.is_none() {
+        document_window::DocumentWindow::create_empty_host(instance, state)
+    } else {
+        document_window::DocumentWindow::create(instance, state, false)
+    }
+}
+
+/// The sole initial-window handoff to Application.
+unsafe fn run_window(
+    instance: HINSTANCE,
+    document: document_window::DocumentWindow,
     smoke: bool,
     image_path: Option<&Path>,
     session: Option<SessionStartup>,
@@ -31,17 +52,6 @@ pub(super) unsafe fn run_window(
         workspace_check,
     } = runtime;
     let hidden_check = workspace_check || session.as_ref().is_some_and(|session| session.check);
-    // Always create tray/hotkey hosts hidden; show real content only after restoration, avoiding empty-panel flashes.
-    let empty_resident_host = !smoke
-        && !hidden_check
-        && session.is_none()
-        && !state.canvas.borrow().pinned
-        && state.canvas.borrow().image.is_none();
-    let document = if empty_resident_host {
-        document_window::DocumentWindow::create_empty_host(instance, state)?
-    } else {
-        document_window::DocumentWindow::create(instance, state, false)?
-    };
     #[cfg(any(debug_assertions, feature = "smoke-test"))]
     let document = if smoke {
         document.smoke_relocation()?
@@ -279,9 +289,6 @@ fn run_source(
     } else {
         image_path.map(image::Image::open).transpose()?
     };
-    let state = State::new(image, pinned)?;
-    capture_history_ui::record_initial(&state, capture);
-    settings.install(&state)?;
     // DocumentWindow pins State on the heap; host resources always destruct before the COM apartment.
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -296,19 +303,23 @@ fn run_source(
         if RegisterClassW(&class) == 0 {
             return Err(Error::from_win32());
         }
-        let result = run_window(
-            instance.into(),
-            state,
-            smoke,
-            image_path,
-            session,
-            Runtime {
-                settings,
-                shader,
-                workspace,
-                workspace_check,
-            },
-        );
+        let resident = !smoke && !workspace_check && session.is_none();
+        let result = initial_document(instance.into(), image, pinned, capture, resident, &settings)
+            .and_then(|document| {
+                run_window(
+                    instance.into(),
+                    document,
+                    smoke,
+                    image_path,
+                    session,
+                    Runtime {
+                        settings,
+                        shader,
+                        workspace,
+                        workspace_check,
+                    },
+                )
+            });
         let _ = UnregisterClassW(class.lpszClassName, Some(instance.into()));
         result
     }

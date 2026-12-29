@@ -97,28 +97,23 @@ pub(super) unsafe fn append_menu(menu: HMENU, view: &View) -> Result<()> {
     append_choices(menu, view)
 }
 pub(in crate::desktop) unsafe fn append_choices(menu: HMENU, view: &View) -> Result<()> {
-    for (id, selected, label) in [
-        (
-            PAUSE,
-            view.consent.paused(),
-            crate::ui_text::text("integration-pause"),
-        ),
-        (
-            CONFIRM,
-            !view.consent.paused() && view.consent.policy() == Policy::Confirm,
-            crate::ui_text::text("integration-receive"),
-        ),
-        (
-            REJECT,
-            !view.consent.paused() && view.consent.policy() == Policy::Reject,
-            crate::ui_text::text("integration-reject"),
-        ),
-        (
-            AUTO,
-            !view.consent.paused() && view.consent.policy() == Policy::Auto,
-            crate::ui_text::text("integration-automatic"),
-        ),
+    let active = if view.consent.paused() {
+        PAUSE
+    } else {
+        match view.consent.policy() {
+            Policy::Auto => AUTO,
+            Policy::Confirm => CONFIRM,
+            Policy::Reject => REJECT,
+        }
+    };
+    for (id, key) in [
+        (PAUSE, "tray-policy-pause"),
+        (AUTO, "tray-policy-auto"),
+        (CONFIRM, "tray-policy-ask"),
+        (REJECT, "tray-policy-reject"),
     ] {
+        let selected = id == active;
+        let label = crate::ui_text::text(key);
         let enabled = !view.closed && !view.consent.saving && view.request.is_none();
         AppendMenuW(
             menu,

@@ -165,18 +165,21 @@ pub(super) unsafe fn apply(owner: HWND, state: &State, i: usize) -> Result<()> {
     Ok(())
 }
 
+// Plain Alt+4 belongs to pin OCR even while the property strip is visible.
+fn shortcut(key: usize, shift: bool) -> Option<usize> {
+    let i = key.checked_sub(b'1' as usize)?;
+    (i < SLOT_COUNT && shift == (i == 3)).then_some(i)
+}
+
 pub(in crate::desktop) unsafe fn key(owner: HWND, state: &State, m: &MSG) -> bool {
-    let Some(i) = m
-        .wParam
-        .0
-        .checked_sub(b'1' as usize)
-        .filter(|&i| i < SLOT_COUNT)
-    else {
+    if m.message != WM_SYSKEYDOWN {
+        return false;
+    }
+    let Some(i) = shortcut(m.wParam.0, GetKeyState(VK_SHIFT.0 as i32) < 0) else {
         return false;
     };
-    if m.message != WM_SYSKEYDOWN
-        || GetKeyState(VK_MENU.0 as i32) >= 0
-        || [VK_SHIFT, VK_CONTROL, VK_LWIN, VK_RWIN]
+    if GetKeyState(VK_MENU.0 as i32) >= 0
+        || [VK_CONTROL, VK_LWIN, VK_RWIN]
             .iter()
             .any(|k| GetKeyState(k.0 as i32) < 0)
         || state.modals.blocked()
@@ -210,4 +213,24 @@ pub(in crate::desktop) unsafe fn key(owner: HWND, state: &State, m: &MSG) -> boo
         }
     }
     true
+}
+
+#[test]
+fn fourth_preset_leaves_alt_four_to_pin_ocr() {
+    for (k, shift, expected) in [
+        (b'1', false, Some(0)),
+        (b'2', false, Some(1)),
+        (b'3', false, Some(2)),
+        (b'4', false, None),
+        (b'4', true, Some(3)),
+        (b'5', true, None),
+        (b'1', true, None),
+    ] {
+        assert_eq!(
+            shortcut(usize::from(k), shift),
+            expected,
+            "{k}, shift={shift}"
+        );
+    }
+    assert!(text(LABELS[3]).contains("Alt+Shift+4"));
 }

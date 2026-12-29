@@ -10,7 +10,7 @@ pub(super) unsafe fn run(
 ) -> Result<()> {
     let state = &*document.state;
     let window = &document.window;
-    let _tool_panel = &document.panel;
+    let panel = document.panel.0;
     let icons = &document.icons;
     let pinned = state.canvas.borrow().pinned;
     if let Some(settings) = &settings.source {
@@ -22,15 +22,18 @@ pub(super) unsafe fn run(
         document_window_smoke::run(instance, document)
     })?;
     icons.verify(window.0)?;
-    icons.verify(_tool_panel.0)?;
-    println!("native-icon-smoke: host=true panel=true embedded=true");
-    smoke_timing::run("tool-panel-smoke", || {
-        if pinned {
+    if pinned {
+        icons.verify(panel)?;
+        smoke_timing::run("edit-strip-smoke", || {
             tool_panel::pinned_smoke(window.0, state)
-        } else {
-            tool_panel::smoke(window.0, state)
-        }
-    })?;
+        })?;
+    } else if !panel.is_invalid() || !state.tool_panel.get().is_invalid() {
+        return Err(windows::core::Error::new(
+            windows::Win32::Foundation::E_FAIL,
+            "Unexpected unpinned toolbar",
+        ));
+    }
+    println!("native-icon-smoke: host=true panel={pinned} embedded=true");
     smoke_timing::run("capture-protection-smoke", || {
         capture_protection::smoke(window.0, state)
     })?;
@@ -111,7 +114,7 @@ pub(super) unsafe fn run(
     }
     if paints != before_paints + 2
         || IsWindow(Some(window.0)).as_bool()
-        || IsWindow(Some(_tool_panel.0)).as_bool()
+        || IsWindow(Some(panel)).as_bool()
     {
         return Err(Error::new(
             E_FAIL,

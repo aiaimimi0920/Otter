@@ -1,17 +1,8 @@
 //! Trim dialog initialization, form validation, and owner-drawn presentation.
 use super::*;
 
-pub(super) unsafe fn value(h: HWND, id: i32) -> Option<u32> {
-    let mut buf = [0u16; 24];
-    let n = GetDlgItemTextW(h, id, &mut buf) as usize;
-    (1..24)
-        .contains(&n)
-        .then(|| parse_timecode_or_ms(&String::from_utf16_lossy(&buf[..n])))
-        .flatten()
-}
-
 pub(in crate::desktop::record_entry) unsafe fn range(h: HWND, s: &State) -> Option<[u32; 2]> {
-    let (a, b) = (value(h, 32)?, value(h, 34)?);
+    let (a, b) = (s.trim_fields.value(h, 32)?, s.trim_fields.value(h, 34)?);
     (a < b && b <= s.preview.duration).then_some([a, b])
 }
 
@@ -27,20 +18,6 @@ pub(super) unsafe fn update(h: HWND, s: &State) {
     segments_ui::update_segment_controls(h, s);
     zoom_ui::update_controls(h, s);
     beautify_ui::update_labels(h, s);
-    let summary = span.map_or_else(String::new, |[a, b]| {
-        ui_text::format1(
-            "record-trim-summary",
-            "seconds",
-            format!("{:.2}", f64::from(b - a) / 1000.0),
-        )
-    });
-    let (width, height) = s.preview.dimensions;
-    let mut metadata = format!("{width} × {height}  ·  {} fps", s.preview.fps);
-    if !summary.is_empty() {
-        metadata.push_str("  ·  ");
-        metadata.push_str(&summary);
-    }
-    let _ = SetDlgItemTextW(h, i32::from(layout::ID_METADATA), &HSTRING::from(metadata));
     let valid_stem = deliver::validated_stem(&read_item_string(h, i32::from(ID_FILENAME))).is_ok();
     let valid_plan = {
         let plan = s.plan.borrow();
@@ -53,7 +30,7 @@ pub(super) unsafe fn update(h: HWND, s: &State) {
     }
     let text = segments_ui::summary_info_text(s, span, valid_stem);
     let _ = SetDlgItemTextW(h, 35, &HSTRING::from(text));
-    let note = if s.preview.audio && s.selected.get() != Format::Mp4 {
+    let note = if s.selected.get() != Format::Mp4 {
         ui_text::text("record-export-silent-note")
     } else {
         ""
@@ -110,15 +87,14 @@ pub(super) unsafe fn init_dialog(h: HWND, s: &State) -> Result<()> {
             ],
         ],
     )?;
-    if let Ok(bar) = GetDlgItem(Some(h), i32::from(TIMELINE_ID)) {
-        let _ = SetWindowSubclass(
-            bar,
-            Some(timeline_proc),
-            TIMELINE_SUB,
-            (s as *const State) as usize,
-        );
-    }
-    seek::install(h, s)?;
+    let bar = GetDlgItem(Some(h), i32::from(TIMELINE_ID))?;
+    SetWindowSubclass(
+        bar,
+        Some(timeline_proc),
+        TIMELINE_SUB,
+        (s as *const State) as usize,
+    )
+    .ok()?;
     zoom_ui::install_subclasses(h, s)?;
     beautify_ui::install_sliders(h, s)?;
     if let Some(anchor) = s.anchor {
@@ -126,7 +102,15 @@ pub(super) unsafe fn init_dialog(h: HWND, s: &State) -> Result<()> {
     }
     SendMessageW(h, DM_SETDEFID, Some(WPARAM(1)), None);
     let _ = SetDlgItemTextW(h, i32::from(ID_FILENAME), &HSTRING::from(&*s.stem.borrow()));
-    let _ = SetDlgItemTextW(h, 34, &HSTRING::from(s.preview.duration.to_string()));
+    let (width, height) = s.preview.dimensions;
+    let metadata = format!(
+        "{width} × {height}  ·  {} fps  ·  {}",
+        s.preview.fps,
+        format_timecode(s.preview.duration)
+    );
+    SetDlgItemTextW(h, i32::from(layout::ID_METADATA), &HSTRING::from(metadata))?;
+    s.trim_fields.set(h, 32, 0)?;
+    s.trim_fields.set(h, 34, s.preview.duration)?;
     s.ready.set(true);
     update(h, s);
     Ok(())

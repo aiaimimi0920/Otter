@@ -10,7 +10,7 @@ use player::{set_scrub_ms, ScrubFocus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TimelineDrag {
-    Trim(bool),
+    Trim(bool, i32, u32),
     SegEdge {
         index: usize,
         is_end: bool,
@@ -19,7 +19,7 @@ pub(super) enum TimelineDrag {
         preview_ms: u32,
     },
     NewSeg(i32, u32, u32, bool),
-    SegClick(usize, i32, bool),
+    SegClick(usize, i32),
 }
 
 pub(super) const UI_FORMATS: [(u16, Format); 4] = [
@@ -37,7 +37,23 @@ pub(super) const SEG_OPS: [(u16, SegmentOp); 4] = [
 
 pub(super) fn sync_plan_trim(s: &State, span: Option<[u32; 2]>) {
     let Some([a, b]) = span else { return };
-    s.plan.borrow_mut().set_trim(a, b);
+    let mut plan = s.plan.borrow_mut();
+    if plan.trim == [a, b] {
+        return;
+    }
+    // Trimming compacts the segment array. Never redirect the trash action
+    // to a neighbor that happened to inherit the selected clip's index.
+    let keep = s
+        .selected_seg
+        .get()
+        .and_then(|i| plan.segments().get(i))
+        .and_then(|seg| {
+            let start = seg.start_ms.max(a);
+            (seg.end_ms.min(b).saturating_sub(start) >= MIN_SEG_MS).then_some(start)
+        });
+    plan.set_trim(a, b);
+    s.selected_seg
+        .set(keep.and_then(|start| plan.hit_segment(start)));
 }
 
 pub(super) unsafe fn handle_segment_command(h: HWND, s: &State, id: u16) -> bool {
@@ -71,21 +87,16 @@ pub(super) unsafe fn handle_segment_command(h: HWND, s: &State, id: u16) -> bool
     }
     if let Some(idx) = s.selected_seg.get() {
         let mut plan = s.plan.borrow_mut();
-        let Some(seg) = plan.segments().get(idx) else {
-            return true;
-        };
-        // Cut toggles itself. Delete speed must never undo a cut.
-        if let Some(op) = op {
-            if op != SegmentOp::Cut || seg.op != SegmentOp::Cut {
-                plan.set_op(idx, op);
-                return true;
-            }
-        } else if seg.op == SegmentOp::Cut {
+        if idx >= plan.len() {
             return true;
         }
-        plan.remove(idx);
-        s.selected_seg
-            .set(plan.len().checked_sub(1).map(|last| idx.min(last)));
+        if let Some(op) = op {
+            plan.set_op(idx, op);
+        } else {
+            plan.remove(idx);
+            s.selected_seg
+                .set(plan.len().checked_sub(1).map(|last| idx.min(last)));
+        }
     }
     true
 }
@@ -110,7 +121,6 @@ pub(super) unsafe fn update_segment_controls(h: HWND, s: &State) {
     }
     let selected = s.selected_seg.get().filter(|&i| i < len);
     s.selected_seg.set(selected);
-    let speed = selected.is_some_and(|i| s.plan.borrow().segments()[i].op != SegmentOp::Cut);
     for id in [
         ID_SEG_2X,
         ID_SEG_4X,
@@ -119,14 +129,7 @@ pub(super) unsafe fn update_segment_controls(h: HWND, s: &State) {
         ID_SEG_DELETE_SPEED,
     ] {
         if let Ok(btn) = GetDlgItem(Some(h), i32::from(id)) {
-            let _ = EnableWindow(
-                btn,
-                if id == ID_SEG_DELETE_SPEED {
-                    speed
-                } else {
-                    selected.is_some()
-                },
-            );
+            let _ = EnableWindow(btn, selected.is_some());
             let _ = InvalidateRect(Some(btn), None, false);
         }
     }
@@ -140,31 +143,30 @@ pub(super) fn summary_info_text(s: &State, span: Option<[u32; 2]>, valid_stem: b
         return ui_text::text("record-trim-invalid").to_owned();
     };
     let plan = s.plan.borrow();
+    let estimate = |ms| timing::estimate(s.preview.bytes, s.preview.duration, ms, s.scale.get());
     if plan.is_empty() {
-        let est = (s.preview.bytes * u64::from(b - a)).div_ceil(u64::from(s.preview.duration));
         return ui_text::format3(
             "record-trim-info",
             "selected",
-            (b - a).to_string(),
+            format_timecode(b - a),
             "total",
-            s.preview.duration.to_string(),
+            format_timecode(s.preview.duration),
             "estimate",
-            est.to_string(),
+            estimate(b - a),
         );
     }
     if !plan.is_valid_export() {
         return ui_text::text("record-trim-all-cut-invalid").to_owned();
     }
-    let raw = format!("{:.1}", f64::from(plan.raw_duration_ms()) / 1000.0);
-    let out = format!("{:.1}", f64::from(plan.output_duration_ms()) / 1000.0);
-    ui_text::format3(
+    let output = plan.output_duration_ms();
+    ui_text::format(
         "record-trim-plan-summary",
-        "raw",
-        raw,
-        "out",
-        out,
-        "saved",
-        plan.saved_percent().to_string(),
+        &[
+            ("raw", format_timecode(plan.raw_duration_ms()).into()),
+            ("out", format_timecode(output).into()),
+            ("saved", plan.saved_percent().to_string().into()),
+            ("estimate", estimate(output).into()),
+        ],
     )
 }
 
@@ -182,20 +184,6 @@ pub(super) fn style_for_segment_button(s: &State, id: u16) -> Option<(Style, u32
     }
     matches!(id, ID_SEG_DELETE_SPEED | ID_SEG_CLEAR_SPEED)
         .then_some((Style::Ghost, modal_shell::BG_CARD))
-}
-
-unsafe fn bar_metrics(bar: HWND, duration: u32) -> (RECT, i32, i64, i64) {
-    let mut rc = RECT::default();
-    let _ = GetClientRect(bar, &mut rc);
-    let pad = modal_shell::px(bar, 6);
-    let span = (rc.right - rc.left - pad * 2).max(1) as i64;
-    (rc, pad, span, duration.max(1) as i64)
-}
-
-pub(super) unsafe fn px_to_ms(bar: HWND, x: i32, duration: u32) -> u32 {
-    let (rc, pad, span_px, _) = bar_metrics(bar, duration);
-    let rel = (x - rc.left - pad) as f64 / span_px as f64;
-    (rel.clamp(0.0, 1.0) * f64::from(duration)).round() as u32
 }
 
 fn segment_edge_ms(
@@ -223,12 +211,11 @@ pub(super) unsafe fn dragged_edge_ms(
     x: i32,
     original: u32,
 ) -> u32 {
-    let (_, _, span_px, _) = bar_metrics(bar, duration);
     segment_edge_ms(
         original,
         press_x,
         x,
-        span_px,
+        seek::Axis::new(bar, duration).width,
         duration,
         modal_shell::px(bar, 4),
     )
@@ -240,19 +227,19 @@ pub(super) unsafe fn begin_timeline_drag(
     s: &State,
     x: i32,
 ) -> TimelineDrag {
-    let (rc, pad, span_px, dur) = bar_metrics(bar, s.preview.duration);
-    let px_at = |ms: u32| rc.left + pad + ((i64::from(ms) * span_px) / dur) as i32;
+    let axis = seek::Axis::new(bar, s.preview.duration);
+    let px_at = |ms| axis.px(ms);
     let [a, b] = range(dialog, s).unwrap_or([0, s.preview.duration]);
     let (xa, xb) = (px_at(a), px_at(b));
     let trim_hot = modal_shell::px(bar, 7);
-    if x < xa || (x - xa).abs() <= trim_hot && (x - xa).abs() <= (x - xb).abs() {
-        return TimelineDrag::Trim(false);
+    if (x - xa).abs() <= trim_hot && (x - xa).abs() <= (x - xb).abs() {
+        return TimelineDrag::Trim(false, x, a);
     }
-    if x > xb || (x - xb).abs() <= trim_hot {
-        return TimelineDrag::Trim(true);
+    if (x - xb).abs() <= trim_hot {
+        return TimelineDrag::Trim(true, x, b);
     }
     let ear_hot = modal_shell::px(bar, 5);
-    let ms = px_to_ms(bar, x, s.preview.duration);
+    let ms = axis.ms(x);
     let plan = s.plan.borrow();
     for (index, seg) in plan.segments().iter().enumerate() {
         let (xs, xe) = (px_at(seg.start_ms), px_at(seg.end_ms));
@@ -271,8 +258,8 @@ pub(super) unsafe fn begin_timeline_drag(
         }
     }
     if let Some(index) = plan.hit_segment(ms) {
-        let was_selected = s.selected_seg.replace(Some(index)) == Some(index);
-        return TimelineDrag::SegClick(index, x, was_selected);
+        s.selected_seg.set(Some(index));
+        return TimelineDrag::SegClick(index, x);
     }
     let clamped = ms.clamp(a, b);
     TimelineDrag::NewSeg(x, clamped, clamped, false)
@@ -286,8 +273,9 @@ pub(super) unsafe fn update_timeline_drag(
     drag: TimelineDrag,
 ) -> TimelineDrag {
     match drag {
-        TimelineDrag::Trim(end) => {
-            set_scrub_ms(bar, dialog, s, x, end);
+        TimelineDrag::Trim(end, press, original) => {
+            let ms = dragged_edge_ms(bar, s.preview.duration, press, x, original);
+            set_scrub_ms(dialog, s, ms, end);
             drag
         }
         TimelineDrag::SegEdge {
@@ -314,15 +302,25 @@ pub(super) unsafe fn update_timeline_drag(
         TimelineDrag::NewSeg(ax, ams, _, moved) => {
             let moved = moved || (x - ax).abs() >= modal_shell::px(bar, 4);
             let [a, b] = range(dialog, s).unwrap_or([0, s.preview.duration]);
-            let cur = px_to_ms(bar, x, s.preview.duration).clamp(a, b);
+            let cur = seek::Axis::new(bar, s.preview.duration).ms(x).clamp(a, b);
             let _ = InvalidateRect(Some(bar), None, false);
             TimelineDrag::NewSeg(ax, ams, cur, moved)
         }
-        TimelineDrag::SegClick(index, anchor, cycle) => TimelineDrag::SegClick(
-            index,
-            anchor,
-            cycle && (x - anchor).abs() < modal_shell::px(bar, 4),
-        ),
+        TimelineDrag::SegClick(_, anchor) => {
+            if x.abs_diff(anchor) >= modal_shell::px(bar, 4) as u32 {
+                seek::move_to(bar, dialog, s, x);
+            }
+            drag
+        }
+    }
+}
+
+fn locate_segment(s: &State, index: usize) {
+    if let Some(seg) = s.plan.borrow().segments().get(index) {
+        s.focus.set(ScrubFocus::Playhead(u32::midpoint(
+            seg.start_ms,
+            seg.end_ms,
+        )));
     }
 }
 
@@ -334,7 +332,10 @@ pub(super) unsafe fn finish_timeline_drag(
     drag: TimelineDrag,
 ) {
     match drag {
-        TimelineDrag::Trim(end) => return set_scrub_ms(bar, dialog, s, x, end),
+        TimelineDrag::Trim(..) => {
+            update_timeline_drag(bar, dialog, s, x, drag);
+            return;
+        }
         TimelineDrag::SegEdge {
             index,
             is_end,
@@ -355,19 +356,20 @@ pub(super) unsafe fn finish_timeline_drag(
                         s.selected_seg.set(Some(i));
                     }
                 }
+            } else {
+                locate_segment(s, index);
             }
         }
-        TimelineDrag::SegClick(index, anchor, cycle) => {
-            if cycle && (x - anchor).abs() < modal_shell::px(bar, 4) {
-                let mut plan = s.plan.borrow_mut();
-                if let Some(seg) = plan.segments().get(index).copied() {
-                    plan.set_op(index, seg.op.cycle());
-                }
+        TimelineDrag::SegClick(index, anchor) => {
+            if x.abs_diff(anchor) < modal_shell::px(bar, 4) as u32 {
+                locate_segment(s, index);
+            } else {
+                seek::move_to(bar, dialog, s, x);
             }
         }
         TimelineDrag::NewSeg(ax, ams, ..) => {
             let [a, b] = range(dialog, s).unwrap_or([0, s.preview.duration]);
-            let end_ms = px_to_ms(bar, x, s.preview.duration).clamp(a, b);
+            let end_ms = seek::Axis::new(bar, s.preview.duration).ms(x).clamp(a, b);
             let (lo, hi) = (ams.min(end_ms), ams.max(end_ms));
             if (x - ax).abs() >= modal_shell::px(bar, 4) && hi - lo >= MIN_SEG_MS {
                 let idx = s

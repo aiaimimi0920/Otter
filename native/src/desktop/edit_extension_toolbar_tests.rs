@@ -5,6 +5,8 @@ use serde_json::json;
 use std::sync::Arc;
 #[path = "edit_extension_toolbar_collision_tests.rs"]
 mod collisions;
+#[path = "edit_strip_divider_tests.rs"]
+mod dividers;
 unsafe fn setup(f: &Fixture, data: serde_json::Value) {
     f.state.extensions.borrow_mut().snapshot = Some(Arc::new(
         crate::loom_extension_snapshot::Snapshot::parse(&serde_json::to_vec(&data).unwrap())

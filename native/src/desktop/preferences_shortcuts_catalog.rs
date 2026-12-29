@@ -1,4 +1,4 @@
-//! Complete 5-domain 56-item Otter shortcut catalog aligned 1-to-1 with Loom's
+//! Complete 5-domain 63-item Otter shortcut catalog. Category names align with Loom's
 //! `otterShortcutCatalog.ts` (`全局捕获`, `贴图操作`, `截图标注`, `贴图编辑`, `Art 快捷`).
 use crate::{shortcut_policy::Policy, ui_text::text};
 
@@ -109,7 +109,7 @@ fn display_token(token: &str) -> String {
 }
 
 pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
-    // 1. Global capture (14)
+    // 1. Global capture (16)
     Entry {
         category: Category::Capture,
         label_key: "shortcut-action-capture-region",
@@ -190,7 +190,7 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
         label_key: "shortcut-action-force-close",
         kind: BindingKind::Fixed(&["Esc × 3"]),
     },
-    // 2. Pin operations (12)
+    // 2. Pin operations (13)
     Entry {
         category: Category::Sticker,
         label_key: "shortcut-action-pin-group-new",
@@ -256,7 +256,7 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
         label_key: "shortcut-action-drag-cascade",
         kind: BindingKind::Fixed(&["Ctrl+Drag"]),
     },
-    // 3. Capture annotation tools (17)
+    // 3. Capture annotation tools (19)
     Entry {
         category: Category::Annotate,
         label_key: "shortcut-action-tool-select",
@@ -352,7 +352,7 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
         label_key: "shortcut-action-tool-spot-ellipse",
         kind: BindingKind::Tool("tool.spot.ellipse"),
     },
-    // 4. Pin editing & transform (12)
+    // 4. Pin editing & transform (13)
     Entry {
         category: Category::Edit,
         label_key: "shortcut-action-toggle-toolbar",

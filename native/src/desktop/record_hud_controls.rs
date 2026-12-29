@@ -34,10 +34,6 @@ pub(super) unsafe fn sync_window_target(s: &Hud) {
 pub(super) unsafe fn sync_excluded_hwnds(h: HWND, s: &Hud) {
     let fo = s.ui.frame_overlay.borrow();
     let frame_h = fo.as_ref().map_or(0, |f| f.hwnd().0 as isize);
-    let hdr_h = fo
-        .as_ref()
-        .and_then(|f| f.header_hwnd())
-        .map_or(0, |x| x.0 as isize);
     let raw = |h: HWND| h.0 as isize;
     let board = s.ui.board_session.borrow();
     let countdown = s.ui.countdown_overlay.borrow();
@@ -45,9 +41,16 @@ pub(super) unsafe fn sync_excluded_hwnds(h: HWND, s: &Hud) {
     let board_h = board.as_ref().map_or(0, |b| raw(b.canvas_hwnd()));
     let cd_h = countdown.as_ref().map_or(0, |c| raw(c.hwnd()));
     let cam_h = preview.as_ref().map_or(0, |p| raw(p.hwnd()));
-    s.flags
-        .burnin
-        .set_excluded([h.0 as isize, frame_h, hdr_h, board_h, cd_h, cam_h, 0, 0]);
+    s.flags.burnin.set_excluded([
+        raw(h),
+        frame_h,
+        raw(s.ui.popup.hwnd()),
+        board_h,
+        cd_h,
+        cam_h,
+        raw(s.ui.theme.tooltip()),
+        0,
+    ]);
 }
 
 pub(super) unsafe fn on_frame_resized(h: HWND, s: &Hud) {
@@ -57,7 +60,18 @@ pub(super) unsafe fn on_frame_resized(h: HWND, s: &Hud) {
             .as_ref()
             .map(frame::FrameOverlay::current_rect);
     if let Some(next) = rect {
+        if s.phase() != Phase::Ready || s.window.is_some() {
+            return;
+        }
+        popup::close(s);
         s.ui.live_rect.set(Some(next));
+        if s.covers_monitor() {
+            s.flags.follow_enabled.store(false, Ordering::Release);
+            s.flags.follow_locked.store(false, Ordering::Release);
+            if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
+                fo.set_follow_guide(false);
+            }
+        }
         let preview = s.ui.webcam_preview.borrow().clone();
         if let Some(pv) = preview {
             pv.sync_region(next);
@@ -71,7 +85,9 @@ pub(super) unsafe fn on_frame_resized(h: HWND, s: &Hud) {
 pub(super) unsafe fn sync_live_overlays(h: HWND, s: &Hud) {
     let prior = s.active_rect();
     sync_window_target(s);
+    webcam_menu::poll(h, s);
     if s.flags.webcam_frame.take_disconnected() {
+        s.ui.camera.disconnected();
         webcam_menu::stop_webcam(h, s);
     }
     if s.job.borrow().is_some() {
@@ -109,6 +125,17 @@ pub(super) unsafe fn sync_live_overlays(h: HWND, s: &Hud) {
     }
     let next = s.active_rect();
     if next != prior {
+        if (next.right - next.left, next.bottom - next.top)
+            != (prior.right - prior.left, prior.bottom - prior.top)
+        {
+            if let Ok(ctl) = GetDlgItem(Some(h), layout::ID_DIM_READOUT) {
+                let _ = InvalidateRect(Some(ctl), None, false);
+            }
+            if s.phase() == Phase::Ready {
+                let _ = set_direct(h, s, s.flags.direct_mp4.load(Ordering::Acquire));
+                popup::refresh(s);
+            }
+        }
         let preview = s.ui.webcam_preview.borrow().clone();
         if let Some(pv) = preview {
             pv.sync_region(next);
@@ -122,6 +149,8 @@ pub(super) fn remove_hook(s: &Hud) {
 }
 
 pub(super) unsafe fn teardown_overlays(s: &Hud) {
+    popup::close(s);
+    s.ui.camera.cancel();
     remove_hook(s);
     let webcam = s.ui.webcam_session.take();
     let preview = s.ui.webcam_preview.take();
@@ -139,10 +168,14 @@ pub(super) unsafe fn cleanup_and_revoke(h: HWND, s: &Hud) {
     s.hint.revoke(h, &s.flags.proof);
 }
 
-pub(super) unsafe fn set_direct(h: HWND, s: &Hud, requested: bool) -> Result<()> {
-    let valid_size = otter_runtime::capture_target::dimensions(s.active_rect())
+pub(super) fn supports_direct(s: &Hud) -> bool {
+    otter_runtime::capture_target::dimensions(s.active_rect())
         .ok()
-        .is_some_and(|(w, h)| Session::supports_direct_size([w, h]));
+        .is_some_and(|(w, h)| Session::supports_direct_size([w, h]))
+}
+
+pub(super) unsafe fn set_direct(h: HWND, s: &Hud, requested: bool) -> Result<()> {
+    let valid_size = supports_direct(s);
     let direct = requested && valid_size;
     s.flags.direct_mp4.store(direct, Ordering::Release);
     if direct {
@@ -211,6 +244,7 @@ pub(super) unsafe fn toggle_microphone(h: HWND, s: &Hud) -> Result<()> {
             s.flags
                 .live_mix
                 .set_mic_muted(!s.flags.live_mix.is_mic_muted());
+            layout::refresh_tooltips(h, s);
             modal_shell::present_atomic(h);
         }
         return Ok(());
@@ -223,6 +257,7 @@ pub(super) unsafe fn toggle_microphone(h: HWND, s: &Hud) -> Result<()> {
 
 pub(super) unsafe fn start_recording_now(h: HWND, s: &Hud) -> Result<()> {
     hints::protected(h)?;
+    popup::close(s);
     drop(s.ui.countdown_overlay.take());
     s.ui.last_readout.set(None);
     for id in [19, 14, 20, 11, layout::ID_AUDIO_MUTE, layout::ID_AUDIO_SYS] {
@@ -230,11 +265,6 @@ pub(super) unsafe fn start_recording_now(h: HWND, s: &Hud) -> Result<()> {
             enable_if_changed(ctl, false);
         }
     }
-    if let Ok(ctl) = GetDlgItem(Some(h), layout::ID_FOLLOW_CURSOR) {
-        enable_if_changed(ctl, s.flags.follow_enabled.load(Ordering::Acquire));
-    }
-    enable_if_changed(GetDlgItem(Some(h), 13)?, true);
-    SetDlgItemTextW(h, 12, &HSTRING::from(ui_text::text("record-pause")))?;
     let target_rect = s.active_rect();
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96);
     s.flags
@@ -273,7 +303,7 @@ pub(super) unsafe fn start_recording_now(h: HWND, s: &Hud) -> Result<()> {
     if follow && s.ui.interactive.get() {
         let _ = SetTimer(Some(h), TIMER, 33, None);
     }
-    layout::enter_active_mode(h, s)?;
+    layout::refresh_controls(h, s)?;
     s.hint.executed(h, &s.flags.proof, COMMAND)?;
     let _ = EnableWindow(GetDlgItem(Some(h), 18)?, true);
     // The worker owns the granted target now; ordinary screenshots use their own picker.

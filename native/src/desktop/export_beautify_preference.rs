@@ -1,5 +1,6 @@
 //! Global watermark policy reader. Export drafts have no settings write authority.
 use super::{Choice, Mark};
+use crate::desktop::export_job::Outcome;
 use crate::ui_text::text;
 use std::{path::Path, sync::atomic::AtomicBool};
 
@@ -70,16 +71,18 @@ impl Preference {
 }
 
 impl Choice {
-    pub(in crate::desktop::export_job) fn commit(self) -> Result<(), String> {
+    pub(in crate::desktop::export_job) fn commit(self) -> Result<Outcome, String> {
         let stop = AtomicBool::new(false);
         let bytes = self.draft.encode(&stop).map_err(|e| e.to_string())?;
         if let Some(page) = self.split {
             super::split::write_pages(&self.path, bytes, page, &stop)?;
+        } else if let Some(replace) = self.replace {
+            return replace.publish(&self.path, &bytes, &stop);
         } else {
             crate::session_file_write::Staged::prepare_bytes(&self.path, bytes, &stop)
                 .and_then(|s| s.commit_new(&stop))
                 .map_err(|e| e.to_string())?;
         }
-        Ok(())
+        Ok(Outcome::Saved)
     }
 }

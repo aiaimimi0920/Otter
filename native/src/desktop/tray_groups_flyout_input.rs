@@ -52,6 +52,9 @@ impl GroupModel {
                 }
                 return None;
             }
+            if p.y >= self.px(self.rail_bottom()) {
+                return inside_rect(self.undo_rect(), p).then_some(GroupHit::UndoDelete);
+            }
             for (idx, row_rc) in self.rail_rows() {
                 if !inside_rect(row_rc, p) {
                     continue;
@@ -256,7 +259,7 @@ impl GroupModel {
                         self.scroll_drag = Some((axis, p.y, cur));
                     } else {
                         let page = match axis {
-                            ScrollAxis::Rail => (RAIL_APPLY_Y - RAIL_TOP_H - 30).max(90),
+                            ScrollAxis::Rail => (self.rail_bottom() - RAIL_TOP_H - 30).max(90),
                             ScrollAxis::Grid => (PANEL_HEIGHT - 30).max(100),
                         };
                         let delta = if p.y < sb.thumb.top { -page } else { page };
@@ -288,6 +291,7 @@ impl GroupModel {
         match hit {
             GroupHit::All => {
                 self.last_click = None;
+                self.undo_selection = None;
                 self.preview_selected.clear();
                 self.rebuild_visible_pins();
                 self.scroll = 0;
@@ -347,9 +351,24 @@ impl GroupModel {
                 });
                 None
             }
+            GroupHit::UndoDelete => {
+                self.last_click = None;
+                self.snapshot.deleted.as_ref()?;
+                if let Some((index, id)) = self.undo_selection.take() {
+                    self.preview_selected
+                        .insert(index.min(self.preview_selected.len()), id);
+                }
+                Some(GroupAction::UndoDelete)
+            }
             GroupHit::DeleteGroup(idx) => {
                 self.last_click = None;
                 let id = self.snapshot.groups.get(idx)?.id.custom_id()?.clone();
+                self.undo_selection = self
+                    .preview_selected
+                    .iter()
+                    .enumerate()
+                    .find(|(_, group)| group.custom_id() == Some(&id))
+                    .map(|(i, group)| (i, group.clone()));
                 Some(GroupAction::DeleteGroup(id))
             }
             GroupHit::Apply => {
@@ -359,6 +378,7 @@ impl GroupModel {
             }
             GroupHit::Revert => {
                 self.last_click = None;
+                self.undo_selection = None;
                 self.preview_selected = self.snapshot.desktop_active.clone();
                 self.rebuild_visible_pins();
                 self.scroll = 0;

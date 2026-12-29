@@ -25,6 +25,8 @@ mod modal;
 mod navigation;
 #[path = "native_menu_cascade_scroll.rs"]
 mod scroll;
+#[path = "native_menu_side_edit.rs"]
+pub(crate) mod side_edit;
 #[path = "native_menu_cascade_update.rs"]
 mod update;
 #[cfg(test)]
@@ -47,7 +49,7 @@ struct Page {
     wheel: i32,
     drag: Option<(i32, usize)>,
 }
-/// A business-owned, non-activating side panel. Input stays captured by the root.
+/// A business-owned side panel. Mouse capture stays with the root even during native text entry.
 #[derive(Default)]
 pub struct SidePanel {
     pub commands: std::ops::Range<usize>,
@@ -55,6 +57,7 @@ pub struct SidePanel {
     pub bounds: Option<RECT>,
     pub events: std::collections::VecDeque<(u32, usize, POINT)>,
     pub dragging: bool,
+    edit: Option<(HWND, HWND)>,
 }
 impl SidePanel {
     pub(super) fn push(&mut self, msg: u32, w: usize, p: POINT) {
@@ -66,6 +69,7 @@ impl SidePanel {
         }
     }
     pub fn clear(&mut self) {
+        self.release_edit();
         self.anchor = None;
         self.bounds = None;
         self.events.clear();

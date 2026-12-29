@@ -219,7 +219,21 @@ impl ui::Panel for Panel<'_> {
                         self.cached = Some((sheets.device, sheets.plan.clone(), sheets.smart));
                         self.sheets = Some(sheets);
                     }
-                    Ok(Ok(Work::Printed)) => ui::value(hwnd, ui::STATUS, tr("pin-print-spooled")),
+                    Ok(Ok(Work::Printed)) => {
+                        self.printing = false;
+                        if !(self.current)() {
+                            self.mark_stale(hwnd);
+                            return;
+                        }
+                        if let Some(sheets) = &self.sheets {
+                            options::spooled(
+                                hwnd,
+                                sheets.first,
+                                sheets.plan.pages.len(),
+                                self.has_printer(),
+                            );
+                        }
+                    }
                     _ => {
                         self.printing = false;
                         let nav = self.sheets.as_ref().map(|s| (s.first, s.plan.pages.len()));

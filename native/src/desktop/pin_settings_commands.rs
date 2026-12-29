@@ -41,22 +41,30 @@ pub(super) unsafe fn apply(
                 .map_err(|message| Error::new(E_INVALIDARG, message))?;
             pin_settings_history::style(owner, state, next)?;
         }
-        WIDTH if state.canvas.borrow().minified.is_none() => {
+        WIDTH | HEIGHT if state.canvas.borrow().minified.is_none() => {
+            let dpi = GetDpiForWindow(owner).max(96);
+            let pixels = if id == WIDTH {
+                current.width
+            } else {
+                current.height
+            };
+            let displayed = pin_settings_geometry::logical(pixels, dpi).clamp(16, 8192);
             let value = value
                 .as_deref()
                 .and_then(|v| v.parse::<i32>().ok())
-                .filter(|v| (32..=8192).contains(v))
-                .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid pin settings width"))?;
-            let current_width = (f64::from(current.width) * 96.0
-                / f64::from(GetDpiForWindow(owner).max(96)))
-            .round() as i32;
-            if value == current_width.max(32) {
+                .filter(|v| (displayed.min(32)..=8192).contains(v))
+                .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid pin settings dimension"))?;
+            if value == displayed {
                 return Ok(());
             }
-            let next = pin_settings_geometry::width(current, value, GetDpiForWindow(owner).max(96))
-                .ok_or_else(|| {
-                    Error::new(E_BOUNDS, "Pin settings width exceeds renderer budget")
-                })?;
+            let next = if id == WIDTH {
+                pin_settings_geometry::width(current, value, dpi)
+            } else {
+                pin_settings_geometry::height(current, value, dpi)
+            }
+            .ok_or_else(|| {
+                Error::new(E_BOUNDS, "Pin settings dimensions exceed renderer budget")
+            })?;
             pin_settings_history::resize(owner, state, next)?;
         }
         OPACITY => {
@@ -91,7 +99,9 @@ pub(super) unsafe fn apply(
     Ok(())
 }
 pub(in crate::desktop) unsafe fn translate(state: &State, message: &MSG) -> bool {
-    if crate::desktop::pin_node_inspector_view::is_node_edit(message.hwnd) {
+    if crate::desktop::pin_node_inspector_view::is_node_edit(message.hwnd)
+        || crate::desktop::pin_layer_tree_view::is_rename_edit(message.hwnd)
+    {
         return false;
     }
     if matches!(

@@ -1,6 +1,5 @@
 //! Color/line-style/font selections commit under the same target evidence; no Canvas borrow during modals.
 use super::*;
-use crate::stroke_style::DashPattern;
 use neuro_mini_ui::{Icon, MenuItem};
 pub(super) fn valid_target(owner: HWND, state: &State, target: &MenuTarget) -> bool {
     state.lifetime.owns(owner) && unsafe { IsWindowVisible(state.tool_panel.get()).as_bool() } && {
@@ -65,17 +64,7 @@ pub(super) unsafe fn execute(
             false,
         )
     } else {
-        (
-            ["edit-solid-line", "edit-dashed-line", "edit-dotted-line"]
-                .map(|key| (crate::ui_text::text(key).to_owned(), Icon::stroke("")))
-                .into(),
-            match initial.dash() {
-                DashPattern::Solid => 0,
-                DashPattern::Dash => 1,
-                _ => 2,
-            },
-            true,
-        )
+        dash::choices(initial.dash())
     };
     let entries = items
         .into_iter()

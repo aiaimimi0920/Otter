@@ -16,6 +16,7 @@ pub(super) struct Scope {
     flags: Rc<RefCell<Vec<Weak<Cell<bool>>>>>,
     popup: Rc<Cell<Option<usize>>>,
     export: Rc<Cell<Option<(HWND, usize)>>>,
+    watermark: Rc<RefCell<super::export_job::WatermarkKeys>>,
 }
 
 pub(super) struct ExportGuard {
@@ -26,6 +27,7 @@ pub(super) struct ExportGuard {
 impl Drop for ExportGuard {
     fn drop(&mut self) {
         self.scope.export.set(None);
+        self.scope.watermark.take();
     }
 }
 
@@ -45,11 +47,21 @@ impl Scope {
         self.export.get().is_some()
     }
 
+    #[cfg(test)]
     pub fn enter_export(&self, dialog: HWND) -> ExportGuard {
+        self.enter_export_with_keys(dialog, Default::default())
+    }
+
+    pub fn enter_export_with_keys(
+        &self,
+        dialog: HWND,
+        keys: super::export_job::WatermarkKeys,
+    ) -> ExportGuard {
         // The selector's guards unwind as soon as this window opens. Only the
         // export's own gate can be exempted, never a subsequent file dialog.
         let active = Rc::new(Cell::new(true));
         self.register(&active);
+        self.watermark.replace(keys);
         self.export
             .set(Some((dialog, Rc::as_ptr(&active) as usize)));
         ExportGuard {
@@ -65,8 +77,11 @@ impl Scope {
         use windows::Win32::UI::WindowsAndMessaging::*;
         self.export.get().is_some_and(|(h, _)| {
             (WM_KEYFIRST..=WM_KEYLAST).contains(&msg.message)
-                && (msg.hwnd == h || IsChild(h, msg.hwnd).as_bool())
-                && IsDialogMessageW(h, msg).as_bool()
+                && ({
+                    let keys = self.watermark.borrow().clone();
+                    keys.translate(msg)
+                } || ((msg.hwnd == h || IsChild(h, msg.hwnd).as_bool())
+                    && IsDialogMessageW(h, msg).as_bool()))
         })
     }
 

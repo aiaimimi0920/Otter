@@ -30,8 +30,21 @@ fn output(x: f64, y: f64, w: f64, h: f64, dpi: u32) -> Option<PinRect> {
         height: h as u32,
     })
 }
+pub(super) fn logical(pixels: u32, dpi: u32) -> i32 {
+    (f64::from(pixels) * 96.0 / f64::from(dpi.max(96))).round() as i32
+}
 pub(super) fn width(frame: PinRect, width: i32, dpi: u32) -> Option<PinRect> {
-    if dpi == 0 || frame.width == 0 || frame.height == 0 || !(32..=8192).contains(&width) {
+    resize(frame, width, frame.width, dpi)
+}
+pub(super) fn height(frame: PinRect, height: i32, dpi: u32) -> Option<PinRect> {
+    resize(frame, height, frame.height, dpi)
+}
+fn resize(frame: PinRect, requested: i32, base: u32, dpi: u32) -> Option<PinRect> {
+    if dpi == 0
+        || frame.width == 0
+        || frame.height == 0
+        || !(logical(base, dpi).clamp(16, 32)..=8192).contains(&requested)
+    {
         return None;
     }
     let d = f64::from(dpi) / 96.0;
@@ -41,7 +54,7 @@ pub(super) fn width(frame: PinRect, width: i32, dpi: u32) -> Option<PinRect> {
         f64::from(frame.width) / d,
         f64::from(frame.height) / d,
     );
-    let factor = f64::from(width) / w;
+    let factor = f64::from(requested) / (f64::from(base) / d);
     let (nw, nh) = (round(w * factor).max(16.0), round(h * factor).max(16.0));
     output(
         round(x + w / 2.0 - nw / 2.0),
@@ -108,6 +121,8 @@ mod tests {
                 height: (240.0 * d) as u32,
             };
             let new = width(old, 640, dpi).unwrap();
+            assert_eq!(height(old, 480, dpi), Some(new), "dpi={dpi}");
+            assert_eq!(height(new, 240, dpi), Some(old), "dpi={dpi}");
             assert_eq!(
                 new,
                 PinRect {
@@ -127,6 +142,23 @@ mod tests {
         assert_eq!(width(old, 32, 96).unwrap().height, 16);
         assert!(width(old, 8193, 96).is_none());
         assert!(width(PinRect { height: 320, ..old }, 8192, 192).is_none());
+    }
+    #[test]
+    fn height_edit_respects_both_render_budgets_and_the_short_side_floor() {
+        let old = PinRect {
+            x: 0,
+            y: 0,
+            width: 320,
+            height: 320,
+        };
+        assert!(height(old, 31, 96).is_none());
+        assert!(height(old, 4097, 96).is_none());
+        assert!(height(PinRect { width: 640, ..old }, 4097, 96).is_none());
+        assert_eq!(
+            height(PinRect { width: 10, ..old }, 32, 96).unwrap().width,
+            16
+        );
+        assert!(height(old, 100, 0).is_none());
     }
     #[test]
     fn fitting_never_enlarges_and_keeps_top_left() {
@@ -155,9 +187,9 @@ mod tests {
             bottom: 400,
         };
         assert_eq!(
-            place(anchor, work, (125, 150)),
+            place(anchor, work, (164, 150)),
             RECT {
-                left: -625,
+                left: -664,
                 top: 100,
                 right: -500,
                 bottom: 250
@@ -169,11 +201,11 @@ mod tests {
             right: -200,
             bottom: 400,
         };
-        assert_eq!(place(anchor, work, (125, 150)).left, -200);
+        assert_eq!(place(anchor, work, (164, 150)).left, -200);
         let anchor = RECT {
             right: -20,
             ..anchor
         };
-        assert_eq!(place(anchor, work, (125, 150)).top, 400);
+        assert_eq!(place(anchor, work, (164, 150)).top, 400);
     }
 }

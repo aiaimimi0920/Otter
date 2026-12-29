@@ -114,7 +114,8 @@ fn clipboard_cascade_and_current_target_reach_real_staged_windows() {
         let mut app = app();
         crate::desktop::application::paste_smoke::run(&mut app).unwrap();
         // Visible paste already created auxiliary windows; later failed imports must still roll back completely.
-        assert!(app.capture_windows.borrow().len() > app.documents.len() * 2);
+        assert!(app.chrome.handles().into_iter().any(|h| !h.is_invalid()));
+        assert!(smoke::capture_owners_match(&app));
         crate::desktop::application::drop_smoke::run(&mut app).unwrap();
     }
 }
@@ -342,16 +343,12 @@ fn unavailable_shell_preserves_commands_on_new_or_recreated_empty_host() {
                 doc.state.global_capture.set(false);
                 assert!(doc.is_alive() && tray::is_resident(&doc.state));
                 assert_eq!(IsWindowVisible(doc.window.0).as_bool(), !global_key);
-                assert_eq!(IsWindowVisible(doc.panel.0).as_bool(), !global_key);
+                assert!(doc.panel.0.is_invalid());
                 assert!(!tray::is_hidden(&doc.state));
                 if !global_key {
-                    let button =
-                        GetDlgItem(Some(doc.panel.0), desktop::capture_input::DEFAULT as i32)
-                            .unwrap();
-                    assert!(IsWindowVisible(button).as_bool());
                     assert!(
-                        windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(button)
-                            .as_bool()
+                        desktop::tool_panel_availability::Availability::capture(&doc.state)
+                            .is_some_and(|actions| actions.allows(desktop::capture_input::DEFAULT))
                     );
                     SendMessageW(
                         doc.window.0,

@@ -1,6 +1,8 @@
 //! Core state, hit targets, value formatters, and tray-adjacent placement for the fixed-size
 //! (`860 × 580` DIP) Loom-aligned Preferences window.
-pub(super) use super::preferences_placement::{fit_dpi, initial_bounds, place_near_anchor};
+#[cfg(test)]
+pub(super) use super::preferences_placement::place_near_anchor;
+pub(super) use super::preferences_placement::{fit_dpi, initial_bounds};
 use super::preferences_shortcuts_catalog::Category;
 use crate::{
     app_settings_document::{
@@ -140,13 +142,6 @@ pub(in crate::desktop) struct StorageStats {
     pub history_count: usize,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(in crate::desktop) struct StorageClears {
-    pub recycle: bool,
-    pub favorites: bool,
-    pub history: bool,
-}
-
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::desktop) struct Draft {
     pub general: GeneralDraft,
@@ -158,7 +153,6 @@ pub(in crate::desktop) struct Draft {
     pub shortcuts: shortcut_policy::Policy,
     pub runtime_prefs: LocalRuntimePrefs,
     pub storage_stats: StorageStats,
-    pub storage_clears: StorageClears,
     pub restart_for_update: Option<std::sync::Arc<crate::app_updater::Staged>>,
 }
 
@@ -198,7 +192,7 @@ pub(super) enum UpdateUi {
     Checking,
     UpToDate(String),
     Available(ReleaseInfo),
-    Downloading(String),
+    Downloading(super::preferences_update::Download),
     ReadyToRestart(String),
     Failed(String),
 }
@@ -259,7 +253,7 @@ pub(super) enum Hit {
     LangSelect,
     AutostartToggle,
     CloseToTrayToggle,
-    FullscreenSelect,
+    Fullscreen(usize),
     BeautifyConfig,
     BeautifyToggle,
     WmConfig,
@@ -347,7 +341,6 @@ pub(super) struct Layout {
     pub(super) edits: Vec<EditPlacement>,
     pub(super) rows: Vec<RECT>,
     pub(super) cards: Vec<RECT>,
-    pub(super) extras_start: Option<usize>,
     pub(super) shortcut_rows: Vec<ShortcutRow>,
     pub(super) scroll_thumb: Option<(RECT, i32, i32)>,
 }
@@ -389,6 +382,7 @@ impl Layout {
 pub(super) struct PrefsState {
     pub(super) initial: Draft,
     pub(super) draft: Draft,
+    pub(super) storage: super::preferences_storage::State,
     pub(super) page: Page,
     pub(super) shortcut_cat: Category,
     pub(super) shortcut_preset_idx: usize,
@@ -412,6 +406,13 @@ pub(super) struct PrefsState {
 }
 
 impl PrefsState {
+    // Library cleanup can postpone dispatch of Apply. A later Cancel during that
+    // wait discards the queued draft, never the independent storage action.
+    pub(super) fn cancel(&mut self) {
+        self.result = None;
+        self.done = true;
+    }
+
     pub(super) fn new(page: Page, initial: Draft) -> Self {
         let shortcut_preset_idx =
             super::preferences_selects::detect_shortcut_preset(&initial.shortcuts);
@@ -428,6 +429,7 @@ impl PrefsState {
         };
         Self {
             draft: initial.clone(),
+            storage: Default::default(),
             initial,
             page,
             shortcut_cat: Category::All,

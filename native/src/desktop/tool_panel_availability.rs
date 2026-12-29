@@ -34,9 +34,6 @@ impl Availability {
         let canvas = state.canvas.try_borrow().ok()?;
         Self::read_with(state, &canvas, true)
     }
-    pub(super) fn read(state: &State, canvas: &Canvas) -> Option<Self> {
-        Self::read_with(state, canvas, false)
-    }
     fn read_with(state: &State, canvas: &Canvas, allow_popup: bool) -> Option<Self> {
         let image = canvas.image.is_some() || state.resolved_display.try_borrow().ok()?.is_some();
         let target = if canvas.tool == Tool::Select {

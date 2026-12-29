@@ -1,4 +1,4 @@
-//! Delete one frozen record by entry identity; no image parsing, active-window/other-library changes, or revision advancement.
+//! Delete frozen records by exact identity; no image parsing, active-window/other-library changes, or revision advancement.
 use super::{candidate, Kind};
 use crate::session_write::Candidate;
 use serde::{ser::SerializeMap, Serialize, Serializer};
@@ -50,23 +50,42 @@ pub fn prepare(
     entry_id: &str,
     cancel: &AtomicBool,
 ) -> Result<Candidate, String> {
+    prepare_many(original, kind, &[entry_id], cancel)
+}
+
+/// One selection produces one candidate against the exact observed session. A
+/// missing or duplicate identity invalidates the batch before publishing bytes.
+pub fn prepare_many(
+    original: &[u8],
+    kind: Kind,
+    entry_ids: &[impl AsRef<str>],
+    cancel: &AtomicBool,
+) -> Result<Candidate, String> {
     if cancel.load(Ordering::Acquire) {
         return Err("Frozen removal cancelled".into());
     }
-    if crate::workspace_id::UnitId::parse(entry_id).is_none() {
+    if !(1..=super::MAX_ENTRIES).contains(&entry_ids.len()) {
+        return Err("Invalid frozen selection size".into());
+    }
+    let mut ids = std::collections::HashSet::with_capacity(entry_ids.len());
+    if entry_ids
+        .iter()
+        .map(AsRef::as_ref)
+        .any(|id| crate::workspace_id::UnitId::parse(id).is_none() || !ids.insert(id))
+    {
         return Err("Invalid frozen entry identity".into());
     }
     let revision = source_revision(original)?;
     let library = super::decode(original, kind)?;
-    if library.find(entry_id).is_none() {
-        return Err("Frozen entry no longer exists".into());
-    }
     let entries = library
         .entries()
         .iter()
-        .filter(|entry| entry.entry_id != entry_id)
+        .filter(|entry| !ids.remove(entry.entry_id.as_ref()))
         .map(|entry| entry.original)
         .collect();
+    if !ids.is_empty() {
+        return Err("Frozen entry no longer exists".into());
+    }
     let bytes = encode_existing(original, kind, entries, cancel, "Frozen removal")?;
     crate::session_document::decode(&bytes)
         .map_err(|error| format!("Invalid frozen removal: {error:?}"))?;

@@ -7,6 +7,7 @@ pub(super) struct Window {
     pub bounds: RECT,
     pub anchor: RECT,
     pub model: Rc<RefCell<Model>>,
+    pub search: search::Search,
 }
 pub(super) fn place(a: RECT, work: RECT, w: i32, h: i32) -> RECT {
     let left = if a.right + w > work.right {
@@ -59,7 +60,9 @@ impl Window {
             w!("STATIC"),
             None,
             // STATIC returns HTTRANSPARENT without SS_NOTIFY, causing Windows to route hover wheels behind the flyout.
-            WS_POPUP | WINDOW_STYLE(windows::Win32::System::SystemServices::SS_NOTIFY.0),
+            WS_POPUP
+                | WS_CLIPCHILDREN
+                | WINDOW_STYLE(windows::Win32::System::SystemServices::SS_NOTIFY.0),
             anchor.left,
             anchor.top,
             1,
@@ -77,12 +80,13 @@ impl Window {
         m.filter();
         let (width, height) = (m.px(w_dip), m.px(390));
         let b = place(anchor, work, width, height);
-        let this = Self {
+        let mut this = Self {
             hwnd: h,
             lib,
             anchor,
             bounds: b,
             model: Rc::new(RefCell::new(m)),
+            search: Default::default(),
         };
         let ptr = Rc::into_raw(this.model.clone());
         if !SetWindowSubclass(h, Some(proc), 1, ptr as usize).as_bool() {
@@ -91,6 +95,7 @@ impl Window {
         }
         // One HWND survives library switches. Repaint it without retargeting the model or its input.
         desktop::strip_theme::modeless::attach(h)?;
+        this.search.mount(h, lib, dpi, true)?;
         SetWindowPos(
             h,
             Some(HWND_TOPMOST),
@@ -139,6 +144,7 @@ impl Window {
             )?;
             self.bounds = b;
         }
+        self.search.mount(self.hwnd, lib, dpi, self.lib != lib)?;
         self.lib = lib;
         self.anchor = anchor;
         Ok(())
@@ -182,6 +188,23 @@ unsafe extern "system" fn proc(
         WM_NCHITTEST => return LRESULT(HTCLIENT as _),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as _),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_COMMAND if wp.0 & 0xffff == search::ID => {
+            if (wp.0 >> 16) as u32 == EN_CHANGE {
+                if let Ok(mut m) = (*ptr).try_borrow_mut() {
+                    m.edit_dirty = true;
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_CTLCOLOREDIT => {
+            use desktop::modal_shell::bgr;
+            let dc = HDC(wp.0 as _);
+            let c = desktop::strip_theme::current().colors();
+            SetTextColor(dc, bgr(c.text));
+            SetBkColor(dc, bgr(c.background));
+            SetDCBrushColor(dc, bgr(c.background));
+            return LRESULT(GetStockObject(DC_BRUSH).0 as _);
+        }
         WM_MOUSEWHEEL => {
             Rc::increment_strong_count(ptr);
             let model = Rc::from_raw(ptr);

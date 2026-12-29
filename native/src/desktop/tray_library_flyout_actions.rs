@@ -5,13 +5,7 @@ use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 impl Panel {
     pub(super) unsafe fn action(&mut self, m: &mut Model, h: Hit) -> Result<()> {
         match h {
-            Hit::Header => {
-                self.intent = match m.lib {
-                    0 => Some(Intent::Open),
-                    1 => Some(Intent::Settings),
-                    _ => None,
-                }
-            }
+            Hit::Header => self.intent = Some(Intent::Open(Page::flyout(m.lib))),
             Hit::Chip(i) => {
                 let c = &m.data.colors[i];
                 self.intent = Some(Intent::History(Action::Color(
@@ -160,38 +154,15 @@ impl Panel {
             return Ok(true);
         }
         match intent {
-            Intent::Open => history::open_or_focus(state),
-            Intent::Settings => desktop::reference_ui::preferences_at(
-                hwnd,
-                state,
-                desktop::preferences_dialog::Page::Recycle,
-                Some(point),
-            )?,
+            Intent::Open(Page::History) => history::open_or_focus(state),
+            Intent::Open(page) => history::open_library(state, page),
             Intent::History(action) => {
                 let mut v = self.history.borrow_mut();
                 if v.action.is_none() {
                     v.action = Some((history::origin(state), action))
                 }
             }
-            Intent::Restore(rows) => {
-                let mut it = rows.into_iter();
-                let Some(first) = it.next() else {
-                    return Ok(true);
-                };
-                if state.frozen_library.borrow().request.is_some() {
-                    return Ok(true);
-                }
-                frozen_library_ui::enqueue(hwnd, state, first, point)?;
-                let mut v = state.frozen_library.borrow_mut();
-                if v.request.is_some() {
-                    v.batch.extend(it.map(|choice| frozen_library_ui::Request {
-                        choice,
-                        origin: state.unit_id.clone(),
-                        target: popup_menu::target::MenuTarget::capture(&state.canvas.borrow()),
-                        point,
-                    }))
-                }
-            }
+            Intent::Restore(rows) => frozen_library_ui::enqueue_batch(hwnd, state, rows, point)?,
         }
         Ok(true)
     }

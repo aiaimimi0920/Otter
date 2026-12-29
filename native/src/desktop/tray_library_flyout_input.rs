@@ -19,9 +19,9 @@ pub(super) struct Model {
     pub data: Arc<Data>,
     pub entries: Vec<index::Entry>,
     pub query: String,
-    pub all: bool,
     pub focus: bool,
-    high: Option<u16>,
+    pub edit_dirty: bool,
+    pub loading: bool,
     pub slots: Vec<usize>,
     pub colors: Vec<usize>,
     pub selected: Vec<usize>,
@@ -117,14 +117,16 @@ impl Model {
         .into_iter()
         .take(if recap { 2 } else { 1 })
     }
-    fn hit(&self, p: POINT) -> Option<Hit> {
+    pub fn hit(&self, p: POINT) -> Option<Hit> {
         let inside = |r: RECT| p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
         if !inside(self.rect(0, 0, 356, 390)) {
             return None;
         }
         if p.y < self.px(44) {
-            return if p.x >= self.px(302) {
+            return if inside(self.rect(302, 6, 46, 32)) {
                 Some(Hit::Header)
+            } else if !inside(self.rect(8, 6, 286, 32)) {
+                None
             } else if p.x >= self.px(266) && !self.query.is_empty() {
                 Some(Hit::Clear)
             } else {
@@ -155,6 +157,15 @@ impl Model {
         }
         None
     }
+    pub fn set_query(&mut self, query: String) -> bool {
+        self.edit_dirty = false;
+        if self.query == query {
+            return false;
+        }
+        self.query = query;
+        self.filter();
+        true
+    }
     pub fn filter(&mut self) {
         let q = otter_core::library_search_filter::Query::new(&self.query);
         if self.lib == 0 {
@@ -170,7 +181,10 @@ impl Model {
         self.selected.clear();
         self.scroll = 0;
         self.hot = None;
-        self.pressed = None;
+        // An index can finish between down and up. It changes the rows, not the header.
+        self.pressed = self
+            .pressed
+            .filter(|h| matches!(h, Hit::Header | Hit::Search | Hit::Clear));
         self.scroll_hot = false;
         self.scroll_drag = None
     }
@@ -241,47 +255,13 @@ impl Model {
     }
     pub fn input(&mut self, msg: u32, w: usize, p: POINT, ctrl: bool) -> Option<Hit> {
         match msg {
-            WM_KEYDOWN if w == 65 && ctrl => {
-                self.focus = true;
-                self.all = true
-            }
-            WM_KEYDOWN if w == 8 || w == 27 => {
-                if self.all || w == 27 {
-                    self.query.clear()
-                } else {
-                    self.query.pop();
-                }
-                self.focus = true;
-                self.all = false;
-                self.high = None;
-                self.filter()
-            }
+            WM_KEYDOWN if w == 27 => return Some(Hit::Clear),
+            WM_KEYDOWN if w == b'H' as usize && ctrl && self.lib == 0 => return Some(Hit::Header),
             WM_KEYDOWN if w == 13 => {
                 return if self.selected.is_empty() {
                     self.slots.first().copied().map(Hit::Card)
                 } else {
                     Some(Hit::Paste)
-                }
-            }
-            WM_CHAR => {
-                let u = w as u16;
-                if (0xd800..=0xdbff).contains(&u) {
-                    self.high = Some(u);
-                    return None;
-                }
-                let c = char::decode_utf16(self.high.take().into_iter().chain([u]))
-                    .next()?
-                    .ok()?;
-                if !c.is_control() {
-                    if self.all {
-                        self.query.clear()
-                    }
-                    if self.query.chars().count() < 128 {
-                        self.query.push(c)
-                    }
-                    self.focus = true;
-                    self.all = false;
-                    self.filter()
                 }
             }
             WM_MOUSEWHEEL => {
@@ -316,7 +296,6 @@ impl Model {
             WM_LBUTTONDOWN => {
                 if let Some(sb) = self.scrollbar().filter(|sb| inside_rect(sb.hit_track, p)) {
                     self.pressed = None;
-                    self.focus = false;
                     self.hot = None;
                     self.scroll_hot = true;
                     if p.y >= sb.thumb.top && p.y < sb.thumb.bottom {
@@ -329,7 +308,6 @@ impl Model {
                 } else {
                     self.scroll_drag = None;
                     self.pressed = self.hit(p);
-                    self.focus = self.pressed == Some(Hit::Search);
                 }
             }
             WM_LBUTTONUP => {
@@ -342,11 +320,6 @@ impl Model {
                 }
                 let hit = self.pressed.take().filter(|h| Some(*h) == self.hit(p))?;
                 match hit {
-                    Hit::Clear => {
-                        self.query.clear();
-                        self.filter();
-                        self.focus = true
-                    }
                     Hit::Card(i) if ctrl || w & 12 != 0 => {
                         if let Some(j) = self.selected.iter().position(|&k| k == i) {
                             self.selected.remove(j);

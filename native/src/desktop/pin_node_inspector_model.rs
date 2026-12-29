@@ -88,6 +88,7 @@ pub(in crate::desktop) enum RowControl {
     Trigger {
         choice_idx: usize,
         text: String,
+        swatch: Option<u32>,
         clear_idx: Option<usize>,
         enabled: bool,
     },
@@ -218,7 +219,7 @@ pub(in crate::desktop) fn capture(state: &State) -> NodeSnapshot {
         } else if let Some(asset) = &cfg.asset {
             clean(&asset.filename)
         } else {
-            tr("parameter-upload-image").into()
+            tr("pin-node-upload-image").into()
         };
         let (port_name, eye_visible, eye_enabled) = port_state("image", false);
         rows.push(NodeRow {
@@ -405,17 +406,20 @@ fn build_param_control(
             }),
             ParamAction::Color(val) => Some(RowControl::Trigger {
                 choice_idx: first,
-                text: if val.is_empty() {
-                    crate::ui_text::text("parameter-choose-file").into()
+                text: if val.trim().is_empty() {
+                    crate::ui_text::text("pin-node-choose-color").into()
                 } else {
                     clean(val)
                 },
+                swatch: super::color_dialog::parse_hex(val)
+                    .map(|c| u32::from_be_bytes([0, c.0, c.1, c.2])),
                 clear_idx: primary.get(1).copied(),
                 enabled,
             }),
             ParamAction::File => Some(RowControl::Trigger {
                 choice_idx: first,
                 text: crate::ui_text::text("parameter-choose-file").into(),
+                swatch: None,
                 clear_idx: None,
                 enabled,
             }),

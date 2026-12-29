@@ -1,5 +1,6 @@
 //! Resolve card actions on the UI thread against the current host and egress policy.
 use super::*;
+use quick_access_dock::{finish_card, Receipt};
 pub(in crate::desktop) unsafe fn poll_application(
     app: &mut Application,
     visible: bool,
@@ -17,24 +18,44 @@ pub(in crate::desktop) unsafe fn poll_application(
         return Ok(());
     };
     let host_hwnd = host.window.0;
-    let host_state_rc = (host_hwnd, host.state.unit_id.clone());
+    let host_unit = host.state.unit_id.clone();
     let protected = host.state.force_redaction();
     quick_access_dock::poll_workers(host_hwnd, protected);
 
     let actions = quick_access_dock::take_actions();
     for action in actions {
-        if let DockAction::RunOcr { id, .. }
-        | DockAction::QuickSave { id, .. }
-        | DockAction::CopyImage { id, .. }
-        | DockAction::CopyQr { id, .. } = &action
-        {
-            if protected {
-                quick_access_dock::finish_card(*id, quick_access_dock::Receipt::ReviewRequired);
-                continue;
+        let id = match &action {
+            DockAction::RunOcr { id, .. }
+            | DockAction::QuickSave { id, .. }
+            | DockAction::CopyImage { id, .. }
+            | DockAction::CopyQr { id, .. }
+            | DockAction::PromoteToPin { id, .. }
+            | DockAction::VaultExport { id, .. } => *id,
+        };
+        let Some(doc) = app
+            .documents
+            .iter()
+            .find(|d| d.is_alive() && d.state.unit_id == host_unit)
+        else {
+            if matches!(action, DockAction::PromoteToPin { .. }) {
+                quick_access_dock::promote(id, || Err(E_HANDLE.into()));
+            } else {
+                finish_card(id, Receipt::Failed("qa-notice-host"));
             }
+            continue;
+        };
+        if (protected || doc.state.force_redaction())
+            && !matches!(
+                action,
+                DockAction::PromoteToPin { .. } | DockAction::VaultExport { .. }
+            )
+        {
+            finish_card(id, Receipt::ReviewRequired);
+            continue;
         }
         match action {
             DockAction::PromoteToPin {
+                id,
                 image,
                 origin,
                 center,
@@ -47,7 +68,8 @@ pub(in crate::desktop) unsafe fn poll_application(
                 } else {
                     origin
                 };
-                if let Ok(mut doc) = PreparedDocument::from_image(image, true) {
+                quick_access_dock::promote(id, || {
+                    let mut doc = PreparedDocument::from_image(image, true)?;
                     doc.capture_origin = Some(target);
                     doc.edit_on_open = edit;
                     doc.record_history = false;
@@ -63,61 +85,43 @@ pub(in crate::desktop) unsafe fn poll_application(
                         display: None,
                         diagnostic: None,
                     });
-                    if let Err(err) = app.add_prepared(vec![doc], visible) {
-                        eprintln!("native-qa-promote: {err}");
-                    }
-                }
+                    app.add_prepared(vec![doc], visible)
+                });
             }
             DockAction::RunOcr { id, image, origin } => {
-                if let Some(doc) = app
-                    .documents
-                    .iter()
-                    .find(|d| d.is_alive() && d.state.unit_id == host_state_rc.1)
-                {
-                    crate::desktop::silent_ocr_job::start_card(
-                        doc.window.0,
-                        &doc.state,
-                        image,
-                        origin,
-                        id,
-                    );
-                }
+                crate::desktop::silent_ocr_job::start_card(
+                    doc.window.0,
+                    &doc.state,
+                    image,
+                    origin,
+                    id,
+                );
             }
             DockAction::QuickSave { id, image, origin } => {
-                if let Some(doc) = app
-                    .documents
-                    .iter()
-                    .find(|d| d.is_alive() && d.state.unit_id == host_state_rc.1)
-                {
-                    crate::desktop::silent_quick_save::start_card(
-                        doc.window.0,
-                        &doc.state,
-                        image,
-                        origin,
-                        Some(id),
-                    );
-                }
+                crate::desktop::silent_quick_save::start_card(
+                    doc.window.0,
+                    &doc.state,
+                    image,
+                    origin,
+                    Some(id),
+                );
             }
             DockAction::VaultExport {
+                id,
                 image,
                 origin,
                 unit,
                 meta,
             } => {
-                if let Some(doc) = app
-                    .documents
-                    .iter()
-                    .find(|d| d.is_alive() && d.state.unit_id == host_state_rc.1)
-                {
-                    crate::desktop::vault_export::start_card(
-                        doc.window.0,
-                        &doc.state,
-                        image,
-                        origin,
-                        &unit,
-                        meta.as_ref(),
-                    );
-                }
+                crate::desktop::vault_export::start_card(
+                    doc.window.0,
+                    &doc.state,
+                    image,
+                    origin,
+                    &unit,
+                    meta.as_ref(),
+                    id,
+                );
             }
             DockAction::CopyImage {
                 id,
@@ -125,11 +129,6 @@ pub(in crate::desktop) unsafe fn poll_application(
                 image,
                 beautify,
             } => {
-                let Some(doc) = app.documents.iter().find(|d| {
-                    d.is_alive() && d.state.unit_id == host_state_rc.1 && !d.state.force_redaction()
-                }) else {
-                    continue;
-                };
                 let style = beautify.then(|| {
                     let mut s = crate::desktop::export::style::Snapshot::default();
                     s.beautify = Some(doc.state.appearance.active_beautify_settings());
@@ -141,13 +140,12 @@ pub(in crate::desktop) unsafe fn poll_application(
                 let ok = crate::desktop::clipboard::copy_text_checked(host_hwnd, &text, &|| {
                     IsWindow(Some(host_hwnd)).as_bool()
                 });
-                use quick_access_dock::Receipt;
                 quick_access_dock::finish_card(
                     id,
                     if ok.is_ok() {
                         Receipt::QrCopied
                     } else {
-                        Receipt::CopyFailed
+                        Receipt::Failed("qa-notice-clipboard-write")
                     },
                 );
             }
@@ -158,7 +156,23 @@ pub(in crate::desktop) unsafe fn poll_application(
         match app.start_quick_access_recycle(item.unit.clone(), item.image.clone(), item.origin) {
             Ok(true) => {}
             Ok(false) => quick_access_dock::push_front_recycle(item),
-            Err(err) => eprintln!("native-qa-recycle: {err}"),
+            Err(err) => {
+                eprintln!("native-qa-recycle: {err}");
+                let anchor = item.origin;
+                if !quick_access_dock::recycle_failed(item) {
+                    // An evicted card has no free slot. Never attach its error to another image.
+                    use crate::desktop::silent_capture_toast::{show, Action, Tone};
+                    show(
+                        host_hwnd,
+                        Some(anchor),
+                        Tone::Warning,
+                        crate::ui_text::text("qa-notice-recycle"),
+                        "",
+                        Action::None,
+                        Some(2800),
+                    )?;
+                }
+            }
         }
     }
     Ok(())
@@ -242,6 +256,7 @@ fn long_capture_quick_access_promotion_retains_capture_kind() {
             let before = app.documents.len();
             poll_application(&mut app, false).unwrap();
             assert_eq!(app.documents.len(), before + 1);
+            assert!(quick_access_dock::test_card_ids().is_empty());
             let canvas = app.documents[before].state.canvas.borrow();
             let source = canvas.capture_source().unwrap();
             assert_eq!(source.is_long_capture(), long);

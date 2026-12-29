@@ -1,6 +1,4 @@
-//! Pure DPI-scaled layout, hit-testing, and dark popup menu helpers for the top-level
-//! solid `#181e29` AI dialog composer capsule (`+` spatial picker, exclusive `预设流程`,
-//! conditional `2..=6` layer stepper, and `@rXXXX` dual-index reference chips).
+//! DPI-scaled composer slots, preset selector, stepper and dual-index references.
 use crate::{
     ai_flow_contract::PresetFlow, desktop::pin_ai_spatial::target::dip_px, ui_text::text as tr,
 };
@@ -39,11 +37,35 @@ pub(in crate::desktop) struct ComposerLayout {
 
 pub(in crate::desktop) fn preset_label(preset: PresetFlow) -> &'static str {
     match preset {
-        PresetFlow::None => tr("pin-ai-flow-default"),
+        PresetFlow::None => tr("pin-ai-flow-none"),
         PresetFlow::SplitLayers { .. } => tr("pin-ai-flow-split"),
         PresetFlow::ExtractAndFill => tr("pin-ai-flow-fill"),
         PresetFlow::ExtractSubject => tr("pin-ai-flow-extract"),
         PresetFlow::MaskRedraw => tr("pin-ai-flow-mask"),
+    }
+}
+
+impl ComposerHit {
+    pub(super) fn tooltip(self, preset: PresetFlow, batch: bool) -> &'static str {
+        tr(match self {
+            Self::PlusMenu => "pin-ai-add-reference",
+            Self::FlowMenu => return preset_label(preset),
+            Self::LayerMinus => "pin-ai-layer-minus",
+            Self::LayerPlus => "pin-ai-layer-plus",
+            Self::Submit if batch => "pin-ai-queue",
+            Self::Submit => "pin-ai-send",
+            Self::ChipInsert(_) => "pin-ai-reference-insert",
+            Self::ChipRemove(_) => "pin-ai-reference-remove",
+        })
+    }
+
+    pub(super) fn enabled(self, preset: PresetFlow, has_text: bool) -> bool {
+        match self {
+            Self::Submit => has_text || preset != PresetFlow::None,
+            Self::LayerMinus => matches!(preset, PresetFlow::SplitLayers {count} if count > 2),
+            Self::LayerPlus => matches!(preset, PresetFlow::SplitLayers {count} if count < 6),
+            _ => true,
+        }
     }
 }
 
@@ -109,7 +131,7 @@ pub(in crate::desktop) fn compute_composer_layout(
     };
 
     let bar_top = edit_rect.bottom + dip_px(6, dpi);
-    let bar_h = dip_px(24, dpi);
+    let bar_h = dip_px(28, dpi);
     let bar_bottom = bar_top + bar_h;
 
     let plus_btn = RECT {
@@ -119,24 +141,24 @@ pub(in crate::desktop) fn compute_composer_layout(
         bottom: bar_bottom,
     };
 
-    let flow_w = dip_px(94, dpi);
+    let flow_w = bar_h;
     let flow_btn = RECT {
-        left: plus_btn.right + dip_px(6, dpi),
+        left: plus_btn.right + dip_px(2, dpi),
         top: bar_top,
-        right: plus_btn.right + dip_px(6, dpi) + flow_w,
+        right: plus_btn.right + dip_px(2, dpi) + flow_w,
         bottom: bar_bottom,
     };
 
     let stepper_box = if matches!(preset, PresetFlow::SplitLayers { .. }) {
         let sx = flow_btn.right + dip_px(5, dpi);
-        let sw = dip_px(68, dpi);
+        let sw = dip_px(92, dpi);
         let pill = RECT {
             left: sx,
             top: bar_top,
             right: sx + sw,
             bottom: bar_bottom,
         };
-        let btn_w = dip_px(18, dpi);
+        let btn_w = dip_px(22, dpi);
         let minus = RECT {
             left: pill.left,
             top: bar_top,

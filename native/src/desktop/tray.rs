@@ -60,7 +60,6 @@ pub(super) unsafe fn expose_empty_host(hwnd: HWND, state: &State) {
     if empty_host(state) {
         state.tray.empty_fallback.set(true);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = ShowWindow(state.tool_panel.get(), SW_SHOWNOACTIVATE);
     }
 }
 fn empty_host(state: &State) -> bool {

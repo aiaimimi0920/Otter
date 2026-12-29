@@ -19,6 +19,7 @@ use windows::{
 
 pub(super) enum DockAction {
     PromoteToPin {
+        id: u64,
         image: Image,
         origin: POINT,
         center: bool,
@@ -37,6 +38,7 @@ pub(super) enum DockAction {
         origin: POINT,
     },
     VaultExport {
+        id: u64,
         unit: UnitId,
         meta: Option<super::capture_window_meta::Meta>,
         image: Image,
@@ -52,12 +54,6 @@ pub(super) enum DockAction {
         id: u64,
         text: String,
     },
-}
-
-pub(super) struct RecycleItem {
-    pub unit: UnitId,
-    pub image: Image,
-    pub origin: POINT,
 }
 
 #[derive(Default)]
@@ -142,9 +138,9 @@ impl CopyWorker {
         sequence: u32,
         image: Image,
         style: Option<super::export::style::Snapshot>,
-    ) -> bool {
+    ) -> std::result::Result<(), &'static str> {
         if self.active.is_some() {
-            return false;
+            return Err("qa-notice-copy-busy");
         }
         if let Ok(handle) = spawn_typed("otter-qa-copy", move || {
             if let Some(style) = style {
@@ -160,9 +156,9 @@ impl CopyWorker {
             super::export::clipboard_raw(&image).map_err(|e| e.to_string())
         }) {
             self.active = Some((id, sequence, handle));
-            return true;
+            return Ok(());
         }
-        false
+        Err("qa-notice-worker")
     }
 
     pub(super) fn poll(&mut self) -> Option<(u64, u32, Option<super::clipboard_bitmap::Payload>)> {
@@ -185,8 +181,14 @@ impl CopyWorker {
     }
 }
 
+type DragPayload = (
+    super::drag_batch_prepare::Ready,
+    Option<crate::pixels::Pixels>,
+);
+
 #[derive(Default)]
 pub(super) struct DragController {
+    source: u64,
     job: Option<super::drag_batch_prepare::Job>,
     pub dragged_ids: Vec<u64>,
     single_dib_job: Option<JoinHandle<Option<crate::pixels::Pixels>>>,
@@ -197,13 +199,15 @@ impl DragController {
         self.job.is_some() || !self.dragged_ids.is_empty()
     }
 
-    pub(super) fn start(&mut self, items: Vec<(u64, Image)>) {
-        if self.job.is_some() || items.is_empty() {
-            return;
+    pub(super) fn start(
+        &mut self,
+        source: u64,
+        items: Vec<(u64, Image)>,
+    ) -> std::result::Result<(), &'static str> {
+        if self.is_busy() || items.is_empty() {
+            return Err("qa-notice-drag-stage");
         }
-        let Ok(root) = super::drag_input::profile() else {
-            return;
-        };
+        let root = super::drag_input::profile().map_err(|_| "qa-notice-folder")?;
         let single_img = (items.len() == 1).then(|| items[0].1.clone());
         let ids: Vec<u64> = items.iter().map(|(id, _)| *id).collect();
         let inputs: Vec<_> = items
@@ -219,24 +223,24 @@ impl DragController {
                 )
             })
             .collect();
-        if let Ok(job) = super::drag_batch_prepare::Job::start(inputs) {
-            self.dragged_ids = ids;
-            self.job = Some(job);
-            if let Some(img) = single_img {
-                self.single_dib_job = spawn_typed("otter-qa-dib", move || {
-                    super::export::clipboard_raw(&img).ok().map(|p| p.dibv5)
-                })
-                .ok();
-            }
+        let job =
+            super::drag_batch_prepare::Job::start(inputs).map_err(|_| "qa-notice-drag-stage")?;
+        self.source = source;
+        self.dragged_ids = ids;
+        self.job = Some(job);
+        if let Some(img) = single_img {
+            // DIB is an optional second format. Files remain available if this encoding fails.
+            self.single_dib_job = spawn_typed("otter-qa-dib", move || {
+                super::export::clipboard_raw(&img).ok().map(|p| p.dibv5)
+            })
+            .ok();
         }
+        Ok(())
     }
 
     pub(super) fn take_ready(
         &mut self,
-    ) -> Option<(
-        super::drag_batch_prepare::Ready,
-        Option<crate::pixels::Pixels>,
-    )> {
+    ) -> Option<(u64, std::result::Result<DragPayload, &'static str>)> {
         let ready = self.job.as_ref().is_some_and(|j| j.is_finished());
         if !ready {
             return None;
@@ -252,11 +256,12 @@ impl DragController {
             .and_then(|h| h.join().ok())
             .flatten();
         match job.take_ready() {
-            Some(Ok(Some(ready))) => Some((ready, dibv5)),
-            _ => {
+            Some(Ok(Some(ready))) => Some((self.source, Ok((ready, dibv5)))),
+            Some(Ok(None)) => {
                 self.dragged_ids.clear();
                 None
             }
+            _ => Some((self.source, Err("qa-notice-drag-stage"))),
         }
     }
 

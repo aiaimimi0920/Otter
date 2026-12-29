@@ -3,7 +3,7 @@
 pub(super) use super::quick_access_card::Receipt;
 use super::{
     image::Image,
-    quick_access_actions::{CopyWorker, DockAction, DragController, QrScanner, RecycleItem},
+    quick_access_actions::{CopyWorker, DockAction, DragController, QrScanner},
     quick_access_card::CardWindow,
     quick_access_ear::{EarWindow, TipWindow},
     quick_access_input::{self as input, CardButton, CardHit},
@@ -20,7 +20,6 @@ use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-    UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_ESCAPE},
     UI::WindowsAndMessaging::*,
 };
 
@@ -33,6 +32,7 @@ pub(super) struct QuickAccessItem {
     pub meta: Option<super::capture_window_meta::Meta>,
     session_meta: Option<serde_json::Value>,
     pub qr_text: Option<String>,
+    promoting: bool,
     delivery: Option<(Instant, CardButton)>,
     notice: Option<(std::rc::Rc<Receipt>, Option<Instant>)>,
 }
@@ -55,7 +55,6 @@ struct DockState {
     tip: TipWindow,
     anchor: POINT,
     hover_card_id: Option<u64>,
-    escape: HoverEscape,
     hover_hit: Option<CardHit>,
     hover_ear: bool,
     menu_open: bool,
@@ -67,7 +66,7 @@ struct DockState {
     copy: CopyWorker,
     drag: DragController,
     actions: VecDeque<DockAction>,
-    recycles: VecDeque<RecycleItem>,
+    recycles: VecDeque<QuickAccessItem>,
 }
 
 impl Default for DockState {
@@ -83,7 +82,6 @@ impl Default for DockState {
             tip: TipWindow::default(),
             anchor: POINT::default(),
             hover_card_id: None,
-            escape: HoverEscape::default(),
             hover_hit: None,
             hover_ear: false,
             menu_open: false,
@@ -100,73 +98,6 @@ impl Default for DockState {
     }
 }
 
-// The cards do not activate. Only borrow Esc while a particular card is under
-// the pointer; a queued message from a previous hover must never delete its successor.
-#[derive(Default)]
-struct HoverEscape {
-    owner: Option<HWND>,
-    generation: i32,
-}
-
-impl HoverEscape {
-    fn release(&mut self) {
-        if let Some(hwnd) = self.owner.take() {
-            if let Err(err) = unsafe { UnregisterHotKey(Some(hwnd), self.generation) } {
-                eprintln!("native-qa-escape-cleanup: {err}");
-            }
-        }
-    }
-
-    unsafe fn bind(&mut self, hwnd: HWND) {
-        self.release();
-        self.generation = self.generation % 0xbfff + 1;
-        match RegisterHotKey(
-            Some(hwnd),
-            self.generation,
-            MOD_NOREPEAT,
-            VK_ESCAPE.0.into(),
-        ) {
-            Ok(()) => self.owner = Some(hwnd),
-            Err(err) => eprintln!("native-qa-escape-unavailable: {err}"),
-        }
-    }
-}
-
-pub(super) unsafe fn on_card_hotkey(
-    hwnd: HWND,
-    item: u64,
-    wp: WPARAM,
-    lp: LPARAM,
-    under_pointer: HWND,
-) {
-    let payload = lp.0 as u32;
-    if payload >> 16 != u32::from(VK_ESCAPE.0) || payload & 0xffff & !MOD_NOREPEAT.0 != 0 {
-        return;
-    }
-    let changed = DOCK.with_borrow_mut(|d| {
-        if d.escape.owner != Some(hwnd)
-            || d.escape.generation as usize != wp.0
-            || d.hover_card_id != Some(item)
-            || d.menu_open
-            || d.model.is_suspended()
-            || d.drag.is_busy()
-            || d.press.is_some()
-            || d.syncing
-        {
-            return false;
-        }
-        if under_pointer != hwnd || !IsWindowVisible(hwnd).as_bool() {
-            d.clear_card_hover();
-            return true;
-        }
-        events::dispatch_button(d, item, CardButton::Delete, false)
-    });
-    if changed {
-        sync_windows();
-        wake_app();
-    }
-}
-
 impl DockState {
     fn has_progress(&self) -> bool {
         self.items
@@ -179,7 +110,6 @@ impl DockState {
     }
 
     fn clear_card_hover(&mut self) {
-        self.escape.release();
         self.hover_card_id = None;
         self.hover_hit = None;
         self.model.set_hover_card(false, self.now_ms());
@@ -198,12 +128,14 @@ impl DockState {
     }
 
     fn recycle_id(&mut self, id: u64) {
-        if let Some(item) = self.take_item(id) {
-            self.recycles.push_back(RecycleItem {
-                unit: item.unit,
-                image: item.image,
-                origin: item.origin,
-            });
+        if let Some(mut item) = self.take_item(id) {
+            // Keep identity and source metadata until hand-off, not the rendered surfaces.
+            item.thumb = None;
+            item.qr_text = None;
+            item.promoting = false;
+            item.notice = None;
+            item.delivery = None;
+            self.recycles.push_back(item);
         }
     }
 }
@@ -350,6 +282,7 @@ pub(super) unsafe fn enqueue_with_source(
                 meta,
                 session_meta,
                 qr_text: None,
+                promoting: false,
                 delivery: None,
                 notice: None,
             },
@@ -395,6 +328,18 @@ pub(super) fn toast_position(
     margin: i32,
 ) -> (i32, i32) {
     DOCK.with_borrow(|d| {
+        // The model is anchored to one monitor. Do not reserve a phantom stack on another.
+        if !d.items.is_empty()
+            && unsafe {
+                MonitorFromPoint(d.anchor, MONITOR_DEFAULTTONEAREST)
+                    != MonitorFromRect(&work, MONITOR_DEFAULTTONEAREST)
+            }
+        {
+            return (
+                (work.right - toast_w - margin).max(work.left + margin),
+                (work.bottom - toast_h - margin).max(work.top + margin),
+            );
+        }
         d.model.toast_position(
             WorkArea {
                 left: work.left,
@@ -428,24 +373,24 @@ pub(in crate::desktop) use events::{
 #[path = "quick_access_delivery.rs"]
 mod delivery;
 pub(in crate::desktop) use delivery::{
-    cancel_progress, dismiss_notice, finish_card, on_timer, poll_workers, start_copy_worker,
+    cancel_progress, dismiss_notice, finish_card, on_timer, poll_workers, promote, recycle_failed,
+    start_copy_worker,
 };
 
 pub(super) fn take_actions() -> Vec<DockAction> {
     DOCK.with_borrow_mut(|d| d.actions.drain(..).collect())
 }
 
-pub(super) fn pop_recycle() -> Option<RecycleItem> {
+pub(super) fn pop_recycle() -> Option<QuickAccessItem> {
     DOCK.with_borrow_mut(|d| d.recycles.pop_front())
 }
 
-pub(super) fn push_front_recycle(item: RecycleItem) {
+pub(super) fn push_front_recycle(item: QuickAccessItem) {
     DOCK.with_borrow_mut(|d| d.recycles.push_front(item));
 }
 
 pub(super) unsafe fn shutdown() {
     let (mut cards, mut ear, mut tip, mut qr, mut copy, mut drag) = DOCK.with_borrow_mut(|d| {
-        d.escape.release();
         let taken = std::mem::take(d);
         (
             taken.cards,
@@ -501,41 +446,58 @@ pub(super) fn test_print_notice(id: u64, name: &str) {
 }
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
-pub(super) unsafe fn test_escape_hovered() {
+pub(super) unsafe fn test_hover_ignores_escape_until_delete_clicked() {
+    use windows::Win32::UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::VK_ESCAPE};
     let hwnd = test_snapshot().0[0];
     let item = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as u64;
+    let before = test_snapshot().5;
     let hover = || {
         SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(LPARAM(0x00100010)));
-        DOCK.with_borrow(|d| {
-            assert_eq!(d.escape.owner, Some(hwnd));
-            WPARAM(d.escape.generation as usize)
-        })
+        assert_eq!(DOCK.with_borrow(|d| d.hover_card_id), Some(item));
     };
-    let lp = LPARAM((VK_ESCAPE.0 as isize) << 16);
-    let old = hover();
+    let escape = || {
+        SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
+        SendMessageW(
+            hwnd,
+            WM_HOTKEY,
+            Some(WPARAM(1)),
+            Some(LPARAM((VK_ESCAPE.0 as isize) << 16)),
+        );
+        assert_eq!(test_card_ids(), [item]);
+        assert_eq!(test_snapshot().5, before);
+    };
+    hover();
+    escape();
     on_card_leave(item);
-    assert!(DOCK.with_borrow(|d| d.escape.owner.is_none()));
-    let before_capture = hover();
+    escape();
+    hover();
     let capture = CaptureSuspendGuard::enter();
-    assert!(DOCK.with_borrow(|d| d.escape.owner.is_none()));
-    on_card_hotkey(hwnd, item, before_capture, lp, hwnd);
+    escape();
     drop(capture);
-    let before_menu = hover();
+    hover();
     track_card_menu(hwnd, item, POINT::default(), |_, _, _| {
         SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(LPARAM(0x00100010)));
-        assert!(DOCK.with_borrow(|d| d.menu_open && d.escape.owner.is_none()));
-        on_card_hotkey(hwnd, item, before_menu, lp, hwnd);
+        assert!(DOCK.with_borrow(|d| d.menu_open && d.hover_card_id.is_none()));
+        escape();
         Ok(None)
     });
-    let busy = hover();
+    hover();
     DOCK.with_borrow_mut(|d| d.drag.dragged_ids.push(item));
-    on_card_hotkey(hwnd, item, busy, lp, hwnd);
+    escape();
     DOCK.with_borrow_mut(|d| d.drag.dragged_ids.clear());
-    on_card_hotkey(hwnd, item, busy, lp, HWND::default());
-    assert!(DOCK.with_borrow(|d| d.escape.owner.is_none()));
-    let current = hover();
-    on_card_hotkey(hwnd, item, old, lp, hwnd);
-    assert_eq!(test_card_ids(), [item]);
-    on_card_hotkey(hwnd, item, current, lp, hwnd);
-    assert!(DOCK.with_borrow(|d| d.escape.owner.is_none()));
+    let mut rc = RECT::default();
+    GetClientRect(hwnd, &mut rc).unwrap();
+    let r = input::button_rect(
+        rc.right,
+        rc.bottom,
+        GetDpiForWindow(hwnd),
+        CardButton::Delete,
+    );
+    let p = Some(LPARAM(
+        (((r.top + r.bottom) / 2) << 16 | (r.left + r.right) / 2) as isize,
+    ));
+    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), p);
+    SendMessageW(hwnd, WM_LBUTTONUP, None, p);
+    assert!(test_card_ids().is_empty());
+    assert_eq!(test_snapshot().5, before + 1);
 }

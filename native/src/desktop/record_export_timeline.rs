@@ -1,7 +1,6 @@
 //! Timeline waveform painting, speed/cut segment blocks, preview labels,
 //! and pointer-to-trim mapping.
 use super::*;
-use crate::desktop::record_entry::export_dialog::export_panel::value;
 use otter_core::record_timeline_edits::SegmentOp;
 
 pub(in crate::desktop::record_entry::export_dialog) fn preview_tag(
@@ -38,7 +37,12 @@ unsafe fn draw_segment_block(
         }
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, modal_shell::bgr(text_rgb));
-        let mut wide: Vec<u16> = op.badge().encode_utf16().collect();
+        let badge = if op == SegmentOp::Cut && rc.right - rc.left >= modal_shell::px(bar, 36) {
+            ui_text::text("record-seg-cut")
+        } else {
+            op.badge()
+        };
+        let mut wide: Vec<u16> = badge.encode_utf16().collect();
         let mut text_rc = rc;
         DrawTextW(
             dc,
@@ -55,20 +59,19 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn paint_timeline(
     dialog: HWND,
     s: &State,
 ) {
-    let mut rc = RECT::default();
-    let _ = GetClientRect(bar, &mut rc);
-    let _ = neuro_mini_ui::paint_batch::control(out_dc, rc, |dc| {
+    let axis = seek::Axis::new(bar, s.preview.duration);
+    let rc = axis.rail(bar);
+    let _ = neuro_mini_ui::paint_batch::control(out_dc, axis.bounds, |dc| {
         let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
         let c = crate::desktop::strip_theme::current().colors();
         SetDCBrushColor(dc, modal_shell::bgr(c.panel));
-        FillRect(dc, &rc, brush);
-        let pad = modal_shell::px(bar, 6);
+        FillRect(dc, &axis.bounds, brush);
+        let pad = axis.left - rc.left;
         let cy = (rc.top + rc.bottom) / 2;
         let th = rc.bottom - rc.top;
         modal_shell::aa::rounded(dc, rc, modal_shell::px(bar, 5), c.low, c.line);
-        let dur = s.preview.duration.max(1) as i64;
-        let span_px = (rc.right - rc.left - pad * 2).max(1) as i64;
-        let px_at = |ms: u32| rc.left + pad + ((i64::from(ms) * span_px) / dur) as i32;
+        let span_px = axis.width;
+        let px_at = |ms| axis.px(ms);
         let [a, b] = range(dialog, s).unwrap_or([0, s.preview.duration]);
         let (xa, xb) = (px_at(a), px_at(b).max(px_at(a) + 2));
         SetDCBrushColor(
@@ -163,50 +166,29 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn paint_timeline(
             };
             FillRect(dc, &handle, brush);
         }
-        if let ScrubFocus::Playhead(t) = s.focus.get() {
-            let xp = px_at(t);
-            SetDCBrushColor(dc, modal_shell::bgr(c.text));
-            let line = RECT {
-                left: xp - 1,
-                top: rc.top + 2,
-                right: xp + 1,
-                bottom: rc.bottom - 2,
-            };
-            FillRect(dc, &line, brush);
-        }
+        axis.paint(bar, dc, s, [a, b], true);
         Ok(())
     });
 }
 
 pub(in crate::desktop::record_entry::export_dialog) unsafe fn set_scrub_ms(
-    bar: HWND,
     dialog: HWND,
     s: &State,
-    x: i32,
+    ms: u32,
     dragging_end: bool,
 ) {
-    let mut rc = RECT::default();
-    let _ = GetClientRect(bar, &mut rc);
-    let pad = modal_shell::px(bar, 6);
-    let w = (rc.right - rc.left - pad * 2).max(1);
-    let ratio = ((x - pad) as f64 / f64::from(w)).clamp(0.0, 1.0);
-    let ms = (ratio * f64::from(s.preview.duration)).round() as u32;
-    let cur_a = value(dialog, 32)
-        .unwrap_or(0)
-        .min(s.preview.duration.saturating_sub(1));
-    let cur_b = value(dialog, 34)
-        .unwrap_or(s.preview.duration)
-        .clamp(1, s.preview.duration);
-    s.focus.set(if dragging_end {
-        ScrubFocus::End
+    let Some([a, b]) = range(dialog, s) else {
+        return;
+    };
+    let (id, previous, next, focus) = if dragging_end {
+        (34, b, ms.clamp(a + 1, s.preview.duration), ScrubFocus::End)
     } else {
-        ScrubFocus::Start
-    });
-    if dragging_end {
-        let next_b = ms.clamp(cur_a.saturating_add(1), s.preview.duration);
-        let _ = SetDlgItemTextW(dialog, 34, &HSTRING::from(next_b.to_string()));
+        (32, a, ms.min(b - 1), ScrubFocus::Start)
+    };
+    s.focus.set(focus);
+    if next != previous && s.trim_fields.set(dialog, id, next).is_ok() {
+        update(dialog, s);
     } else {
-        let next_a = ms.min(cur_b.saturating_sub(1));
-        let _ = SetDlgItemTextW(dialog, 32, &HSTRING::from(next_a.to_string()));
+        invalidate_player_views(dialog);
     }
 }

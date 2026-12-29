@@ -1,5 +1,33 @@
 //! Task rows retain their status, target and approval semantics; colors are chrome only.
 use super::*;
+use icons::Glyph;
+
+unsafe fn action(
+    rt: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    state: &PaintState<'_>,
+    part: HitPart,
+    rect: RECT,
+    glyph: Glyph,
+    s: f32,
+) {
+    let hot = state.hover == Some(part);
+    let down = state.pressed == Some(part);
+    let destructive = matches!(part, HitPart::TaskDelete(_));
+    if hot || down {
+        let fill = if down { skin::down() } else { skin::hot() };
+        draw_round_box(rt, brush, rect, 4.0 * s, fill, skin::edge(), s);
+    }
+    let ink = if destructive && hot {
+        skin::danger()
+    } else if hot {
+        skin::text()
+    } else {
+        skin::muted()
+    };
+    icons::draw(rt, brush, glyph, rect, ink, s * 0.82);
+}
+
 pub(super) unsafe fn paint_task_row_shapes(
     rt: &ID2D1RenderTarget,
     brush: &ID2D1SolidColorBrush,
@@ -13,10 +41,10 @@ pub(super) unsafe fn paint_task_row_shapes(
         matches!(task.status, TaskStatus::Review { approved: false }) && !state.extra_expand;
     let (bg, border, rad) = if is_editing {
         (skin::field(), skin::accent(), 9.0 * s)
-    } else if rejected {
+    } else if rejected || task.status == TaskStatus::Failed {
         (skin::low(), skin::danger(), 5.0 * s)
     } else {
-        (skin::panel(), skin::edge(), 5.0 * s)
+        (skin::low(), skin::line(), 5.0 * s)
     };
     draw_round_box(rt, brush, r.row, rad, bg, border, s);
 
@@ -42,6 +70,42 @@ pub(super) unsafe fn paint_task_row_shapes(
         )
     };
     draw_round_box(rt, brush, r.locate, 3.5 * s, p_bg, p_bd, s);
+    if let Some(retry) = r.retry {
+        action(
+            rt,
+            brush,
+            state,
+            HitPart::TaskRetry(task.id),
+            retry,
+            Glyph::Retry,
+            s,
+        );
+    }
+    if let Some(edit) = r.reedit {
+        action(
+            rt,
+            brush,
+            state,
+            HitPart::TaskPrompt(task.id),
+            edit,
+            Glyph::Edit,
+            s,
+        );
+    }
+    let remove = if task.status == TaskStatus::Running {
+        Glyph::Cancel
+    } else {
+        Glyph::Remove
+    };
+    action(
+        rt,
+        brush,
+        state,
+        HitPart::TaskDelete(task.id),
+        r.delete,
+        remove,
+        s,
+    );
 
     if let Some(circle) = r.commit_circle {
         let cx = (circle.left + circle.right) as f32 * 0.5;
@@ -105,10 +169,27 @@ pub(super) unsafe fn paint_task_row_shapes(
             skin::edge(),
             s,
         );
-        if task.is_approved() {
-            draw_round_box(rt, brush, yes, 3.0 * s, skin::control(), skin::accent(), s);
-        } else {
-            draw_round_box(rt, brush, no, 3.0 * s, skin::control(), skin::danger(), s);
+        for (value, rect) in [(true, yes), (false, no)] {
+            let selected = task.is_approved() == value;
+            let hit = Some(HitPart::TaskApprove(task.id, value));
+            let face = skin::face(
+                Face::Segment { selected },
+                true,
+                state.hover == hit,
+                state.pressed == hit,
+                false,
+            );
+            if selected || state.hover == hit {
+                draw_round_box(
+                    rt,
+                    brush,
+                    rect,
+                    3.0 * s,
+                    face.fill,
+                    if selected { face.ink } else { face.edge },
+                    s,
+                );
+            }
         }
     } else {
         let (s_bg, s_bd) = match task.status {
@@ -154,12 +235,19 @@ pub(super) unsafe fn paint_task_row_text(
     if !is_editing {
         let rejected =
             matches!(task.status, TaskStatus::Review { approved: false }) && !state.extra_expand;
-        let display = task.summary_prompt();
-        if rejected {
+        if let Some(reason) = task.failure_reason() {
+            draw_text_line(
+                hdc,
+                reason,
+                r.prompt,
+                skin::danger(),
+                DT_LEFT | DT_END_ELLIPSIS,
+            );
+        } else if rejected {
             let _ = SelectObject(hdc, font_strike.into());
             draw_text_line(
                 hdc,
-                &display,
+                &task.summary_prompt(),
                 r.prompt,
                 skin::dim(),
                 DT_LEFT | DT_END_ELLIPSIS,
@@ -168,7 +256,7 @@ pub(super) unsafe fn paint_task_row_text(
         } else {
             draw_text_line(
                 hdc,
-                &display,
+                &task.summary_prompt(),
                 r.prompt,
                 skin::text(),
                 DT_LEFT | DT_END_ELLIPSIS,
@@ -183,11 +271,14 @@ pub(super) unsafe fn paint_task_row_text(
             hdc,
             tr("pin-ai-approve-yes"),
             yes,
-            if approved {
-                skin::accent()
-            } else {
-                skin::muted()
-            },
+            skin::face(
+                Face::Segment { selected: approved },
+                true,
+                false,
+                false,
+                false,
+            )
+            .ink,
             DT_CENTER,
         );
         let _ = SelectObject(hdc, if !approved { font_bold } else { font_norm }.into());
@@ -195,11 +286,16 @@ pub(super) unsafe fn paint_task_row_text(
             hdc,
             tr("pin-ai-approve-no"),
             no,
-            if !approved {
-                skin::danger()
-            } else {
-                skin::muted()
-            },
+            skin::face(
+                Face::Segment {
+                    selected: !approved,
+                },
+                true,
+                false,
+                false,
+                false,
+            )
+            .ink,
             DT_CENTER,
         );
         let _ = SelectObject(hdc, font_norm.into());
@@ -214,13 +310,4 @@ pub(super) unsafe fn paint_task_row_text(
         };
         draw_text_line(hdc, txt, r.status_area, fg, DT_CENTER | DT_END_ELLIPSIS);
     }
-
-    let del_hot = state.hover == Some(HitPart::TaskDelete(task.id));
-    draw_text_line(
-        hdc,
-        "✕",
-        r.delete,
-        if del_hot { skin::text() } else { skin::dim() },
-        DT_CENTER,
-    );
 }

@@ -24,7 +24,16 @@ impl Removal {
         flag: &Cell<bool>,
         choice: Option<crate::desktop::frozen_library_ui::Choice>,
     ) -> Result<Option<crate::session_source::Source>> {
-        if choice.is_none() && !self.active {
+        self.step_many(app, pending, flag, choice.map(|row| vec![row]))
+    }
+    unsafe fn step_many(
+        &mut self,
+        app: &mut Application,
+        pending: &ui::Pending,
+        flag: &Cell<bool>,
+        choices: Option<Vec<crate::desktop::frozen_library_ui::Choice>>,
+    ) -> Result<Option<crate::session_source::Source>> {
+        if choices.is_none() && !self.active {
             return Ok(None);
         }
         if !flag.get() || !current(app, pending) {
@@ -41,11 +50,11 @@ impl Removal {
         let result = {
             flag.set(false);
             let _transaction = Transaction(flag);
-            if let Some(choice) = choice {
+            if let Some(choices) = choices {
                 if self.active {
                     return Err(Error::new(E_ABORT, "Menu removal already active"));
                 }
-                app.request_frozen_remove(choice).map(|()| {
+                app.request_frozen_remove_many(choices).map(|()| {
                     self.active = true;
                     None
                 })
@@ -73,22 +82,21 @@ struct TraySession<'a> {
     pending: &'a ui::Pending,
     flag: &'a Cell<bool>,
     removal: Removal,
-    group_thumbs:
-        std::collections::HashMap<crate::workspace_id::UnitId, crate::image_thumbnail::Thumbnail>,
+    groups: super::tray_groups::GroupSession,
 }
 impl popup::TrayOps for TraySession<'_> {
     unsafe fn remove(
         &mut self,
-        choice: Option<crate::desktop::frozen_library_ui::Choice>,
+        choices: Option<Vec<crate::desktop::frozen_library_ui::Choice>>,
     ) -> Result<Option<crate::session_source::Source>> {
-        self.removal.step(self.app, self.pending, self.flag, choice)
+        self.removal
+            .step_many(self.app, self.pending, self.flag, choices)
     }
     unsafe fn group(
         &mut self,
         action: Option<crate::desktop::tray_groups_flyout::GroupAction>,
     ) -> crate::desktop::tray_groups_flyout::GroupOutcome {
-        self.app
-            .step_group_flyout(self.flag, &mut self.group_thumbs, action)
+        self.groups.step(self.app, self.flag, action)
     }
 }
 unsafe fn current(app: &Application, pending: &ui::Pending) -> bool {
@@ -125,7 +133,7 @@ impl Application {
             pending: &pending,
             flag: &flag,
             removal: Removal::default(),
-            group_thumbs: std::collections::HashMap::new(),
+            groups: Default::default(),
         };
         let command = popup::track_tray(
             hwnd,
@@ -136,6 +144,7 @@ impl Application {
             &mut panel,
             &mut session,
         );
+        let groups = session.groups;
         if let Some(job) = panel.retire() {
             self.retired_edits.retire_batch_drag(job)
         }
@@ -143,6 +152,7 @@ impl Application {
         if !current(self, &pending) || self.exit_requested.get() {
             return Ok(());
         }
+        groups.finish(self)?;
         if let Some(deferred) = panel.take_deferred_group() {
             return self.finish_group_flyout_action(hwnd, deferred);
         }

@@ -126,12 +126,12 @@ fn receive_policy_pause_menu_is_shared_without_service_and_blocks_inbox_not_cons
             for (item, label, selected) in [
                 (
                     policy::PAUSE,
-                    crate::ui_text::text("integration-pause"),
+                    crate::ui_text::text("tray-policy-pause"),
                     paused,
                 ),
                 (
                     policy::CONFIRM,
-                    crate::ui_text::text("integration-receive"),
+                    crate::ui_text::text("tray-policy-ask"),
                     !paused,
                 ),
             ] {

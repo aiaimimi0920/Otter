@@ -9,9 +9,11 @@ The pin menu's AI handoff exports a single flattened PNG to the managed cache. I
   - Under `force_redaction`, Quick Access composites the selected card as a static pin without opening a window or adding a history entry. Vault output is staged off-thread; the UI checks policy, destination and owner again before publishing. A failed clipboard copy does not remove a saved file.
   - AI Coding visual token optimization (`otter-core::ai_vision_optimize`, `preferences_ai_vision`, `ai_clipboard_handoff`, `ai_context_bundle`) defaults to `Optimal1568` + solid-margin auto-trim solely for AI handoff (leaving ordinary Save/Copy untouched), adding `physicalSize`, `outputSize`, `dpiScalePct`, `logicalDipSize`, `solidMarginTrimmed`, and `normalizedTarget1000` inside non-private bundle metadata.
 
-The Quick Access dock uses the same corner for its ear, cards and reserved toast space. OCR and quick-save progress and results follow the source card across corner changes. Copy, quick save and drag-out leave locked and unlocked cards in place; only feedback expires. Esc targets only the visible card under the pointer, never a menu or drag. A card requires history admission before eviction. The history FIFO reserves separate capacity for up to 20 shared dock images and four ordinary shots; saturation rejects the new card without displacing existing ones.
+The Quick Access dock uses the same corner for its ear, cards and reserved toast space. OCR and quick-save progress and results follow the source card across corner changes. Copy, quick save and drag-out leave locked and unlocked cards in place; only feedback expires. Hover never registers a global Escape hotkey. Recording notifications reserve the visible dock footprint. A card requires history admission before eviction. The history FIFO reserves separate capacity for up to 20 shared dock images and four ordinary shots; saturation rejects the new card without displacing existing ones.
 
-The application owns one recording workflow independently of the initiating pin. Selection and preparation are exclusive; once recording starts the modeless, capture-excluded HUD shares the host pump with ordinary screenshots and their new pins. Completion waits for any nested picker to unwind before staging or publishing. The editor is normal capturable desktop content. Preview painting commits the letterbox, video and badges together before updating hit testing.
+Only pinned documents create an edit strip. Non-pinned documents retain host commands without an auxiliary tool window. Alt+E shares the strip layout and palette; queue failures retain the original draft and references for explicit retry. Tray library searches use native text input, and a pending group deletion can be undone before leaving the flyout.
+
+The application owns one recording workflow independently of the initiating pin. The HUD follows the top or bottom edge of the recording frame, with the dimensions in its leading slot and menus anchored to their control. Selection and preparation are exclusive; once recording starts the modeless, capture-excluded HUD shares the host pump with ordinary screenshots and their new pins. Completion waits for any nested picker to unwind before staging or publishing. The editor is normal capturable desktop content. Preview painting commits the letterbox, video and badges together before updating hit testing.
 
 Recording export maps cursor samples, camera frames and zoom edits through the trimmed timeline; the camera decoder retains the current frame, not a decoded recording. Editable captures keep a private camera track independent of pointer recording consent; direct MP4 still burns in the camera. Dragging the camera in the preview and adjusting its size override placement for the whole recording. Dragging an empty zoom track span creates a clip; clicking the picture adjusts its focus. Padding, radius and shadow sliders update the same settings used by the encoder. Large aspect-ratio changes fit both the canvas and its inner viewport within the 4K pixel budget. Panoramic capture remembers a manual mode change independently of whether the result is saved.
 
@@ -126,13 +128,17 @@ The same UI-thread projection updates the port and group painters, progress noti
 
 - The language catalogs ship inside the binary. Independent literal labels in both languages share a read-only index; messages with variables, references or missing translations retain Fluent resolution and English fallback. The application does not open translation files at startup.
 
-- Secondary dialogs retain native HWND focus, editing and IME behind shared dark
-  field frames and segment tracks. Preferences from naming, cache, and recycle
-  entry points share one validated draft. The outer loop owns popup dispatch; monitor changes
+- Secondary dialogs retain native HWND focus, editing and IME behind shared Graphite
+  field frames and segment tracks. Seven preference pages share a fixed frame. Shortcut,
+  interaction and naming viewports scroll internally; hit regions, tab order and EDIT
+  placement follow the same geometry. Fullscreen DND stays in General. All three quick
+  access settings are in Interactions. The outer loop owns popup dispatch; monitor changes
   retire the active dropdown and rebind native edit fonts before the old fonts are released.
-  Profile changes use the language save worker; shutdown settles pending writes and
-  library clears wait for success. Release checks and staging return through a window-owned
-  receiver. Closing it cancels further socket I/O, including proxy and TLS handshakes.
+  Confirming beautify or watermark details edits the parent draft. Only Apply writes that
+  draft. Storage actions instead run immediately and independently of Apply/Cancel.
+  Release checks and staging return through a window-owned receiver. Download progress
+  counts payload bytes; a missing total never yields an invented percentage. Closing the
+  window cancels further socket I/O, including proxy and TLS handshakes.
   Only confirmed exit starts replacement; a failed launch restores the previous
   executable and hook or retains recovery copies. Local OCR binds text to
   a display revision and retains only geometry for snapping across annotation changes.
@@ -351,6 +357,12 @@ The same UI-thread projection updates the port and group painters, progress noti
   the effect node’s own overlays. The protected modeless observer retains flattened
   pixels independently of both source HWNDs; no Loom execution or clipboard is involved.
 
+- Edit controls route selected vector properties through annotation history rather
+  than overwriting creation defaults. The pin sidebar keeps one outer frame across
+  three pages. Its inbound flow switch can restrict a local return path but never
+  expands the remote sender's grant. Layer footer and keyboard actions use the
+  existing deferred command owner, outside the clipped tree.
+
 - The document owns its export panel; only the source window is disabled. The main
   message pump publishes screenshot pins without closing the panel, and validates
   a committed pin export against the original display stamp after the callback returns.
@@ -358,8 +370,13 @@ The same UI-thread projection updates the port and group painters, progress noti
   decorated WIC bitmap. A draft shares one clock sample across watermark preview
   and encoding. The residual lens measures and blind-decodes bounded preview
   pixels off the UI thread; its PSNR and CRC result do not predict the final
-  encoded artifact. The export dialog has no settings write authority: exporting
-  an image does not change default watermark settings or save its beautify style.
+  encoded artifact. The parameter column scrolls independently of the frame and
+  preview. The shared watermark sheet separates this-export edits from explicit
+  default publication, which checks the original policy before writing. Saving
+  an image alone never changes defaults. Single-file overwrite requires opt-in,
+  locks the original and stages the replacement before moving the old file to a
+  recovery name. A competing destination is never overwritten; recovery can leave
+  the original under that name. Multi-page output remains create-only.
 
 - Explicit pin copy prepares flattened formats off the UI thread. If another
   window briefly holds the clipboard before transfer, the same request may

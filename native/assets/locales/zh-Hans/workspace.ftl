@@ -1,11 +1,11 @@
 ## Workspace, parameters, and native linking controls.
 workspace-art = Art
-workspace-pin = 钉图
+workspace-pin = 贴图
 workspace-sticker = 贴图
 workspace-title = Otter · 工作区
 workspace-ports-title = Otter · 端口
 workspace-parameter-backing-title = Otter · 参数底板
-workspace-pin-border-title = Otter · 钉图外框
+workspace-pin-border-title = Otter · 贴图外框
 workspace-node-properties = 节点属性
 workspace-port-display = 端口显示…
 workspace-chrome-unavailable = 工作区外框或端口暂不可用，文档保留。

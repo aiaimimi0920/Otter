@@ -3,7 +3,7 @@
 //! in `preferences_window_edits`.
 use super::{
     graphite,
-    preferences_actions::{self, CacheCleanup, UpdateEvent, CACHE_TIMER, UPDATE_TIMER},
+    preferences_actions::{self, UpdateEvent, UPDATE_TIMER},
     preferences_geometry::compute_layout,
     preferences_layout::{initial_bounds, Draft, EditSlot, Hit, Page, PrefsState, HEADER_H},
     preferences_paint,
@@ -34,12 +34,14 @@ static REGISTER: Once = Once::new();
 
 pub(super) struct WindowHost {
     pub(super) state: PrefsState,
+    pub(super) wheel: super::preferences_scroll::Wheel,
     pub(super) dpi: u32,
     pub(super) edits: [HWND; EditSlot::COUNT],
     pub(super) alive: Arc<AtomicBool>,
-    pub(super) cleanup: Option<CacheCleanup>,
     pub(super) updates: Option<std::sync::mpsc::Receiver<UpdateEvent>>,
+    pub(super) download_progress: Option<Arc<crate::app_updater::DownloadProgress>>,
     pub(super) syncing_naming: bool,
+    pub(super) key_hit: Option<Hit>,
     pub(super) pending_popup: Option<(Hit, RECT)>,
     pub(super) menu: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     pub(super) form: neuro_mini_ui::form::Form,
@@ -59,12 +61,14 @@ impl WindowHost {
             .ok()?,
             picker: [HWND::default(); 3],
             state: PrefsState::new(page, initial),
+            wheel: Default::default(),
             dpi,
             edits: [HWND::default(); EditSlot::COUNT],
             alive: Arc::new(AtomicBool::new(true)),
-            cleanup: None,
             updates: None,
+            download_progress: None,
             syncing_naming: false,
+            key_hit: None,
             pending_popup: None,
             menu: None,
             fonts,
@@ -150,9 +154,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
     let host = &mut *ptr;
+    if matches!(msg, WM_LBUTTONDOWN | WM_MOUSEWHEEL) && host.key_hit.take().is_some() {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
     if matches!(msg, WM_CANCELMODE | WM_CLOSE | WM_NCDESTROY | WM_DPICHANGED)
         || (msg == WM_ACTIVATE && wp.0 as u16 == WA_INACTIVE as u16)
     {
+        host.stop_scroll(hwnd);
         host.pending_popup = None;
         if let Some(active) = host.menu.as_ref() {
             active.set(false);
@@ -195,14 +203,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             let _ = KillTimer(Some(hwnd), UPDATE_TIMER);
             host.updates = None;
-            let _ = KillTimer(Some(hwnd), CACHE_TIMER);
-            host.cleanup = None;
+            host.download_progress = None;
             host.state.done = true;
-            return LRESULT(0);
-        }
-        WM_TIMER if wp.0 == CACHE_TIMER => {
-            host.poll_cache_cleanup(hwnd);
-            let _ = InvalidateRect(Some(hwnd), None, false);
             return LRESULT(0);
         }
         WM_TIMER
@@ -210,24 +212,31 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 && host.state.open_select.is_none()
                 && IsWindowEnabled(hwnd).as_bool() =>
         {
-            host.poll_update(hwnd);
-            let _ = InvalidateRect(Some(hwnd), None, false);
+            if host.poll_update(hwnd) && host.state.page == Page::About {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
             return LRESULT(0);
         }
         WM_CLOSE => {
-            host.state.done = true;
+            host.state.cancel();
             let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
             return LRESULT(0);
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
-            let _scope = super::preferences_theme::Frame::enter(host.form.theme());
-            preferences_paint::paint(hwnd, &host.state, host.dpi);
+            let _scope = super::preferences_theme::Frame::page(host.form.theme());
+            preferences_paint::paint(hwnd, &host.state, host.dpi, host.key_hit);
             return LRESULT(0);
         }
         WM_PRINTCLIENT if wp.0 != 0 => {
-            let _scope = super::preferences_theme::Frame::enter(host.form.theme());
-            preferences_paint::paint_to_dc(hwnd, &host.state, host.dpi, HDC(wp.0 as _));
+            let _scope = super::preferences_theme::Frame::page(host.form.theme());
+            preferences_paint::paint_to_dc(
+                hwnd,
+                &host.state,
+                host.dpi,
+                host.key_hit,
+                HDC(wp.0 as _),
+            );
             return LRESULT(0);
         }
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC
@@ -244,6 +253,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             if let Some(slot) = EditSlot::from_id(id) {
                 match notify {
                     EN_SETFOCUS => {
+                        host.key_hit = None;
                         host.state.focused_edit = Some(slot);
                         if matches!(
                             slot,
@@ -300,20 +310,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 return LRESULT(0);
             }
         }
+        WM_TIMER if wp.0 == super::preferences_scroll::TIMER => {
+            host.scroll_tick(hwnd);
+            return LRESULT(0);
+        }
         WM_MOUSEWHEEL => {
-            let delta = (wp.0 >> 16) as i16 as i32;
-            let mut rc = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rc);
-            let lay = compute_layout(&host.state, rc, host.dpi);
-            if let Some((_, _, max_s)) = lay.scroll_thumb {
-                host.state.scroll =
-                    (host.state.scroll - (delta * px(host.dpi, 38)) / 120).clamp(0, max_s);
-                host.sync_edits(hwnd);
-                let _ = InvalidateRect(Some(hwnd), None, false);
+            if host.wheel_input(hwnd, (wp.0 >> 16) as i16 as i32) {
                 return LRESULT(0);
             }
         }
         WM_LBUTTONDOWN => {
+            host.stop_scroll(hwnd);
             let (x, y) = (
                 (lp.0 & 0xffff) as i16 as i32,
                 ((lp.0 >> 16) & 0xffff) as i16 as i32,

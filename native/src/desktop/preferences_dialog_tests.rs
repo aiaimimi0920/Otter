@@ -130,29 +130,8 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
                 favorite_count: 2,
                 history_count: 11,
             },
-            storage_clears: StorageClears::default(),
             restart_for_update: None,
         };
-        for dpi in [96, 120, 144, 192] {
-            let client = RECT {
-                right: preferences_theme::px(dpi, 860),
-                bottom: preferences_theme::px(dpi, 580),
-                ..Default::default()
-            };
-            for page in Page::TABS {
-                let state = preferences_layout::PrefsState::new(page, initial.clone());
-                let layout = compute_layout(&state, client, dpi);
-                for (hit, rc) in &layout.hits {
-                    assert!(
-                        rc.left >= 0
-                            && rc.right <= client.right
-                            && rc.top >= 0
-                            && rc.bottom <= client.bottom,
-                        "{page:?} {dpi} {hit:?} {rc:?}"
-                    );
-                }
-            }
-        }
         let (hwnd, mut host) = create_window(
             HWND::default(),
             Page::General,
@@ -208,7 +187,10 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         let (cw, pixels) = render_pixels(hwnd);
         let px_rgb = |buf: &[u32], x: i32, y: i32| buf[(y * cw + x) as usize] & 0x00ff_ffff;
         let lay = compute_layout(&(*host).state, client, host.dpi);
-        assert_eq!(px_rgb(&pixels, 10, 80), preferences_theme::SURFACE);
+        assert_eq!(
+            px_rgb(&pixels, 10, lay.rows[0].top + 8),
+            preferences_theme::SURFACE
+        );
         let apply_rc = lay.rect_of(Hit::Apply).unwrap();
         assert_eq!(
             px_rgb(&pixels, apply_rc.left + 4, apply_rc.top + 4),
@@ -220,7 +202,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         assert_eq!(lay.cards[0].bottom, lay.rows[4].bottom);
         assert!(lay.cards[1].top > lay.cards[0].bottom);
         assert_eq!(lay.cards[1].top, lay.rows[5].top);
-        assert_eq!(lay.cards[1].bottom, lay.rows[14].bottom);
+        assert_eq!(lay.cards[1].bottom, lay.rows[7].bottom);
         // The gap between Basic and Special cards reveals the window surface.
         let gap_y = (lay.cards[0].bottom + lay.cards[1].top) / 2;
         assert_eq!(
@@ -229,9 +211,9 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         );
         for h in [
             Hit::CloseToTrayToggle,
-            Hit::RedactToggle,
-            Hit::OpacityLockToggle,
-            Hit::RulerKindSelect,
+            Hit::Fullscreen(0),
+            Hit::Fullscreen(1),
+            Hit::Fullscreen(2),
             Hit::BeautifyConfig,
             Hit::BeautifyToggle,
             Hit::WmConfig,
@@ -245,19 +227,19 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             assert_eq!(measure(), initial_size, "tab {i} resized window");
         }
 
-        // General tab: toggle close_to_tray, redaction, watermark (detail-only modal, no inline sub-rows), clear beautify.
+        // Switching fullscreen scope must survive shortcut preset changes and reset.
         (*host).switch_page(hwnd, Page::General);
         assert!(compute_layout(&(*host).state, client, host.dpi)
             .edits
             .is_empty());
         (*host).handle_hit(hwnd, Hit::CloseToTrayToggle, RECT::default());
-        (*host).handle_hit(hwnd, Hit::RedactToggle, RECT::default());
+        (*host).handle_hit(hwnd, Hit::Fullscreen(1), RECT::default());
         (*host).handle_hit(hwnd, Hit::WmToggle, RECT::default());
         assert_eq!(measure(), initial_size);
         let wm_lay = compute_layout(&(*host).state, client, host.dpi);
-        assert!(wm_lay.scroll_thumb.is_some());
+        assert!(wm_lay.scroll_thumb.is_none());
         assert!(wm_lay.edits.is_empty());
-        assert_eq!(wm_lay.rows.len(), 15);
+        assert_eq!(wm_lay.rows.len(), 8);
         (*host).state.draft.watermark.pattern = "Internal {date}".into();
         (*host).state.draft.watermark.position = 0;
         // Toggle Beautify switch OFF: keeps saved template fields intact while setting enabled=false.
@@ -273,13 +255,19 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         // Interactions tab: pin double-click and default capture action.
         (*host).switch_page(hwnd, Page::Interactions);
         let ilay = compute_layout(&(*host).state, client, host.dpi);
-        assert_eq!(ilay.rows.len(), 2);
+        assert_eq!(ilay.rows.len(), 10);
         assert!(ilay.rect_of(Hit::DblClickSelect).is_some());
-        assert!(ilay.rect_of(Hit::RedactToggle).is_none());
-        assert!(ilay.rect_of(Hit::EdgeHideToggle).is_none());
+        assert!(ilay.rect_of(Hit::EdgeHideToggle).is_some());
         (*host).handle_hit(hwnd, Hit::QaAfterQuickAccess, RECT::default());
         let _ = render_pixels(hwnd);
         (*host).handle_hit(hwnd, Hit::QaAfterPin, RECT::default());
+        host.state.scroll = ilay.scroll_thumb.unwrap().2;
+        let bottom = compute_layout(&host.state, client, host.dpi);
+        host.handle_hit(
+            hwnd,
+            Hit::RedactToggle,
+            bottom.rect_of(Hit::RedactToggle).unwrap(),
+        );
         (*host)
             .state
             .draft
@@ -308,10 +296,11 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         }
         assert!((*host).state.naming_preview.ends_with(".png"));
 
-        // Cache tab: queue recycle & history clears.
+        // The click waits for the application loop, never for Apply. Block duplicate work.
         (*host).switch_page(hwnd, Page::Cache);
+        assert!((*host).state.can_clear_storage(Hit::RecycleClear));
         (*host).handle_hit(hwnd, Hit::RecycleClear, RECT::default());
-        (*host).handle_hit(hwnd, Hit::HistoryClear, RECT::default());
+        assert!(!(*host).state.can_clear_storage(Hit::HistoryClear));
 
         // Shortcuts tab: 6 categories (incl. Art), preset dropdown (Custom/Otter/Snipaste/WeChat)
         // where Custom defaults to Otter on a clean policy, and Reset restores last saved config.
@@ -402,7 +391,6 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
                 shortcuts: Policy::default(),
                 runtime_prefs: LocalRuntimePrefs::default(),
                 storage_stats: StorageStats::default(),
-                storage_clears: StorageClears::default(),
                 restart_for_update: None,
             },
         );
@@ -488,10 +476,10 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
             preferences_theme::SIGNAL
         );
         (*host).state.draft.runtime_prefs.log_level = LogLevel::Debug;
-        (*host).state.draft.shortcuts.fullscreen.enabled = true;
-        (*host).state.draft.shortcuts.fullscreen.scope = Scope::GamesOnly;
 
         let parsed = (*host).parse_draft().unwrap();
+        assert!(parsed.shortcuts.fullscreen.enabled);
+        assert_eq!(parsed.shortcuts.fullscreen.scope, Scope::GamesOnly);
         assert!(!parsed.runtime_prefs.close_to_tray);
         assert!(parsed.runtime_prefs.auto_update);
         assert!(parsed
@@ -510,11 +498,9 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         assert_eq!(parsed.runtime_prefs.proxy.protocol, ProxyProtocol::Socks5);
         assert_eq!(parsed.runtime_prefs.proxy.address, "127.0.0.1:7890");
         assert_eq!(parsed.runtime_prefs.log_level, LogLevel::Debug);
-        assert!(parsed.storage_clears.recycle);
-        assert!(!parsed.storage_clears.favorites);
-        assert!(parsed.storage_clears.history);
+        assert!(parsed.storage_stats == host.state.initial.storage_stats);
 
-        // An installer completion must never act as Apply on the pending clear requests.
+        // An installer completion must never act as Apply on the edited draft.
         host.state.update = UpdateUi::Downloading("0.4.0".into());
         let (stage, path) = crate::app_updater::Staged::fixture();
         let (sender, receiver) = std::sync::mpsc::channel();

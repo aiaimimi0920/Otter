@@ -1,11 +1,13 @@
 //! Deterministic DPI-scaled layout and hit-testing for the Alt+E Bottom-Attached AI Panel.
-//! Top row uses 5 pure-icon Scheme B toggles (`自动 AI 提示`, `AI 编辑框在钉图上显示`, `流程润色`,
+//! Top row uses 5 pure-icon Scheme B toggles (`自动 AI 提示`, `AI 编辑框在贴图上显示`, `流程润色`,
 //! `批次发送`, `额外展开`) + an optional fixed-position primary action.
 use super::{
     model::{send_all_caption, AiTask, TaskStatus},
     target::dip_px,
 };
 use crate::ui_text::text as tr;
+use neuro_mini_ui::{strip_icons, Button, Frame, Item, Layout};
+use std::{cell::RefCell, rc::Rc};
 use windows::Win32::Foundation::{POINT, RECT};
 
 pub(in crate::desktop) const PANEL_MIN_W_DIP: i32 = 340;
@@ -27,6 +29,12 @@ pub(in crate::desktop) enum PrimarySlot {
     ApplyAll,
 }
 
+impl PrimarySlot {
+    pub(super) fn enabled(self) -> bool {
+        !matches!(self, Self::Hidden | Self::SendAll { queued: 0 })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::desktop) enum HitPart {
     Toggle(ToggleKind),
@@ -35,6 +43,7 @@ pub(in crate::desktop) enum HitPart {
     TaskPrompt(u64),
     TaskCommitEdit(u64),
     TaskApprove(u64, bool),
+    TaskRetry(u64),
     TaskDelete(u64),
 }
 
@@ -47,6 +56,8 @@ pub(in crate::desktop) struct RowRects {
     pub status_area: RECT,
     pub approve_yes: Option<RECT>,
     pub approve_no: Option<RECT>,
+    pub retry: Option<RECT>,
+    pub reedit: Option<RECT>,
     pub delete: RECT,
 }
 
@@ -73,8 +84,55 @@ pub(in crate::desktop) fn tooltip_for_hit(part: HitPart, slot: PrimarySlot) -> O
             PrimarySlot::SendAll { queued } => Some(send_all_caption(queued)),
             PrimarySlot::Hidden => None,
         },
-        _ => None,
+        HitPart::TaskRetry(_) => Some(tr("pin-ai-task-retry").to_owned()),
+        HitPart::TaskPrompt(_) => Some(tr("pin-ai-task-reedit").to_owned()),
+        HitPart::TaskDelete(_) => Some(tr("pin-ai-task-remove").to_owned()),
+        HitPart::TaskLocate(_) => Some(tr("pin-ai-task-locate").to_owned()),
+        HitPart::TaskCommitEdit(_) => Some(tr("pin-ai-send").to_owned()),
+        HitPart::TaskApprove(_, yes) => Some(
+            tr(if yes {
+                "pin-ai-approve-yes"
+            } else {
+                "pin-ai-approve-no"
+            })
+            .to_owned(),
+        ),
     }
+}
+
+// Ctrl+E's layout owns the DPI rounding, 28 DIP hit slots, 6 DIP margins and
+// divider. The host owns the task rows and EDIT, so it cannot hand GWLP_USERDATA
+// to a second toolbar. Only item kinds (not captions/icons) affect this layout.
+fn strip_layout(slot: PrimarySlot, dpi: u32) -> Rc<Layout> {
+    const BUTTON: Item = Item::Button(Button {
+        id: 1,
+        label: "",
+        icon: strip_icons::APPLY,
+        dropdown: false,
+    });
+    const ITEMS: [Item; 7] = [
+        BUTTON,
+        BUTTON,
+        BUTTON,
+        BUTTON,
+        BUTTON,
+        Item::Divider,
+        BUTTON,
+    ];
+    // Follow and pointer tracking can request this geometry every frame. Cache
+    // only the last two toolbar variants, not the task list or any window data.
+    thread_local! {
+        static STRIPS: RefCell<Option<(u32, [Rc<Layout>; 2])>> = const { RefCell::new(None) };
+    }
+    STRIPS.with_borrow_mut(|cache| {
+        if cache.as_ref().is_none_or(|(scale, _)| *scale != dpi) {
+            *cache = Some((
+                dpi,
+                [5, 7].map(|n| Rc::new(Layout::new(&ITEMS[..n], dpi, i32::MAX))),
+            ));
+        }
+        cache.as_ref().unwrap().1[usize::from(slot != PrimarySlot::Hidden)].clone()
+    })
 }
 
 pub(in crate::desktop) fn primary_slot(
@@ -105,15 +163,8 @@ pub(in crate::desktop) fn compute_panel_size(
     dpi: u32,
 ) -> (i32, i32) {
     if task_count == 0 {
-        let desired = if slot == PrimarySlot::Hidden {
-            152
-        } else {
-            188
-        };
-        return (
-            dip_px(desired, dpi).min(work_w.max(dip_px(40, dpi))),
-            dip_px(38, dpi),
-        );
+        let strip = strip_layout(slot, dpi);
+        return (strip.width.min(work_w.max(dip_px(40, dpi))), strip.height);
     }
     let width = pin_outer_w
         .max(dip_px(PANEL_MIN_W_DIP, dpi))
@@ -167,12 +218,12 @@ pub(in crate::desktop) fn compute_layout(
     scroll_index: usize,
     dpi: u32,
 ) -> PanelLayout {
-    // Round absolute DIP edges, not a running sum of rounded gaps.
-    let face = |left| RECT {
-        left: dip_px(left, dpi),
-        top: dip_px(7, dpi),
-        right: dip_px(left + 24, dpi),
-        bottom: dip_px(31, dpi),
+    let strip = strip_layout(slot, dpi);
+    let face = |f: &Frame| RECT {
+        left: f.x,
+        top: f.y,
+        right: f.x + f.width,
+        bottom: f.y + f.height,
     };
 
     let kinds = [
@@ -182,10 +233,10 @@ pub(in crate::desktop) fn compute_layout(
         ToggleKind::BatchMode,
         ToggleKind::ExtraExpand,
     ];
-    let toggles = std::array::from_fn(|i| (kinds[i], face(8 + i as i32 * 28)));
-    let primary = (slot != PrimarySlot::Hidden).then(|| face(156));
-    let top_divider_x = primary.map(|_| dip_px(150, dpi));
-    let divider_y = dip_px(38, dpi);
+    let toggles = std::array::from_fn(|i| (kinds[i], face(&strip.slots[i])));
+    let primary = strip.slots.get(5).map(face);
+    let top_divider_x = strip.dividers.first().map(|f| f.x + f.width / 2);
+    let divider_y = strip.height;
 
     if tasks.is_empty() {
         return PanelLayout {
@@ -220,7 +271,7 @@ pub(in crate::desktop) fn compute_layout(
             bottom: y + item_h,
         };
         let inner_pad = dip_px(5, dpi);
-        let locate_w = dip_px(94, dpi);
+        let locate_w = dip_px(94, dpi).min((client_w - 2 * pad) / 4);
         let locate = RECT {
             left: row.left + inner_pad,
             top: row.top + dip_px(4, dpi),
@@ -237,6 +288,14 @@ pub(in crate::desktop) fn compute_layout(
 
         let is_editing = editing_id == Some(task.id) || task.status == TaskStatus::Editing;
         let is_review_row = !extra_expand && in_place_review && task.is_review();
+        let failed = !is_editing && matches!(task.status, TaskStatus::Failed);
+        let action = |n: i32| RECT {
+            left: delete.left - n * (del_w + gap),
+            right: delete.right - n * (del_w + gap),
+            ..delete
+        };
+        let reedit = failed.then(|| action(1));
+        let retry = failed.then(|| action(2));
 
         let (commit_circle, status_area, approve_yes, approve_no, prompt_right) = if is_editing {
             let cs = dip_px(20, dpi);
@@ -249,7 +308,7 @@ pub(in crate::desktop) fn compute_layout(
             };
             (Some(circle), RECT::default(), None, None, circle.left - gap)
         } else if is_review_row {
-            let grp_w = dip_px(92, dpi);
+            let grp_w = dip_px(104, dpi).min((client_w - 2 * pad) * 2 / 5);
             let grp = RECT {
                 left: delete.left - gap - grp_w,
                 top: row.top + dip_px(3, dpi),
@@ -271,11 +330,12 @@ pub(in crate::desktop) fn compute_layout(
             };
             (None, grp, Some(yes), Some(no), grp.left - dip_px(6, dpi))
         } else {
-            let st_w = dip_px(76, dpi);
+            let st_w = dip_px(if failed { 48 } else { 84 }, dpi);
+            let right = retry.unwrap_or(delete).left - gap;
             let st = RECT {
-                left: delete.left - gap - st_w,
+                left: right - st_w,
                 top: row.top + dip_px(4, dpi),
-                right: delete.left - gap,
+                right,
                 bottom: row.bottom - dip_px(4, dpi),
             };
             (None, st, None, None, st.left - dip_px(6, dpi))
@@ -297,6 +357,8 @@ pub(in crate::desktop) fn compute_layout(
             status_area,
             approve_yes,
             approve_no,
+            retry,
+            reedit,
             delete,
         });
         y += item_h + item_gap;
@@ -334,6 +396,12 @@ pub(in crate::desktop) fn hit_test(layout: &PanelLayout, pt: POINT) -> Option<Hi
         if contains(row.delete) {
             return Some(HitPart::TaskDelete(row.task_id));
         }
+        if row.retry.is_some_and(contains) {
+            return Some(HitPart::TaskRetry(row.task_id));
+        }
+        if row.reedit.is_some_and(contains) {
+            return Some(HitPart::TaskPrompt(row.task_id));
+        }
         if let Some(c) = row.commit_circle {
             if contains(c) {
                 return Some(HitPart::TaskCommitEdit(row.task_id));
@@ -352,7 +420,7 @@ pub(in crate::desktop) fn hit_test(layout: &PanelLayout, pt: POINT) -> Option<Hi
         if contains(row.locate) {
             return Some(HitPart::TaskLocate(row.task_id));
         }
-        if contains(row.prompt) {
+        if row.reedit.is_none() && contains(row.prompt) {
             return Some(HitPart::TaskPrompt(row.task_id));
         }
     }

@@ -79,26 +79,7 @@ impl Panel {
                 let k = kind(m.lib);
                 l.job = slot
                     .start("otter-tray-cards", n, move |stop| {
-                        let mut out = vec![];
-                        if let Ok(data) = crate::session_library::decode(&s, k) {
-                            for i in ids {
-                                if stop.load(std::sync::atomic::Ordering::Acquire) {
-                                    break;
-                                }
-                                let Some(e) = data.entries().get(i) else {
-                                    continue;
-                                };
-                                if let Some(t) =
-                                    [e.window.preview_src.as_deref(), e.window.src.as_deref()]
-                                        .into_iter()
-                                        .flatten()
-                                        .find_map(|uri| preview::image(uri, stop))
-                                {
-                                    out.push((i, t))
-                                }
-                            }
-                        }
-                        Images::Frozen(out)
+                        Images::Frozen(preview::cards(&s, k, ids, stop))
                     })
                     .map_err(|_| Error::from(E_FAIL))?;
                 if l.job.is_some() {

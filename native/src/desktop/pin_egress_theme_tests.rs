@@ -146,6 +146,11 @@ pub(in crate::desktop) unsafe fn print_pair() {
         assert_eq!(selected.mode, settings.mode);
         assert_eq!(selected.orientation, settings.orientation);
         assert!(selected.footer && !ink);
+        print::lock_for_spool(hwnd);
+        assert!(!enabled(hwnd, print::MODE) && !enabled(hwnd, ACCEPT));
+        print::spooled(hwnd, 0, pages, true);
+        assert!(enabled(hwnd, print::MODE) && enabled(hwnd, ACCEPT));
+        assert_eq!(enabled(hwnd, print::NEXT), pages > 2);
         print::stale(hwnd);
         modal_bitmap_fixture::dialog_pair(hwnd, "print-stale");
         assert!(!enabled(hwnd, print::MODE) && !enabled(hwnd, ACCEPT));

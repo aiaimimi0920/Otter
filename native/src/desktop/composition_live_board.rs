@@ -266,10 +266,7 @@ impl LiveBoard {
         source_size: [u32; 2],
     ) -> windows::core::Result<()> {
         let now = self.now();
-        let has_ink = self
-            .board
-            .try_borrow()
-            .is_ok_and(|b| b.editor().has_edit_state() || b.trail.points().next().is_some());
+        let has_ink = self.board.try_borrow().is_ok_and(|b| b.has_ink());
         if !self.active.get() && !has_ink {
             return Ok(());
         }

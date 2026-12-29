@@ -11,6 +11,9 @@ use std::{
 };
 pub(in crate::desktop) const COMMAND: usize = 0x2320;
 pub(super) type Shared = Rc<RefCell<View>>;
+#[path = "capture_history_library.rs"]
+mod library;
+pub(super) use library::Page;
 // A burst of shared dock images must neither starve ordinary pins nor bypass the
 // history worker's backpressure. Both lanes consume the same FIFO and pixel budget.
 #[derive(Clone, Copy, PartialEq)]
@@ -49,6 +52,7 @@ pub(super) enum Action {
     ReuseBatch(Vec<(Arc<()>, Image)>),
     ReuseBatchUnavailable,
     Delete(Arc<()>),
+    Frozen(Vec<super::frozen_library_ui::Choice>),
     Recapture(crate::capture_last_region::Last),
 }
 #[derive(Default)]
@@ -61,7 +65,7 @@ pub(super) struct View {
     pub revision: u64,
     pub previews: previews::Previews,
     pub toggle: Option<Origin>,
-    pub open: Option<Origin>,
+    pub open: Option<(Origin, Page)>,
     pub action: Option<(Origin, Action)>,
     pub captures: VecDeque<Capture>,
     pub encoding: Option<Arc<()>>,
@@ -394,9 +398,14 @@ pub(super) fn toggle(state: &State) {
     }
 }
 pub(super) fn open_or_focus(state: &State) {
+    open_library(state, Page::History);
+}
+pub(super) fn open_library(state: &State, page: Page) {
     if !state.modals.blocked() && !state.session_end.paused() {
-        sync_annotations(state);
-        state.capture_history.borrow_mut().open = Some(origin(state));
+        if page == Page::History {
+            sync_annotations(state);
+        }
+        state.capture_history.borrow_mut().open = Some((origin(state), page));
     }
 }
 fn now() -> u64 {

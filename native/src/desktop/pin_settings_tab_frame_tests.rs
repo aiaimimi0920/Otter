@@ -96,13 +96,13 @@ unsafe fn highlighted(button: HWND) -> bool {
         Some(WPARAM(item.CtlID as usize)),
         Some(LPARAM(&item as *const _ as isize)),
     );
-    let color = GetPixel(dc, rect.right / 2, rect.bottom - 1);
+    // Sample the selected face beside the icon, not a one-pixel underline.
+    let color = GetPixel(dc, rect.right / 5, rect.bottom / 2);
     SelectObject(dc, old);
     let _ = DeleteObject(HGDIOBJ(bmp.0));
     let _ = DeleteDC(dc);
     ReleaseDC(Some(button), screen);
-    let signal = crate::desktop::strip_theme::current().colors().accent;
-    color.0 == signal.swap_bytes() >> 8
+    color.0 == 0x232d21u32.swap_bytes() >> 8
 }
 
 // Include synchronous activation before BN_CLICKED and post-dispatch refresh.
@@ -137,6 +137,8 @@ fn pin_settings_tabs_commit_one_frame_and_restore_every_control() {
         let lock = GetDlgItem(Some(viewport), 0x4f4c).unwrap();
         let mut initial = RECT::default();
         GetWindowRect(root, &mut initial).unwrap();
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(root) as i32;
+        assert_eq!(initial.right - initial.left, (164 * dpi + 48) / 96);
         let check = |active_btn: HWND| {
             let mut bounds = RECT::default();
             GetWindowRect(root, &mut bounds).unwrap();
@@ -259,7 +261,7 @@ fn pin_settings_tabs_commit_one_frame_and_restore_every_control() {
 }
 
 #[test]
-fn scheme_b_distinguishes_toggle_corner_dots_from_pill_triggers_on_panel_and_toolbar() {
+fn pin_settings_inactive_toggles_have_no_static_corner_dot() {
     unsafe {
         let f = Fixture::new();
         let root = open(&f);
@@ -302,8 +304,14 @@ fn scheme_b_distinguishes_toggle_corner_dots_from_pill_triggers_on_panel_and_too
         let toggle_dot_off = sample(vp, flip_toggle, dot_x, dot_y);
         {
             let c = crate::desktop::strip_theme::current().colors();
-            assert_eq!(toggle_dot_off, c.scroll);
-            assert_ne!(sample(vp, rot_trigger, dot_x, dot_y), toggle_dot_off);
+            // Disabled controls use the low surface. Compare to a matching action
+            // and the mirrored corner so a check marker cannot hide in either state.
+            assert!(toggle_dot_off == c.panel || toggle_dot_off == c.low);
+            assert_eq!(
+                sample(vp, flip_toggle, t_rc.right - 1 - dot_x, dot_y),
+                toggle_dot_off
+            );
+            assert_eq!(sample(vp, rot_trigger, dot_x, dot_y), toggle_dot_off);
         }
     }
 }

@@ -147,7 +147,7 @@ fn real_host_ctrl_e_materializes_once_and_reuses_panel_without_changing_document
         let unit = fixture.state.unit_id.clone();
         let tool = fixture.state.canvas.borrow().tool;
         assert!(!fixture.visible());
-        assert!(!content::ready(fixture.panel.0));
+        assert!(!neuro_mini_ui::ready(fixture.panel.0));
         fixture.key(0x45, false);
         assert!(fixture.visible());
         let controls: Vec<_> = strip::control_ids()

@@ -135,12 +135,16 @@ pub(super) unsafe fn draw_footer(
     let lang = state.language.get();
     if selected.len() >= 2 {
         let available = grid_nav::batch_ready(state, selected);
-        let summary = crate::ui_text::format_for1(
-            lang,
-            "capture-history-selected-bar",
-            "count",
-            selected.len(),
-        );
+        let (summary_key, batch_key, paste_key) = if state.library.is_some() {
+            ("tray-selected", state.page().batch(), state.page().paste())
+        } else {
+            (
+                "capture-history-selected-bar",
+                "capture-history-copy-files",
+                "capture-action-pin",
+            )
+        };
+        let summary = crate::ui_text::format_for1(lang, summary_key, "count", selected.len());
         draw_text(
             dc,
             ui_font,
@@ -150,8 +154,8 @@ pub(super) unsafe fn draw_footer(
             DT_LEFT | DT_WORDBREAK,
         );
         for (copy, hit, key) in [
-            (true, grid::Hit::FooterCopy, "capture-history-copy-files"),
-            (false, grid::Hit::FooterPin, "capture-action-pin"),
+            (true, grid::Hit::FooterCopy, batch_key),
+            (false, grid::Hit::FooterPin, paste_key),
         ] {
             let button = m.footer_button(copy);
             let action = if copy { Face::Secondary } else { Face::Primary };

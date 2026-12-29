@@ -20,11 +20,6 @@ impl ToolCommand {
             .and_then(|(id, _)| state.shortcut_policy.borrow().chord(id))
             .map(|chord| chord.label())
     }
-    pub(super) fn caption(&self, state: &super::State) -> String {
-        let name = self.label().split('\t').next().unwrap_or(self.label());
-        self.shortcut(state)
-            .map_or_else(|| name.to_owned(), |chord| format!("{name} {chord}"))
-    }
     pub(super) fn label(&self) -> &'static str {
         crate::ui_text::text(self.label_id)
     }

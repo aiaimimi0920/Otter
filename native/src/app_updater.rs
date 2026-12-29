@@ -4,6 +4,7 @@
 mod http;
 
 use crate::app_settings_document::ProxySettings;
+pub(crate) use http::body::{DownloadBytes, DownloadProgress};
 pub use http::is_allowed_release_url;
 use sha2::{Digest, Sha256};
 #[path = "app_updater_stage.rs"]
@@ -174,7 +175,7 @@ pub(crate) fn check_latest(
     proxy: &ProxySettings,
     alive: &AtomicBool,
 ) -> Result<CheckOutcome, String> {
-    let body = http::https_get(LATEST_API_URL, proxy, MAX_META_BYTES, true, alive)?;
+    let body = http::https_get(LATEST_API_URL, proxy, MAX_META_BYTES, true, alive, None)?;
     parse_latest_release(current_version, &body)
 }
 
@@ -182,8 +183,9 @@ pub(crate) fn download_and_stage_update(
     info: &ReleaseInfo,
     proxy: &ProxySettings,
     alive: &AtomicBool,
+    progress: &DownloadProgress,
 ) -> Result<Staged, String> {
-    stage_release(info, proxy, alive, env!("CARGO_PKG_VERSION"))
+    stage_release(info, proxy, alive, env!("CARGO_PKG_VERSION"), progress)
 }
 
 fn stage_release(
@@ -191,15 +193,24 @@ fn stage_release(
     proxy: &ProxySettings,
     alive: &AtomicBool,
     current: &str,
+    progress: &DownloadProgress,
 ) -> Result<Staged, String> {
     let (name, url, sha_url) = info.validated_assets(current)?;
-    let sha = http::https_get(sha_url, proxy, MAX_META_BYTES, false, alive)?;
+    let sha = http::https_get(sha_url, proxy, MAX_META_BYTES, false, alive, None)?;
     let expected = parse_expected_sha256(
         std::str::from_utf8(&sha).map_err(|_| "Invalid manifest")?,
         name,
     )
     .ok_or("Missing archive digest")?;
-    let bytes = http::https_get(url, proxy, info.asset_size as usize, false, alive)?;
+    // Count only payload from the final ZIP response, not metadata or redirects.
+    let bytes = http::https_get(
+        url,
+        proxy,
+        info.asset_size as usize,
+        false,
+        alive,
+        Some(progress),
+    )?;
     if bytes.len() as u64 != info.asset_size || !alive.load(Ordering::Acquire) {
         return Err("Incomplete or cancelled download".into());
     }
@@ -224,7 +235,8 @@ mod tests {
         let CheckOutcome::Available(info) = check_latest("0.0.0", &proxy, &alive).unwrap() else {
             panic!("no stable release")
         };
-        let staged = stage_release(&info, &proxy, &alive, "0.0.0").unwrap();
+        let staged =
+            stage_release(&info, &proxy, &alive, "0.0.0", &DownloadProgress::default()).unwrap();
         eprintln!(
             "Verified and extracted {} ({} bytes); not launched",
             info.tag, info.asset_size

@@ -73,6 +73,11 @@ struct PinOutcome {
 #[path = "local_ocr_offline.rs"]
 pub(super) mod offline;
 use offline::{combined_payload, run_unified_offline};
+#[path = "local_ocr_cache.rs"]
+mod cache;
+#[cfg(test)]
+pub(super) use cache::seed_for_test;
+pub(super) use cache::{cached_full_text, copy_generation};
 
 thread_local! {
     static JOBS: RefCell<Jobs<PinOutcome>> = const { RefCell::new(Jobs::new()) };
@@ -84,19 +89,7 @@ pub(super) fn cached_payload(state: &State) -> Option<Value> {
 }
 
 pub(super) fn cached_payload_for(state: &State, editor: &Editor) -> Option<Value> {
-    let cache = state.local_ocr.borrow();
-    let entry = cache.as_ref()?;
-    entry
-        .stamp
-        .matches_recognition_source(editor)
-        .then(|| {
-            entry
-                .text
-                .as_ref()
-                .filter(|t| t.evidence.current(state))
-                .map(|t| t.payload.clone())
-        })
-        .flatten()
+    cache::current(state, editor).map(|text| text.payload.clone())
 }
 
 /// Geometry-only text line boxes for `Alt`-drag snapping. Valid across sequential Mosaic/Blur/
@@ -155,31 +148,13 @@ pub(super) fn overlay_token(state: &State) -> Option<u64> {
 
 /// Return `(sha256_digest, payload)` when the standalone offline OCR overlay is visible & valid.
 pub(super) fn active_inline_payload(state: &State) -> Option<(String, Value)> {
-    let canvas = state.canvas.borrow();
-    let cache = state.local_ocr.borrow();
-    let entry = cache.as_ref()?;
-    if !entry.stamp.matches_recognition_source(&canvas.editor) {
-        return None;
-    }
-    let text = entry
-        .text
-        .as_ref()
-        .filter(|t| t.visible && t.evidence.current(state))?;
+    let text = cache::current(state, &state.canvas.borrow().editor).filter(|t| t.visible)?;
     Some((text.digest.clone(), text.payload.clone()))
 }
 
 /// Build the sanitized declarative Surface `Visual` for the active offline OCR overlay.
 pub(super) fn visible_visual(state: &State) -> Option<Visual> {
-    let canvas = state.canvas.borrow();
-    let cache = state.local_ocr.borrow();
-    let entry = cache.as_ref()?;
-    if !entry.stamp.matches_recognition_source(&canvas.editor) {
-        return None;
-    }
-    let text = entry
-        .text
-        .as_ref()
-        .filter(|t| t.visible && t.evidence.current(state))?;
+    let text = cache::current(state, &state.canvas.borrow().editor).filter(|t| t.visible)?;
     extension_visual::local_ocr(&text.scene, text.generation)
 }
 
@@ -209,26 +184,7 @@ pub(super) unsafe fn toggle_overlay(hwnd: HWND, state: &State) -> bool {
     {
         return false;
     }
-    let toggled = {
-        let canvas = state.canvas.borrow();
-        let mut cache = state.local_ocr.borrow_mut();
-        if let Some(entry) = cache.as_mut() {
-            if entry.stamp.matches_recognition_source(&canvas.editor) {
-                if let Some(text) = entry.text.as_mut().filter(|t| t.evidence.current(state)) {
-                    text.visible = !text.visible;
-                    text.generation = next_generation();
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    };
-    if toggled {
+    if cache::toggle_cached(state) {
         if let Err(error) = super::extension_overlay::sync(hwnd, state) {
             eprintln!("native-local-ocr-overlay: {error}");
         }
@@ -418,32 +374,15 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
                 return;
             }
             let payload = combined_payload(&mut doc, &codes);
-            let has_text =
-                !doc.full_text.trim().is_empty() && (snap.is_some() || !codes.is_empty());
-            let prev_visible = state
-                .local_ocr
-                .borrow()
-                .as_ref()
-                .and_then(|c| c.text.as_ref())
-                .is_some_and(|t| t.visible);
-            let visible = match outcome.mode {
-                Mode::Overlay => has_text,
-                Mode::Copy { .. } | Mode::Mask | Mode::Warm => prev_visible && text_current,
-            };
-            let digest = super::local_ocr_inline::payload_digest(&payload).unwrap_or_default();
-            let text_cache = Some(TextCache {
-                evidence: outcome.evidence.clone(),
-                payload: payload.clone(),
-                digest,
+            let update = cache::install(
+                state,
+                outcome.stamp,
+                &outcome.evidence,
+                &payload,
                 scene,
-                visible,
-                generation: next_generation(),
-            });
-            *state.local_ocr.borrow_mut() = Some(Cached {
-                stamp: outcome.stamp,
-                text: text_cache,
                 snap,
-            });
+                matches!(outcome.mode, Mode::Overlay),
+            );
             if let Some(key) = state.history_key.borrow().as_ref() {
                 state
                     .capture_history
@@ -453,23 +392,23 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
             match outcome.mode {
                 Mode::Warm => {}
                 Mode::Overlay => {
-                    if !has_text {
+                    if !update.visible {
                         let _ = silent_capture_toast::show(
                             hwnd,
                             None,
                             Tone::Warning,
-                            crate::ui_text::text("toast-ocr-empty"),
+                            crate::ui_text::text(if doc.full_text.trim().is_empty() {
+                                "toast-ocr-empty"
+                            } else {
+                                "toast-ocr-no-boxes"
+                            }),
                             "",
                             Action::None,
                             Some(2400),
                         );
                     } else {
                         let _ = silent_capture_toast::hide_and_clear(false);
-                        if let Err(error) = super::extension_overlay::sync(hwnd, state) {
-                            eprintln!("native-local-ocr-overlay: {error}");
-                        }
                     }
-                    super::tool_panel::refresh(hwnd);
                 }
                 Mode::Mask => {
                     if sensitive_review::eligible(state) && outcome.evidence.current(state) {
@@ -494,12 +433,21 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
                     );
                 }
             }
+            if state.lifetime.owns(hwnd) {
+                if update.sync_overlay {
+                    if let Err(error) = super::extension_overlay::sync(hwnd, state) {
+                        eprintln!("native-local-ocr-overlay: {error}");
+                    }
+                }
+                super::tool_panel::refresh(hwnd);
+            }
         }
     }
 }
 
 #[path = "local_ocr_feedback.rs"]
 mod feedback;
+pub(super) use feedback::copy_guarded;
 use feedback::{deliver_copy_result, show_warning};
 
 #[cfg(test)]

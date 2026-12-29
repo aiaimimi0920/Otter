@@ -79,7 +79,7 @@ pub(super) struct Session {
     display: Option<std::sync::Arc<()>>,
     style: crate::pin_frame_style::Style,
     pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
-    text_stamp: Option<super::extension_document::Stamp>,
+    text_stamp: Option<text::Stamp>,
     text_feedback: Option<text::Feedback>,
     connections: connections::Session,
     pub(in crate::desktop) tab: Tab,
@@ -157,7 +157,7 @@ unsafe fn open(owner: HWND, state: &State, initial: Option<Tab>) -> Result<()> {
     let panel = match panel {
         Some(p) if p.window().is_some() => p,
         _ => {
-            let panel = Rc::new(PropertyPanel::new(state.tool_panel.get(), 125)?);
+            let panel = Rc::new(PropertyPanel::new(state.tool_panel.get(), 164)?);
             super::strip_theme::watch(&panel)?;
             panel
         }
@@ -275,10 +275,10 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
     if !s
         .text_stamp
         .as_ref()
-        .is_some_and(|stamp| stamp.matches(&state.extension_document.borrow()))
+        .is_some_and(|stamp| stamp.matches(state))
     {
         s.context = s.context.wrapping_add(1);
-        s.text_stamp = Some(state.extension_document.borrow().stamp());
+        s.text_stamp = Some(text::Stamp::capture(state));
         text::clear(owner, &mut s);
     }
     let dpi = GetDpiForWindow(owner).max(96);
@@ -333,7 +333,7 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
         .into_iter()
         .map(|f| (f, true))
         .collect(),
-        text::fields(s.text_feedback.as_ref())
+        text::fields(state, s.text_feedback.as_ref())
             .into_iter()
             .map(|f| (f, true))
             .collect(),
@@ -361,7 +361,7 @@ unsafe fn refresh_at(owner: HWND, state: &State) -> Result<()> {
                         && match field.id {
                             FLIP_X | FLIP_Y | ROTATE_CCW | ROTATE_CW => can_flip,
                             FIT => can_fit,
-                            WIDTH => !mini,
+                            WIDTH | HEIGHT => !mini,
                             text::OCR | text::TRANSLATION => text::available(state, field.id),
                             _ => true,
                         };
@@ -474,7 +474,7 @@ pub(in crate::desktop) unsafe fn execute_with(
             || !s
                 .text_stamp
                 .as_ref()
-                .is_some_and(|stamp| stamp.matches(&state.extension_document.borrow()))
+                .is_some_and(|stamp| stamp.matches(state))
         {
             return Ok(());
         }

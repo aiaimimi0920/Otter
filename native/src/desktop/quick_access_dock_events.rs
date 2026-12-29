@@ -97,6 +97,7 @@ pub(in crate::desktop) unsafe fn on_card_move(hwnd: HWND, item_id: u64, pt: POIN
         return;
     }
     let dpi = GetDpiForWindow(hwnd).clamp(96, 768);
+    let mut blocked = false;
     let (start_drag, changed) = DOCK.with_borrow_mut(|d| {
         if d.syncing || d.menu_open || d.drag.is_busy() || d.model.is_suspended() {
             return (None, false);
@@ -111,9 +112,7 @@ pub(in crate::desktop) unsafe fn on_card_move(hwnd: HWND, item_id: u64, pt: POIN
         let changed = d.hover_card_id != Some(item_id) || d.hover_hit != hit;
         d.hover_ear = false;
         d.model.set_hover_ear(false, now);
-        if d.hover_card_id != Some(item_id) {
-            d.escape.bind(hwnd);
-        }
+        // Hover changes visuals only. Esc belongs to the foreground app or the open menu.
         d.hover_card_id = Some(item_id);
         d.hover_hit = hit;
         d.model.set_hover_card(true, now);
@@ -122,8 +121,12 @@ pub(in crate::desktop) unsafe fn on_card_move(hwnd: HWND, item_id: u64, pt: POIN
             if !press.drag_started && press.item_id == item_id && press.hit == CardHit::Thumbnail {
                 let dx = (pt.x - press.start.x).abs();
                 let dy = (pt.y - press.start.y).abs();
-                if !d.protected && (dx >= 6 || dy >= 6) {
+                if dx >= 6 || dy >= 6 {
                     press.drag_started = true;
+                    if d.protected {
+                        blocked = true;
+                        return (None, false);
+                    }
                     d.model.set_dragging(true, now);
                     let selected = d.model.selected_ids();
                     let ids = if selected.len() >= 2 && selected.contains(&item_id) {
@@ -140,23 +143,31 @@ pub(in crate::desktop) unsafe fn on_card_move(hwnd: HWND, item_id: u64, pt: POIN
                                 .map(|it| (id, it.image.clone()))
                         })
                         .collect();
-                    if !imgs.is_empty() {
-                        drag_items = Some(imgs);
-                    }
+                    drag_items = Some(imgs);
                 }
             }
         }
         (drag_items, changed)
     });
+    if blocked {
+        super::finish_card(item_id, super::Receipt::ReviewRequired);
+        return;
+    }
     if let Some(imgs) = start_drag {
-        DOCK.with_borrow_mut(|d| {
+        let result = DOCK.with_borrow_mut(|d| {
             d.clear_card_hover();
-            d.drag.start(imgs);
-            if !d.drag.is_busy() {
+            let result = d.drag.start(item_id, imgs);
+            if result.is_err() {
+                d.press = None;
                 d.model.set_dragging(false, d.now_ms());
             }
+            result
         });
-        sync_windows();
+        if let Err(reason) = result {
+            super::finish_card(item_id, super::Receipt::Failed(reason));
+        } else {
+            sync_windows();
+        }
         return;
     }
     if changed {
@@ -255,25 +266,24 @@ pub(in crate::desktop) unsafe fn track_card_menu(
         POINT,
     ) -> windows::core::Result<Option<usize>>,
 ) {
-    if !ClientToScreen(hwnd, &mut screen).as_bool()
-        || !DOCK.with_borrow_mut(|d| {
-            if d.menu_open || !d.items.iter().any(|i| i.id == item_id) {
-                return false;
-            }
-            d.menu_open = true;
-            d.clear_card_hover();
-            true
-        })
-    {
+    if !ClientToScreen(hwnd, &mut screen).as_bool() {
+        super::finish_card(item_id, super::Receipt::Failed("qa-notice-menu"));
+        return;
+    }
+    if !DOCK.with_borrow_mut(|d| {
+        if d.menu_open || !d.items.iter().any(|i| i.id == item_id) {
+            return false;
+        }
+        d.menu_open = true;
+        d.clear_card_hover();
+        true
+    }) {
         return;
     }
     sync_windows();
     // The themed cascade pumps messages: resolve the stable item again after it returns.
     let previous = GetForegroundWindow();
-    let picked = track(hwnd, card_menu(), screen).unwrap_or_else(|err| {
-        eprintln!("native-qa-menu: {err}");
-        None
-    });
+    let picked = track(hwnd, card_menu(), screen);
     // The cascade can activate its owner. Do not undo a user-initiated focus change.
     if previous != hwnd && GetForegroundWindow() == hwnd && IsWindow(Some(previous)).as_bool() {
         let _ = SetForegroundWindow(previous);
@@ -284,7 +294,7 @@ pub(in crate::desktop) unsafe fn track_card_menu(
         let Some(item) = d.items.iter().find(|i| i.id == item_id) else {
             return false;
         };
-        match picked.unwrap_or(0) {
+        match picked.as_ref().ok().copied().flatten().unwrap_or(0) {
             CMD_BEAUTIFY => d.actions.push_back(DockAction::CopyImage {
                 sequence: windows::Win32::System::DataExchange::GetClipboardSequenceNumber(),
                 id: item.id,
@@ -292,6 +302,7 @@ pub(in crate::desktop) unsafe fn track_card_menu(
                 beautify: true,
             }),
             CMD_VAULT => d.actions.push_back(DockAction::VaultExport {
+                id: item.id,
                 image: item.image.clone(),
                 origin: item.origin,
                 unit: item.unit.clone(),
@@ -302,6 +313,10 @@ pub(in crate::desktop) unsafe fn track_card_menu(
         }
         true
     });
+    if let Err(err) = picked {
+        eprintln!("native-qa-menu: {err}");
+        super::finish_card(item_id, super::Receipt::Failed("qa-notice-menu"));
+    }
     sync_windows();
     if wake {
         wake_app();
@@ -375,16 +390,18 @@ pub(super) fn dispatch_button(
 ) -> bool {
     match btn {
         CardButton::Pin | CardButton::PinEdit => {
-            if let Some(item) = d.take_item(item_id) {
-                d.model.remove(item_id);
+            if let Some(item) = d.items.iter_mut().find(|i| i.id == item_id && !i.promoting) {
+                // Keep the live card and its metadata until the host has actually adopted it.
+                item.promoting = true;
                 let edit = btn == CardButton::PinEdit;
                 d.actions.push_back(DockAction::PromoteToPin {
-                    image: item.image,
+                    id: item.id,
+                    image: item.image.clone(),
                     origin: item.origin,
                     center: !edit && shift,
                     edit,
-                    meta: item.meta,
-                    session_meta: item.session_meta,
+                    meta: item.meta.clone(),
+                    session_meta: item.session_meta.clone(),
                 });
                 return true;
             }

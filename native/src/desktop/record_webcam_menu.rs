@@ -1,81 +1,122 @@
-//! Explicit opt-in webcam session control and native PiP settings popup menu.
-//! Calls `list_video_devices` / `WebcamSession::start` ONLY on explicit user action.
+//! Camera operations are opt-in. Merely opening the settings does not probe or
+//! start a device; the modeless HUD polls one bounded enumeration at a time.
 use super::*;
-use crate::desktop::modal_shell;
+use otter_core::channel::{sync_channel, Receiver, TryRecvError};
 use otter_core::record_webcam_pip::{PipShape, PipSize};
 use otter_media::record_webcam_capture::{
     list_video_devices, preferred_video_device, WebcamDeviceInfo, WebcamSession,
 };
 
-const CMD_CIRCLE: usize = 1;
-const CMD_SQUIRCLE: usize = 2;
-const CMD_SIZE_S: usize = 3;
-const CMD_SIZE_M: usize = 4;
-const CMD_SIZE_L: usize = 5;
-const CMD_MIRROR: usize = 6;
-const CMD_OFF: usize = 7;
-const CMD_DEV_BASE: usize = 100;
-
-fn menu_item(
-    command: usize,
-    label: String,
-    enabled: bool,
-    checked: bool,
-    radio: bool,
-) -> crate::native_menu::Item {
-    crate::native_menu::Item {
-        command,
-        label,
-        enabled,
-        checked,
-        radio,
-        default: false,
-        separator: false,
-        children: None,
-        delete: None,
-        preview: None,
-        thumbnail: None,
-        accent: None,
-    }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::desktop::record_entry::hud) enum Action {
+    Toggle,
+    Shape(PipShape),
+    Size(PipSize),
+    Mirror,
+    List,
+    Select(usize),
+    Back,
+    Page(bool),
 }
 
-fn menu_sep() -> crate::native_menu::Item {
-    crate::native_menu::Item {
-        separator: true,
-        ..menu_item(0, String::new(), false, false, false)
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Intent {
+    Enable,
+    Choose,
 }
 
-pub(in crate::desktop::record_entry::hud) unsafe fn stop_webcam(h: HWND, s: &Hud) {
-    let sess = s.ui.webcam_session.borrow_mut().take();
-    drop(sess);
-    let prev = s.ui.webcam_preview.borrow_mut().take();
-    drop(prev);
-    s.flags.webcam_frame.set_active(false);
-    s.flags.webcam_frame.clear();
-    sync_excluded_hwnds(h, s);
-    modal_shell::present_atomic(h);
+type Probe = Receiver<io::Result<Vec<WebcamDeviceInfo>>>;
+
+#[derive(Default)]
+pub(in crate::desktop::record_entry::hud) struct Devices {
+    pending: RefCell<Option<Probe>>,
+    intent: Cell<Option<Intent>>,
+    failed: Cell<bool>,
+    choices: RefCell<Option<Vec<WebcamDeviceInfo>>>,
+    offset: Cell<usize>,
 }
 
-unsafe fn start_webcam(h: HWND, s: &Hud, device: WebcamDeviceInfo) -> Result<()> {
-    hints::protected(h)?;
-    stop_webcam(h, s);
-    if !can_configure(h, s) {
-        return Ok(());
+impl Devices {
+    pub(super) fn disconnected(&self) {
+        self.failed.set(true);
     }
-    let Ok(preview) = webcam_preview::WebcamPreview::spawn(h, s.active_rect(), s.flags.clone())
-    else {
-        return Ok(());
-    };
-    let remembered = device.clone();
-    if let Ok(session) = WebcamSession::start(device, s.flags.webcam_frame.clone()) {
-        s.ui.webcam_device.replace(Some(remembered));
-        s.ui.webcam_session.replace(Some(session));
-        s.ui.webcam_preview.replace(Some(std::rc::Rc::new(preview)));
-        sync_excluded_hwnds(h, s);
-        modal_shell::present_atomic(h);
+
+    pub(in crate::desktop::record_entry::hud) fn dismiss(&self) {
+        if self.intent.get() == Some(Intent::Choose) {
+            self.intent.set(None);
+        }
+        self.choices.take();
+        self.offset.set(0);
     }
-    Ok(())
+
+    pub(super) fn cancel(&self) {
+        self.dismiss();
+        self.intent.set(None);
+        self.pending.take();
+    }
+
+    pub(in crate::desktop::record_entry::hud) fn label(&self, s: &Hud) -> String {
+        if self.intent.get().is_some() {
+            return "…".to_owned();
+        }
+        if self.failed.get() {
+            return ui_text::text("record-webcam-none").to_owned();
+        }
+        s.ui.webcam_device.borrow().as_ref().map_or_else(
+            || ui_text::text("record-hud-default-device").to_owned(),
+            |d| d.friendly_name.clone(),
+        )
+    }
+
+    pub(in crate::desktop::record_entry::hud) fn list(
+        &self,
+        s: &Hud,
+    ) -> Option<(usize, Vec<(usize, String, bool)>, usize)> {
+        let hold = self.choices.borrow();
+        let choices = hold.as_ref()?;
+        let start = self.offset.get();
+        let selected = s.ui.webcam_device.borrow();
+        let items = choices
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(4)
+            .map(|(i, d)| {
+                (
+                    i,
+                    d.friendly_name.clone(),
+                    selected.as_ref().is_some_and(|v| v.same_device(d)),
+                )
+            })
+            .collect();
+        Some((start, items, choices.len()))
+    }
+
+    fn request(&self, intent: Intent) {
+        self.dismiss();
+        self.intent.set(Some(intent));
+        self.failed.set(false);
+        if self.pending.borrow().is_some() {
+            return;
+        }
+        let (send, recv) = sync_channel(1);
+        // A stalled driver cannot hold up shutdown or accumulate one thread per click.
+        static PROBE: Mutex<()> = Mutex::new(());
+        if otter_core::unwind::spawn_named("otter-camera-list", move || {
+            let result = match PROBE.try_lock() {
+                Ok(_guard) => list_video_devices(),
+                Err(_) => Err(io::Error::other("camera enumeration busy")),
+            };
+            let _ = send.send(result);
+        })
+        .is_ok()
+        {
+            self.pending.replace(Some(recv));
+        } else {
+            self.intent.set(None);
+            self.failed.set(true);
+        }
+    }
 }
 
 fn can_configure(h: HWND, s: &Hud) -> bool {
@@ -85,166 +126,121 @@ fn can_configure(h: HWND, s: &Hud) -> bool {
         && !s.flags.finish.load(Ordering::Acquire)
 }
 
-pub(in crate::desktop::record_entry::hud) unsafe fn toggle_webcam(h: HWND, s: &Hud) -> Result<()> {
-    if !can_configure(h, s) {
-        return Ok(());
-    }
+pub(in crate::desktop::record_entry::hud) unsafe fn stop_webcam(h: HWND, s: &Hud) {
+    drop(s.ui.webcam_session.take());
+    drop(s.ui.webcam_preview.take());
+    s.flags.webcam_frame.set_active(false);
+    s.flags.webcam_frame.clear();
+    sync_excluded_hwnds(h, s);
+    modal_shell::present_atomic(h);
+    popup::refresh(s);
+}
+
+unsafe fn start_webcam(h: HWND, s: &Hud, device: WebcamDeviceInfo) -> Result<()> {
     hints::protected(h)?;
-    if s.flags.webcam_frame.is_active() || s.ui.webcam_session.borrow().is_some() {
-        stop_webcam(h, s);
-        Ok(())
-    } else {
-        let device = preferred_video_device(
-            list_video_devices().unwrap_or_default(),
-            s.ui.webcam_device.borrow().as_ref(),
-        );
-        if let Some(device) = device {
-            start_webcam(h, s, device)
-        } else {
-            show_at_btn(h, s)
-        }
-    }
-}
-
-unsafe fn show_at_btn(h: HWND, s: &Hud) -> Result<()> {
-    let mut rc = RECT::default();
-    if let Ok(ctl) = GetDlgItem(Some(h), layout::ID_WEBCAM_PIP) {
-        let _ = GetWindowRect(ctl, &mut rc);
-    } else {
-        let _ = GetWindowRect(h, &mut rc);
-    }
-    show_webcam_menu(
-        h,
-        s,
-        POINT {
-            x: rc.left,
-            y: rc.bottom + 2,
-        },
-    )
-}
-
-pub(in crate::desktop::record_entry::hud) unsafe fn show_at_cursor(h: HWND, s: &Hud) -> Result<()> {
-    let mut pt = POINT::default();
-    if GetCursorPos(&mut pt).is_err() {
-        return show_at_btn(h, s);
-    }
-    show_webcam_menu(h, s, pt)
-}
-
-pub(in crate::desktop::record_entry::hud) unsafe fn handle_context_menu(
-    h: HWND,
-    s: &Hud,
-    lp: LPARAM,
-) -> Result<bool> {
-    let Ok(cam_btn) = GetDlgItem(Some(h), layout::ID_WEBCAM_PIP) else {
-        return Ok(false);
-    };
-    let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
-    let mut rc = RECT::default();
-    if GetWindowRect(cam_btn, &mut rc).is_err() {
-        return Ok(false);
-    }
-    let hit = if x == -1 && y == -1 {
-        windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() == cam_btn
-    } else {
-        PtInRect(&rc, POINT { x, y }).as_bool()
-    };
-    if !hit {
-        return Ok(false);
-    }
-    let pt = if x == -1 && y == -1 {
-        POINT {
-            x: rc.left,
-            y: rc.bottom + 2,
-        }
-    } else {
-        POINT { x, y }
-    };
-    show_webcam_menu(h, s, pt)?;
-    Ok(true)
-}
-
-unsafe fn show_webcam_menu(h: HWND, s: &Hud, pt: POINT) -> Result<()> {
+    stop_webcam(h, s);
     if !can_configure(h, s) {
         return Ok(());
     }
-    hints::protected(h)?;
-    let style = s.flags.pip_style.lock().map(|st| *st).unwrap_or_default();
-    let devices = list_video_devices().unwrap_or_default();
-    let active = s.flags.webcam_frame.is_active() || s.ui.webcam_session.borrow().is_some();
+    let preview = webcam_preview::WebcamPreview::spawn(h, s.active_rect(), s.flags.clone())?;
+    let session =
+        WebcamSession::start(device.clone(), s.flags.webcam_frame.clone()).map_err(fail)?;
+    s.ui.webcam_device.replace(Some(device));
+    s.ui.webcam_session.replace(Some(session));
+    s.ui.webcam_preview.replace(Some(std::rc::Rc::new(preview)));
+    sync_excluded_hwnds(h, s);
+    modal_shell::present_atomic(h);
+    Ok(())
+}
 
-    let radio = |id, label: &str, checked| menu_item(id, label.to_owned(), true, checked, true);
-    let circle = ui_text::text("record-webcam-circle");
-    let squircle = ui_text::text("record-webcam-squircle");
-    let small = ui_text::text("record-webcam-size-s");
-    let medium = ui_text::text("record-webcam-size-m");
-    let large = ui_text::text("record-webcam-size-l");
-    let mirror = ui_text::text("record-webcam-mirror").to_owned();
-    let mut items = vec![
-        radio(CMD_CIRCLE, circle, style.shape == PipShape::Circle),
-        radio(CMD_SQUIRCLE, squircle, style.shape == PipShape::Squircle),
-        menu_sep(),
-        radio(CMD_SIZE_S, small, style.size == PipSize::Small),
-        radio(CMD_SIZE_M, medium, style.size == PipSize::Medium),
-        radio(CMD_SIZE_L, large, style.size == PipSize::Large),
-        menu_sep(),
-        menu_item(CMD_MIRROR, mirror, true, style.mirror, false),
-        menu_sep(),
-    ];
-    if devices.is_empty() {
-        items.push(menu_item(
-            0,
-            ui_text::text("record-webcam-none").to_owned(),
-            false,
-            false,
-            false,
-        ));
-    } else {
-        for dev in &devices {
-            items.push(menu_item(
-                CMD_DEV_BASE + dev.index,
-                dev.friendly_name.clone(),
-                true,
-                active
-                    && s.ui
-                        .webcam_device
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|selected| selected.same_device(dev)),
-                true,
-            ));
-        }
-    }
-    if active {
-        items.push(menu_sep());
-        items.push(menu_item(
-            CMD_OFF,
-            ui_text::text("record-webcam-off").to_owned(),
-            true,
-            false,
-            false,
-        ));
-    }
-    let Ok(Some(chosen)) = crate::native_menu::cascade::track_live(h, items, pt, |_| Ok(())) else {
-        return Ok(());
+pub(super) unsafe fn poll(h: HWND, s: &Hud) {
+    let cam = &s.ui.camera;
+    let result = cam.pending.borrow().as_ref().map(Receiver::try_recv);
+    let devices = match result {
+        None | Some(Err(TryRecvError::Empty)) => return,
+        Some(Ok(Ok(list))) => list,
+        _ => Vec::new(),
+    };
+    cam.pending.take();
+    let Some(intent) = cam.intent.take() else {
+        return;
     };
     if !can_configure(h, s) {
-        return Ok(());
+        return;
     }
-    match chosen {
-        CMD_CIRCLE => set_style(s, |st| st.shape = PipShape::Circle),
-        CMD_SQUIRCLE => set_style(s, |st| st.shape = PipShape::Squircle),
-        CMD_SIZE_S => set_style(s, |st| st.size = PipSize::Small),
-        CMD_SIZE_M => set_style(s, |st| st.size = PipSize::Medium),
-        CMD_SIZE_L => set_style(s, |st| st.size = PipSize::Large),
-        CMD_MIRROR => set_style(s, |st| st.mirror = !st.mirror),
-        CMD_OFF => stop_webcam(h, s),
-        idx if idx >= CMD_DEV_BASE => {
-            if let Some(device) = devices.into_iter().find(|d| d.index == idx - CMD_DEV_BASE) {
-                start_webcam(h, s, device)?;
+    cam.failed.set(devices.is_empty());
+    if !devices.is_empty() {
+        match intent {
+            Intent::Enable => {
+                let device = preferred_video_device(devices, s.ui.webcam_device.borrow().as_ref());
+                cam.failed
+                    .set(!device.is_some_and(|device| start_webcam(h, s, device).is_ok()));
+            }
+            Intent::Choose => {
+                cam.choices.replace(Some(devices));
             }
         }
-        _ => {}
+    }
+    popup::refresh(s);
+}
+
+pub(in crate::desktop::record_entry::hud) unsafe fn apply(
+    h: HWND,
+    s: &Hud,
+    action: Action,
+) -> Result<()> {
+    if !can_configure(h, s) {
+        return Ok(());
+    }
+    hints::protected(h)?;
+    let cam = &s.ui.camera;
+    match action {
+        Action::Toggle
+            if s.flags.webcam_frame.is_active() || s.ui.webcam_session.borrow().is_some() =>
+        {
+            stop_webcam(h, s)
+        }
+        Action::Toggle if cam.intent.get() == Some(Intent::Enable) => cam.intent.set(None),
+        Action::Toggle => cam.request(Intent::Enable),
+        Action::List => cam.request(Intent::Choose),
+        Action::Back => cam.dismiss(),
+        Action::Page(next) => {
+            let offset = cam.offset.get();
+            if next
+                && cam
+                    .choices
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|v| offset + 4 < v.len())
+            {
+                cam.offset.set(offset + 4);
+            } else if !next {
+                cam.offset.set(offset.saturating_sub(4));
+            }
+        }
+        Action::Select(i) => {
+            let device = cam
+                .choices
+                .borrow()
+                .as_ref()
+                .and_then(|v| v.get(i).cloned());
+            cam.dismiss();
+            if let Some(d) = device {
+                let same =
+                    s.ui.webcam_device
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|old| old.same_device(&d));
+                if !same && s.flags.webcam_frame.is_active() {
+                    cam.failed.set(start_webcam(h, s, d).is_err());
+                } else {
+                    s.ui.webcam_device.replace(Some(d));
+                }
+            }
+        }
+        Action::Shape(shape) => set_style(s, |st| st.shape = shape),
+        Action::Size(size) => set_style(s, |st| st.size = size),
+        Action::Mirror => set_style(s, |st| st.mirror = !st.mirror),
     }
     Ok(())
 }
@@ -257,4 +253,23 @@ unsafe fn set_style(s: &Hud, f: impl FnOnce(&mut otter_core::record_webcam_pip::
     if let Some(prev) = preview {
         prev.sync_style();
     }
+}
+
+pub(in crate::desktop::record_entry::hud) unsafe fn handle_context_menu(
+    h: HWND,
+    s: &Hud,
+    lp: LPARAM,
+) -> Result<bool> {
+    let cam = GetDlgItem(Some(h), layout::ID_WEBCAM_PIP)?;
+    let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+    let mut rc = RECT::default();
+    let hit = if x == -1 && y == -1 {
+        windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() == cam
+    } else {
+        GetWindowRect(cam, &mut rc).is_ok() && PtInRect(&rc, POINT { x, y }).as_bool()
+    };
+    if hit {
+        popup::toggle(h, s, popup::Panel::Webcam);
+    }
+    Ok(hit)
 }

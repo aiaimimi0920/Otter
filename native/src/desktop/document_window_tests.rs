@@ -3,6 +3,26 @@ use super::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
 #[test]
+fn unpinned_hosts_never_create_or_toggle_an_edit_strip() {
+    let _com = crate::desktop::Apartment::new().unwrap();
+    unsafe {
+        let instance = crate::desktop::workspace_window_fixture::register();
+        let host =
+            DocumentWindow::create_empty_host(instance, State::new(None, false).unwrap()).unwrap();
+        assert!(host.panel.0.is_invalid());
+        let result = tool_panel::dispatch(
+            host.window.0,
+            &host.state,
+            WM_KEYDOWN,
+            WPARAM(windows::Win32::UI::Input::KeyboardAndMouse::VK_F4.0 as usize),
+            LPARAM(0),
+        );
+        assert!(result.is_none());
+        assert!(host.state.tool_panel.get().is_invalid());
+    }
+}
+
+#[test]
 fn capture_window_size_respects_surface_budget_without_changing_normal_import_scale() {
     for (width, height, expected) in [
         (320, 240, (320, 240)),

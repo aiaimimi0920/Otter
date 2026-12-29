@@ -275,7 +275,8 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
             (timeline.left, timeline.right),
             (zoom_bar.left, zoom_bar.right)
         );
-        assert!(timeline.bottom < zoom_bar.top && rect(30).bottom < timeline.top);
+        assert_eq!(timeline.bottom, zoom_bar.top);
+        assert!(rect(30).bottom < timeline.top);
         assert!(rect(30).right < rect(beautify_ui::ID_B_ENABLE).left);
         let camera = [
             beautify_ui::PIP_LABEL,
@@ -323,7 +324,7 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
         }
         let metadata = read_item_string(h, i32::from(layout::ID_METADATA));
         assert!(
-            metadata.contains("30 fps") && metadata.contains("3.20"),
+            metadata.contains("30 fps") && metadata.contains("00:03.2"),
             "{metadata}"
         );
         let auto_btn = GetDlgItem(Some(h), i32::from(layout::ID_SEG_AUTO_IDLE)).unwrap();
@@ -371,7 +372,7 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
         click(layout::ID_SEG_AUTO_IDLE);
         assert_eq!(s.plan.borrow().len(), 1);
         for (id, title) in [
-            (layout::ID_SEG_DELETE_SPEED, "删除加速"),
+            (layout::ID_SEG_DELETE_SPEED, "删除选中片段"),
             (zoom_ui::ID_ZOOM_AUTO, "智能生成缩放"),
             (zoom_ui::ID_ZOOM_RIGHT, "智能生成右键点击缩放"),
             (zoom_ui::ID_ZOOM_DELETE, "删除缩放"),
@@ -386,7 +387,8 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
         let bar = GetDlgItem(Some(h), i32::from(zoom_ui::ID_ZOOM_TRACK)).unwrap();
         let send = |msg, pct| {
             let x: i32 = (zoom_bar.right - zoom_bar.left) * pct / 100;
-            SendMessageW(bar, msg, None, Some(LPARAM(x as isize)));
+            let y = (zoom_bar.bottom - zoom_bar.top) / 2;
+            SendMessageW(bar, msg, None, Some(LPARAM(((y << 16) | x) as isize)));
         };
         send(WM_LBUTTONDOWN, 55);
         send(WM_MOUSEMOVE, 10);
@@ -407,6 +409,7 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
         assert_eq!(s.zoom.borrow().segments()[0], seg);
         assert_eq!(s.zoom.borrow().segments()[1].start_ms, seg.end_ms);
         click(zoom_ui::ID_ZOOM_DELETE);
+        assert_eq!(s.selected_zoom.get(), Some(0));
         send(WM_LBUTTONDOWN, 30);
         send(WM_LBUTTONUP, 30);
         assert_eq!(*s.zoom.borrow(), zoom);
@@ -450,8 +453,12 @@ fn dialog_auto_idle_and_all_cut_validation_enforce_ui_contract() {
 
         click(zoom_ui::ID_ZOOM_DELETE);
         assert!(s.zoom.borrow().is_empty());
+        let delete = GetDlgItem(Some(h), i32::from(layout::ID_SEG_DELETE_SPEED)).unwrap();
+        assert!(IsWindowEnabled(delete).as_bool());
         click(layout::ID_SEG_DELETE_SPEED);
-        assert_eq!(s.plan.borrow().len(), 1);
+        assert!(s.plan.borrow().is_empty());
+        assert_eq!(s.selected_seg.get(), None);
+        assert!(!IsWindowEnabled(delete).as_bool());
         s.focus.set(ScrubFocus::Playhead(2100));
         click(layout::ID_REWIND);
         assert_eq!(s.focus.get(), ScrubFocus::Start);

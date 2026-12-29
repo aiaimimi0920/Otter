@@ -191,6 +191,16 @@ impl Owner {
             self.start(Task::Load(root));
         }
     }
+    /// A previous save can complete after a clear. Only a flush covering this revision counts.
+    pub(in crate::desktop::application) fn persisted(&self, revision: u64) -> Option<bool> {
+        if self.saved >= revision {
+            Some(true)
+        } else if self.failed || (self.store.is_none() && self.job.is_none()) {
+            Some(false)
+        } else {
+            None
+        }
+    }
     fn start(&mut self, task: Task) {
         debug_assert!(self.job.is_none());
         self.optional_job = task.is_optional();

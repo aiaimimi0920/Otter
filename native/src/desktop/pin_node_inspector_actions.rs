@@ -3,7 +3,7 @@ use super::{active_state, begin_inline_edit};
 use crate::desktop::{
     application::chrome::ports as port_settings,
     execution_start, node_settings,
-    pin_node_inspector_layout::{compute_layout, px, HitPart},
+    pin_node_inspector_layout::{compute_layout, px, select_anchor, HitPart},
     pin_node_inspector_model::RowControl,
     pin_node_inspector_view::{NodeHost, ScrubState},
     sticker_input, tool_panel, State,
@@ -235,17 +235,18 @@ pub(super) unsafe fn handle_click(hwnd: HWND, host: &NodeHost, hit: HitPart) {
                 } => {
                     if let Some(p) = params {
                         let mut cr = RECT::default();
-                        let _ = GetClientRect(hwnd, &mut cr);
-                        let layout = compute_layout(
-                            cr,
-                            host.snapshot.borrow().rows.len(),
-                            GetDpiForWindow(hwnd).max(96),
-                        );
-                        let mut pt = POINT {
-                            x: 8,
-                            y: layout.list.top,
+                        if GetClientRect(hwnd, &mut cr).is_err() {
+                            return;
+                        }
+                        let dpi = GetDpiForWindow(hwnd).max(96);
+                        let layout = compute_layout(cr, host.snapshot.borrow().rows.len(), dpi);
+                        let Some(mut pt) = select_anchor(&layout, idx, host.scroll.get(), dpi)
+                        else {
+                            return;
                         };
-                        let _ = ClientToScreen(hwnd, &mut pt);
+                        if !ClientToScreen(hwnd, &mut pt).as_bool() {
+                            return;
+                        }
                         let entries: Vec<_> = options
                             .iter()
                             .map(|(ci, t, sel)| (*ci + 1, t.as_str(), true, *sel))

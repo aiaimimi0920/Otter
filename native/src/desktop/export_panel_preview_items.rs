@@ -1,5 +1,13 @@
 //! Preview stage and footer template controls, independent of export draft state.
 use super::*;
+use windows::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    UI::{
+        Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+    },
+};
 pub(super) fn header() -> Vec<(u16, u16, u32, u16, u16, u16, u16, &'static str)> {
     let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
     vec![
@@ -60,9 +68,19 @@ pub(super) fn items(
             0,
             226,
             footer_y - 20,
-            52,
+            70,
             11,
             "",
+        ),
+        (
+            OVERWRITE_ID as u16,
+            0x80,
+            WS_TABSTOP.0 | BS_CHECKBOX as u32,
+            298,
+            footer_y - 22,
+            70,
+            14,
+            tr("export-overwrite"),
         ),
         (
             STATUS_LABEL_ID as u16,
@@ -95,6 +113,119 @@ pub(super) fn items(
             tr("export-confirm-button"),
         ),
     ]
+}
+
+// Keep a real check box (BM_GETCHECK, keyboard, accessibility) instead of an
+// owner-draw push button. The default themed caption is unreadable on Graphite dark.
+pub(in super::super) unsafe fn install_checkbox(hwnd: HWND) -> windows::core::Result<()> {
+    let control = GetDlgItem(Some(hwnd), OVERWRITE_ID)?;
+    SetWindowSubclass(control, Some(checkbox), OVERWRITE_ID as usize, 0).ok()
+}
+
+unsafe extern "system" fn checkbox(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            draw_checkbox(h, HDC(wp.0 as _));
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut ps);
+            if !dc.is_invalid() {
+                draw_checkbox(h, dc);
+            }
+            let _ = EndPaint(h, &ps);
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(h, Some(checkbox), id);
+        }
+        _ => {}
+    }
+    let result = DefSubclassProc(h, msg, wp, lp);
+    if matches!(
+        msg,
+        WM_SETFOCUS | WM_KILLFOCUS | WM_ENABLE | BM_SETCHECK | BM_SETSTATE
+    ) {
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+    result
+}
+
+unsafe fn draw_checkbox(h: HWND, dc: HDC) {
+    use modal_shell::{aa, bgr, px};
+    use neuro_mini_ui::theme::{Face, Graphite, Interaction};
+    let mut bounds = RECT::default();
+    if GetClientRect(h, &mut bounds).is_err() {
+        return;
+    }
+    let theme = modal_shell::theme(h).unwrap_or(Graphite::Dark);
+    let c = theme.colors();
+    let on = SendMessageW(h, BM_GETCHECK, None, None).0 == 1;
+    let enabled = IsWindowEnabled(h).as_bool();
+    let state = if !enabled {
+        Interaction::Disabled
+    } else if SendMessageW(h, BM_GETSTATE, None, None).0 & 4 != 0 {
+        Interaction::Pressed
+    } else {
+        Interaction::Idle
+    };
+    let style = theme.style(Face::Switch { on }, state, GetFocus() == h);
+    let _ = neuro_mini_ui::paint_batch::control(dc, bounds, |mem| {
+        aa::fill(mem, bounds, c.panel);
+        let size = px(h, 15).min(bounds.bottom);
+        let top = (bounds.bottom - size) / 2;
+        let square = RECT {
+            left: 1,
+            top,
+            right: 1 + size,
+            bottom: top + size,
+        };
+        aa::rounded(
+            mem,
+            square,
+            px(h, 3),
+            style.fill,
+            style.focus.map_or(style.edge, |f| f.0),
+        );
+        if on {
+            let pen = CreatePen(PS_SOLID, px(h, 2), bgr(style.ink));
+            if !pen.is_invalid() {
+                let prev = SelectObject(mem, pen.into());
+                let _ = MoveToEx(mem, 1 + size / 5, top + size / 2, None);
+                let _ = LineTo(mem, 1 + size * 2 / 5, top + size * 7 / 10);
+                let _ = LineTo(mem, 1 + size * 4 / 5, top + size * 3 / 10);
+                SelectObject(mem, prev);
+                let _ = DeleteObject(pen.into());
+            }
+        }
+        let font = SendMessageW(h, WM_GETFONT, None, None);
+        let prev = SelectObject(mem, HGDIOBJ(font.0 as _));
+        SetBkMode(mem, TRANSPARENT);
+        SetTextColor(mem, bgr(if enabled { c.text } else { c.muted }));
+        let mut text = [0; 128];
+        let len = GetWindowTextW(h, &mut text) as usize;
+        let mut area = RECT {
+            left: square.right + px(h, 6),
+            ..bounds
+        };
+        DrawTextW(
+            mem,
+            &mut text[..len],
+            &mut area,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+        SelectObject(mem, prev);
+        Ok(())
+    });
 }
 
 #[cfg(test)]

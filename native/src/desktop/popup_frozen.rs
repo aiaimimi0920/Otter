@@ -25,6 +25,9 @@ const REMOVE: usize = BASE + CAPACITY * 2;
 pub(in crate::desktop) struct Workers {
     pub(in crate::desktop) index: worker::Slot<index::Index>,
     pub(in crate::desktop) flyout: worker::Slot<crate::desktop::tray_library_flyout::Images>,
+    // The modeless grid may still be decoding when a modal menu starts.
+    pub(in crate::desktop) window_index: worker::Slot<index::Index>,
+    pub(in crate::desktop) window_cards: worker::Slot<preview::Cards>,
     previews: worker::Slot<preview::Images>,
     pub(in crate::desktop) notify: Option<Notify>,
 }
@@ -32,6 +35,8 @@ impl Workers {
     pub(in crate::desktop) fn reap(&self) {
         self.index.reap();
         self.flyout.reap();
+        self.window_index.reap();
+        self.window_cards.reap();
         self.previews.reap();
     }
     pub(in crate::desktop) fn deadline(&self) -> Option<std::time::Instant> {
@@ -40,6 +45,8 @@ impl Workers {
             .into_iter()
             .chain(self.previews.deadline())
             .chain(self.flyout.deadline())
+            .chain(self.window_index.deadline())
+            .chain(self.window_cards.deadline())
             .min()
     }
 }

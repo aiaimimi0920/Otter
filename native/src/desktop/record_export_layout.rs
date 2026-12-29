@@ -19,7 +19,6 @@ pub(super) const ID_SEG_CUT: u16 = 54;
 pub(super) const ID_SEG_DELETE_SPEED: u16 = 55;
 pub(super) const ID_SEG_CLEAR_SPEED: u16 = 56;
 pub(super) const ID_REWIND: u16 = 57;
-pub(super) const ID_SEEK: u16 = 58;
 
 pub(super) const CARDS: [[i32; 4]; 3] = [[8, 29, 422, 202], [8, 238, 422, 69], [438, 29, 204, 278]];
 pub(super) const DIVIDERS: [[i32; 3]; 2] = [[447, 102, 186], [447, 208, 186]];
@@ -227,64 +226,63 @@ fn template_with_points(points: u16) -> Vec<u32> {
         ),
         (ID_METADATA, [title_w + 2, 0, 265, 23], 0x82, owner, ""),
         (modal_shell::CLOSE_ID, [618, 4, 20, 16], 0x80, btn, ""),
-        (30, [16, 36, 406, 159], 0x82, owner | 0x0100, ""),
-        (ID_SEEK, [16, 196, 406, 10], 0x82, 0x0100, ""),
+        (30, [16, 36, 406, 166], 0x82, owner | 0x0100, ""),
         // One tab-ordered row: transport, trim/speed, then camera tools.
-        button(ID_PLAY, [16, 207, 20, 17], t("record-preview-play")),
-        button(ID_REWIND, [38, 207, 20, 17], t("record-rewind")),
-        button(ID_SEG_CUT, [65, 207, 20, 17], t("record-seg-cut")),
+        button(ID_PLAY, [16, 207, 17, 17], t("record-preview-play")),
+        button(ID_REWIND, [35, 207, 17, 17], t("record-rewind")),
+        button(ID_SEG_CUT, [58, 207, 17, 17], t("record-seg-cut")),
         button(
             ID_SEG_AUTO_IDLE,
-            [87, 207, 20, 17],
+            [77, 207, 17, 17],
             t("record-seg-auto-idle"),
         ),
-        button(ID_SEG_2X, [112, 208, 19, 15], "2×"),
-        button(ID_SEG_4X, [132, 208, 19, 15], "4×"),
-        button(ID_SEG_8X, [152, 208, 19, 15], "8×"),
+        button(ID_SEG_2X, [97, 208, 17, 15], "2×"),
+        button(ID_SEG_4X, [115, 208, 17, 15], "4×"),
+        button(ID_SEG_8X, [133, 208, 17, 15], "8×"),
         button(
             ID_SEG_DELETE_SPEED,
-            [176, 207, 20, 17],
+            [153, 207, 17, 17],
             t("record-seg-delete-speed"),
         ),
         button(
             ID_SEG_CLEAR_SPEED,
-            [198, 207, 20, 17],
+            [172, 207, 46, 17],
             t("record-seg-clear-speed"),
         ),
         button(
             zoom_ui::ID_ZOOM_AUTO,
-            [229, 207, 20, 17],
+            [224, 207, 17, 17],
             t("record-zoom-auto"),
         ),
         button(
             zoom_ui::ID_ZOOM_RIGHT,
-            [251, 207, 20, 17],
+            [243, 207, 17, 17],
             t("record-zoom-right"),
         ),
-        button(zoom_ui::ID_ZOOM_S15, [276, 208, 25, 15], "1.5×"),
-        button(zoom_ui::ID_ZOOM_S18, [302, 208, 25, 15], "1.8×"),
-        button(zoom_ui::ID_ZOOM_S22, [328, 208, 25, 15], "2.2×"),
-        button(zoom_ui::ID_ZOOM_S25, [354, 208, 25, 15], "2.5×"),
+        button(zoom_ui::ID_ZOOM_S15, [263, 208, 22, 15], "1.5×"),
+        button(zoom_ui::ID_ZOOM_S18, [286, 208, 22, 15], "1.8×"),
+        button(zoom_ui::ID_ZOOM_S22, [309, 208, 22, 15], "2.2×"),
+        button(zoom_ui::ID_ZOOM_S25, [332, 208, 22, 15], "2.5×"),
         button(
             zoom_ui::ID_ZOOM_DELETE,
-            [382, 207, 19, 17],
+            [357, 207, 17, 17],
             t("record-zoom-delete"),
         ),
         button(
             zoom_ui::ID_ZOOM_CLEAR,
-            [403, 207, 19, 17],
+            [376, 207, 46, 17],
             t("record-zoom-clear"),
         ),
-        // Track labels don't consume any of the shared time axis.
-        (38, [13, 244, 17, 18], 0x82, owner, t("record-trim-range")),
-        (TIMELINE_ID, [34, 244, 388, 18], 0x82, 0x0100, ""),
-        (92, [13, 266, 17, 16], 0x82, owner, t("record-export-scale")),
-        (zoom_ui::ID_ZOOM_TRACK, [34, 266, 388, 16], 0x82, 0x0100, ""),
+        // Adjacent hit targets, with the gap painted inside so the head is continuous.
+        (38, [13, 240, 26, 22], 0x82, 0x0201, t("record-trim-range")),
+        (TIMELINE_ID, [40, 240, 382, 22], 0x82, 0x0100, ""),
+        (92, [13, 262, 26, 22], 0x82, 0x0201, t("record-zoom-track")),
+        (zoom_ui::ID_ZOOM_TRACK, [40, 262, 382, 22], 0x82, 0x0100, ""),
         (31, [16, 289, 22, 11], 0x82, 0, t("record-trim-start")),
-        (32, [39, 286, 58, 15], 0x81, edit_tc, "0"),
-        (33, [105, 289, 22, 11], 0x82, 0, t("record-trim-end")),
-        (34, [128, 286, 58, 15], 0x81, edit_tc, ""),
-        (35, [194, 286, 179, 16], 0x82, 0x0200, ""),
+        (32, [39, 286, 46, 15], 0x81, edit_tc, "00:00.0"),
+        (33, [91, 289, 22, 11], 0x82, 0, t("record-trim-end")),
+        (34, [114, 286, 46, 15], 0x81, edit_tc, ""),
+        (35, [166, 286, 207, 16], 0x82, 0x0200, ""),
         button(2, [379, 286, 43, 15], t("record-discard-btn")),
         // Camera, backdrop, and output rail. Dividers sit outside the hit targets.
         button(

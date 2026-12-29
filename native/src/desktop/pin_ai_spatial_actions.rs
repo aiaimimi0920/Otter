@@ -23,7 +23,8 @@ use windows::Win32::Foundation::HWND;
 use zeroize::Zeroizing;
 
 pub(in crate::desktop) unsafe fn on_orb_clicked(owner: HWND, state: &State) {
-    if !eligible_pin(state) {
+    if !eligible_pin(state) || super::gate::available(state) != Some(true) {
+        super::hide_orb_instant(state);
         return;
     }
     let (orb, target, editor_on_pin, existing_task, existing_comp, existing_panel) = {
@@ -33,12 +34,21 @@ pub(in crate::desktop) unsafe fn on_orb_clicked(owner: HWND, state: &State) {
         let Some(target) = s.active_target.clone() else {
             return;
         };
+        if !s.auto_hint || (!s.extra_expand && s.review.is_some()) {
+            return;
+        }
         let found = s
             .tasks
             .iter()
-            .find(|t| t.target.key() == target.key())
-            .map(|t| ((*t.prompt).clone(), t.preset, t.references.clone()));
-        if let Some((ref p, preset, ref refs)) = found {
+            .find(|t| t.editable() && t.target.key() == target.key())
+            .map(|t| (t.id, (*t.prompt).clone(), t.preset, t.references.clone()));
+        s.composer_task_id = if s.editor_on_pin {
+            found.as_ref().map(|f| f.0)
+        } else {
+            None
+        };
+        s.pending_orb_autoselect = false;
+        if let Some((_, ref p, preset, ref refs)) = found {
             s.draft_preset = preset;
             if let PresetFlow::SplitLayers { count } = preset {
                 s.draft_split_count = count.clamp(2, 6);
@@ -55,7 +65,7 @@ pub(in crate::desktop) unsafe fn on_orb_clicked(owner: HWND, state: &State) {
             s.orb.clone(),
             target,
             s.editor_on_pin,
-            found.map(|(p, _, _)| p).unwrap_or_default(),
+            found.map(|(_, p, _, _)| p).unwrap_or_default(),
             s.composer.clone(),
             s.panel.clone(),
         )
@@ -87,29 +97,33 @@ pub(in crate::desktop) unsafe fn on_orb_clicked(owner: HWND, state: &State) {
             if s.panel.is_none() {
                 s.panel = panel;
             }
-            let tid =
-                if let Some(existing) = s.tasks.iter().find(|t| t.target.key() == target.key()) {
-                    existing.id
-                } else {
-                    let id = s.next_task_id;
-                    s.next_task_id += 1;
-                    let draft_preset = s.draft_preset;
-                    let draft_refs = s.draft_refs.clone();
-                    s.tasks.insert(
-                        0,
-                        AiTask {
-                            id,
-                            target,
-                            prompt: Zeroizing::new(String::new()),
-                            preset: draft_preset,
-                            references: draft_refs,
-                            status: TaskStatus::Editing,
-                        },
-                    );
-                    s.scroll_index = 0;
-                    id
-                };
-            s.editing_task_id = Some(tid);
+            let tid = if let Some(existing) = s
+                .tasks
+                .iter()
+                .find(|t| t.editable() && t.target.key() == target.key())
+            {
+                existing.id
+            } else {
+                let id = s.next_task_id;
+                s.next_task_id += 1;
+                let draft_preset = s.draft_preset;
+                let draft_refs = s.draft_refs.clone();
+                s.tasks.insert(
+                    0,
+                    AiTask {
+                        id,
+                        target,
+                        prompt: Zeroizing::new(String::new()),
+                        preset: draft_preset,
+                        references: draft_refs,
+                        status: TaskStatus::Editing,
+                        failure: None,
+                    },
+                );
+                s.scroll_index = 0;
+                id
+            };
+            s.begin_inline(tid);
             (s.panel.clone(), existing_task)
         };
         if let Some(p) = panel {
@@ -279,7 +293,7 @@ pub(super) unsafe fn on_composer_action(owner: HWND, state: &State, action: usiz
 
 pub(super) unsafe fn on_composer_submitted(owner: HWND, state: &State) {
     hide_yellow_highlight(state);
-    let (comp, target, preset, refs) = {
+    let (comp, target, preset, refs, editing) = {
         let Ok(s) = state.pin_ai_spatial.try_borrow() else {
             return;
         };
@@ -288,15 +302,14 @@ pub(super) unsafe fn on_composer_submitted(owner: HWND, state: &State) {
             s.active_target.clone(),
             s.draft_preset,
             s.draft_refs.clone(),
+            s.composer_task_id,
         )
     };
-    let hint_drawn = comp
-        .as_ref()
-        .is_some_and(|c| c.is_visible() && c.mask_hint_drawn());
-    let raw = comp.as_ref().map(|c| c.read_text()).unwrap_or_default();
-    if let Some(c) = comp {
-        c.hide();
-    }
+    let Some(comp) = comp.filter(|c| c.is_visible()) else {
+        return;
+    };
+    let hint_drawn = comp.mask_hint_drawn();
+    let raw = comp.read_text();
     let fallback = if raw.trim().is_empty() && preset != PresetFlow::None {
         super::composer::layout::preset_label(preset).to_owned()
     } else {
@@ -305,7 +318,16 @@ pub(super) unsafe fn on_composer_submitted(owner: HWND, state: &State) {
     let (Some(target), Some(clean)) = (target, sanitize_ui_prompt(&fallback)) else {
         return;
     };
-    upsert_and_route_task_with_flow(owner, state, target, clean, preset, refs, hint_drawn);
+    comp.hide();
+    {
+        let mut s = state.pin_ai_spatial.borrow_mut();
+        s.composer_task_id = None;
+        s.saved_draft_text = Zeroizing::new(String::new());
+        s.draft_refs.clear();
+    }
+    upsert_and_route_task_with_flow(
+        owner, state, target, clean, preset, refs, hint_drawn, editing,
+    );
 }
 
 pub(in crate::desktop) unsafe fn on_inline_committed(owner: HWND, state: &State, accepted: bool) {
@@ -325,7 +347,7 @@ pub(in crate::desktop) unsafe fn on_inline_committed(owner: HWND, state: &State,
     if !accepted {
         {
             let mut s = state.pin_ai_spatial.borrow_mut();
-            s.editing_task_id = None;
+            s.end_inline(false);
             s.tasks.retain(|t| {
                 !(t.id == tid && t.status == TaskStatus::Editing && t.prompt.trim().is_empty())
             });
@@ -338,14 +360,23 @@ pub(in crate::desktop) unsafe fn on_inline_committed(owner: HWND, state: &State,
     };
     let existing = {
         let mut s = state.pin_ai_spatial.borrow_mut();
-        s.editing_task_id = None;
+        s.end_inline(true);
         s.tasks
             .iter()
-            .find(|t| t.id == tid)
+            .find(|t| t.id == tid && t.editable())
             .map(|t| (t.target.clone(), t.preset, t.references.clone()))
     };
     if let Some((target, preset, refs)) = existing {
         let hint_drawn = panel.is_some_and(|p| p.mask_hint_drawn());
-        upsert_and_route_task_with_flow(owner, state, target, clean, preset, refs, hint_drawn);
+        upsert_and_route_task_with_flow(
+            owner,
+            state,
+            target,
+            clean,
+            preset,
+            refs,
+            hint_drawn,
+            Some(tid),
+        );
     }
 }

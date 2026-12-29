@@ -6,8 +6,11 @@ pub(in crate::desktop) mod layout;
 #[path = "pin_ai_composer_proc.rs"]
 mod proc;
 
-use super::target::{dip_px, sync_popup_z_above_owner, topmost_ex_style};
-use crate::{ai_flow_contract::PresetFlow, ui_text::text as tr};
+use super::{
+    panel_paint::chrome,
+    target::{dip_px, sync_popup_z_above_owner, topmost_ex_style},
+};
+use crate::ai_flow_contract::PresetFlow;
 use layout::{compute_composer_layout, ComposerHit};
 use proc::{composer_proc, edit_subclass_proc};
 use std::{
@@ -22,8 +25,8 @@ use windows::{
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::EM_SETCUEBANNER, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus,
-            Shell::SetWindowSubclass, WindowsAndMessaging::*,
+            HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus, Shell::SetWindowSubclass,
+            WindowsAndMessaging::*,
         },
     },
 };
@@ -48,6 +51,9 @@ pub(super) struct ComposerRoute {
     pub font: Cell<HFONT>,
     pub mono_font: Cell<HFONT>,
     pub hover: Cell<Option<ComposerHit>>,
+    pub pressed: Cell<Option<ComposerHit>>,
+    pub tooltip: chrome::Tooltip,
+    pub composing: Cell<bool>,
     pub hover_chip: Cell<Option<usize>>,
     pub has_text: Cell<bool>,
     pub mask_hint: Cell<bool>,
@@ -98,6 +104,9 @@ impl ComposerPopup {
             font: Cell::new(HFONT::default()),
             mono_font: Cell::new(HFONT::default()),
             hover: Cell::new(None),
+            pressed: Cell::new(None),
+            tooltip: chrome::Tooltip::default(),
+            composing: Cell::new(false),
             hover_chip: Cell::new(None),
             has_text: Cell::new(false),
             mask_hint: Cell::new(false),
@@ -124,6 +133,10 @@ impl ComposerPopup {
         route.hwnd.set(hwnd);
         let raw = Rc::into_raw(route.clone());
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
+        let composer = Self {
+            route: route.clone(),
+        };
+        route.tooltip.attach(hwnd, instance)?;
 
         let edit = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -143,9 +156,8 @@ impl ComposerPopup {
         )?;
         route.edit.set(edit);
         let _ = SendMessageW(edit, 0x00c5, Some(WPARAM(4000)), Some(LPARAM(0)));
-        let _ = SetWindowSubclass(edit, Some(edit_subclass_proc), 1, hwnd.0 as usize);
+        SetWindowSubclass(edit, Some(edit_subclass_proc), 1, hwnd.0 as usize).ok()?;
 
-        let composer = Self { route };
         crate::desktop::strip_theme::watch(&composer.route)?;
         Ok(composer)
     }
@@ -182,8 +194,6 @@ impl ComposerPopup {
     }
 
     pub(in crate::desktop) unsafe fn hide(&self) {
-        self.route.hover.set(None);
-        self.route.hover_chip.set(None);
         let h = self.hwnd();
         if !h.is_invalid() && IsWindowVisible(h).as_bool() {
             let _ = ShowWindow(h, SW_HIDE);
@@ -232,6 +242,9 @@ impl ComposerPopup {
         let edit = self.route.edit.get();
         self.route.owner.set(owner);
         self.route.preset.set(preset);
+        self.route.hover.set(None);
+        self.route.pressed.set(None);
+        self.route.tooltip.show(None);
         *self.route.ref_labels.borrow_mut() = ref_labels;
         let dpi = GetDpiForWindow(owner).max(96);
 
@@ -301,13 +314,6 @@ impl ComposerPopup {
             let _ = DeleteObject(old_mono.into());
         }
 
-        let cue = HSTRING::from(tr("pin-ai-composer-placeholder"));
-        let _ = SendMessageW(
-            edit,
-            EM_SETCUEBANNER,
-            Some(WPARAM(1)),
-            Some(LPARAM(cue.as_ptr() as isize)),
-        );
         if let Some(seed) = initial_text {
             let _ = SetWindowTextW(edit, &HSTRING::from(seed));
             self.route.has_text.set(!seed.trim().is_empty());
@@ -326,9 +332,10 @@ impl ComposerPopup {
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
 
-        let r = dip_px(14, dpi);
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, h_px + 1, r * 2, r * 2);
-        let _ = SetWindowRgn(h, Some(rgn), false);
+        chrome::clip(h, w, h_px, dpi)?;
+        self.route
+            .tooltip
+            .style(crate::desktop::strip_theme::current())?;
         crate::desktop::capture_protection::inherit(owner, h)?;
         let z = sync_popup_z_above_owner(h, owner);
         let _ = SetWindowPos(
@@ -374,7 +381,8 @@ impl Drop for ComposerPopup {
     }
 }
 impl crate::desktop::strip_theme::Themed for ComposerRoute {
-    unsafe fn repaint(&self, _: neuro_mini_ui::theme::Graphite) -> Result<()> {
+    unsafe fn repaint(&self, theme: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        self.tooltip.style(theme)?;
         crate::desktop::chrome_skin::repaint_editor(self, self.hwnd.get(), self.edit.get())
     }
 }

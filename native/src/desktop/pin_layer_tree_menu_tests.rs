@@ -32,12 +32,12 @@ unsafe fn check_live_tree(f: &Fixture, window: HWND, tree: HWND, bounds: RECT) {
                 >= r.right as usize
         };
         assert!(has_fill(c.panel), "{suffix}: panel");
-        for (ink, strength) in [(c.accent, 10), (Feedback::Info.mark(), 11)] {
-            assert!(
-                has_fill(mix(c.panel, ink, strength, 100)) || has_fill(mix(c.panel, ink, 17, 100)),
-                "{suffix}: missing selection {ink:06x}"
-            );
-        }
+        assert!(has_fill(0x232d21), "{suffix}: missing primary selection");
+        let ink = Feedback::Info.mark();
+        assert!(
+            has_fill(mix(c.panel, ink, 11, 100)) || has_fill(mix(c.panel, ink, 17, 100)),
+            "{suffix}: missing secondary selection {ink:06x}"
+        );
         if let Some(dir) = std::env::var_os("OTTER_TEST_EXPORT_LAYOUT_DIR") {
             fixture::save(&dir, &format!("layers-tree-{suffix}"), c.panel, r, &rgb);
         }

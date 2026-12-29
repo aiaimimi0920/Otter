@@ -283,14 +283,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     let item_id = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as u64;
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_HOTKEY => {
-            let mut pt = POINT::default();
-            let over = GetCursorPos(&mut pt)
-                .map(|()| WindowFromPoint(pt))
-                .unwrap_or_default();
-            super::quick_access_dock::on_card_hotkey(hwnd, item_id, wp, lp, over);
-            LRESULT(0)
-        }
         WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEMOVE => {
             let tracked = TrackMouseEvent(&mut TRACKMOUSEEVENT {

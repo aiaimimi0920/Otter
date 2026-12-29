@@ -164,7 +164,9 @@ pub(super) unsafe fn on_mouse_move(hwnd: HWND, state: &State, lp: LPARAM) {
         if GetCapture() == hwnd {
             let _ = ReleaseCapture();
         }
-        drag::start_for_card(hwnd, state, rank);
+        if state.library.is_none() {
+            drag::start_for_card(hwnd, state, rank);
+        }
         return;
     }
     if hover_changed {
@@ -291,6 +293,10 @@ unsafe fn activate_hit(hwnd: HWND, state: &State, hit: Hit) {
         Hit::CardDelete(rank) => grid_nav::delete_action(state, rank),
         Hit::CardRecapture(rank) => grid_nav::recapture_action(state, rank),
         Hit::FooterPin => grid_nav::batch_reuse_action(state),
+        Hit::FooterCopy if state.library.is_some() => state
+            .library
+            .as_ref()
+            .and_then(|lib| lib.action(&state.grid.borrow().selected, true)),
         Hit::FooterCopy => {
             if grid_nav::batch_ready(state, &state.grid.borrow().selected) {
                 drag::copy_selection(hwnd, state);

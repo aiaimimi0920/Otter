@@ -1,6 +1,6 @@
 //! Topmost-aware popup window lifecycle, WndProc dispatch, and modal tracking loop.
 use super::{
-    controls::{self, child},
+    controls::{self, child, palette},
     layout::{self, dip, inside, Layout},
     paint,
     value::{CodeMode, Hsva},
@@ -159,9 +159,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            if d.hot_swatch.replace(None).is_some() || d.hot_remove.replace(false) {
-                let _ = InvalidateRect(Some(child(hwnd, controls::ID_PALETTE)), None, false);
-            }
+            palette::hover(hwnd, d, None);
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
@@ -220,6 +218,16 @@ pub(super) unsafe fn track(
         options.allow_alpha,
         options.screen_pick,
     );
+    track_at(owner, lay, options, draft_form)
+}
+
+unsafe fn picker_data(
+    owner: HWND,
+    lay: Layout,
+    options: Options,
+    draft_form: Option<neuro_mini_ui::form::Form>,
+) -> Result<Box<Data>> {
+    let dpi = lay.dpi;
     let renderer = paint::Renderer::new()?;
     let font = controls::make_font(dpi, 12)?;
     let small_font = match controls::make_font(dpi, 10) {
@@ -234,7 +242,7 @@ pub(super) unsafe fn track(
     } else {
         Rgba::rgb(options.initial.r, options.initial.g, options.initial.b)
     };
-    let data = Box::new(Data {
+    Ok(Box::new(Data {
         modal_owner: owner,
         draft_form,
         initial,
@@ -255,7 +263,16 @@ pub(super) unsafe fn track(
         renderer,
         font,
         small_font,
-    });
+    }))
+}
+
+unsafe fn track_at(
+    owner: HWND,
+    lay: Layout,
+    options: Options,
+    draft_form: Option<neuro_mini_ui::form::Form>,
+) -> Result<ColorResult> {
+    let data = picker_data(owner, lay, options, draft_form)?;
     let inst = HINSTANCE(GetModuleHandleW(None)?.0);
     let class = w!("Otter.Native.ModernColorPicker");
     if RegisterClassW(&WNDCLASSW {
@@ -296,7 +313,7 @@ pub(super) unsafe fn track(
     if affinity != 0 {
         let _ = SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(affinity));
     }
-    controls::apply_region(hwnd, lay)?;
+    let frame = paint::frame::install(hwnd, &popup.data, affinity)?;
     controls::create_controls(hwnd, &popup.data)?;
 
     let prev_focus = GetFocus();
@@ -314,6 +331,7 @@ pub(super) unsafe fn track(
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         )?;
+        let _ = ShowWindow(frame, SW_SHOWNOACTIVATE);
         let _ = SetFocus(Some(child(popup.hwnd, controls::ID_HEX)));
         #[cfg(test)]
         if let Some(observe) = super::ON_OPEN.take() {
@@ -382,6 +400,13 @@ unsafe fn pump_loop(
         let ours = m.hwnd == popup.hwnd || IsChild(popup.hwnd, m.hwnd).as_bool();
         match m.message {
             WM_KEYDOWN if m.wParam.0 == VK_ESCAPE.0 as usize => break,
+            WM_KEYDOWN
+                if ours
+                    && m.hwnd == child(popup.hwnd, controls::ID_PALETTE)
+                    && palette::key(popup.hwnd, &popup.data, VIRTUAL_KEY(m.wParam.0 as u16)) =>
+            {
+                continue
+            }
             WM_KEYDOWN if ours && m.wParam.0 == VK_RETURN.0 as usize => {
                 let f = GetFocus();
                 let special = [
@@ -408,8 +433,12 @@ unsafe fn pump_loop(
                     y: (m.lParam.0 >> 16) as i16 as i32,
                 };
                 if ClientToScreen(m.hwnd, &mut pt).as_bool() {
-                    controls::update_swatch_hover(popup.hwnd, &popup.data, pt);
+                    palette::hover(popup.hwnd, &popup.data, Some(pt));
                 }
+            }
+            // prepare_button registers TrackMouseEvent on the child, not the host.
+            WM_MOUSELEAVE if ours && m.hwnd == child(popup.hwnd, controls::ID_PALETTE) => {
+                palette::hover(popup.hwnd, &popup.data, None);
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN
             | WM_NCRBUTTONDOWN
@@ -430,25 +459,11 @@ unsafe fn pump_loop(
                             y: dip(cl.y, lay.dpi),
                         };
                         if inside(lay.palette_area(), p) {
-                            controls::click_palette(
-                                popup.hwnd,
-                                &popup.data,
-                                p,
-                                m.message == WM_RBUTTONDOWN,
-                            );
+                            palette::click(popup.hwnd, &popup.data, p, m.message == WM_RBUTTONDOWN);
                             continue;
                         }
                         if m.message == WM_LBUTTONDOWN {
-                            let hit = if inside(lay.sv(), p) {
-                                Some(0)
-                            } else if inside(lay.hue_bar(), p) {
-                                Some(1)
-                            } else if lay.alpha_bar().is_some_and(|ab| inside(ab, p)) {
-                                Some(2)
-                            } else {
-                                None
-                            };
-                            if let Some(kind) = hit {
+                            if let Some(kind) = lay.drag_at(p) {
                                 let _ = SetFocus(Some(popup.hwnd));
                                 popup.data.drag.set(Some(kind));
                                 SetCapture(popup.hwnd);
@@ -466,6 +481,7 @@ unsafe fn pump_loop(
                     .data
                     .scroll
                     .set((popup.data.scroll.get() - delta * 25 / 120).clamp(0, max_s));
+                palette::hover(popup.hwnd, &popup.data, Some(m.pt));
                 let _ = InvalidateRect(Some(child(popup.hwnd, controls::ID_PALETTE)), None, false);
                 continue;
             }
@@ -479,3 +495,7 @@ unsafe fn pump_loop(
     }
     Ok(())
 }
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
+#[path = "color_picker_tests.rs"]
+mod tests;

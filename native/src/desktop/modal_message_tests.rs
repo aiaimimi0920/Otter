@@ -140,6 +140,12 @@ fn modeless_hwnd_preserves_long_scrollable_body_default_id_and_dark_surface() {
         .unwrap();
         let _guard = WindowGuard(hwnd);
 
+        let [cancel, no, yes] = [IDCANCEL, IDNO, IDYES].map(|id| {
+            let mut rc = RECT::default();
+            GetWindowRect(GetDlgItem(Some(hwnd), id.0).unwrap(), &mut rc).unwrap();
+            rc
+        });
+        assert!(cancel.right < no.left && no.right < yes.left);
         assert!(state.scrollable.get());
         let before = GetDlgItem(Some(hwnd), BODY_EDIT_ID).unwrap();
         crate::desktop::modal_bitmap_fixture::dialog_pair(hwnd, "decision-long");

@@ -113,6 +113,35 @@ fn notification_reentrancy_preserves_cancel_even_if_hwnd_and_capture_stay_unchan
 }
 
 #[test]
+fn menu_perimeter_survives_full_width_row_paint_in_both_themes() {
+    use crate::desktop::chrome_skin as skin;
+    use neuro_mini_ui::theme::Preference;
+    let owner = Owner::new();
+    let p = panel(owner.0);
+    p.show().unwrap();
+    for pref in [Preference::Light, Preference::Dark] {
+        skin::test_mode(pref);
+        let pixels = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let result = pixels.clone();
+        PAINT_OBSERVER.with_borrow_mut(|slot| {
+            *slot = Some(Box::new(move |dc, r| unsafe {
+                *result.borrow_mut() = vec![
+                    GetPixel(dc, 0, 1),
+                    GetPixel(dc, r.right - 1, 1),
+                    GetPixel(dc, 5, 0),
+                    GetPixel(dc, 5, r.bottom - 1),
+                ];
+            }))
+        });
+        unsafe {
+            let _ = InvalidateRect(Some(p.hwnd), None, false);
+            let _ = UpdateWindow(p.hwnd);
+        }
+        PAINT_OBSERVER.with_borrow_mut(|slot| *slot = None);
+        assert_eq!(*pixels.borrow(), [COLORREF(skin::bgr(skin::edge())); 4]);
+    }
+}
+#[test]
 fn real_panel_paints_routes_messages_and_destroys_before_data() {
     let owner = Owner::new();
     let panel = panel(owner.0);

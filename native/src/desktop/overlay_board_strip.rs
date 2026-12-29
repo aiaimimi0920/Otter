@@ -288,9 +288,7 @@ impl OverlayStrip {
             let enabled = match b.id {
                 0x1007 => board.canvas.editor.history_state().0,
                 0x1008 => board.canvas.editor.history_state().1,
-                ID_CLEAR => {
-                    board.canvas.editor.has_edit_state() || board.trail.points().next().is_some()
-                }
+                ID_CLEAR => board.has_ink(),
                 _ => true,
             };
             let icon = match b.id {

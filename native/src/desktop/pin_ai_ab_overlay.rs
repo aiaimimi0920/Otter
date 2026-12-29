@@ -1,11 +1,11 @@
 //! Protected non-activating in-place A/B Compare overlay (`WS_POPUP`) covering the Pin's image
 //! viewport when `额外展开` is OFF. Users manually drag the vertical `◄┃►` wipe divider while
-//! Side B updates live as individual task rows toggle between `✓ 批准` and `✕ 不批`.
+//! Side B updates live as individual task rows change their acceptance state.
 use super::target::{dip_px, sync_popup_z_above_owner, topmost_ex_style};
 use crate::{
     desktop::{
-        button_visual_scheme::{d2d_color, SIGNAL},
-        host_lifetime,
+        button_visual_scheme::d2d_color,
+        chrome_skin as skin, host_lifetime,
         image::Image,
         pin_layer_tree_paint::{gdi_rgb, with_d2d},
         State,
@@ -21,7 +21,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
             WindowsAndMessaging::*,
         },
     },
@@ -31,6 +31,16 @@ struct AbRoute {
     hwnd: Cell<HWND>,
     owner: Cell<HWND>,
     dragging: Cell<bool>,
+}
+
+impl crate::desktop::strip_theme::Themed for AbRoute {
+    unsafe fn repaint(&self, _: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        let hwnd = self.hwnd.get();
+        if !hwnd.is_invalid() && IsWindowVisible(hwnd).as_bool() {
+            InvalidateRect(Some(hwnd), None, false).ok()?;
+        }
+        Ok(())
+    }
 }
 
 pub(in crate::desktop) struct AbOverlayWindow {
@@ -82,7 +92,9 @@ impl AbOverlayWindow {
         let raw = Rc::into_raw(route.clone());
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        Ok(Self { route })
+        let overlay = Self { route };
+        crate::desktop::strip_theme::watch(&overlay.route)?;
+        Ok(overlay)
     }
 
     pub(in crate::desktop) fn hwnd(&self) -> HWND {
@@ -92,7 +104,7 @@ impl AbOverlayWindow {
     pub(in crate::desktop) unsafe fn hide(&self) {
         let h = self.hwnd();
         if !h.is_invalid() && IsWindowVisible(h).as_bool() {
-            if self.route.dragging.replace(false) {
+            if self.route.dragging.replace(false) && GetCapture() == h {
                 let _ = ReleaseCapture();
             }
             let _ = ShowWindow(h, SW_HIDE);
@@ -231,9 +243,16 @@ unsafe fn paint_ab(hwnd: HWND, owner_state: Option<&State>) {
     let bmp = CreateCompatibleBitmap(hdc, w, h);
     let old_bmp = SelectObject(mem, bmp.into());
 
-    let dark = CreateSolidBrush(gdi_rgb(0x0c1017));
-    FillRect(mem, &rc, dark);
-    let _ = DeleteObject(dark.into());
+    let bg = CreateSolidBrush(gdi_rgb(skin::background()));
+    FillRect(mem, &rc, bg);
+    let _ = DeleteObject(bg.into());
+    let selected = skin::face(
+        neuro_mini_ui::theme::Face::Segment { selected: true },
+        true,
+        false,
+        false,
+        false,
+    );
 
     if let Some(st) = owner_state {
         if let Ok(sess) = st.pin_ai_spatial.try_borrow() {
@@ -291,7 +310,9 @@ unsafe fn paint_ab(hwnd: HWND, owner_state: Option<&State>) {
                 let _ = with_d2d(|rt| {
                     if rt.BindDC(mem, &rc).is_ok() {
                         rt.BeginDraw();
-                        if let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(SIGNAL, 1.0), None) {
+                        if let Ok(brush) =
+                            rt.CreateSolidColorBrush(&d2d_color(skin::accent(), 1.0), None)
+                        {
                             // Vertical wipe line
                             rt.DrawLine(
                                 D2D_POINT_2F {
@@ -323,9 +344,9 @@ unsafe fn paint_ab(hwnd: HWND, owner_state: Option<&State>) {
                                 brush.SetColor(&d2d_color(bd, 1.0));
                                 rt.DrawRoundedRectangle(&rr, &brush, 1.2 * s, None);
                             };
-                            pill(rc_a, 0x0b0f16, 0x2a3648, 4.0 * s);
-                            pill(rc_b, 0x182313, 0x7ea320, 4.0 * s);
-                            pill(grip, 0x111722, SIGNAL, 10.0 * s);
+                            pill(rc_a, skin::panel(), skin::edge(), 4.0 * s);
+                            pill(rc_b, selected.fill, selected.ink, 4.0 * s);
+                            pill(grip, skin::panel(), skin::accent(), 10.0 * s);
                         }
                         let _ = rt.EndDraw(None, None);
                     }
@@ -359,9 +380,9 @@ unsafe fn paint_ab(hwnd: HWND, owner_state: Option<&State>) {
                         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     );
                 };
-                draw_lbl(badge_a, rc_a, 0xb7c3d4);
-                draw_lbl(&badge_b, rc_b, SIGNAL);
-                draw_lbl("◄┃►", grip, SIGNAL);
+                draw_lbl(badge_a, rc_a, skin::text());
+                draw_lbl(&badge_b, rc_b, selected.ink);
+                draw_lbl("◄┃►", grip, skin::accent());
                 let _ = SelectObject(mem, old_f);
                 let _ = DeleteObject(font.into());
             }
@@ -407,7 +428,8 @@ unsafe extern "system" fn ab_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     };
     let owner = route.owner.get();
     let owner_state = (!owner.is_invalid() && host_lifetime::owns(owner))
-        .then(|| &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const State));
+        .then(|| (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const State).as_ref())
+        .flatten();
 
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -436,6 +458,9 @@ unsafe extern "system" fn ab_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
             route.dragging.set(false);
+            if msg == WM_CANCELMODE && GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),

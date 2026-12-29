@@ -157,6 +157,11 @@ impl CountdownOverlay {
         self.hwnd.0 as isize == lp.0 && unsafe { (*self.raw).ticket == wp.0 }
     }
 
+    pub(super) fn seconds_left(&self) -> u64 {
+        let elapsed = unsafe { (*self.raw).started.elapsed().as_millis() as u64 };
+        TOTAL_MS.saturating_sub(elapsed).div_ceil(1000)
+    }
+
     pub(in crate::desktop::record_entry) fn hwnd(&self) -> HWND {
         self.hwnd
     }

@@ -191,21 +191,42 @@ unsafe fn render_scene(
             };
             color_tip = chrome::draw_colors(dc, &data, colors, &ctx, scroll);
             let view = state.view.borrow();
+            let library = state.library.as_ref().map(|lib| lib.rows.borrow());
             for row in m.visible_shot_rows(shots.len(), scroll) {
                 for col in 0..m.columns as usize {
                     let rank = row * m.columns as usize + col;
                     let Some(&slot) = shots.get(rank) else { break };
-                    if let Some(shot) = data.screenshots.get(slot) {
-                        if let Some(rec) = card_paint::draw_shot_card(
-                            dc,
-                            rank,
-                            shot,
-                            view.previews.get(shot),
-                            &ctx,
-                            scroll,
-                        ) {
-                            recap_tip = Some(rec);
+                    let size;
+                    let item = if let Some(rows) = &library {
+                        let Some(row) = rows.entries.get(slot) else {
+                            continue;
+                        };
+                        card_paint::Card {
+                            key: &rows.keys[slot],
+                            caption: &row.label,
+                            preview: rows
+                                .thumbs
+                                .iter()
+                                .find(|(index, _)| *index == slot)
+                                .map(|(_, t)| t),
+                            annotated: false,
+                            recapture: false,
                         }
+                    } else if let Some(shot) = data.screenshots.get(slot) {
+                        size = format!("{}×{}", shot.width, shot.height);
+                        card_paint::Card {
+                            key: &shot.key,
+                            caption: &size,
+                            preview: view.previews.get(shot).map(|p| &p.small),
+                            annotated: shot.vector_digest.is_some()
+                                || shot.pending_vectors.is_some(),
+                            recapture: shot.region.is_some(),
+                        }
+                    } else {
+                        continue;
+                    };
+                    if let Some(rec) = card_paint::draw_card(dc, rank, item, &ctx, scroll) {
+                        recap_tip = Some(rec);
                     }
                 }
             }
@@ -213,8 +234,11 @@ unsafe fn render_scene(
             if shots.is_empty() && colors.is_empty() {
                 let y = m.header_bottom + m.shots_top + m.scale(24);
                 let empty_rc = rect(m.margin, y, m.client.right - m.margin, y + m.scale(32));
-                let msg =
-                    crate::ui_text::text_for(state.language.get(), "capture-history-images-empty");
+                let key = state.library.as_ref().map_or_else(
+                    || state.page().empty(filter.filtered),
+                    |lib| lib.empty(filter.filtered),
+                );
+                let msg = crate::ui_text::text_for(state.language.get(), key);
                 card_paint::draw_text(dc, ui_font, empty_rc, msg, c.muted, DT_CENTER);
             }
             chrome::draw_scrollbar(dc, m, scroll, grid.scroll_drag.is_some(), grid.scroll_hover);

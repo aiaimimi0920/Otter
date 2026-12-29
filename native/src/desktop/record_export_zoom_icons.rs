@@ -1,4 +1,4 @@
-//! Shared Direct2D glyphs for studio transport, edits, zoom and track headers.
+//! Shared Direct2D glyphs for studio transport, edits and zoom.
 use super::*;
 use crate::desktop::modal_shell::aa;
 use windows::Win32::{
@@ -18,25 +18,21 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn draw_icon_button(
     id: u16,
     state: &State,
 ) -> bool {
-    let label = matches!(id, 38 | 92);
     if !matches!(
         id,
-        38 | 92
-            | ID_PLAY
+        ID_PLAY
             | layout::ID_REWIND
             | layout::ID_SEG_CUT
             | layout::ID_SEG_DELETE_SPEED
             | layout::ID_SEG_AUTO_IDLE
-            | layout::ID_SEG_CLEAR_SPEED
             | ID_ZOOM_AUTO
             | ID_ZOOM_RIGHT
-            | ID_ZOOM_CLEAR
             | ID_ZOOM_DELETE
     ) {
         return false;
     }
     use crate::desktop::record_entry::appearance;
-    use neuro_mini_ui::theme::{Face, Feedback};
+    use neuro_mini_ui::theme::Face;
     let t = appearance::current();
     let c = t.colors();
     let cut = id == layout::ID_SEG_CUT
@@ -48,17 +44,7 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn draw_icon_button(
                 .get(i)
                 .is_some_and(|seg| seg.op == otter_core::record_timeline_edits::SegmentOp::Cut)
         });
-    let (fill, border, fg) = if label {
-        (
-            c.panel,
-            c.panel,
-            if id == 38 {
-                c.muted
-            } else {
-                Feedback::Info.ink(t)
-            },
-        )
-    } else if cut {
+    let (fill, border, fg) = if cut || matches!(id, layout::ID_SEG_DELETE_SPEED | ID_ZOOM_DELETE) {
         appearance::danger(item)
     } else {
         let face = if id == ID_PLAY {
@@ -71,9 +57,7 @@ pub(in crate::desktop::record_entry::export_dialog) unsafe fn draw_icon_button(
     };
     aa::fill(item.hDC, item.rcItem, c.panel);
     let face = aa::inset(item.rcItem, 1);
-    if !label {
-        aa::rounded(item.hDC, face, modal_shell::px(h, 6), fill, border);
-    }
+    aa::rounded(item.hDC, face, modal_shell::px(h, 6), fill, border);
     draw_glyph(
         item.hDC,
         aa::inset(face, modal_shell::px(h, 3)),
@@ -165,7 +149,7 @@ unsafe fn draw_glyph(dc: HDC, rc: RECT, id: u16, rgb: u32, bg: u32, playing: boo
                 }
             }
         }
-        layout::ID_SEG_CUT | 38 => {
+        layout::ID_SEG_CUT => {
             ring(4., 4., 2.);
             ring(4., 12., 2.);
             line(5.5, 5.4, 14., 12.7);
@@ -197,13 +181,6 @@ unsafe fn draw_glyph(dc: HDC, rc: RECT, id: u16, rgb: u32, bg: u32, playing: boo
             line(12.5, 1.5, 12.5, 5.5);
             line(10.5, 3.5, 14.5, 3.5);
         }
-        layout::ID_SEG_CLEAR_SPEED => {
-            line(2., 3., 13., 3.);
-            line(2., 7.5, 8., 7.5);
-            line(2., 12., 6., 12.);
-            line(10., 9., 14., 13.);
-            line(14., 9., 10., 13.);
-        }
         layout::ID_REWIND => {
             line(3., 3., 3., 13.);
             line(5.5, 8., 12.5, 3.);
@@ -217,17 +194,6 @@ unsafe fn draw_glyph(dc: HDC, rc: RECT, id: u16, rgb: u32, bg: u32, playing: boo
             line(5., 14., 11., 14.);
             line(11., 14., 12., 4.);
             line(8., 7., 8., 11.);
-        }
-        92 | ID_ZOOM_CLEAR => {
-            ring(6.5, 6.5, 5.);
-            line(10.1, 10.1, 14.5, 14.5);
-            if id == ID_ZOOM_CLEAR {
-                line(4.8, 4.8, 8.2, 8.2);
-                line(4.8, 8.2, 8.2, 4.8);
-            } else {
-                line(6.5, 4.3, 6.5, 8.7);
-                line(4.3, 6.5, 8.7, 6.5);
-            }
         }
         ID_ZOOM_AUTO => {
             line(3., 13., 10., 6.);

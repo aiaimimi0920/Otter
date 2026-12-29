@@ -1,10 +1,10 @@
-//! The cascade owns focus and capture. This controller only consumes forwarded
-//! events and publishes intents after the modal guard has been released.
+//! The cascade owns mouse capture. Native search owns keyboard focus, while
+//! business intents are published only after the modal guard has been released.
 use crate::{
     capture_history::Data,
     desktop::{
         self,
-        capture_history_ui::{self as history, previews, Action},
+        capture_history_ui::{self as history, previews, Action, Page},
         frozen_library_ui::{self, Choice},
         popup_frozen_worker as worker,
         popup_menu::{
@@ -18,7 +18,7 @@ use crate::{
     session_library::Kind,
     session_source::Source,
 };
-use std::{collections::VecDeque, sync::Arc};
+use std::sync::Arc;
 use windows::{
     core::{w, Error, Result},
     Win32::{
@@ -39,6 +39,8 @@ mod paint;
 use input::{Hit, Model};
 #[path = "tray_library_flyout_load.rs"]
 mod load;
+#[path = "tray_library_flyout_search.rs"]
+mod search;
 #[path = "tray_library_flyout_window.rs"]
 mod window;
 use crate::desktop::tray_groups_flyout::{DeferredGroupAction, GroupOutcome};
@@ -51,8 +53,7 @@ pub(super) enum Images {
     Frozen(Vec<(usize, Thumbnail)>),
 }
 enum Intent {
-    Open,
-    Settings,
+    Open(Page),
     History(Action),
     Restore(Vec<Choice>),
 }
@@ -75,7 +76,7 @@ pub(super) struct Panel {
     loading: Loading,
     intent: Option<Intent>,
     deferred_group: Option<DeferredGroupAction>,
-    deletes: VecDeque<Choice>,
+    deletes: Vec<Choice>,
     saving: bool,
     copy: Option<(u32, desktop::drag_batch_prepare::Job)>,
 }
@@ -102,7 +103,7 @@ impl Panel {
             loading: Default::default(),
             intent: None,
             deferred_group: None,
-            deletes: VecDeque::new(),
+            deletes: Vec::new(),
             saving: false,
             copy: None,
         }
@@ -135,13 +136,6 @@ impl Panel {
                 }
             }
         }
-        if !self.saving {
-            if let Some(mut c) = self.deletes.pop_front() {
-                c.source = self.source.clone().ok_or_else(|| Error::from(E_ABORT))?;
-                ops.remove(Some(c))?;
-                self.saving = true
-            }
-        }
         if self.poll_copy(hwnd)? {
             menu.cancel();
             return Ok(());
@@ -158,6 +152,9 @@ impl Panel {
             return Ok(());
         };
         let lib = cmd - BASE;
+        if lib == GROUPS_LIB {
+            menu.side.release_edit();
+        }
         let mut changed = false;
         let data = self.history.borrow().data.clone();
         let mut group_entered = false;
@@ -285,6 +282,8 @@ impl Panel {
             self.window = Some(win);
             return Ok(());
         }
+        let mut clear = false;
+        changed |= win.search.sync(&win, &mut menu.side);
         {
             let mut m = win.model.borrow_mut();
             if !self.saving {
@@ -327,18 +326,23 @@ impl Panel {
                 let prev = (m.scroll, m.hot, m.scroll_hot, m.scroll_drag.is_some());
                 if !self.saving && self.copy.is_none() && self.loading.deferred.is_none() {
                     if let Some(hit) = m.input(msg, w, p, GetKeyState(VK_CONTROL.0 as i32) < 0) {
-                        self.action(&mut m, hit)?;
+                        if hit == Hit::Clear {
+                            clear = true;
+                            m.set_query(String::new());
+                        } else {
+                            self.action(&mut m, hit)?;
+                        }
                     }
                 } else if msg == WM_LBUTTONUP {
                     m.release_capture_state();
                 }
                 let next = (m.scroll, m.hot, m.scroll_hot, m.scroll_drag.is_some());
                 changed |= msg != WM_MOUSEMOVE || prev != next;
-                if self.intent.is_some() {
+                if self.intent.is_some() || !self.deletes.is_empty() {
                     break;
                 }
             }
-            menu.side.dragging = m.scroll_drag.is_some();
+            menu.side.dragging = m.scroll_drag.is_some() || win.search.dragging();
             if changed && !self.saving && self.intent.is_none() {
                 changed |= self.load(&mut m)?;
             }
@@ -348,6 +352,16 @@ impl Panel {
                 || self.loading.deferred.is_some();
             changed |= m.busy != busy;
             m.busy = busy;
+            m.loading = lib != 0 && self.source.is_some() && !self.loading.loaded;
+        }
+        // Submit the entire selection against its captured source in this tick.
+        // Closing the menu cannot strand the tail of a partially executed delete.
+        if !self.deletes.is_empty() {
+            ops.remove(Some(std::mem::take(&mut self.deletes)))?;
+            self.saving = true;
+        }
+        if clear {
+            win.search.clear()?;
         }
         if self.intent.is_some() {
             menu.cancel();
@@ -381,6 +395,9 @@ impl Panel {
         }
     }
 }
+#[cfg(test)]
+#[path = "tray_library_flyout_search_tests.rs"]
+mod search_tests;
 #[cfg(test)]
 #[path = "tray_library_flyout_tests.rs"]
 mod tests;

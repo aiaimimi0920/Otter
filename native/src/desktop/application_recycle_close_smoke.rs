@@ -110,7 +110,7 @@ pub(in crate::desktop::application) unsafe fn run(instance: HINSTANCE) -> Result
         let document = crate::session_document::decode(&bytes).unwrap();
         if document.windows.len() != remaining
             || document.library(Kind::RecycleBin).unwrap().entries().len() != 2 - remaining
-            || app.capture_windows.borrow().len() != 2
+            || !crate::desktop::application::smoke::capture_owners_match(&app)
         {
             return Err(Error::new(
                 E_FAIL,

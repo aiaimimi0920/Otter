@@ -173,6 +173,8 @@ impl WindowHost {
     }
 
     pub(super) unsafe fn switch_page(&mut self, hwnd: HWND, page: Page) {
+        self.stop_scroll(hwnd);
+        self.state.hover = None;
         self.state.armed_slot = None;
         self.state.page = page;
         self.state.scroll = 0;
@@ -195,7 +197,7 @@ impl WindowHost {
                 }
             }
             Hit::Close | Hit::Cancel => {
-                self.state.done = true;
+                self.state.cancel();
                 let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
             }
             Hit::Apply => match self.parse_draft() {
@@ -211,6 +213,10 @@ impl WindowHost {
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             },
+            Hit::Fullscreen(i) => {
+                super::preferences_fullscreen::choose(&mut self.state, i);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
             Hit::AutostartToggle => {
                 if let Some(enabled) = &mut self.state.draft.general.autostart {
                     *enabled = !*enabled;
@@ -308,32 +314,8 @@ impl WindowHost {
                     }
                 }
             }
-            Hit::CacheClear => {
-                if self.state.draft.storage_stats.temp_files > 0 {
-                    self.clear_temp_cache(hwnd);
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-            }
-            Hit::RecycleClear => {
-                if self.state.draft.storage_stats.recycle_count > 0 {
-                    self.state.draft.storage_clears.recycle =
-                        !self.state.draft.storage_clears.recycle;
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-            }
-            Hit::FavClear => {
-                if self.state.draft.storage_stats.favorite_count > 0 {
-                    self.state.draft.storage_clears.favorites =
-                        !self.state.draft.storage_clears.favorites;
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-            }
-            Hit::HistoryClear => {
-                if self.state.draft.storage_stats.history_count > 0 {
-                    self.state.draft.storage_clears.history =
-                        !self.state.draft.storage_clears.history;
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
+            Hit::CacheClear | Hit::RecycleClear | Hit::FavClear | Hit::HistoryClear => {
+                self.request_storage_clear(hwnd, hit);
             }
             Hit::AboutAutoUpdateToggle => {
                 self.state.draft.runtime_prefs.auto_update =
@@ -355,7 +337,6 @@ impl WindowHost {
             Hit::BeautifyConfig
             | Hit::WmConfig
             | Hit::LangSelect
-            | Hit::FullscreenSelect
             | Hit::ShortcutPresetSelect
             | Hit::DblClickSelect
             | Hit::RulerKindSelect

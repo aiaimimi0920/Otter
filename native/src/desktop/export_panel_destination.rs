@@ -1,5 +1,9 @@
 //! Resolve output names and confirm the exact flattened preview selected in the panel.
 use super::*;
+#[path = "export_overwrite.rs"]
+mod overwrite;
+pub(super) use overwrite::Overwrite;
+
 pub(super) fn unique_filename(dir: &Path, stem: &str, ext: &str) -> String {
     let base = format!("{stem}.{ext}");
     if dir.join(&base).symlink_metadata().is_err() {
@@ -24,21 +28,25 @@ pub(super) fn swap_extension(
     if trimmed.is_empty() {
         return unique_filename(dir, fallback_stem, new_ext);
     }
-    let stem = ["png", "jpg", "jpeg", "webp"]
-        .into_iter()
-        .find_map(|ext| {
-            let suffix = format!(".{ext}");
-            trimmed
-                .get(..trimmed.len().checked_sub(suffix.len())?)
-                .filter(|_| trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(&suffix))
-        })
-        .unwrap_or(trimmed);
-    let candidate = format!("{stem}.{new_ext}");
-    if dir.join(&candidate).symlink_metadata().is_err() {
-        candidate
-    } else {
-        unique_filename(dir, stem, new_ext)
-    }
+    let stem = match trimmed.rsplit_once('.') {
+        Some((_, ext))
+            if ext.eq_ignore_ascii_case(new_ext)
+                || (new_ext == "jpg" && ext.eq_ignore_ascii_case("jpeg")) =>
+        {
+            return trimmed.to_owned()
+        }
+        Some((stem, ext))
+            if ["png", "jpg", "jpeg", "webp"]
+                .iter()
+                .any(|s| ext.eq_ignore_ascii_case(s)) =>
+        {
+            stem
+        }
+        _ => trimmed,
+    };
+    // Only suggest a unique initial name. Changing folders or formats must not
+    // silently redirect a user's chosen basename to a suffixed file.
+    format!("{stem}.{new_ext}")
 }
 
 fn validate_target(
@@ -46,7 +54,8 @@ fn validate_target(
     file_text: &str,
     format: Format,
     split: bool,
-) -> std::result::Result<PathBuf, &'static str> {
+    overwrite: bool,
+) -> std::result::Result<(PathBuf, Option<Overwrite>), &'static str> {
     let dir_str = dir_text.trim();
     let file_str = file_text.trim();
     if dir_str.is_empty()
@@ -63,12 +72,6 @@ fn validate_target(
     if !dir.is_absolute() {
         return Err(crate::ui_text::text("export-path-invalid"));
     }
-    if !dir.exists() && std::fs::create_dir_all(&dir).is_err() {
-        return Err(crate::ui_text::text("export-path-invalid"));
-    }
-    if !dir.is_dir() {
-        return Err(crate::ui_text::text("export-path-invalid"));
-    }
     let has_dot = Path::new(file_str).extension().is_some();
     let final_name = if has_dot {
         file_str.to_owned()
@@ -79,10 +82,25 @@ fn validate_target(
     if !format.accepts(&full) {
         return Err(crate::ui_text::text("export-extension-mismatch"));
     }
-    if !split && full.symlink_metadata().is_ok() {
-        return Err(crate::ui_text::text("app-workspace-destination-exists"));
+    // An opt-in applies to this single output only, never to derived page names.
+    if !split && overwrite {
+        if file_str != file_text || dir_str != dir_text {
+            return Err(crate::ui_text::text("export-path-invalid"));
+        }
+        let selected = Overwrite::capture(&full)?;
+        return Ok((full, Some(selected)));
     }
-    Ok(full)
+    if (!dir.exists() && std::fs::create_dir_all(&dir).is_err()) || !dir.is_dir() {
+        return Err(crate::ui_text::text("export-path-invalid"));
+    }
+    if !split {
+        match full.symlink_metadata() {
+            Ok(_) => return Err(crate::ui_text::text("export-overwrite-exists")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(crate::ui_text::text("export-path-invalid")),
+        }
+    }
+    Ok((full, None))
 }
 
 pub(super) unsafe fn confirm(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
@@ -105,13 +123,15 @@ pub(super) unsafe fn confirm(hwnd: HWND, panel: &mut Panel) -> Result<bool> {
         &file_text,
         panel.preview.desired,
         split.is_some(),
+        panel.overwrite,
     ) {
-        Ok(path) => {
+        Ok((path, replace)) => {
             if let Some(parent) = path.parent() {
                 LAST_DIR.with_borrow_mut(|slot| *slot = Some(parent.to_path_buf()));
             }
             panel.value = Some(Choice {
                 split,
+                replace,
                 format: panel.preview.desired,
                 draft: panel.preview.draft(),
                 path,

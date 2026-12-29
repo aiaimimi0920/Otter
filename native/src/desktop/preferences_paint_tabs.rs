@@ -133,7 +133,8 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
         if !ep.visible {
             continue;
         }
-        let focused = state.focused_edit == Some(ep.slot);
+        let focused = state.focused_edit == Some(ep.slot)
+            || (state.page == Page::Naming && ep.slot == state.active_naming);
         let (border, width) = if focused {
             (focus_color(), pxf(dpi, 1.6))
         } else {
@@ -173,40 +174,8 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                     dpi,
                 );
             }
-            draw_sel(Hit::FullscreenSelect);
-            if let Some(rc) = lay.rect_of(Hit::RedactToggle) {
-                draw_switch(
-                    rt,
-                    rc,
-                    state.draft.interactions.pin_interaction.force_redaction,
-                    is_hot(Hit::RedactToggle),
-                    false,
-                    dpi,
-                );
-            }
-            if let Some(rc) = lay.rect_of(Hit::OpacityLockToggle) {
-                draw_switch(
-                    rt,
-                    rc,
-                    state.draft.interactions.opacity_floor_locked,
-                    is_hot(Hit::OpacityLockToggle),
-                    false,
-                    dpi,
-                );
-            }
-            draw_sel(Hit::RulerKindSelect);
-            draw_sel(Hit::RulerVisSelect);
-            if let Some(rc) = lay.rect_of(Hit::RulerSingleToggle) {
-                draw_switch(
-                    rt,
-                    rc,
-                    state.draft.interactions.rulers.single,
-                    is_hot(Hit::RulerSingleToggle),
-                    false,
-                    dpi,
-                );
-            }
-            super::preferences_interactions_tab::paint_general_extras_d2d(rt, state, lay, &is_hot);
+            super::preferences_fullscreen::paint_d2d(rt, state, lay);
+            super::preferences_ai_vision::paint_d2d(rt, state, lay, &is_hot);
             if let Some(rc) = lay.rect_of(Hit::BeautifyConfig) {
                 draw_button_chrome(
                     rt,
@@ -282,35 +251,27 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                 Hit::CacheDaysSelect,
                 Hit::RecycleLimitSelect,
                 Hit::RecycleDaysSelect,
-                Hit::QaMaxCountSelect,
-                Hit::QaAutoFoldSelect,
             ] {
                 draw_sel(h);
             }
-            let stats = &state.draft.storage_stats;
-            let clears = state.draft.storage_clears;
-            let buttons = [
-                (
-                    Hit::CacheClear,
-                    false,
-                    stats.profile_dir.is_none() || stats.temp_files == 0,
-                ),
-                (Hit::RecycleClear, clears.recycle, stats.recycle_count == 0),
-                (Hit::FavClear, clears.favorites, stats.favorite_count == 0),
-                (Hit::HistoryClear, clears.history, stats.history_count == 0),
-            ];
-            for (h, danger, dis) in buttons {
+            for h in [
+                Hit::CacheClear,
+                Hit::RecycleClear,
+                Hit::FavClear,
+                Hit::HistoryClear,
+            ] {
                 if let Some(rc) = lay.rect_of(h) {
+                    let enabled = state.can_clear_storage(h);
                     draw_button_chrome(
                         rt,
                         rc,
-                        if danger {
+                        if enabled {
                             BtnKind::Danger
                         } else {
                             BtnKind::Secondary
                         },
-                        is_hot(h),
-                        dis,
+                        enabled && is_hot(h),
+                        !enabled,
                         dpi,
                     );
                 }
@@ -378,40 +339,18 @@ pub(super) unsafe fn paint_d2d(rt: &ID2D1DCRenderTarget, state: &PrefsState, lay
                         draw_line(rt, ax1 - ah, cy + ah, ax1, cy, SIGNAL_LINE, w);
                     }
                     UpdateUi::Downloading(_) | UpdateUi::ReadyToRestart(_) => {
-                        let tr_h = px(dpi, 6);
-                        let tr_t = band.top + ((band.bottom - band.top) - tr_h) / 2;
-                        let track = RECT {
-                            left: in_l + px(dpi, 122),
-                            top: tr_t,
-                            right: in_l + px(dpi, 362),
-                            bottom: tr_t + tr_h,
-                        };
-                        let rad = tr_h as f32 * 0.5;
-                        fill_rr(rt, track, rad, CONTROL_HOVER);
-                        let frac = if matches!(state.update, UpdateUi::ReadyToRestart(_)) {
-                            1.0
-                        } else {
-                            0.62
-                        };
-                        let fw = ((track.right - track.left) as f32 * frac).round() as i32;
-                        fill_rr(
-                            rt,
-                            RECT {
-                                right: (track.left + fw).max(track.left + tr_h),
-                                ..track
-                            },
-                            rad,
-                            focus_color(),
-                        );
-                        let bh = px(dpi, 30);
-                        let bt = band.top + ((band.bottom - band.top) - bh) / 2;
-                        let st_rc = RECT {
-                            left: in_r - px(dpi, 88),
-                            top: bt,
-                            right: in_r,
-                            bottom: bt + bh,
-                        };
-                        draw_button_chrome(rt, st_rc, BtnKind::Secondary, false, true, dpi);
+                        let bar = super::preferences_update::Band::new(band, in_l, in_r, dpi);
+                        let rad = (bar.track.bottom - bar.track.top) as f32 * 0.5;
+                        fill_rr(rt, bar.track, rad, CONTROL_HOVER);
+                        if let Some(fill) = bar.fill(&state.update) {
+                            fill_rr(
+                                rt,
+                                fill,
+                                rad.min((fill.right - fill.left) as f32 * 0.5),
+                                focus_color(),
+                            );
+                        }
+                        draw_button_chrome(rt, bar.status, BtnKind::Secondary, false, true, dpi);
                     }
                     UpdateUi::Failed(_) => {
                         fill_dot(rt, in_l as f32 + pxf(dpi, 4.0), cy, pxf(dpi, 3.5), DANGER);

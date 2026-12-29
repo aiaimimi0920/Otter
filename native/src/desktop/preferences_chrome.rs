@@ -3,12 +3,21 @@
 use super::*;
 use neuro_mini_ui::theme::Feedback;
 use std::cell::Cell;
-thread_local! { static PAINT: Cell<Option<Graphite>> = const { Cell::new(None) }; }
+#[derive(Clone, Copy)]
+enum Paint {
+    Form(Graphite),
+    Page(Graphite),
+}
+thread_local! { static PAINT: Cell<Option<Paint>> = const { Cell::new(None) }; }
 
-pub(in super::super) struct Frame(Option<Graphite>);
+pub(in super::super) struct Frame(Option<Paint>);
 impl Frame {
     pub(in super::super) fn enter(theme: Graphite) -> Self {
-        Self(PAINT.replace(Some(theme)))
+        Self(PAINT.replace(Some(Paint::Form(theme))))
+    }
+    // Pages share controls with popups, but have their own card, tab and bar palette.
+    pub(in super::super) fn page(theme: Graphite) -> Self {
+        Self(PAINT.replace(Some(Paint::Page(theme))))
     }
     // Sample RGB is document content, even when equal to a chrome role.
     pub(in super::super) fn literal() -> Self {
@@ -21,19 +30,52 @@ impl Drop for Frame {
     }
 }
 pub(super) fn current() -> Graphite {
-    PAINT.get().unwrap_or(Graphite::Dark)
+    match PAINT.get() {
+        Some(Paint::Form(theme) | Paint::Page(theme)) => theme,
+        None => Graphite::Dark,
+    }
+}
+pub(super) fn switch_on() -> Option<(u32, u32)> {
+    PAINT.get().map(|_| match current() {
+        Graphite::Dark => (SIGNAL, ON_PRIMARY),
+        Graphite::Light => (0x232d21, SIGNAL),
+    })
 }
 pub(super) fn ink(color: u32) -> u32 {
     match PAINT.get() {
-        Some(theme) if color == SIGNAL => theme.colors().accent,
-        Some(theme) if color == DANGER => Feedback::Danger.ink(theme),
+        _ if color == SEGMENT_INK => SIGNAL,
+        Some(_) if color == SIGNAL => current().colors().accent,
+        Some(Paint::Form(theme)) if color == DANGER => Feedback::Danger.ink(theme),
         _ => resolve(color),
     }
 }
 pub(super) fn resolve(color: u32) -> u32 {
-    let Some(theme) = PAINT.get() else {
+    let Some(paint) = PAINT.get() else {
         return color;
     };
+    let theme = current();
+    let pair = |dark, light| {
+        if theme == Graphite::Light {
+            light
+        } else {
+            dark
+        }
+    };
+    if let Paint::Page(_) = paint {
+        match color {
+            PANEL => return pair(0x1b1f26, 0xffffff),
+            BAR => return pair(0x1c2026, 0xffffff),
+            PANEL_SUB => return pair(0x171b21, 0xf5f7f8),
+            CONTROL => return pair(0x232830, 0xf1f4f6),
+            CONTROL_HOVER | ROW_HOVER => return pair(0x2c333e, 0xe4eaee),
+            LINE | DIVIDER => return pair(0x2d333d, 0xdce1e4),
+            LINE_HOT => return pair(0x3e4654, 0xc5ced4),
+            MUTED => return pair(0x9aa5b3, 0x55616d),
+            DISABLED => return pair(0x6f7a88, 0x7b8794),
+            DANGER => return pair(0xfb7185, 0xb91c3b),
+            _ => (),
+        }
+    }
     let c = theme.colors();
     match color {
         SURFACE => c.background,
@@ -46,21 +88,11 @@ pub(super) fn resolve(color: u32) -> u32 {
         TEXT => c.text,
         MUTED => c.muted,
         DISABLED => c.disabled,
-        SIGNAL_SOFT => {
-            if theme == Graphite::Light {
-                0xedf4d9
-            } else {
-                0x303823
-            }
-        }
-        SIGNAL_LINE => {
-            if theme == Graphite::Light {
-                0x879960
-            } else {
-                0x758645
-            }
-        }
-        DANGER_SOFT if theme == Graphite::Light => 0xffedf0,
+        SIGNAL_SOFT => pair(0x2a321e, 0xe7f0d2),
+        SIGNAL_LINE => pair(0x6f823f, 0x82965c),
+        SEGMENT_ON if theme == Graphite::Light => 0x232d21,
+        DANGER_SOFT if theme == Graphite::Light => 0xfdecef,
+        DANGER_HOT if theme == Graphite::Light => 0xf9d7de,
         DANGER_LINE if theme == Graphite::Light => 0xe4a7af,
         SCROLL_THUMB => c.scroll,
         SCROLL_THUMB_HOT => c.muted,

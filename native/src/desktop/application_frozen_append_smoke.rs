@@ -194,7 +194,7 @@ pub(in crate::desktop::application) unsafe fn run(instance: HINSTANCE) -> Result
                 .iter()
                 .any(|item| item["id"] == *id && item["extensionState"]["keep"] == "原文")
         })
-        || app.capture_windows.borrow().len() != app.documents.len() * 2
+        || !crate::desktop::application::smoke::capture_owners_match(&app)
     {
         return Err(Error::new(
             E_FAIL,

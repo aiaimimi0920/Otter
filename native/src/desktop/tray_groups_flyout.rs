@@ -1,6 +1,6 @@
 //! Left-rail + full-height 3-column thumbnail tray pin-groups flyout model (`474×390` DIP):
 //! clicking groups previews multi-group combinations without touching the desktop until "Apply",
-//! while top-right "×" deletes groups directly and double-clicking renames inline.
+//! while top-right "×" stages a reversible group deletion and double-clicking renames inline.
 use crate::{image_thumbnail::Thumbnail, workspace_id::UnitId};
 use std::time::Instant;
 use windows::Win32::Foundation::*;
@@ -55,6 +55,7 @@ pub(in crate::desktop) struct PinCard {
 #[derive(Clone, Default)]
 pub(in crate::desktop) struct GroupSnapshot {
     pub groups: Vec<GroupTab>,
+    pub deleted: Option<String>,
     /// Empty means the desktop currently shows all pins (All).
     pub desktop_active: Vec<GroupFilterId>,
     pub pins: Vec<PinCard>,
@@ -77,6 +78,7 @@ pub(in crate::desktop) enum GroupAction {
         group: UnitId,
     },
     DeleteGroup(UnitId),
+    UndoDelete,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +100,7 @@ pub(in crate::desktop) enum GroupHit {
     Cycle,
     Group(usize),
     DeleteGroup(usize),
+    UndoDelete,
     Apply,
     Revert,
     Card(usize),
@@ -151,6 +154,7 @@ pub(in crate::desktop) struct GroupModel {
     pub scroll_drag: Option<(ScrollAxis, i32, i32)>,
     pub editing: Option<InlineEdit>,
     last_click: Option<LastGroupClick>,
+    undo_selection: Option<(usize, GroupFilterId)>,
 }
 
 impl Default for GroupModel {
@@ -170,6 +174,7 @@ impl Default for GroupModel {
             scroll_drag: None,
             editing: None,
             last_click: None,
+            undo_selection: None,
         }
     }
 }
@@ -219,6 +224,9 @@ impl GroupModel {
     }
 
     pub fn apply_snapshot(&mut self, snapshot: GroupSnapshot, sync_preview: bool) {
+        if snapshot.deleted.is_none() {
+            self.undo_selection = None;
+        }
         self.snapshot = snapshot;
         if sync_preview {
             self.preview_selected = self.snapshot.desktop_active.clone();
@@ -262,6 +270,18 @@ impl GroupModel {
         };
     }
 
+    pub fn rail_bottom(&self) -> i32 {
+        RAIL_APPLY_Y
+            - if self.snapshot.deleted.is_some() {
+                32
+            } else {
+                0
+            }
+    }
+    pub fn undo_rect(&self) -> RECT {
+        self.rect(5, self.rail_bottom() + 2, 132, 28)
+    }
+
     pub fn rail_rows(&self) -> impl Iterator<Item = (usize, RECT)> + '_ {
         let row_w = if self.rail_scrollbar().is_some() {
             124
@@ -269,7 +289,7 @@ impl GroupModel {
             130
         };
         let top_px = self.px(RAIL_TOP_H);
-        let bottom_px = self.px(RAIL_APPLY_Y);
+        let bottom_px = self.px(self.rail_bottom());
         self.snapshot
             .groups
             .iter()
@@ -299,14 +319,14 @@ impl GroupModel {
 
     pub fn apply_button_rect(&self) -> RECT {
         if self.is_dirty() {
-            self.rect(6, 357, 98, 27)
+            self.rect(38, 357, 98, 27)
         } else {
             self.rect(6, 357, 130, 27)
         }
     }
 
     pub fn revert_button_rect(&self) -> Option<RECT> {
-        self.is_dirty().then(|| self.rect(109, 357, 27, 27))
+        self.is_dirty().then(|| self.rect(6, 357, 27, 27))
     }
 
     pub fn grid(&self) -> impl Iterator<Item = (usize, RECT)> + '_ {
@@ -346,7 +366,7 @@ impl GroupModel {
     }
 
     pub fn rail_scrollbar(&self) -> Option<ScrollBar> {
-        let view_dip = RAIL_APPLY_Y - RAIL_TOP_H;
+        let view_dip = self.rail_bottom() - RAIL_TOP_H;
         let content_dip = if self.snapshot.groups.is_empty() {
             0
         } else {
@@ -357,7 +377,7 @@ impl GroupModel {
         }
         let max_scroll = (content_dip - view_dip).max(1);
         let track_top = self.px(RAIL_TOP_H + 4);
-        let track_bottom = self.px(RAIL_APPLY_Y - 4);
+        let track_bottom = self.px(self.rail_bottom() - 4);
         let track_h = (track_bottom - track_top).max(1);
         let min_thumb = self.px(22).min(track_h);
         let thumb_h = ((i64::from(view_dip) * i64::from(track_h)) / i64::from(content_dip))
@@ -370,7 +390,7 @@ impl GroupModel {
                 left: self.px(RAIL_WIDTH - 9),
                 top: self.px(RAIL_TOP_H),
                 right: self.px(RAIL_WIDTH),
-                bottom: self.px(RAIL_APPLY_Y),
+                bottom: self.px(self.rail_bottom()),
             },
             thumb: RECT {
                 left: self.px(RAIL_WIDTH - 6),
@@ -418,7 +438,7 @@ impl GroupModel {
     }
 
     pub(super) fn clamp_scrolls(&mut self) {
-        let view_dip = RAIL_APPLY_Y - RAIL_TOP_H;
+        let view_dip = self.rail_bottom() - RAIL_TOP_H;
         let rail_content = if self.snapshot.groups.is_empty() {
             0
         } else {

@@ -2,10 +2,9 @@
 //! interactive gradient swatches, segmented ratio/header pills, and live numeric preview.
 use super::{
     graphite::SheetTheme,
-    preferences_beautify_modal_layout::{
-        self as layout, MHit, MLayout, MSlot, HEADERS, MOD_H, MOD_W, RATIOS,
-    },
+    preferences_beautify_modal_layout::{MHit, MLayout, MSlot, HEADERS, MOD_H, MOD_W, RATIOS},
     preferences_beautify_modal_paint as paint,
+    preferences_focus::{self as focus, SheetKey},
     preferences_theme::*,
 };
 use crate::{
@@ -27,7 +26,7 @@ use windows::{
 };
 
 #[cfg(test)]
-pub(super) use layout::default_template;
+pub(super) use super::preferences_beautify_modal_layout::default_template;
 
 const CLASS: windows::core::PCWSTR = w!("Otter.PrefsBeautifyModal");
 static REGISTER: Once = Once::new();
@@ -39,6 +38,7 @@ struct ModalHost {
     syncing_edits: bool,
     dpi: u32,
     hover: Option<MHit>,
+    key_hit: Option<MHit>,
     focused: Option<MSlot>,
     edits: [HWND; 3],
     skin: SheetTheme,
@@ -93,6 +93,7 @@ impl Sheet {
             syncing_edits: false,
             dpi,
             hover: None,
+            key_hit: None,
             focused: None,
             edits: [HWND::default(); 3],
             skin: SheetTheme::new(mode, dpi).ok()?,
@@ -165,24 +166,21 @@ impl Sheet {
     }
 
     pub(super) unsafe fn translate(&mut self, msg: &MSG) -> bool {
-        if msg.message != WM_KEYDOWN
-            || !IsWindow(Some(self.hwnd)).as_bool()
-            || (msg.hwnd != self.hwnd && !IsChild(self.hwnd, msg.hwnd).as_bool())
-        {
-            return false;
+        let host = &self.host;
+        match focus::sheet_key(
+            self.hwnd,
+            msg,
+            host.key_hit,
+            &host.edits,
+            host.done,
+            (MHit::Confirm, MHit::Cancel),
+            |rc| focus::beautify(&MLayout::compute(&host.tpl, &host.presets, rc, host.dpi)),
+        ) {
+            SheetKey::Pass => return false,
+            SheetKey::Focus(hit) => self.host.key_hit = hit,
+            SheetKey::Invoke(hit) => self.host.handle_hit(self.hwnd, hit),
         }
-        let vk = msg.wParam.0 as u16;
-        if vk == VK_ESCAPE.0 {
-            self.host.done = true;
-            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
-            return true;
-        }
-        if vk == VK_RETURN.0 {
-            self.host.confirm(self.hwnd);
-            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
-            return true;
-        }
-        false
+        true
     }
 }
 
@@ -374,6 +372,7 @@ impl ModalHost {
             self.auto_balance,
             &lay,
             self.hover,
+            self.key_hit,
             self.focused,
             &self.error,
         );
@@ -437,7 +436,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let notify = ((wp.0 >> 16) & 0xffff) as u32;
             if let Some(slot) = MSlot::from_id(id) {
                 match notify {
-                    EN_SETFOCUS => host.focused = Some(slot),
+                    EN_SETFOCUS => {
+                        host.key_hit = None;
+                        host.focused = Some(slot);
+                    }
                     EN_KILLFOCUS if host.focused == Some(slot) => host.focused = None,
                     EN_CHANGE if !host.syncing_edits => {
                         host.error.clear();
@@ -450,6 +452,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
         }
         WM_LBUTTONDOWN => {
+            if host.key_hit.take().is_some() {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
             let x = (lp.0 & 0xffff) as i16 as i32;
             let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
             let mut rc = RECT::default();

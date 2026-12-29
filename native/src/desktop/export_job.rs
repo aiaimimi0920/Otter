@@ -16,6 +16,7 @@ mod default_save;
 #[path = "export_save_dialog.rs"]
 mod options_panel;
 pub(super) use options_panel::preference::Preference as ExportPreference;
+pub(super) use options_panel::watermark::{WatermarkContext, WatermarkKeys};
 #[path = "export_art_file.rs"]
 pub(super) mod art_file;
 #[path = "export_original.rs"]
@@ -41,13 +42,26 @@ fn snapshot_if_current(
     super::display_snapshot::output(canvas, frame)
 }
 
+#[derive(Debug)]
+enum Outcome {
+    Saved,
+    // Publication succeeded, but the previous file is still recoverable.
+    Warning(String),
+}
+
 pub(super) struct ExportJob {
-    worker: Option<JoinHandle<Result<(), String>>>,
+    worker: Option<JoinHandle<Result<Outcome, String>>>,
     _permit: crate::edit_worker_budget::Permit<'static>,
 }
 impl ExportJob {
     pub(super) fn start(
         operation: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::start_with_outcome(move || operation().map(|()| Outcome::Saved))
+    }
+
+    fn start_with_outcome(
+        operation: impl FnOnce() -> Result<Outcome, String> + Send + 'static,
     ) -> Result<Self, String> {
         let permit = crate::edit_worker_budget::Permit::acquire_output()
             .ok_or("Native output worker limit reached")?;
@@ -62,12 +76,22 @@ impl ExportJob {
         self.worker.as_ref().is_some_and(JoinHandle::is_finished)
     }
 
-    pub(super) fn complete(mut self) -> Result<(), String> {
-        self.worker
+    pub(super) fn complete(self) -> Result<(), String> {
+        // A retired pin no longer owns an HWND for a warning.
+        self.complete_with(|_| eprintln!("native-export: original retained after overwrite"))
+    }
+
+    fn complete_with(mut self, warn: impl FnOnce(&str)) -> Result<(), String> {
+        let outcome = self
+            .worker
             .take()
             .unwrap()
             .join()
-            .unwrap_or_else(|_| Err("Export worker failed".into()))
+            .unwrap_or_else(|_| Err("Export worker failed".into()))?;
+        if let Outcome::Warning(message) = outcome {
+            warn(&message);
+        }
+        Ok(())
     }
 }
 impl Drop for ExportJob {
@@ -180,7 +204,9 @@ pub(super) unsafe fn settle_panel(hwnd: HWND, state: &State) {
         report(hwnd, crate::ui_text::text("export-document-changed"));
         return;
     };
-    spawn(hwnd, state, move || choice.commit());
+    schedule(hwnd, state, || {
+        ExportJob::start_with_outcome(move || choice.commit())
+    });
 }
 
 fn default_export_directory() -> PathBuf {
@@ -245,11 +271,15 @@ pub(super) unsafe fn spawn(
     state: &State,
     operation: impl FnOnce() -> Result<(), String> + Send + 'static,
 ) {
+    schedule(hwnd, state, || ExportJob::start(operation));
+}
+
+unsafe fn schedule(hwnd: HWND, state: &State, start: impl FnOnce() -> Result<ExportJob, String>) {
     if SetTimer(Some(hwnd), EXPORT_TIMER, 100, None) == 0 {
         report(hwnd, crate::ui_text::text("export-schedule-failed"));
         return;
     }
-    match ExportJob::start(operation) {
+    match start() {
         Ok(job) => *state.export.borrow_mut() = Some(job),
         Err(error) => {
             let _ = KillTimer(Some(hwnd), EXPORT_TIMER);
@@ -276,17 +306,21 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State) {
     }
     let job = state.export.borrow_mut().take().unwrap();
     let _ = KillTimer(Some(hwnd), EXPORT_TIMER);
-    if let Err(error) = job.complete() {
+    if let Err(error) = job.complete_with(|message| notice(hwnd, message, MB_ICONWARNING)) {
         report(hwnd, &error);
     }
 }
 
 unsafe fn report(hwnd: HWND, message: &str) {
+    notice(hwnd, message, MB_ICONERROR);
+}
+
+unsafe fn notice(hwnd: HWND, message: &str, icon: MESSAGEBOX_STYLE) {
     let message = HSTRING::from(message);
     crate::desktop::modal_message::show(
         Some(hwnd),
         PCWSTR(message.as_ptr()),
         &HSTRING::from(crate::ui_text::text("export-title")),
-        MB_OK | MB_ICONERROR,
+        MB_OK | icon,
     );
 }

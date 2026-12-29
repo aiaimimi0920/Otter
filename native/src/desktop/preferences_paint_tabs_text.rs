@@ -6,8 +6,7 @@ use super::{
     preferences_selects::naming_preset_label,
     preferences_theme::*,
 };
-use crate::{display_language::DisplayLanguage, shortcut_policy::Scope, ui_text::text};
-use otter_core::pixel_rulers::{Kind, Visibility};
+use crate::{display_language::DisplayLanguage, ui_text::text};
 use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
 pub(super) const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
@@ -89,7 +88,7 @@ unsafe fn paint_general(c: &TabTextCtx<'_>, state: &PrefsState) {
     };
     let (dpi, in_r) = (c.dpi, c.in_r);
     c.title(*theme, text("preferences-theme"), in_r - px(dpi, 266));
-    if rows.len() >= 9 {
+    if rows.len() >= 7 {
         c.title(rows[0], text("preferences-lang-short"), in_r - px(dpi, 224));
         let lang = match state.draft.general.language {
             DisplayLanguage::SimplifiedChinese => "简体中文",
@@ -105,74 +104,25 @@ unsafe fn paint_general(c: &TabTextCtx<'_>, state: &PrefsState) {
         c.title(
             rows[3],
             text("preferences-fullscreen-dnd"),
-            in_r - px(dpi, 224),
+            in_r - px(dpi, 310),
         );
-        let fs = state.draft.shortcuts.fullscreen;
-        let fs_key = match (fs.enabled, fs.scope) {
-            (false, _) => "preferences-fullscreen-off",
-            (true, Scope::GamesOnly) => "preferences-fullscreen-games",
-            (true, Scope::AllFullscreen) => "preferences-fullscreen-all",
-        };
-        c.sel(Hit::FullscreenSelect, text(fs_key));
+        super::preferences_fullscreen::paint_text(c, state);
         c.title(
             rows[4],
-            text("preferences-force-redaction"),
-            in_r - px(dpi, 56),
-        );
-        c.title(
-            rows[5],
-            text("preferences-opacity-floor"),
-            in_r - px(dpi, 56),
-        );
-        c.title(
-            rows[6],
-            text("preferences-ruler-defaults"),
-            in_r - px(dpi, 450),
-        );
-        let kind_k = match state.draft.interactions.rulers.kind {
-            Kind::Line => "preferences-ruler-line",
-            Kind::Angle => "preferences-ruler-angle",
-        };
-        let vis_k = match state.draft.interactions.rulers.visibility {
-            Visibility::Measuring => "preferences-ruler-vis-measuring",
-            Visibility::Always => "preferences-ruler-vis-always",
-            Visibility::Export => "preferences-ruler-vis-export",
-        };
-        c.sel(Hit::RulerKindSelect, text(kind_k));
-        c.sel(Hit::RulerVisSelect, text(vis_k));
-        if let Some(sw) = c.lay.rect_of(Hit::RulerSingleToggle) {
-            let rc = rect(
-                sw.left - px(dpi, 126),
-                rows[6].top,
-                sw.left - px(dpi, 8),
-                rows[6].bottom,
-            );
-            draw_text(
-                c.dc,
-                c.fonts.small,
-                rc,
-                text("preferences-ruler-single"),
-                MUTED,
-                DT_RIGHT,
-            );
-        }
-
-        c.title(
-            rows[7],
             text("preferences-beautify-default"),
             in_r - px(dpi, 152),
         );
         c.btn(Hit::BeautifyConfig, text("preferences-config-detail"), TEXT);
 
         let wm_title = text("preferences-wm-row-title");
-        c.title(rows[8], wm_title, in_r - px(dpi, 152));
+        c.title(rows[5], wm_title, in_r - px(dpi, 152));
         if state.draft.watermark.invisible.enabled {
             let wtw = measure_text(c.dc, c.fonts.body, wm_title);
             let irc = rect(
                 c.in_l + wtw + px(dpi, 10),
-                rows[8].top,
+                rows[5].top,
                 in_r - px(dpi, 152),
-                rows[8].bottom,
+                rows[5].bottom,
             );
             draw_text(
                 c.dc,
@@ -184,9 +134,7 @@ unsafe fn paint_general(c: &TabTextCtx<'_>, state: &PrefsState) {
             );
         }
         c.btn(Hit::WmConfig, text("preferences-config-detail"), TEXT);
-    }
-    if let Some(base) = c.lay.extras_start {
-        super::preferences_interactions_tab::paint_general_extras_text(c, state, base);
+        super::preferences_ai_vision::paint_text(c, state, 7);
     }
 }
 

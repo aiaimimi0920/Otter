@@ -245,12 +245,8 @@ unsafe fn publish(
     sequence: impl Fn() -> u32,
 ) {
     let valid = || ticket.current() && IsWindow(Some(hwnd)).as_bool();
-    let result = super::clipboard::copy_extension_text_guarded(
-        hwnd,
-        &text,
-        || expected_sequence != 0 && sequence() == expected_sequence && valid(),
-        valid,
-    );
+    let result =
+        super::local_ocr_job::copy_guarded(hwnd, &text, expected_sequence, sequence, &valid);
     // Clipboard ownership notification is synchronous and may dispatch messages.
     if !valid() {
         // take_result already detached this worker. A newer operation may now own the same card.
@@ -259,8 +255,8 @@ unsafe fn publish(
         }
         return;
     }
-    if result.is_err() {
-        warn(hwnd, card, "toast-ocr-failed");
+    if let Err(message) = result {
+        warn(hwnd, card, message);
         return;
     }
     if let Some(id) = card {

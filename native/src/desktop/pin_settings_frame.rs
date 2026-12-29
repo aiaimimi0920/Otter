@@ -1,5 +1,6 @@
 //! A tab change owns one redraw transaction across both mini-ui containers and delegates button owner-draw to Scheme B.
 use super::{Field, Kind, PropertyPanel, Rc, State, Tab, TAB_LAYERS, TAB_NODE, TAB_SETTINGS};
+use crate::desktop::button_visual_scheme::selection;
 use std::cell::RefCell;
 use windows::{
     core::{w, Error, Result, PCWSTR},
@@ -24,15 +25,13 @@ pub(in crate::desktop) const RECEIVE_MODE: usize = 1 << 3;
 pub(in crate::desktop) const HAS_RECEIVE_SOURCE: usize = 1 << 4;
 
 thread_local! {
-    static WELL_TEXT: RefCell<Vec<(isize, [String; 4])>> = const { RefCell::new(Vec::new()) };
+    static WELL_TEXT: RefCell<Vec<(isize, [String; 2])>> = const { RefCell::new(Vec::new()) };
 }
 
 fn well_slot(field_id: u16) -> Option<usize> {
     match field_id {
         217 => Some(0),
-        229 => Some(1),
-        219 => Some(2),
-        220 => Some(3),
+        219 => Some(1),
         _ => None,
     }
 }
@@ -68,7 +67,13 @@ pub(super) unsafe fn sync_status(
     } else {
         bind(root, tab)?
     };
-    let mut next_vals: [String; 4] = Default::default();
+    selection::publish(
+        viewport,
+        sections.iter().flatten().filter_map(|(f, enabled)| {
+            (*enabled && matches!(f.kind, Kind::Action { active: true, .. })).then_some(f.id)
+        }),
+    )?;
+    let mut next_vals: [String; 2] = Default::default();
     for (f, _) in sections.iter().flatten() {
         if let (Some(slot), Kind::Label { value, .. }) = (well_slot(f.id), &f.kind) {
             next_vals[slot].clone_from(value);
@@ -77,12 +82,12 @@ pub(super) unsafe fn sync_status(
     let val_changed = WELL_TEXT.with(|map| {
         let mut map = map.borrow_mut();
         if let Some((_, cur)) = map.iter_mut().find(|(h, _)| *h == viewport.0 as isize) {
-            let diff = [0, 1, 2, 3].map(|i| cur[i] != next_vals[i]);
+            let diff = [0, 1].map(|i| cur[i] != next_vals[i]);
             *cur = next_vals;
             diff
         } else {
             map.push((viewport.0 as isize, next_vals));
-            [true; 4]
+            [true; 2]
         }
     });
     let changed = status_mask(viewport) ^ mask;
@@ -90,10 +95,8 @@ pub(super) unsafe fn sync_status(
         SetPropW(viewport, STATUS_MASK, Some(HANDLE(mask as *mut _)))?;
     }
     for (idx, field, bits) in [
-        (0, 217, LOOM_STATE_MASK),
-        (1, 229, RECEIPT_PENDING),
-        (2, 219, RECEIVE_MODE | HAS_RECEIVE_SOURCE),
-        (3, 220, RECEIVE_MODE),
+        (0, 217, LOOM_STATE_MASK | RECEIPT_PENDING),
+        (1, 219, RECEIVE_MODE | HAS_RECEIVE_SOURCE),
     ] {
         if (changed & bits != 0) || val_changed[idx] {
             if let Ok(child) = GetDlgItem(Some(viewport), field * 4) {
@@ -106,6 +109,7 @@ pub(super) unsafe fn sync_status(
 
 pub(super) unsafe fn bind(root: HWND, tab: Tab) -> Result<HWND> {
     let viewport = GetWindow(root, GW_CHILD)?;
+    super::opacity_lock::bind(viewport)?;
     let active = match tab {
         Tab::Settings => TAB_SETTINGS,
         Tab::Layers => TAB_LAYERS,
@@ -126,6 +130,55 @@ pub(super) unsafe fn bind(root: HWND, tab: Tab) -> Result<HWND> {
     Ok(viewport)
 }
 
+// Resolve the two rows from their real child rectangles, including DPI rounding and scroll.
+// The outer 2 DIP extend into the padding, so paint the same frame on both clipped layers.
+unsafe fn projection_frame(hwnd: HWND, active: usize, dc: HDC) {
+    use crate::desktop::modal_shell::aa;
+    let viewport = if active == 0 {
+        let Ok(viewport) = GetWindow(hwnd, GW_CHILD) else {
+            return;
+        };
+        viewport
+    } else if active == usize::from(TAB_SETTINGS) {
+        hwnd
+    } else {
+        return;
+    };
+    let receive = status_mask(viewport) & RECEIVE_MODE != 0;
+    let bounds = |id: i32| {
+        let h = GetDlgItem(Some(viewport), id * 4).ok()?;
+        if GetWindowLongW(h, GWL_STYLE) as u32 & WS_VISIBLE.0 == 0 {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r).ok()?;
+        Some(r)
+    };
+    let (Some(first), Some(last), Some(link)) = (
+        bounds(if receive { 205 } else { 212 }),
+        bounds(if receive { 211 } else { 218 }),
+        bounds(223),
+    ) else {
+        return;
+    };
+    let mut origin = POINT::default();
+    if !ClientToScreen(hwnd, &mut origin).as_bool() {
+        return;
+    }
+    let pad = crate::desktop::modal_shell::px(hwnd, 2);
+    let r = RECT {
+        left: first.left - origin.x - pad,
+        top: first.top - origin.y - pad,
+        right: link.right - origin.x + pad,
+        bottom: last.bottom - origin.y + pad,
+    };
+    let (body, edge) = match crate::desktop::strip_theme::current() {
+        neuro_mini_ui::theme::Graphite::Dark => (0x171b21, 0x2d333d),
+        neuro_mini_ui::theme::Graphite::Light => (0xf5f7f8, 0xdce1e4),
+    };
+    aa::rounded(dc, r, pad * 3, body, edge);
+}
+
 unsafe extern "system" fn chrome(
     hwnd: HWND,
     msg: u32,
@@ -137,10 +190,16 @@ unsafe extern "system" fn chrome(
     match msg {
         WM_NCDESTROY => {
             if active != 0 {
+                selection::clear(hwnd);
                 let _ = RemovePropW(hwnd, STATUS_MASK);
                 WELL_TEXT.with(|map| map.borrow_mut().retain(|(h, _)| *h != hwnd.0 as isize));
             }
             let _ = RemoveWindowSubclass(hwnd, Some(chrome), id);
+        }
+        WM_PRINTCLIENT if wp.0 != 0 => {
+            let result = DefSubclassProc(hwnd, msg, wp, lp);
+            projection_frame(hwnd, active, HDC(wp.0 as *mut _));
+            return result;
         }
         WM_PAINT => {
             let mut bounds = RECT::default();
@@ -155,6 +214,7 @@ unsafe extern "system" fn chrome(
                             WPARAM(out.0 as usize),
                             LPARAM(PRF_CLIENT as isize),
                         );
+                        projection_frame(hwnd, active, out);
                         Ok(())
                     };
                     if neuro_mini_ui::paint_batch::control(dc, bounds, print).is_err() {
@@ -167,13 +227,8 @@ unsafe extern "system" fn chrome(
         }
         WM_DRAWITEM if active != 0 && lp.0 != 0 => {
             let item = &*(lp.0 as *const DRAWITEMSTRUCT);
-            if crate::desktop::button_visual_scheme::paint_property_item(
-                hwnd,
-                msg,
-                wp,
-                item,
-                active as u16,
-            ) {
+            if crate::desktop::button_visual_scheme::paint_property_item(hwnd, item, active as u16)
+            {
                 return LRESULT(1);
             }
         }

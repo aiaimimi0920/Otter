@@ -85,6 +85,7 @@ pub(super) enum Request {
 }
 #[derive(Default)]
 pub(super) struct View {
+    pub ai_gate: super::pin_ai_spatial::gate::Gate,
     pub account: account::View,
     pub share: Option<std::rc::Rc<share::Window>>,
     pub share_decode: Option<share::Decode>,

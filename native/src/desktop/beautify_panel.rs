@@ -18,6 +18,8 @@ use windows::{
 #[path = "beautify_panel_fields.rs"]
 mod fields;
 
+/// Expanded content in dialog units, excluding the always-visible card header.
+pub(super) const BODY_H: i32 = 116;
 pub(super) const TOGGLE: i32 = 301;
 #[cfg(test)]
 pub(super) const BACKGROUND: i32 = 302;
@@ -276,6 +278,42 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_presets_apply_the_frame_and_balance_together() {
+        let cases = [
+            ("default", "adaptive", Ratio::Auto, Header::None, true),
+            ("social", "sunset", Ratio::Landscape, Header::Mac, true),
+            ("doc", "white", Ratio::Auto, Header::None, true),
+            ("dark", "graphite", Ratio::Auto, Header::None, false),
+        ];
+        let mut controls = Controls::default();
+        assert_eq!(controls.presets.slots.len(), cases.len());
+        for (i, (id, background, ratio, header, balance)) in cases.into_iter().enumerate() {
+            assert_eq!(controls.presets.slots[i].id, id);
+            assert!(controls.apply_preset_slot(i), "{id}");
+            assert!(controls.enabled, "{id}");
+            assert_eq!(BACKGROUNDS[controls.background], background, "{id}");
+            assert_eq!((controls.ratio, controls.header), (ratio, header), "{id}");
+            let template = &controls.presets.slots[i].template;
+            assert_eq!(
+                (controls.padding, controls.radius, controls.strength),
+                (template.padding, template.radius, template.strength),
+                "{id}"
+            );
+            assert!(
+                matches!(controls.style_for(AUTO_BALANCE), Some(Style::InlineSwitch { on }) if on == balance),
+                "{id}"
+            );
+            for index in 0..cases.len() {
+                let style = controls.style_for(PRESET_BASE + index as i32);
+                assert!(
+                    matches!(style, Some(Style::Segment { active }) if active == (index == i)),
+                    "{id}: slot {index}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn frame_preset_swatches_match_export_background_colors() {

@@ -1,5 +1,5 @@
 //! Anti-aliased Direct2D vector glyphs for the full-panel Godot-style SceneTree (matching neuro-mini-ui crispness).
-use super::skin;
+use super::{skin, SIGNAL};
 use crate::editor::{
     scene_tree::{FlatSceneRow, SceneRowKind},
     Tool,
@@ -93,7 +93,7 @@ pub(super) unsafe fn draw_node_icon(
     s: f32,
 ) {
     let ink = if row.selected && row.primary_selected {
-        skin::accent()
+        SIGNAL
     } else {
         skin::muted()
     };
@@ -283,11 +283,11 @@ pub(super) unsafe fn draw_eye(
     hovered: bool,
     s: f32,
 ) {
-    let hex = if row.visible {
+    let hex = if row.selected && row.primary_selected {
+        SIGNAL
+    } else if row.visible {
         if hovered {
             skin::text()
-        } else if row.selected && row.primary_selected {
-            skin::accent()
         } else {
             skin::muted()
         }
@@ -336,15 +336,13 @@ pub(super) unsafe fn draw_lock(
     brush: &ID2D1SolidColorBrush,
     cx: f32,
     cy: f32,
-    locked: bool,
-    row_hovered: bool,
+    row: &FlatSceneRow,
     lock_hovered: bool,
     s: f32,
 ) {
-    if !locked && !row_hovered && !lock_hovered {
-        return;
-    }
-    let hex = if locked {
+    let hex = if row.selected && row.primary_selected {
+        SIGNAL
+    } else if row.locked {
         skin::accent()
     } else if lock_hovered {
         skin::text()
@@ -367,19 +365,21 @@ pub(super) unsafe fn draw_lock(
         1.15 * s,
         None,
     );
-    rt.DrawEllipse(
-        &D2D1_ELLIPSE {
-            point: D2D_POINT_2F {
-                x: cx,
-                y: cy - 1.2 * s,
-            },
-            radiusX: 2.0 * s,
-            radiusY: 2.4 * s,
-        },
-        brush,
-        1.1 * s,
-        None,
-    );
+    let point = |x: f32, y: f32| D2D_POINT_2F {
+        x: cx + x * s,
+        y: cy + y * s,
+    };
+    let shackle = [
+        point(-2., -0.5),
+        point(-2., -3.),
+        point(-1., -4.),
+        point(1., -4.),
+        point(2., -3.),
+        point(2., if row.locked { -0.5 } else { -2.5 }),
+    ];
+    for pair in shackle.windows(2) {
+        rt.DrawLine(pair[0], pair[1], brush, 1.15 * s, None);
+    }
 }
 
 pub(super) unsafe fn draw_chain_link(

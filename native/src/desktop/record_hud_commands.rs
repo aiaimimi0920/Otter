@@ -2,6 +2,39 @@
 use super::*;
 use crate::desktop::overlay_board_window::OverlayWindowSession;
 
+fn smaller_region(s: &Hud) -> RECT {
+    let cur = s.active_rect();
+    let mon = s.ui.monitor_bounds.get().unwrap_or(s.work);
+    // The cursor is on a toolbar button, not the subject of the capture.
+    let [left, top, right, bottom] = otter_core::record_follow_cursor::shrink_fullscreen_for_follow(
+        [cur.left, cur.top, cur.right, cur.bottom],
+        [mon.left, mon.top, mon.right, mon.bottom],
+        None,
+    );
+    RECT {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+unsafe fn set_region(h: HWND, s: &Hud, rect: RECT) -> Result<()> {
+    s.ui.live_rect.set(Some(rect));
+    if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
+        fo.set_rect(rect);
+    }
+    let preview = s.ui.webcam_preview.borrow().clone();
+    if let Some(pv) = preview {
+        pv.sync_region(rect);
+    }
+    set_direct(h, s, s.flags.direct_mp4.load(Ordering::Acquire))?;
+    layout::position(h, rect, s.work, s)?;
+    layout::status(h, s)?;
+    modal_shell::present_atomic(h);
+    Ok(())
+}
+
 pub(in crate::desktop::record_entry::hud) unsafe fn command(
     h: HWND,
     s: &Hud,
@@ -9,6 +42,14 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
 ) -> Result<()> {
     use layout::*;
     if s.closing.get() || (s.flags.finish.load(Ordering::Acquire) && id != 2) {
+        return Ok(());
+    }
+    if s.phase() == Phase::Countdown
+        && !matches!(
+            id as i32,
+            2 | 12 | ID_DELAY_3S | ID_BURNIN_RIPPLE | ID_BURNIN_KEYS
+        )
+    {
         return Ok(());
     }
     match id as i32 {
@@ -30,72 +71,44 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
         }
         ID_FULLSCREEN if s.job.borrow().is_none() && s.window.is_none() => {
             let full = s.ui.monitor_bounds.get().unwrap_or(s.work);
+            if !s.fullscreen() {
+                s.ui.previous_region.set(Some(s.active_rect()));
+            }
+            s.ui.explicit_region.set(false);
             s.flags.follow_enabled.store(false, Ordering::Release);
             s.flags.follow_locked.store(false, Ordering::Release);
-            s.ui.live_rect.set(Some(full));
             if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
                 fo.set_follow_guide(false);
-                fo.set_rect(full);
             }
-            let preview = s.ui.webcam_preview.borrow().clone();
-            if let Some(pv) = preview {
-                pv.sync_region(full);
-            }
-            set_direct(h, s, s.flags.direct_mp4.load(Ordering::Acquire))?;
-            position(h, full, s.work, s)?;
-            status(h, s)?;
-            modal_shell::present_atomic(h);
+            set_region(h, s, full)?;
+        }
+        ID_REGION if s.job.borrow().is_none() && s.fullscreen() => {
+            let rect =
+                s.ui.previous_region
+                    .take()
+                    .unwrap_or_else(|| smaller_region(s));
+            s.ui.explicit_region.set(true);
+            set_region(h, s, rect)?;
         }
         ID_FOLLOW_CURSOR if s.window.is_none() => {
             if s.job.borrow().is_none() {
                 let next = !s.flags.follow_enabled.load(Ordering::Acquire);
                 s.flags.follow_enabled.store(next, Ordering::Release);
                 s.flags.follow_locked.store(false, Ordering::Release);
-                if next {
-                    let cur = s.active_rect();
-                    let mon = s.ui.monitor_bounds.get().unwrap_or(s.work);
-                    // The cursor is on a toolbar button, not the subject of the capture.
-                    let sh = otter_core::record_follow_cursor::shrink_fullscreen_for_follow(
-                        [cur.left, cur.top, cur.right, cur.bottom],
-                        [mon.left, mon.top, mon.right, mon.bottom],
-                        None,
-                    );
-                    let shrunk = RECT {
-                        left: sh[0],
-                        top: sh[1],
-                        right: sh[2],
-                        bottom: sh[3],
-                    };
-                    if shrunk != cur {
-                        s.ui.live_rect.set(Some(shrunk));
-                        if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
-                            fo.set_rect(shrunk);
-                        }
-                        let preview = s.ui.webcam_preview.borrow().clone();
-                        if let Some(pv) = preview {
-                            pv.sync_region(shrunk);
-                        }
-                        set_direct(h, s, s.flags.direct_mp4.load(Ordering::Acquire))?;
-                        position(h, shrunk, s.work, s)?;
-                        status(h, s)?;
-                    }
+                if next && s.covers_monitor() {
+                    s.ui.explicit_region.set(true);
+                    set_region(h, s, smaller_region(s))?;
                 }
                 if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
                     fo.set_follow_guide(next);
                 }
                 modal_shell::present_atomic(h);
             } else if s.flags.follow_enabled.load(Ordering::Acquire) {
-                let locked = !s.flags.follow_locked.fetch_xor(true, Ordering::AcqRel);
-                let tip = ui_text::text(if locked {
-                    "record-follow-locked"
-                } else {
-                    "record-follow-cursor"
-                });
-                s.ui.theme.bind_tooltips(h, &[(ID_FOLLOW_CURSOR, tip)]);
+                s.flags.follow_locked.fetch_xor(true, Ordering::AcqRel);
+                refresh_tooltips(h, s);
                 modal_shell::present_atomic(h);
             }
         }
-        ID_WEBCAM_PIP => controls::webcam_menu::toggle_webcam(h, s)?,
         ID_FPS_15 | ID_FPS_30 | ID_FPS_60 if s.job.borrow().is_none() => {
             set_fps(
                 h,
@@ -115,9 +128,10 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
             let next = !s.ui.countdown_enabled.get();
             s.ui.countdown_enabled.set(next);
             if !next {
-                let overlay = s.ui.countdown_overlay.borrow_mut().take();
-                drop(overlay);
-                controls::webcam_menu::stop_webcam(h, s);
+                drop(s.ui.countdown_overlay.take());
+                refresh_controls(h, s)?;
+            } else {
+                refresh_tooltips(h, s);
             }
             modal_shell::present_atomic(h);
         }
@@ -179,16 +193,15 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
         }
         12 if s.job.borrow().is_none() => {
             if s.ui.countdown_overlay.borrow().is_some() {
-                let overlay = s.ui.countdown_overlay.borrow_mut().take();
-                drop(overlay);
-                modal_shell::present_atomic(h);
+                drop(s.ui.countdown_overlay.take());
+                refresh_controls(h, s)?;
             } else if s.ui.countdown_enabled.get() {
                 s.ui.countdown_overlay
                     .replace(Some(countdown::CountdownOverlay::spawn(
                         h,
                         s.active_rect(),
                     )?));
-                modal_shell::present_atomic(h);
+                refresh_controls(h, s)?;
             } else {
                 start_recording_now(h, s)?;
             }
@@ -200,13 +213,7 @@ pub(in crate::desktop::record_entry::hud) unsafe fn command(
             let _ = EnableWindow(GetDlgItem(Some(h), 18)?, prev);
             s.flags
                 .edge(if prev { Edge::Resume } else { Edge::Pause })?;
-            let action = ui_text::text(if prev {
-                "record-pause"
-            } else {
-                "record-resume"
-            });
-            SetDlgItemTextW(h, 12, &HSTRING::from(action))?;
-            s.ui.theme.bind_tooltips(h, &[(12, action)]);
+            refresh_tooltips(h, s);
             if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
                 fo.set_recording_state(true, !prev);
             }

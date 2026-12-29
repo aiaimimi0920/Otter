@@ -11,8 +11,8 @@ pub(in crate::desktop) enum Receipt {
     Copied,
     Saved(PathBuf),
     QrCopied,
-    CopyFailed,
-    SaveFailed,
+    // Only local, bounded reason keys. Never paint a clipboard payload, path or raw OS error.
+    Failed(&'static str),
     Saving(Ticket),
     Recognizing(Ticket),
     OcrCopied(usize),
@@ -37,8 +37,7 @@ impl Receipt {
         let (title, detail) = match self {
             Self::Copied => ("pin-text-copied", "qa-notice-image-copied"),
             Self::QrCopied => ("qa-toast-qr-copied", "qa-notice-qr-copied"),
-            Self::CopyFailed => ("pin-text-copy-failed", "qa-notice-retry"),
-            Self::SaveFailed => ("toast-save-failed", "qa-notice-retry"),
+            Self::Failed(reason) => (*reason, "qa-notice-retry"),
             Self::Saved(path) => {
                 return (
                     text("integration-saved").into(),
@@ -61,6 +60,9 @@ impl Receipt {
                     "toast-ocr-no-lang-pack" => "qa-notice-no-pack",
                     "toast-ocr-empty" => "qa-notice-empty",
                     "toast-ocr-offline" => "qa-notice-offline",
+                    "toast-ocr-clipboard-changed" | "toast-ocr-copy-failed" => {
+                        "qa-notice-ocr-not-copied"
+                    }
                     _ => "qa-notice-ocr-failed",
                 },
                 *key,
@@ -223,7 +225,7 @@ unsafe fn paint(
     let tint = match receipt {
         Receipt::Saving(_) | Receipt::Recognizing(_) => Feedback::Info.ink(theme),
         Receipt::OcrWarning(_) | Receipt::ReviewRequired => c.accent,
-        Receipt::SaveFailed | Receipt::CopyFailed => Feedback::Danger.ink(theme),
+        Receipt::Failed(_) => Feedback::Danger.ink(theme),
         _ => Feedback::Success.ink(theme),
     };
     let brush = |rgb| rt.CreateSolidColorBrush(&color(rgb, 1.), None);
@@ -321,10 +323,11 @@ unsafe extern "system" fn notice_proc(
         _ => return DefSubclassProc(hwnd, msg, wp, lp),
     }
     let file = dock::saved_path(hwnd);
-    dock::dismiss_notice(hwnd);
-    if let Some(path) = file {
+    let dismissed = dock::dismiss_notice(hwnd);
+    if let (Some(id), Some(path)) = (dismissed, file) {
         if let Err(error) = crate::desktop::silent_quick_save::reveal_saved_file(&path) {
             eprintln!("native-qa-locate: {error}");
+            dock::finish_card(id, Receipt::Failed("qa-notice-locate"));
         }
     }
     LRESULT(0)

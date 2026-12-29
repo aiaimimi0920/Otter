@@ -1,7 +1,7 @@
 //! Real BUTTON/commit credentials/feedback reclamation; inject a receiver only at the clipboard boundary without reading/writing the user's clipboard.
 use super::projection::{caption, tooltip, LanguageReset};
 use super::*;
-use crate::desktop::pin_settings::text as cached;
+use crate::desktop::{local_ocr_job as offline, pin_settings::text as cached};
 use crate::ui_text::{self, DisplayLanguage};
 use crate::unit_attachment_store::tests as store_fixture;
 use std::cell::Cell;
@@ -86,12 +86,7 @@ unsafe fn populated() -> Fixture {
     );
     f
 }
-unsafe fn invoke(
-    f: &Fixture,
-    window: HWND,
-    id: u16,
-    publish: impl FnOnce(&str, &dyn Fn() -> bool) -> Result<()>,
-) {
+unsafe fn queue_click(f: &Fixture, window: HWND, id: u16) {
     SendMessageW(field(window, id), BM_CLICK, None, None);
     let mut message = MSG::default();
     assert!(PeekMessageW(
@@ -104,6 +99,14 @@ unsafe fn invoke(
     .as_bool());
     assert_eq!(message.wParam.0, id as usize);
     assert_eq!(message.lParam.0, neuro_mini_ui::PANEL);
+}
+unsafe fn invoke(
+    f: &Fixture,
+    window: HWND,
+    id: u16,
+    publish: impl FnOnce(&str, &dyn Fn() -> bool) -> Result<()>,
+) {
+    queue_click(f, window, id);
     settings::execute_with(f.owner.0, &f.state, id, |owner, state, id| {
         cached::copy_with(owner, state, id, publish)
     })
@@ -144,6 +147,9 @@ fn actual_copy_buttons_share_a_row_copy_hidden_full_text_and_keep_document_and_t
                 GetWindowRect(field(window, cached::TRANSLATION), &mut second).unwrap();
                 assert_eq!(first.top, second.top);
                 assert!(first.right < second.left);
+                let width = (72 * GetDpiForWindow(window).max(96) as i32 + 48) / 96;
+                assert_eq!(first.right - first.left, width);
+                assert_eq!(second.right - second.left, width);
             }
             ui_text::set_language(language);
             refresh(&f.state);
@@ -177,12 +183,13 @@ fn actual_copy_buttons_share_a_row_copy_hidden_full_text_and_keep_document_and_t
     }
 }
 #[test]
-fn compact_copy_feedback_keeps_complete_accessible_names_and_fits_native_font() {
+fn copy_feedback_is_icon_only_with_complete_localized_tooltips() {
     let _reset = LanguageReset(ui_text::current_language());
     unsafe {
         let f = populated();
         let panel = open(&f);
         let control = field(panel, cached::OCR);
+        let mut faces = [None, None];
         for language in DisplayLanguage::ALL {
             ui_text::set_language(language);
             for copied in [true, false] {
@@ -204,32 +211,16 @@ fn compact_copy_feedback_keeps_complete_accessible_names_and_fits_native_font() 
                 });
                 assert_eq!(caption(control), label);
                 assert_eq!(tooltip(panel, control), label);
-                let value: Vec<_> = ui_text::text(if copied {
-                    "pin-text-copied"
-                } else {
-                    "pin-text-copy-failed-short"
-                })
-                .encode_utf16()
-                .collect();
-                let dc = GetDC(Some(control));
-                assert!(!dc.is_invalid());
-                // Width 58 is not mini-ui's <48 compact variant; icon-free feedback
-                // uses this normal font and the entire unpadded client text frame.
-                let font = HGDIOBJ(SendMessageW(control, WM_GETFONT, None, None).0 as *mut _);
-                let old = SelectObject(dc, font);
-                let mut size = SIZE::default();
-                let measured = GetTextExtentPoint32W(dc, &value, &mut size).as_bool();
-                SelectObject(dc, old);
-                assert_eq!(ReleaseDC(Some(control), dc), 1);
-                let mut rect = RECT::default();
-                GetClientRect(control, &mut rect).unwrap();
-                assert!(measured);
+                // Accessibility and tooltip names change language; the owner-drawn glyph never does.
+                let pixels = painted(control);
+                let reference = faces[usize::from(copied)].get_or_insert_with(|| pixels.clone());
                 assert!(
-                    size.cx <= rect.right,
-                    "{language:?}: {size:?} exceeds {rect:?}"
+                    *reference == pixels,
+                    "language-specific button face: {language:?}"
                 );
             }
         }
+        assert!(faces[0] != faces[1]);
     }
 }
 #[test]
@@ -238,9 +229,16 @@ fn empty_or_stale_translation_disables_only_its_button_and_queued_old_copy_is_re
         {
             let f = Fixture::new();
             let window = open(&f);
-            for id in [cached::OCR, cached::TRANSLATION] {
-                assert!(!IsWindowEnabled(field(window, id)).as_bool());
-            }
+            assert!(IsWindowEnabled(field(window, cached::OCR)).as_bool());
+            assert!(!IsWindowEnabled(field(window, cached::TRANSLATION)).as_bool());
+            assert_eq!(
+                tooltip(window, field(window, cached::OCR)),
+                ui_text::text("pin-recognize-copy")
+            );
+            assert_eq!(
+                caption(field(window, cached::TRANSLATION)),
+                ui_text::text("pin-run-translation")
+            );
             assert!(IsWindowEnabled(field(window, settings::OPACITY)).as_bool());
         }
         let f = populated();
@@ -261,14 +259,82 @@ fn empty_or_stale_translation_disables_only_its_button_and_queued_old_copy_is_re
         });
         assert!(called.get());
         assert_eq!(painted(field(window, cached::TRANSLATION)), before);
-        SendMessageW(field(window, cached::OCR), BM_CLICK, None, None);
+        queue_click(&f, window, cached::OCR);
         f.state.extension_document.borrow_mut().store = Default::default();
         settings::execute_with(f.owner.0, &f.state, cached::OCR, |_, _, _| {
             panic!("stale click reached clipboard")
         })
         .unwrap();
         refresh(&f.state);
-        assert!(!IsWindowEnabled(field(window, cached::OCR)).as_bool());
+        assert!(IsWindowEnabled(field(window, cached::OCR)).as_bool());
+        assert_eq!(
+            caption(field(window, cached::OCR)),
+            ui_text::text("pin-recognize-copy")
+        );
+    }
+}
+#[test]
+fn offline_full_text_including_qr_beats_hidden_attachments_but_preserves_translation() {
+    unsafe {
+        let f = populated();
+        let window = open(&f);
+        let code = otter_core::native_ocr_codes::DecodedCode {
+            format: "QRCode".into(),
+            text: "QR-123".into(),
+            bounds: None,
+        };
+        offline::seed_for_test(&f.state, "本地😀", &[code]);
+        refresh(&f.state);
+        assert!(offline::overlay_token(&f.state).is_none());
+        for (id, expected) in [
+            (cached::OCR, "本地😀\nQR-123"),
+            (cached::TRANSLATION, " 译文\n全文 "),
+        ] {
+            let called = Cell::new(false);
+            invoke(&f, window, id, |text, current| {
+                assert!(current());
+                assert_eq!(text, expected);
+                called.set(true);
+                Ok(())
+            });
+            assert!(called.get());
+        }
+        assert!(!crate::desktop::extension_commands::busy(&f.state));
+    }
+}
+
+#[test]
+fn unlocated_text_copies_but_replaced_cache_and_changed_pixels_invalidate_clicks() {
+    unsafe {
+        let f = Fixture::new();
+        let window = open(&f);
+        let control = field(window, cached::OCR);
+        offline::seed_for_test(&f.state, "first", &[]);
+        refresh(&f.state);
+        assert_eq!(tooltip(window, control), ui_text::text("pin-copy-ocr"));
+        queue_click(&f, window, cached::OCR);
+        offline::seed_for_test(&f.state, "second", &[]);
+        settings::execute_with(f.owner.0, &f.state, cached::OCR, |_, _, _| {
+            panic!("old click reached newer OCR generation")
+        })
+        .unwrap();
+        refresh(&f.state);
+        let called = Cell::new(false);
+        invoke(&f, window, cached::OCR, |text, current| {
+            assert_eq!(text, "second");
+            assert!(current());
+            f.state.canvas.borrow_mut().image.as_mut().unwrap().pixels =
+                vec![127; 64 * 64 * 4].into();
+            assert!(!current());
+            called.set(true);
+            Ok(())
+        });
+        assert!(called.get());
+        assert!(offline::cached_payload(&f.state).is_none());
+        assert_eq!(
+            tooltip(window, field(window, cached::OCR)),
+            ui_text::text("pin-recognize-copy")
+        );
     }
 }
 #[test]

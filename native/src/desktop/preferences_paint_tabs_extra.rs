@@ -13,12 +13,10 @@ use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
 pub(super) unsafe fn paint_cache(c: &TabTextCtx<'_>, state: &PrefsState) {
     let (dpi, rows, in_r) = (c.dpi, &c.lay.rows, c.in_r);
-    if rows.len() < 5 {
+    if rows.len() < 4 {
         return;
     }
-    super::preferences_quick_access::paint_cache(c, state, rows[4]);
     let stats = &state.draft.storage_stats;
-    let clears = state.draft.storage_clears;
     let draw_stat = |row: RECT, title: &str, stat: &str| {
         c.title(row, title, in_r - px(dpi, 330));
         let tw = measure_text(c.dc, c.fonts.body, title);
@@ -79,36 +77,22 @@ pub(super) unsafe fn paint_cache(c: &TabTextCtx<'_>, state: &PrefsState) {
         &fmt_days(state.draft.recycle.recycle_bin_retention_days),
     );
     let clr = text("preferences-cache-clear-short");
-    let will = text("preferences-storage-will-clear");
-    let col = |empty: bool, on: bool| {
-        if empty {
-            DISABLED
-        } else if on {
-            DANGER
-        } else {
-            TEXT
-        }
-    };
-    c.btn(
+    for hit in [
         Hit::CacheClear,
-        clr,
-        col(stats.profile_dir.is_none() || stats.temp_files == 0, false),
-    );
-    c.btn(
         Hit::RecycleClear,
-        if clears.recycle { will } else { clr },
-        col(stats.recycle_count == 0, clears.recycle),
-    );
-    c.btn(
         Hit::FavClear,
-        if clears.favorites { will } else { clr },
-        col(stats.favorite_count == 0, clears.favorites),
-    );
-    c.btn(
         Hit::HistoryClear,
-        if clears.history { will } else { clr },
-        col(stats.history_count == 0, clears.history),
-    );
+    ] {
+        c.btn(
+            hit,
+            clr,
+            if state.can_clear_storage(hit) {
+                DANGER
+            } else {
+                DISABLED
+            },
+        );
+    }
 }
 
 pub(super) unsafe fn paint_network(c: &TabTextCtx<'_>, state: &PrefsState) {
@@ -161,7 +145,8 @@ pub(super) unsafe fn paint_about(c: &TabTextCtx<'_>, state: &PrefsState) {
         UpdateUi::Checking => Some(("…".to_owned(), MUTED)),
         UpdateUi::UpToDate(v) => Some((format!("v{v}"), TEXT)),
         UpdateUi::Available(info) => Some((format!("v{}", info.version), SIGNAL)),
-        UpdateUi::Downloading(v) | UpdateUi::ReadyToRestart(v) => Some((
+        UpdateUi::Downloading(d) => Some((format!("v{}", d.version), SIGNAL)),
+        UpdateUi::ReadyToRestart(v) => Some((
             if v.is_empty() {
                 "…".into()
             } else {
@@ -267,30 +252,31 @@ pub(super) unsafe fn paint_about(c: &TabTextCtx<'_>, state: &PrefsState) {
                     );
                 }
             }
-            UpdateUi::Downloading(v) | UpdateUi::ReadyToRestart(v) => {
-                let is_ready = matches!(state.update, UpdateUi::ReadyToRestart(_));
-                let left_txt = if is_ready {
-                    text("preferences-about-restarting-short").to_owned()
+            UpdateUi::Downloading(_) | UpdateUi::ReadyToRestart(_) => {
+                let bar = super::preferences_update::Band::new(band, c.in_l, in_r, dpi);
+                let (title, status) = if let UpdateUi::Downloading(download) = &state.update {
+                    draw_text(
+                        c.dc,
+                        c.fonts.mono_sm,
+                        bar.label,
+                        &download.label(),
+                        MUTED,
+                        DT_RIGHT,
+                    );
+                    (
+                        format1(
+                            "preferences-about-downloading-ver",
+                            "version",
+                            &download.version,
+                        ),
+                        text("preferences-about-downloading-short"),
+                    )
                 } else {
-                    format1("preferences-about-downloading-ver", "version", v)
+                    let ready = text("preferences-about-restarting-short");
+                    (ready.to_owned(), ready)
                 };
-                draw_text(
-                    c.dc,
-                    c.fonts.mono_sm,
-                    rect(c.in_l, band.top, c.in_l + px(dpi, 116), band.bottom),
-                    &left_txt,
-                    SIGNAL,
-                    DT_LEFT,
-                );
-                let bh = px(dpi, 30);
-                let bt = band.top + ((band.bottom - band.top) - bh) / 2;
-                let st_rc = rect(in_r - px(dpi, 88), bt, in_r, bt + bh);
-                let st_key = if is_ready {
-                    "preferences-about-restarting-short"
-                } else {
-                    "preferences-about-downloading-short"
-                };
-                draw_text(c.dc, c.fonts.body, st_rc, text(st_key), DISABLED, DT_CENTER);
+                draw_text(c.dc, c.fonts.mono_sm, bar.title, &title, SIGNAL, DT_LEFT);
+                draw_text(c.dc, c.fonts.body, bar.status, status, DISABLED, DT_CENTER);
             }
             UpdateUi::Failed(err) => {
                 let msg = format1("preferences-about-update-failed", "error", err);

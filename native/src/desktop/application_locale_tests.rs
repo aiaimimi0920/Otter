@@ -206,7 +206,8 @@ fn preferences_shutdown_settles_unpolled_success_and_conflict_without_replaying_
             let mut desired = app.snapshot_preferences_draft().unwrap();
             desired.runtime_prefs.auto_update = !desired.runtime_prefs.auto_update;
             desired.watermark.enabled = true;
-            desired.storage_clears.history = true;
+            app.capture_history.view.borrow_mut().clear_screenshots();
+            let cleared_revision = app.capture_history.view.borrow().revision;
             app.frozen_library.borrow_mut().configure_recycle =
                 Some(app.documents[0].state.unit_id.clone());
             if conflict {
@@ -219,7 +220,8 @@ fn preferences_shutdown_settles_unpolled_success_and_conflict_without_replaying_
             assert_ne!(written, original);
             app.shutdown();
             assert!(app.locale.preferences.is_none() && app.locale.job.is_none());
-            assert_eq!(app.capture_history.view.borrow().cleared, !conflict);
+            assert!(app.capture_history.view.borrow().cleared);
+            assert_eq!(app.capture_history.view.borrow().revision, cleared_revision);
             if conflict {
                 assert!(app.error.is_some());
                 assert_eq!(fs::read(&fixture.0).unwrap(), b"external");
@@ -274,7 +276,7 @@ fn theme_only_save_reopens_and_preserves_unknown_settings() {
 }
 
 #[test]
-fn preferences_transaction_revalidates_busy_owner_rolls_back_conflict_and_defers_clears() {
+fn preferences_transaction_revalidates_busy_owner_rolls_back_conflict_and_leaves_history_alone() {
     unsafe {
         let _apartment = crate::desktop::Apartment::new().unwrap();
         let fixture = Fixture::new(None);
@@ -291,7 +293,6 @@ fn preferences_transaction_revalidates_busy_owner_rolls_back_conflict_and_defers
         desired.general.language = DisplayLanguage::English;
         desired.watermark.enabled = !original.watermark.enabled;
         desired.general.theme = neuro_mini_ui::theme::Preference::Light;
-        desired.storage_clears.history = true;
         queue(&app);
         assert_eq!(
             app.edit_preferences_with(|app, _, _, _, _| {
@@ -336,7 +337,7 @@ fn preferences_transaction_revalidates_busy_owner_rolls_back_conflict_and_defers
             .unwrap();
         assert!(!app.capture_history.view.borrow().cleared);
         finish(&mut app);
-        assert!(app.capture_history.view.borrow().cleared);
+        assert!(!app.capture_history.view.borrow().cleared);
         let disk = Source::new(target.0.clone(), fs::read(&target.0).unwrap()).unwrap();
         assert_eq!(
             disk.document().display_language().unwrap(),

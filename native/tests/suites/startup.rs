@@ -154,7 +154,7 @@ fn hidden_window_applies_explicit_settings_renders_and_destroys() {
     ));
     assert!(stdout.contains("native-import-rollback-smoke: staged-host-released=true staged-panel-released=true collection-unchanged=true"));
     assert!(stdout.contains("native-shared-modal-smoke: capture-blocked=true local-independent=true released=true desktop-access=false"));
-    assert!(stdout.contains("native-shared-capture-smoke: windows=4 unique=true hidden-preserved=true shared-gate=true desktop-access=false"));
+    assert!(stdout.contains("native-shared-capture-smoke: windows=2 unique=true hidden-preserved=true shared-gate=true desktop-access=false"));
     assert!(stdout.contains("native-application-hotkey-smoke: shared-menu=true coalesced=true cross-window=true failure-preserved=true system-registration=false"));
     assert!(stdout.contains("native-application-hotkey-secondary-smoke: live=true long=true unique-owner=true cleanup=true system-registration=false"));
     assert!(stdout.contains("native-restored-hotkey-transfer-smoke: live=true long=true rollback=true unique-owner=true system-registration=false"));
@@ -191,12 +191,7 @@ fn wic_image_upload_survives_two_paints() {
         .contains("native-drop-smoke: shell=true worker=true timer=true source-preserved=true"));
     assert!(stdout.contains("native-capture-input-smoke: cancel=true failure=true stale=true timer=true desktop-access=false"));
     assert!(stdout.contains("native-rebuild-smoke: paints=2"));
-    assert!(stdout.contains("native-tool-panel-smoke: controls=19 click=true command=true"));
-    assert!(stdout.contains("native-effect-controls-smoke: high-bits=true tool-gates=true"));
-    assert!(stdout.contains(
-        "native-panel-scroll-smoke: horizontal=true vertical=true reveal=true restored=true"
-    ));
-    assert!(stdout.contains("native-icon-smoke: host=true panel=true embedded=true"));
+    assert!(stdout.contains("native-icon-smoke: host=true panel=false embedded=true"));
     assert!(stdout
         .contains("native-multi-host-smoke: independent=true close-one=true remaining-paint=true"));
     assert!(stdout.contains("native-multi-host-exit-smoke: last-window=true"));
@@ -229,7 +224,7 @@ fn wic_image_upload_survives_two_paints() {
     ));
     assert!(stdout.contains("native-import-rollback-smoke: staged-host-released=true staged-panel-released=true collection-unchanged=true"));
     assert!(stdout.contains("native-shared-modal-smoke: capture-blocked=true local-independent=true released=true desktop-access=false"));
-    assert!(stdout.contains("native-shared-capture-smoke: windows=4 unique=true hidden-preserved=true shared-gate=true desktop-access=false"));
+    assert!(stdout.contains("native-shared-capture-smoke: windows=2 unique=true hidden-preserved=true shared-gate=true desktop-access=false"));
     assert!(stdout.contains("native-application-hotkey-smoke: shared-menu=true coalesced=true cross-window=true failure-preserved=true system-registration=false"));
     assert!(stdout.contains("native-application-hotkey-secondary-smoke: live=true long=true unique-owner=true cleanup=true system-registration=false"));
     assert!(stdout.contains("native-restored-hotkey-transfer-smoke: live=true long=true rollback=true unique-owner=true system-registration=false"));
@@ -238,16 +233,7 @@ fn wic_image_upload_survives_two_paints() {
         stdout.contains("native-document-owner-smoke: relocated=true state-stable=true icons=true")
     );
     assert!(stdout.contains(
-        "native-capture-protection-smoke: host=true panel=true reset=true desktop-access=false"
-    ));
-    assert!(stdout.contains(
-        "native-tool-panel-availability-smoke: disabled=true queued-rejected=true recovered=true"
-    ));
-    assert!(stdout.contains(
-        "native-tool-properties-smoke: controls=16 width=true opacity=true fill=true labels=true"
-    ));
-    assert!(stdout.contains(
-        "native-tool-panel-refresh-smoke: unchanged-timers=8 refreshed-after-change=true"
+        "native-capture-protection-smoke: host=true panel=false reset=true desktop-access=false"
     ));
     assert!(stdout.contains("native-marquee-smoke: pointer=true shift=true capture=true escape=true wheel=true undo=true"));
     assert!(stdout.contains("native-cancel-smoke: escape=true ctrl-escape=true"));
@@ -336,7 +322,7 @@ fn transparent_pin_creates_compositor_and_rebuilds_device_resources() {
     ));
     assert!(stdout.contains("native-import-rollback-smoke: staged-host-released=true staged-panel-released=true collection-unchanged=true"));
     assert!(stdout.contains("native-shared-modal-smoke: capture-blocked=true local-independent=true released=true desktop-access=false"));
-    assert!(stdout.contains("native-shared-capture-smoke: windows=4 unique=true hidden-preserved=true shared-gate=true desktop-access=false"));
+    assert!(stdout.contains("native-shared-capture-smoke: windows=2 unique=true hidden-preserved=true shared-gate=true desktop-access=false"));
     assert!(stdout.contains("native-application-hotkey-smoke: shared-menu=true coalesced=true cross-window=true failure-preserved=true system-registration=false"));
     assert!(stdout.contains("native-application-hotkey-secondary-smoke: live=true long=true unique-owner=true cleanup=true system-registration=false"));
     assert!(stdout.contains("native-restored-hotkey-transfer-smoke: live=true long=true rollback=true unique-owner=true system-registration=false"));

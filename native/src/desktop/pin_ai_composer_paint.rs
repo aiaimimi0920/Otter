@@ -1,6 +1,6 @@
 //! AI composer chrome and compact neuro-mini menus.
 use super::super::{
-    layout::{compute_composer_layout, preset_label, ComposerHit},
+    layout::{compute_composer_layout, ComposerHit, ComposerLayout},
     ComposerRoute,
 };
 use crate::desktop::chrome_skin as skin;
@@ -8,11 +8,18 @@ use crate::{
     ai_flow_contract::PresetFlow,
     desktop::{
         button_visual_scheme::d2d_color,
-        pin_ai_spatial::target::dip_px,
-        pin_layer_tree_paint::{gdi_rgb, with_d2d},
+        pin_ai_spatial::{
+            panel_paint::{chrome, icons},
+            target::dip_px,
+        },
+        pin_layer_tree_paint::gdi_rgb,
     },
     ui_text,
 };
+use neuro_mini_ui::theme::Face;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
+#[path = "pin_ai_composer_pixels_tests.rs"]
+mod tests;
 use windows::Win32::{
     Foundation::*,
     Graphics::{Direct2D::Common::*, Direct2D::*, Gdi::*},
@@ -51,343 +58,196 @@ pub(super) unsafe fn draw_txt(
     );
 }
 
+unsafe fn paint_tools(
+    rt: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    lay: &ComposerLayout,
+    preset: PresetFlow,
+    hover: Option<ComposerHit>,
+    pressed: Option<ComposerHit>,
+    has_text: bool,
+    s: f32,
+) {
+    use icons::Glyph;
+    let flow = preset != PresetFlow::None;
+    for (part, rect, glyph, face) in [
+        (
+            ComposerHit::PlusMenu,
+            lay.plus_btn,
+            Glyph::Plus,
+            Face::Segment { selected: false },
+        ),
+        (
+            ComposerHit::FlowMenu,
+            lay.flow_btn,
+            Glyph::Preset,
+            Face::Segment { selected: flow },
+        ),
+        (
+            ComposerHit::Submit,
+            lay.submit_btn,
+            Glyph::Send,
+            Face::Primary,
+        ),
+    ] {
+        let ink = chrome::button(
+            rt,
+            brush,
+            rect,
+            face,
+            part.enabled(preset, has_text),
+            hover == Some(part),
+            pressed == Some(part),
+        );
+        icons::draw(rt, brush, glyph, rect, ink, s);
+    }
+    if let Some((pill, _, _)) = lay.stepper_box {
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rc(pill),
+            radiusX: 6.0 * s,
+            radiusY: 6.0 * s,
+        };
+        brush.SetColor(&d2d_color(skin::field(), 1.0));
+        rt.FillRoundedRectangle(&rr, brush);
+        brush.SetColor(&d2d_color(skin::edge(), 1.0));
+        rt.DrawRoundedRectangle(&rr, brush, s, None);
+    }
+}
+
 pub(super) unsafe fn paint_composer(hwnd: HWND, route: &ComposerRoute) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc = RECT::default();
     let _ = GetClientRect(hwnd, &mut rc);
-    let w = (rc.right - rc.left).max(1);
-    let h = (rc.bottom - rc.top).max(1);
     let dpi = GetDpiForWindow(hwnd).max(96);
     let s = dpi as f32 / 96.0;
-
     let preset = route.preset.get();
-    let refs = route.ref_labels.borrow().clone();
+    let refs = route.ref_labels.borrow();
     let lay = compute_composer_layout(&refs, preset, dpi);
     let hover = route.hover.get();
-    let hover_chip = route.hover_chip.get();
-    let has_text = route.has_text.get();
-
-    let mem = CreateCompatibleDC(Some(hdc));
-    let bmp = CreateCompatibleBitmap(hdc, w, h);
-    let old = SelectObject(mem, bmp.into());
-    SetDCBrushColor(mem, gdi_rgb(skin::panel()));
-    FillRect(mem, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
-
-    let _ = with_d2d(|rt| {
-        if rt.BindDC(mem, &rc).is_ok() {
-            rt.BeginDraw();
-            if let Ok(brush) = rt.CreateSolidColorBrush(&d2d_color(skin::accent(), 1.0), None) {
-                let rad = 13.0 * s;
-                rt.DrawRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: D2D_RECT_F {
-                            left: 1.0,
-                            top: 1.0,
-                            right: w as f32 - 1.0,
-                            bottom: h as f32 - 1.0,
-                        },
-                        radiusX: rad,
-                        radiusY: rad,
-                    },
-                    &brush,
-                    1.5 * s,
-                    None,
-                );
-
-                for c in &lay.chips {
-                    let chip_hot = hover_chip == Some(c.index);
-                    let rr = D2D1_ROUNDED_RECT {
-                        rect: d2d_rc(c.chip),
-                        radiusX: 4.0 * s,
-                        radiusY: 4.0 * s,
-                    };
-                    brush.SetColor(&d2d_color(
-                        if chip_hot { skin::hot() } else { skin::low() },
-                        1.0,
-                    ));
-                    rt.FillRoundedRectangle(&rr, &brush);
-                    brush.SetColor(&d2d_color(
-                        if chip_hot {
-                            skin::accent()
-                        } else {
-                            skin::edge()
-                        },
-                        1.0,
-                    ));
-                    rt.DrawRoundedRectangle(&rr, &brush, 1.1 * s, None);
-                }
-
-                paint_plus_circle(
-                    rt,
-                    &brush,
-                    lay.plus_btn,
-                    hover == Some(ComposerHit::PlusMenu),
-                    s,
-                );
-
-                let flow_hot = hover == Some(ComposerHit::FlowMenu);
-                let flow_active = preset != PresetFlow::None;
-                let flow_rr = D2D1_ROUNDED_RECT {
-                    rect: d2d_rc(lay.flow_btn),
-                    radiusX: 12.0 * s,
-                    radiusY: 12.0 * s,
+    let hint = route.mask_hint.get();
+    let painted = chrome::frame(
+        hdc,
+        rc,
+        dpi,
+        |rt, brush| {
+            for c in &lay.chips {
+                let hot = route.hover_chip.get() == Some(c.index);
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: d2d_rc(c.chip),
+                    radiusX: 4.0 * s,
+                    radiusY: 4.0 * s,
                 };
-                let flow_bg = if flow_hot {
-                    skin::hot()
-                } else if flow_active {
-                    skin::down()
-                } else {
-                    skin::control()
-                };
-                brush.SetColor(&d2d_color(flow_bg, 1.0));
-                rt.FillRoundedRectangle(&flow_rr, &brush);
+                brush.SetColor(&d2d_color(if hot { skin::hot() } else { skin::low() }, 1.0));
+                rt.FillRoundedRectangle(&rr, brush);
                 brush.SetColor(&d2d_color(
-                    if flow_active {
-                        skin::accent()
-                    } else {
-                        skin::edge()
-                    },
+                    if hot { skin::accent() } else { skin::edge() },
                     1.0,
                 ));
-                rt.DrawRoundedRectangle(&flow_rr, &brush, 1.0 * s, None);
+                rt.DrawRoundedRectangle(&rr, brush, s, None);
+            }
+            paint_tools(
+                rt,
+                brush,
+                &lay,
+                preset,
+                hover,
+                route.pressed.get(),
+                route.has_text.get(),
+                s,
+            );
+        },
+        |mem| {
+            let font = route.font.get();
+            let mono = route.mono_font.get();
+            let old_font = SelectObject(mem, font.into());
 
-                if let Some((pill, _, _)) = lay.stepper_box {
-                    let st_rr = D2D1_ROUNDED_RECT {
-                        rect: d2d_rc(pill),
-                        radiusX: 12.0 * s,
-                        radiusY: 12.0 * s,
-                    };
-                    brush.SetColor(&d2d_color(skin::field(), 1.0));
-                    rt.FillRoundedRectangle(&st_rr, &brush);
-                    brush.SetColor(&d2d_color(skin::edge(), 1.0));
-                    rt.DrawRoundedRectangle(&st_rr, &brush, 1.0 * s, None);
-                }
-
-                paint_submit_circle(
-                    rt,
-                    &brush,
-                    lay.submit_btn,
-                    has_text,
-                    hover == Some(ComposerHit::Submit),
-                    s,
+            for (c, (uid, label)) in lay.chips.iter().zip(refs.iter()) {
+                let mut uid_rc = c.insert;
+                uid_rc.left += dip_px(5, dpi);
+                let uid_w = dip_px(40, dpi);
+                let uid_box = RECT {
+                    left: uid_rc.left,
+                    top: uid_rc.top,
+                    right: (uid_rc.left + uid_w).min(uid_rc.right),
+                    bottom: uid_rc.bottom,
+                };
+                let _ = SelectObject(mem, mono.into());
+                draw_txt(mem, uid, uid_box, skin::accent(), DT_LEFT);
+                let _ = SelectObject(mem, font.into());
+                let lbl_box = RECT {
+                    left: (uid_box.right + dip_px(2, dpi)).min(c.insert.right),
+                    top: c.insert.top,
+                    right: c.insert.right,
+                    bottom: c.insert.bottom,
+                };
+                draw_txt(
+                    mem,
+                    label,
+                    lbl_box,
+                    skin::muted(),
+                    DT_LEFT | DT_END_ELLIPSIS,
+                );
+                let rm_hot = hover == Some(ComposerHit::ChipRemove(c.index));
+                draw_txt(
+                    mem,
+                    "×",
+                    c.remove,
+                    if rm_hot { skin::text() } else { skin::dim() },
+                    DT_CENTER,
                 );
             }
-            let _ = rt.EndDraw(None, None);
-        }
-    });
 
-    SetBkMode(mem, TRANSPARENT);
-    let font = route.font.get();
-    let mono = route.mono_font.get();
-    let old_font = SelectObject(mem, font.into());
-
-    for (c, (uid, label)) in lay.chips.iter().zip(refs.iter()) {
-        let mut uid_rc = c.insert;
-        uid_rc.left += dip_px(5, dpi);
-        let uid_w = dip_px(40, dpi);
-        let uid_box = RECT {
-            left: uid_rc.left,
-            top: uid_rc.top,
-            right: (uid_rc.left + uid_w).min(uid_rc.right),
-            bottom: uid_rc.bottom,
-        };
-        let _ = SelectObject(mem, mono.into());
-        draw_txt(mem, uid, uid_box, skin::accent(), DT_LEFT);
-        let _ = SelectObject(mem, font.into());
-        let lbl_box = RECT {
-            left: (uid_box.right + dip_px(2, dpi)).min(c.insert.right),
-            top: c.insert.top,
-            right: c.insert.right,
-            bottom: c.insert.bottom,
-        };
-        draw_txt(
-            mem,
-            label,
-            lbl_box,
-            skin::muted(),
-            DT_LEFT | DT_END_ELLIPSIS,
-        );
-        let rm_hot = hover == Some(ComposerHit::ChipRemove(c.index));
-        draw_txt(
-            mem,
-            "×",
-            c.remove,
-            if rm_hot { skin::text() } else { skin::dim() },
-            DT_CENTER,
-        );
-    }
-
-    let mut fb = lay.flow_btn;
-    fb.left += dip_px(7, dpi);
-    fb.right -= dip_px(6, dpi);
-    let flow_txt = format!("◈ {} ▾", preset_label(preset));
-    draw_txt(
-        mem,
-        &flow_txt,
-        fb,
-        if preset != PresetFlow::None {
-            skin::accent()
-        } else {
-            skin::text()
+            if let (Some((pill, minus, plus)), PresetFlow::SplitLayers { count }) =
+                (lay.stepper_box, preset)
+            {
+                let m_fg = if count <= 2 {
+                    skin::disabled()
+                } else if hover == Some(ComposerHit::LayerMinus) {
+                    skin::text()
+                } else {
+                    skin::muted()
+                };
+                let p_fg = if count >= 6 {
+                    skin::disabled()
+                } else if hover == Some(ComposerHit::LayerPlus) {
+                    skin::text()
+                } else {
+                    skin::muted()
+                };
+                draw_txt(mem, "−", minus, m_fg, DT_CENTER);
+                draw_txt(mem, "+", plus, p_fg, DT_CENTER);
+                let mid = RECT {
+                    left: minus.right,
+                    top: pill.top,
+                    right: plus.left,
+                    bottom: pill.bottom,
+                };
+                let cnt_txt = ui_text::format1("pin-ai-layer-count", "count", u64::from(count));
+                draw_txt(mem, &cnt_txt, mid, skin::accent(), DT_CENTER);
+            }
+            if hint {
+                let rc = RECT {
+                    left: lay
+                        .stepper_box
+                        .map_or(lay.flow_btn.right, |(pill, _, _)| pill.right)
+                        + dip_px(2, dpi),
+                    right: lay.submit_btn.left - dip_px(2, dpi),
+                    ..lay.submit_btn
+                };
+                draw_txt(
+                    mem,
+                    ui_text::text("pin-ai-mask-send"),
+                    rc,
+                    skin::muted(),
+                    DT_CENTER,
+                );
+            }
+            let _ = SelectObject(mem, old_font);
         },
-        DT_CENTER | DT_END_ELLIPSIS,
     );
-
-    if let (Some((pill, minus, plus)), PresetFlow::SplitLayers { count }) =
-        (lay.stepper_box, preset)
-    {
-        let m_fg = if hover == Some(ComposerHit::LayerMinus) {
-            skin::text()
-        } else {
-            skin::muted()
-        };
-        let p_fg = if hover == Some(ComposerHit::LayerPlus) {
-            skin::text()
-        } else {
-            skin::muted()
-        };
-        draw_txt(mem, "−", minus, m_fg, DT_CENTER);
-        draw_txt(mem, "+", plus, p_fg, DT_CENTER);
-        let mid = RECT {
-            left: minus.right,
-            top: pill.top,
-            right: plus.left,
-            bottom: pill.bottom,
-        };
-        let cnt_txt = ui_text::format1("pin-ai-layer-count", "count", u64::from(count));
-        draw_txt(mem, &cnt_txt, mid, skin::accent(), DT_CENTER);
-    }
-    let hint = route.mask_hint.get();
-    if hint {
-        let rc = RECT {
-            left: lay
-                .stepper_box
-                .map_or(lay.flow_btn.right, |(pill, _, _)| pill.right)
-                + dip_px(2, dpi),
-            right: lay.submit_btn.left - dip_px(2, dpi),
-            ..lay.submit_btn
-        };
-        draw_txt(
-            mem,
-            ui_text::text("pin-ai-mask-send"),
-            rc,
-            skin::muted(),
-            DT_CENTER,
-        );
-    }
-    let _ = SelectObject(mem, old_font);
-    let painted = BitBlt(hdc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY).is_ok();
-    route.mask_hint_drawn.set(painted && hint);
-    let _ = SelectObject(mem, old);
-    let _ = DeleteObject(bmp.into());
-    let _ = DeleteDC(mem);
+    route.mask_hint_drawn.set(painted.is_ok() && hint);
     let _ = EndPaint(hwnd, &ps);
-}
-
-unsafe fn paint_plus_circle(
-    rt: &ID2D1RenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    rc: RECT,
-    hot: bool,
-    s: f32,
-) {
-    let cx = (rc.left + rc.right) as f32 * 0.5;
-    let cy = (rc.top + rc.bottom) as f32 * 0.5;
-    let cr = (rc.right - rc.left) as f32 * 0.5;
-    let el = D2D1_ELLIPSE {
-        point: D2D_POINT_2F { x: cx, y: cy },
-        radiusX: cr,
-        radiusY: cr,
-    };
-    brush.SetColor(&d2d_color(
-        if hot { skin::hot() } else { skin::control() },
-        1.0,
-    ));
-    rt.FillEllipse(&el, brush);
-    brush.SetColor(&d2d_color(skin::edge(), 1.0));
-    rt.DrawEllipse(&el, brush, 1.0 * s, None);
-    brush.SetColor(&d2d_color(skin::text(), 1.0));
-    let arm = 4.2 * s;
-    rt.DrawLine(
-        D2D_POINT_2F { x: cx - arm, y: cy },
-        D2D_POINT_2F { x: cx + arm, y: cy },
-        brush,
-        1.6 * s,
-        None,
-    );
-    rt.DrawLine(
-        D2D_POINT_2F { x: cx, y: cy - arm },
-        D2D_POINT_2F { x: cx, y: cy + arm },
-        brush,
-        1.6 * s,
-        None,
-    );
-}
-
-unsafe fn paint_submit_circle(
-    rt: &ID2D1RenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    rc: RECT,
-    has_text: bool,
-    hot: bool,
-    s: f32,
-) {
-    let cx = (rc.left + rc.right) as f32 * 0.5;
-    let cy = (rc.top + rc.bottom) as f32 * 0.5;
-    let cr = (rc.right - rc.left) as f32 * 0.5;
-    let bg = if !has_text {
-        skin::control()
-    } else if hot {
-        skin::accent()
-    } else {
-        skin::switch_on()
-    };
-    brush.SetColor(&d2d_color(bg, 1.0));
-    rt.FillEllipse(
-        &D2D1_ELLIPSE {
-            point: D2D_POINT_2F { x: cx, y: cy },
-            radiusX: cr,
-            radiusY: cr,
-        },
-        brush,
-    );
-    brush.SetColor(&d2d_color(
-        if has_text {
-            skin::thumb_on()
-        } else {
-            skin::disabled()
-        },
-        1.0,
-    ));
-    let aw = 4.5 * s;
-    rt.DrawLine(
-        D2D_POINT_2F { x: cx - aw, y: cy },
-        D2D_POINT_2F { x: cx + aw, y: cy },
-        brush,
-        1.8 * s,
-        None,
-    );
-    rt.DrawLine(
-        D2D_POINT_2F {
-            x: cx + 0.6 * s,
-            y: cy - 3.5 * s,
-        },
-        D2D_POINT_2F { x: cx + aw, y: cy },
-        brush,
-        1.8 * s,
-        None,
-    );
-    rt.DrawLine(
-        D2D_POINT_2F {
-            x: cx + 0.6 * s,
-            y: cy + 3.5 * s,
-        },
-        D2D_POINT_2F { x: cx + aw, y: cy },
-        brush,
-        1.8 * s,
-        None,
-    );
 }
 
 pub(super) unsafe fn show_menu(

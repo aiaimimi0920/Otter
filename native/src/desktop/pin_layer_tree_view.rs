@@ -24,6 +24,9 @@ use windows::{
 
 #[path = "pin_layer_tree_proc.rs"]
 mod proc;
+#[path = "pin_layer_tree_tips.rs"]
+mod tips;
+pub(in crate::desktop) use proc::rename::is_rename_edit;
 #[cfg(test)]
 pub(in crate::desktop) use proc::{
     dispatch_menu_command_for_test, menu_items_for_test, MENU_COPY_TO_PIN, MENU_DELETE_LAYERS,
@@ -52,6 +55,7 @@ struct TreeHost {
     tracking_leave: Cell<bool>,
     drag: RefCell<Option<DragGesture>>,
     snapshot: RefCell<Snapshot>,
+    tips: RefCell<Option<tips::Tips>>,
 }
 
 unsafe fn visible_bit(hwnd: HWND) -> bool {
@@ -99,6 +103,8 @@ pub(super) unsafe fn sync(root: HWND, owner: HWND, state: &State) -> Result<()> 
             w!("STATIC"),
             w!(""),
             WS_CHILD
+                | WS_TABSTOP
+                | WS_CLIPCHILDREN
                 | WS_CLIPSIBLINGS
                 | WINDOW_STYLE(windows::Win32::System::SystemServices::SS_NOTIFY.0),
             0,
@@ -119,12 +125,15 @@ pub(super) unsafe fn sync(root: HWND, owner: HWND, state: &State) -> Result<()> 
             scroll_drag: Cell::new(None),
             tracking_leave: Cell::new(false),
             drag: RefCell::new(None),
+            tips: RefCell::new(None),
             snapshot: RefCell::new(Snapshot {
                 rows: Vec::new(),
                 scroll: 0,
                 hover: None,
                 dragging: None,
                 drop_hint: None,
+                enabled: [false; 3],
+                pressed: None,
             }),
         });
         let raw = Rc::into_raw(host) as usize;
@@ -142,6 +151,7 @@ pub(super) unsafe fn sync(root: HWND, owner: HWND, state: &State) -> Result<()> 
         tree = created;
     }
 
+    let entering = !visible_bit(tree);
     let mut tab_wr = RECT::default();
     let mut vp_cr = RECT::default();
     GetWindowRect(tab_hwnd, &mut tab_wr)?;
@@ -194,10 +204,18 @@ pub(super) unsafe fn sync(root: HWND, owner: HWND, state: &State) -> Result<()> 
     if GetWindowSubclass(tree, Some(proc::tree_proc), TREE_SUBCLASS, Some(&mut ptr)).as_bool()
         && ptr != 0
     {
-        let host = &*(ptr as *const TreeHost);
+        Rc::increment_strong_count(ptr as *const TreeHost);
+        let hold = Rc::from_raw(ptr as *const TreeHost);
+        let host = &*hold;
         host.owner.set(owner);
         host.state_ptr.set(state as *const State);
         refresh_snapshot(tree, host, state, dpi);
+        tips::sync(root, tree, host, dpi)?;
+        // The enclosing tab transaction temporarily removes WS_VISIBLE from the
+        // ancestors via WM_SETREDRAW. Test the requested child visibility only.
+        if entering && visible_bit(tree) {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(tree));
+        }
     }
     Ok(())
 }
@@ -221,6 +239,11 @@ unsafe fn refresh_snapshot(hwnd: HWND, host: &TreeHost, state: &State, dpi: u32)
         return;
     }
     let rows = actions::capture_tree(state);
+    let enabled = if rows.is_empty() {
+        [false; 3]
+    } else {
+        actions::footer_enabled(state)
+    };
     let mut cr = RECT::default();
     let _ = GetClientRect(hwnd, &mut cr);
     let layout = paint::compute_layout(cr, dpi);
@@ -238,6 +261,8 @@ unsafe fn refresh_snapshot(hwnd: HWND, host: &TreeHost, state: &State, dpi: u32)
         hover: snap.hover,
         dragging: snap.dragging.clone(),
         drop_hint: snap.drop_hint,
+        enabled,
+        pressed: snap.pressed,
     };
     if *snap != next {
         *snap = next;
@@ -272,6 +297,11 @@ pub(in crate::desktop) unsafe fn tree_window(root: HWND) -> Option<HWND> {
 pub(super) unsafe fn escape(owner: HWND, state: &State) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
     if let Some(root) = super::pin_settings::window(state) {
+        if let Some(tree) = tree_window(root).filter(|&h| proc::rename::active(h)) {
+            proc::rename::dismiss(tree);
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(tree));
+            return true;
+        }
         if super::pin_node_inspector_view::escape(root) {
             return true;
         }

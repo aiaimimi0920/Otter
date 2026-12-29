@@ -34,7 +34,21 @@ pub(super) fn with_pixel_view(
     mirror: crate::editor::MirrorState,
     pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
 ) -> Vec<Field> {
-    let logical = |v: u32| (f64::from(v) * 96.0 / f64::from(dpi)).round() as i32;
+    let dimension = |id, label, name, pixels| {
+        // A proportional resize can leave the short side below the ordinary input floor.
+        let value = crate::desktop::pin_settings_geometry::logical(pixels, dpi).clamp(16, 8192);
+        Field {
+            id,
+            label: crate::ui_text::text(label),
+            icon: Some(icon(name)),
+            kind: Kind::Number {
+                value,
+                min: value.min(32),
+                max: 8192,
+                suffix: "",
+            },
+        }
+    };
     let action = |id, label, name| Field {
         id,
         label: crate::ui_text::text(label),
@@ -49,7 +63,7 @@ pub(super) fn with_pixel_view(
                 PIXEL_GRID => pixel_view.show_grid,
                 _ => false,
             },
-            width: 28,
+            width: 36,
         },
     };
     vec![
@@ -61,25 +75,8 @@ pub(super) fn with_pixel_view(
         action(FIT, "pin-fit-frame", "Fit"),
         action(PIXEL_CRISP, "pin-pixel-crisp", "PixelCrisp"),
         action(PIXEL_GRID, "pin-pixel-grid", "PixelGrid"),
-        Field {
-            id: WIDTH,
-            label: crate::ui_text::text("common-width"),
-            icon: Some(icon("Width")),
-            kind: Kind::Number {
-                value: logical(frame.width).clamp(32, 8192),
-                min: 32,
-                max: 8192,
-                suffix: "",
-            },
-        },
-        Field {
-            id: HEIGHT,
-            label: crate::ui_text::text("pin-proportional-height"),
-            icon: Some(icon("Height")),
-            kind: Kind::ReadOnly {
-                value: logical(frame.height).to_string(),
-            },
-        },
+        dimension(WIDTH, "common-width", "Width", frame.width),
+        dimension(HEIGHT, "pin-proportional-height", "Height", frame.height),
         Field {
             id: OPACITY,
             label: crate::ui_text::text("pin-opacity-percent"),
@@ -136,7 +133,7 @@ mod tests {
             Default::default(),
             Default::default(),
         );
-        for (id, unit) in [(WIDTH, ""), (OPACITY, "%"), (RADIUS, "")] {
+        for (id, unit) in [(WIDTH, ""), (HEIGHT, ""), (OPACITY, "%"), (RADIUS, "")] {
             let value = values.iter().find(|f| f.id == id).unwrap();
             assert!(matches!(value.kind, Kind::Number { suffix, .. } if suffix == unit));
         }
@@ -168,8 +165,18 @@ mod tests {
             ] {
                 let field = values.iter().find(|f| f.id == id).unwrap();
                 field.icon.as_ref().unwrap().validate().unwrap();
-                assert!(matches!(field.kind, Kind::Action { active, .. } if active == expected));
+                assert!(
+                    matches!(field.kind, Kind::Action { active, width: 36, .. } if active == expected)
+                );
             }
+            assert!(matches!(
+                values[9].kind,
+                Kind::Number {
+                    value: 20,
+                    min: 20,
+                    ..
+                }
+            ));
             assert_eq!(
                 values.iter().map(|f| f.id).collect::<Vec<_>>(),
                 [

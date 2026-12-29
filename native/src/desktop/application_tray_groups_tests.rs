@@ -64,6 +64,32 @@ fn tray_group_flyout_includes_ungrouped_applies_multi_selection_renames_and_dele
         let g1 = GroupFilterId::Group(g1_id.clone());
         let g2 = GroupFilterId::Group(g2_id.clone());
 
+        let mut session = GroupSession::default();
+        let original = app.workspace.group_stamp();
+        let GroupOutcome::Refresh { snapshot, .. } = session.step(
+            &mut app,
+            &flag,
+            Some(GroupAction::DeleteGroup(g1_id.clone())),
+        ) else {
+            panic!()
+        };
+        assert_eq!(snapshot.deleted.as_deref(), Some("设计参考"));
+        assert_eq!(snapshot.groups[0].count, 2);
+        assert!(snapshot
+            .pins
+            .iter()
+            .find(|p| p.unit_id == p1)
+            .unwrap()
+            .group_id
+            .is_none());
+        let GroupOutcome::Refresh { snapshot, .. } =
+            session.step(&mut app, &flag, Some(GroupAction::UndoDelete))
+        else {
+            panic!()
+        };
+        assert_eq!(snapshot.groups[1].id, g1);
+        session.finish(&mut app).unwrap();
+        assert!(original.matches(&app.workspace));
         // p1 hides first, but p2 cannot be hidden. Neither filter nor HWNDs may change.
         app.documents[2].state.file_dialog.set(true);
         app.apply_visible_groups(&[GroupFilterId::Ungrouped]);
@@ -197,14 +223,18 @@ fn tray_group_flyout_includes_ungrouped_applies_multi_selection_renames_and_dele
         assert_eq!(p3, app.documents[3].state.unit_id);
 
         // Deleting both custom groups keeps the flyout open on built-in "未分组" holding all 3 pins.
-        let _ = app.step_group_flyout(&flag, &mut thumbs, Some(GroupAction::DeleteGroup(g2_id)));
+        let mut staged = GroupSession::default();
+        let _ = staged.step(&mut app, &flag, Some(GroupAction::DeleteGroup(g2_id)));
+        assert_eq!(app.workspace.groups().len(), 2);
         let GroupOutcome::Refresh {
             snapshot: only_ungrouped,
             ..
-        } = app.step_group_flyout(&flag, &mut thumbs, Some(GroupAction::DeleteGroup(g1_id)))
+        } = staged.step(&mut app, &flag, Some(GroupAction::DeleteGroup(g1_id)))
         else {
             panic!("expected refresh with permanent ungrouped row");
         };
+        assert_eq!(app.workspace.groups().len(), 1);
+        staged.finish(&mut app).unwrap();
         assert!(app.workspace.groups().is_empty());
         assert_eq!(only_ungrouped.groups.len(), 1);
         assert_eq!(only_ungrouped.groups[0].id, GroupFilterId::Ungrouped);

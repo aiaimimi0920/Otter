@@ -146,6 +146,12 @@ impl Application {
                 .as_ref()
                 .filter(|owner| owner.stamp() == selection.stamp)
                 .ok_or_else(stale)?;
+            if automatic
+                && owner.authoritative().role() == crate::projection_edit::workspace::Role::Receiver
+                && !doc.state.wants_automatic_return()
+            {
+                return Ok(None);
+            }
             let snapshot = owner.capture(&doc.state.canvas.borrow().editor);
             if automatic && !crate::projection_delivery_runtime::edit::automatic(&snapshot) {
                 return Ok(None);

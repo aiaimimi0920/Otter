@@ -1,6 +1,5 @@
 //! Double-buffered Direct2D + ClearType recessed status wells (`StatusWell`) for the
-//! 125 DIP PinSettings sidebar: Loom connection lamp (`217`), delivery receipt (`229`),
-//! receive source ID (`219` in receive mode only), and receive policy label (`220`).
+//! 164 DIP PinSettings sidebar: connection and receipt (`217`), receive source ID (`219`).
 use super::d2d_color;
 use crate::desktop::{
     pin_layer_tree_paint::{gdi_rgb, with_d2d},
@@ -38,6 +37,14 @@ fn px(v: i32, dpi: u32) -> i32 {
 
 fn classify(field_id: u16, mask: usize) -> Option<WellStyle> {
     match field_id {
+        217 if mask & RECEIPT_PENDING != 0 => Some(WellStyle {
+            dot: Some(0xf59e0b),
+            dot_glow: true,
+            bg: WELL_BG,
+            border: 0x4a3516,
+            fg: 0xfde68a,
+            center: false,
+        }),
         217 => Some(match mask & LOOM_STATE_MASK {
             LOOM_CONNECTED => WellStyle {
                 dot: Some(0x22c55e),
@@ -64,26 +71,6 @@ fn classify(field_id: u16, mask: usize) -> Option<WellStyle> {
                 center: false,
             },
         }),
-        229 => Some(if mask & RECEIPT_PENDING != 0 {
-            WellStyle {
-                dot: Some(0xf59e0b),
-                dot_glow: true,
-                bg: WELL_BG,
-                border: 0x4a3516,
-                fg: 0xfde68a,
-                center: false,
-            }
-        } else {
-            WellStyle {
-                dot: Some(0x22c55e),
-                dot_glow: true,
-                bg: WELL_BG,
-                border: 0x1e3f2d,
-                fg: 0x86efac,
-                center: false,
-            }
-        }),
-        // Sender mode (`RECEIVE_MODE == 0`) uses field 219 as a pure 18 DIP icon; keep native icon draw.
         219 if mask & RECEIVE_MODE != 0 => Some(if mask & HAS_RECEIVE_SOURCE != 0 {
             WellStyle {
                 dot: Some(0x38bdf8),
@@ -102,14 +89,6 @@ fn classify(field_id: u16, mask: usize) -> Option<WellStyle> {
                 fg: 0x7c8796,
                 center: false,
             }
-        }),
-        220 => Some(WellStyle {
-            dot: None,
-            dot_glow: false,
-            bg: WELL_BG,
-            border: 0x1e2734,
-            fg: 0x8e979f,
-            center: true,
         }),
         _ => None,
     }

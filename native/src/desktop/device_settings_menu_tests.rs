@@ -22,7 +22,9 @@ fn settings_show_connection_projection_receive_and_flow_controls_without_startin
             (201, "pin-connect"),
             (202, "pin-send"),
             (203, "pin-receive"),
-            (204, "pin-flow"),
+            (212, "pin-flow-snapshot"),
+            (205, "pin-one-way"),
+            (206, "pin-two-way"),
         ] {
             let child = field(panel, id);
             assert!(IsWindowVisible(child).as_bool());
@@ -242,5 +244,102 @@ fn settings_cannot_execute_disabled_or_other_section_commands_and_policy_uses_or
             ))
         ));
         assert!(!f.state.file_dialog.get());
+    }
+}
+
+#[test]
+fn concurrent_conflict_and_retry_keep_both_share_actions_and_revalidate_resolution() {
+    use crate::projection_edit::{
+        self as edit, fixture,
+        journal::Context,
+        view::{Size, View},
+        workspace::{Role, Snapshot},
+    };
+    let origin = "https://loom.example";
+    unsafe {
+        let f = Fixture::new();
+        let s = &f.state;
+        let mut wire = fixture::document_value();
+        wire["objects"] = serde_json::json!({});
+        let document = edit::Document::parse(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        let view = View::from_document(&document, Size::new(32.0, 16.0).unwrap()).unwrap();
+        let context = Context::new(
+            serde_json::from_value(serde_json::json!("a".repeat(64))).unwrap(),
+            s.unit_id.as_str(),
+            origin,
+            "device-1",
+        )
+        .unwrap();
+        let snapshot = Snapshot::new(
+            context,
+            fixture::PROJECTION,
+            edit::Route::Shared,
+            Role::Receiver,
+            document,
+            &view,
+            Some(edit::Code::ObjectConflict),
+        )
+        .unwrap();
+        {
+            let mut canvas = s.canvas.borrow_mut();
+            let (editor, owner) = crate::desktop::projection_edit_workspace::Owner::restore(
+                snapshot,
+                std::mem::take(&mut canvas.editor),
+            )
+            .unwrap();
+            canvas.editor = editor;
+            *s.projection_edit.borrow_mut() = Some(owner);
+        }
+        s.authorization.borrow_mut().origin = Some(origin.into());
+        let panel = open(&f);
+        assert!(!IsWindowEnabled(field(panel, 225)).as_bool());
+        assert!(IsWindowEnabled(field(panel, 226)).as_bool());
+        let anchor = |id| {
+            let mut r = RECT::default();
+            GetWindowRect(field(panel, id), &mut r).unwrap();
+            r
+        };
+        let buttons = [222, 223].map(anchor);
+        {
+            let mut view = s.authorization.borrow_mut();
+            view.sender.retry = Some(s.unit_id.clone());
+            view.sender.cancelable = true;
+        }
+        settings::refresh(s);
+        for id in [221, 227, 228, 222, 223] {
+            assert!(IsWindowVisible(field(panel, id)).as_bool(), "hidden {id}");
+            assert!(IsWindowEnabled(field(panel, id)).as_bool(), "disabled {id}");
+        }
+        assert_eq!([222, 223].map(anchor), buttons);
+        SendMessageW(field(panel, 203), BM_CLICK, None, None);
+        dispatch(&f);
+        SendMessageW(field(panel, 206), BM_CLICK, None, None);
+        dispatch(&f);
+        assert!(s.wants_automatic_return());
+        assert_eq!(auth::editing::mode(s), edit::Mode::OneWay);
+        assert_eq!([222, 223].map(anchor), buttons);
+        assert!(s.authorization.borrow().request.is_none());
+        let choices = menus::items(Section::Conflict, s).unwrap();
+        assert_eq!(choices.len(), 2);
+        assert!(!find(&choices, auth::editing::KEEP_LOCAL).unwrap().enabled);
+        assert!(find(&choices, auth::editing::USE_REMOTE).unwrap().enabled);
+        for id in [auth::editing::KEEP_LOCAL, auth::editing::SUBMIT] {
+            menus::choose_with(f.owner.0, s, Section::Conflict, |_| Ok(Some(id))).unwrap();
+            assert!(s.authorization.borrow().request.is_none());
+        }
+        menus::choose_with(f.owner.0, s, Section::Conflict, |_| {
+            s.authorization.borrow_mut().origin = Some("https://other.example".into());
+            Ok(Some(auth::editing::USE_REMOTE))
+        })
+        .unwrap();
+        assert!(s.authorization.borrow().request.is_none());
+        s.authorization.borrow_mut().origin = Some(origin.into());
+        menus::choose_with(f.owner.0, s, Section::Conflict, |_| {
+            Ok(Some(auth::editing::USE_REMOTE))
+        })
+        .unwrap();
+        assert!(
+            matches!(s.authorization.borrow_mut().request.take(), Some(Request::ResolveProjectionEdit(selection, false)) if selection.unit == s.unit_id)
+        );
     }
 }

@@ -61,6 +61,9 @@ impl Job {
         })
         .map(|job| job.map(Self))
     }
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.0.deadline()
+    }
     pub fn poll(&mut self) -> Option<Index> {
         Some(
             self.0

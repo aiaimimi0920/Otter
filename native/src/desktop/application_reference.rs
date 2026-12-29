@@ -64,7 +64,21 @@ impl Application {
         &mut self,
         choice: crate::desktop::frozen_library_ui::Choice,
     ) -> Result<()> {
-        if !choice.remove
+        self.request_frozen_remove_many(vec![choice])
+    }
+    pub(in crate::desktop::application) unsafe fn request_frozen_remove_many(
+        &mut self,
+        choices: Vec<crate::desktop::frozen_library_ui::Choice>,
+    ) -> Result<()> {
+        let Some(choice) = choices.first() else {
+            return Err(E_INVALIDARG.into());
+        };
+        if choices.len() > crate::desktop::open_job::MAX_BATCH
+            || choices.iter().any(|row| {
+                !row.remove
+                    || std::mem::discriminant(&row.kind) != std::mem::discriminant(&choice.kind)
+                    || !row.source.same_storage(&choice.source)
+            })
             || self.save_job.is_some()
             || self.restore_job.is_some()
             || self.exit_requested.get()
@@ -80,9 +94,9 @@ impl Application {
         }
         let receipt = self.capture_session_receipt()?;
         let job = save_snapshot::job::Job::start_library_remove(
-            choice.source,
+            choice.source.clone(),
             choice.kind,
-            choice.entry_id,
+            choices.into_iter().map(|row| row.entry_id).collect(),
             self.execution_wake.callback(),
         )
         .map_err(|error| Error::new(E_FAIL, format!("Cannot start frozen removal: {error}")))?;
@@ -210,7 +224,8 @@ impl Application {
         &mut self,
         visible: bool,
     ) -> Result<()> {
-        if self.modals.blocked() {
+        // Preferences must see the result of its own library transaction, even if its HWND closed.
+        if self.modals.blocked() || self.clearing_preferences_library() {
             return Ok(());
         }
         let result = self

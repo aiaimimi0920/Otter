@@ -89,13 +89,13 @@ impl Application {
             .add_units([document.state.unit_id.clone()])
             .map_err(|error| Error::new(E_FAIL, format!("Cannot append identity: {error:?}")))?;
         let hwnd = document.window.0;
-        let panel = document.panel.0;
-        let pinned = document.state.canvas.borrow().pinned;
+        self.capture_windows
+            .borrow_mut()
+            .extend(document.capture_handles());
         self.documents.push(document);
         if let Some(doc) = self.documents.last() {
             crate::desktop::spotlight_blur_input::ensure_hydrated(doc.window.0, &doc.state);
         }
-        self.capture_windows.borrow_mut().extend([hwnd, panel]);
         let record = self.restored_session.as_mut().unwrap();
         record.edit_original(append.retained.into());
         record
@@ -108,9 +108,6 @@ impl Application {
         self.display_cache.borrow_mut().take();
         if visible {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            if !pinned {
-                let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
-            }
         }
         Ok(())
     }

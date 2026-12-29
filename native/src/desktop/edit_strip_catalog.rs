@@ -49,9 +49,11 @@ pub(in crate::desktop) fn items() -> Vec<Item> {
         button(EFFECT, "edit-mosaic", 0x4d, true),
         button(0x57, "edit-eraser", 0x57, true),
         button(CROP, "edit-crop", CROP as usize, true),
-        Item::Divider,
     ];
-    items.extend((0x6300..0x6308).map(Item::Slot));
+    // A static Divider would keep its 8 DIP even after all slots disappear.
+    // The first visible extension carries the separator in its own leading inset.
+    let first = crate::desktop::edit_extension_toolbar::FIRST;
+    items.extend((first..first + 8).map(Item::Slot));
     items
 }
 pub(in crate::desktop) fn choices(id: u16) -> &'static [usize] {

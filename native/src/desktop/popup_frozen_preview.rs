@@ -11,6 +11,37 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+pub(in crate::desktop) type Cards = Vec<(usize, Thumbnail)>;
+
+/// Filtered viewports can contain widely separated indices. Never decode the
+/// intervening entries or follow external resource paths to paint a thumbnail.
+pub(in crate::desktop) fn cards(
+    source: &Source,
+    kind: Kind,
+    ids: Vec<usize>,
+    stop: &AtomicBool,
+) -> Cards {
+    let mut out = Vec::new();
+    if let Ok(data) = session_library::decode(source, kind) {
+        for i in ids {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            let Some(e) = data.entries().get(i) else {
+                continue;
+            };
+            if let Some(t) = [e.window.preview_src.as_deref(), e.window.src.as_deref()]
+                .into_iter()
+                .flatten()
+                .find_map(|uri| image(uri, stop))
+            {
+                out.push((i, t));
+            }
+        }
+    }
+    out
+}
+
 pub(super) struct Images {
     library: usize,
     range: Range<usize>,

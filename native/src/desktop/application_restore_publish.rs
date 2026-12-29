@@ -67,7 +67,7 @@ impl Application {
             .try_reserve_exact(batch.documents.len() * 2)
             .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot prepare restored capture registry"))?;
         for doc in &batch.documents {
-            capture_windows.extend([doc.window.0, doc.panel.0]);
+            capture_windows.extend(doc.capture_handles());
             if visible {
                 doc.observe_priority()?;
             }

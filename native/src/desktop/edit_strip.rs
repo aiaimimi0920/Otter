@@ -8,6 +8,8 @@ use windows::{
 };
 #[path = "edit_strip_catalog.rs"]
 pub(in crate::desktop) mod catalog;
+#[path = "edit_strip_divider.rs"]
+mod divider;
 #[path = "edit_strip_icons.rs"]
 pub(in crate::desktop) mod icons;
 #[path = "edit_strip_menus.rs"]
@@ -61,6 +63,7 @@ pub(super) unsafe fn create(owner: HWND, state: &State, visible: bool) -> Result
     )?);
     detach_ime(panel.0);
     crate::desktop::button_visual_scheme::attach_toolbar(panel.0)?;
+    divider::attach(panel.0)?;
     crate::desktop::pin_click_through::panels::bind(panel.0, owner, state, true)?;
     state.tool_panel.set(panel.0);
     place(owner, state, None)?;
@@ -314,10 +317,6 @@ pub(super) unsafe fn refresh(state: &State) {
             eprintln!("native-edit-strip-refresh: {error}");
         }
     }
-    state.tool_panel_tool.set(Some(tool));
-    state
-        .tool_panel_style
-        .set(Some(state.canvas.borrow().editor.style()));
     super::super::edit_properties::refresh(state);
     if let Err(error) = super::super::edit_extension_toolbar::refresh(state) {
         eprintln!("native-extension-toolbar-refresh: {error}");

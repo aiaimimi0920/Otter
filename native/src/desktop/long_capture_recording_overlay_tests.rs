@@ -68,7 +68,32 @@ fn slider_resizes_preview_to_original_pixels_without_moving_capture() {
                 Some(LPARAM(((y << 16) | x) as isize)),
             );
         };
+        let toolbar_span = || {
+            let mut first = RECT::default();
+            let mut last = RECT::default();
+            GetWindowRect(GetDlgItem(Some(hwnd), 1).unwrap(), &mut first).unwrap();
+            GetWindowRect(GetDlgItem(Some(hwnd), 2).unwrap(), &mut last).unwrap();
+            (first.left, last.right)
+        };
+        let start_span = toolbar_span();
+        slider(WM_LBUTTONDOWN, 92);
+        assert!(GetCapture().is_invalid() && nav.zoom.projection().is_none());
+        slider(WM_LBUTTONDOWN, 77);
+        assert!(GetCapture().is_invalid());
+        let first = nav.zoom.projection().unwrap().percent;
+        assert!((1..100).contains(&first));
+        dialog::tests::settle(hwnd, &input);
+        slider(WM_LBUTTONDOWN, 77);
+        assert_eq!(nav.zoom.projection().unwrap().percent, first + 5);
+        dialog::tests::settle(hwnd, &input);
         slider(WM_LBUTTONDOWN, 5);
+        assert_eq!(nav.zoom.projection().unwrap().percent, first);
+        dialog::tests::settle(hwnd, &input);
+        slider(WM_LBUTTONDOWN, 5);
+        dialog::tests::settle(hwnd, &input);
+        assert!(nav.zoom.projection().is_none());
+        assert_eq!(bounds(), initial);
+        slider(WM_LBUTTONDOWN, 12);
         assert_eq!(GetCapture(), hwnd);
         slider(WM_MOUSEMOVE, 40);
         assert!((1..100).contains(&nav.zoom.projection().unwrap().percent));
@@ -78,6 +103,7 @@ fn slider_resizes_preview_to_original_pixels_without_moving_capture() {
         assert!(GetCapture().is_invalid());
         let expanded = bounds();
         assert!(expanded.right - expanded.left > initial.right - initial.left);
+        assert_eq!(toolbar_span(), start_span);
         assert_eq!(nav.zoom.projection().unwrap().percent, 100);
         dialog::tests::settle(hwnd, &input);
         assert_eq!(bounds(), expanded);
@@ -95,7 +121,7 @@ fn slider_resizes_preview_to_original_pixels_without_moving_capture() {
             }),
             hwnd
         );
-        slider(WM_LBUTTONDOWN, 76);
+        slider(WM_LBUTTONDOWN, 70);
         slider(WM_MOUSEMOVE, 5);
         SendMessageW(hwnd, WM_CANCELMODE, None, None);
         assert!(GetCapture().is_invalid());

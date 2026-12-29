@@ -89,6 +89,15 @@ fn snapshot_is_per_pin_and_switching_mode_sends_nothing() {
         assert!(f.state.authorization.borrow().request.is_none());
         let other = Fixture::new();
         assert!(!settings::snapshot_mode(&other.state));
+        for id in [203, 206, 202] {
+            SendMessageW(field(panel, id), BM_CLICK, None, None);
+            dispatch(&f);
+        }
+        assert!(settings::snapshot_mode(&f.state));
+        assert!(f.state.wants_automatic_return());
+        assert!(!other.state.wants_automatic_return());
+        assert!(auth::editing::requested_mode(&f.state).is_none());
+        assert!(f.state.authorization.borrow().request.is_none());
         SendMessageW(field(panel, 205), BM_CLICK, None, None);
         dispatch(&f);
         assert!(!settings::snapshot_mode(&f.state));
@@ -145,7 +154,7 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
             let f = Fixture::new();
             let panel = open(&f);
             let width = field(panel, settings::WIDTH);
-            let controls: Vec<_> = [201, 202, 203, 204, 212, 205, 206, 217, 218, 219, 222, 223]
+            let controls: Vec<_> = [201, 202, 203, 212, 205, 206, 217, 218, 208, 209, 222, 223]
                 .into_iter()
                 .map(|id| (id, field(panel, id)))
                 .collect();
@@ -159,6 +168,8 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
                     (201, "pin-connect"),
                     (202, "pin-send"),
                     (203, "pin-receive"),
+                    (222, "pin-qr-out"),
+                    (223, "pin-link-out"),
                 ] {
                     let expected = ui_text::text(key);
                     assert_eq!(caption(field(panel, id)), expected);
@@ -172,9 +183,8 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
                     Some(ui_text::text("pin-disconnected"))
                 );
                 for ids in [
-                    &[204, 212, 205, 206][..],
-                    &[222, 223],
-                    &[219, 208, 209, 218],
+                    &[212, 205, 206, 222, 223][..],
+                    &[208, 209, 218],
                     &[217, 201],
                 ] {
                     let top = rect(field(panel, ids[0])).top;
@@ -192,6 +202,9 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
             }
             f.state.authorization.borrow_mut().request = Some(Request::ProjectionTargets);
             settings::refresh(&f.state);
+            let slots = [212, 205, 206, 222, 223].map(|id| rect(field(panel, id)));
+            let bottom = rect(field(panel, 218)).bottom;
+            let frame = rect(panel);
             for id in [203, 202, 203] {
                 SendMessageW(field(panel, id), BM_CLICK, None, None);
                 dispatch(&f);
@@ -200,13 +213,12 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
                     Some(Request::ProjectionTargets)
                 ));
                 assert_eq!(field(panel, settings::WIDTH), width);
+                assert_eq!(rect(panel), frame);
             }
             for row in [
                 &[217, 201][..],
                 &[202, 203],
-                &[204, 205, 206],
-                &[220, 207],
-                &[222, 223],
+                &[205, 206, 207, 222, 223],
                 &[219, 210, 211],
             ] {
                 let top = rect(field(panel, row[0])).top;
@@ -215,8 +227,28 @@ fn inline_tabs_keep_compact_rows_and_inflight_request_while_switching() {
                     assert_eq!(rect(field(panel, id)).top, top, "{language:?}: {row:?}");
                 }
             }
-            assert!(!IsWindowEnabled(field(panel, 205)).as_bool());
-            assert!(!IsWindowEnabled(field(panel, 206)).as_bool());
+            assert_eq!(
+                slots,
+                [205, 206, 207, 222, 223].map(|id| rect(field(panel, id)))
+            );
+            for (i, id) in [(3, 210), (4, 211)] {
+                let lower = rect(field(panel, id));
+                assert_eq!(
+                    (lower.left, lower.right, lower.bottom),
+                    (slots[i].left, slots[i].right, bottom)
+                );
+            }
+            for (id, key) in [
+                (205, "pin-receive-one-way"),
+                (206, "pin-receive-two-way"),
+                (207, "pin-policy-confirm"),
+                (222, "pin-qr-in"),
+                (223, "pin-link-in"),
+            ] {
+                assert_eq!(tooltip(panel, field(panel, id)), ui_text::text(key));
+            }
+            assert!(IsWindowEnabled(field(panel, 205)).as_bool());
+            assert!(IsWindowEnabled(field(panel, 206)).as_bool());
             assert!(!IsWindowEnabled(field(panel, 207)).as_bool());
             assert!(!IsWindowEnabled(field(panel, 210)).as_bool());
             assert!(!IsWindowEnabled(field(panel, 211)).as_bool());
@@ -241,7 +273,7 @@ fn viewport_status_tracks_loom_receipts_and_receiver_without_reflow() {
             settings::frame::status_mask(viewport)
         };
         let widths = || {
-            [219, 208, 209, 218, 222, 223].map(|id| {
+            [208, 209, 218, 222, 223].map(|id| {
                 let r = rect(field(panel, id));
                 r.right - r.left
             })
@@ -259,6 +291,12 @@ fn viewport_status_tracks_loom_receipts_and_receiver_without_reflow() {
         }
         assert_eq!(refresh_mask(), 2);
         let before = widths();
+        {
+            let mut view = s.authorization.borrow_mut();
+            view.editing.recovery = true;
+            view.sender.retry = Some(s.unit_id.clone());
+            view.sender.cancelable = true;
+        }
         let scope = "a".repeat(64);
         let unit = s.unit_id.as_str();
         let source = saved::source(unit, &scope);
@@ -277,9 +315,11 @@ fn viewport_status_tracks_loom_receipts_and_receiver_without_reflow() {
             s.authorization.borrow_mut().sender.bindings = vec![candidate.binding().clone()];
             assert_eq!(refresh_mask(), if linked { 2 } else { 6 });
             assert_eq!(widths(), before);
+            let value = settings::frame::status_well_value(viewport, 217).unwrap();
+            assert_eq!(value, format!("{}/1 · Test Loom", usize::from(linked)));
             let ids = [
                 91, 92, 93, 104, 105, 112, 113, 107, 106, 114, 115, 101, 102, 103, 108, 109, 110,
-                217, 201, 202, 203, 204, 212, 205, 206, 222, 223, 219, 208, 209, 218, 229,
+                217, 201, 224, 227, 228, 202, 203, 212, 205, 206, 222, 223, 208, 209, 218,
             ];
             assert_eq!(ids.len(), 32);
             for id in ids {

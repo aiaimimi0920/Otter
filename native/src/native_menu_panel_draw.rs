@@ -37,6 +37,9 @@ pub(super) unsafe fn paint(hwnd: HWND, data: &Data) {
             return Ok(());
         };
         paint_frame(frame.dc, bounds, data);
+        // Paint last: full-width highlights and scroll tracks reach the client edge.
+        SetDCBrushColor(frame.dc, COLORREF(skin::bgr(skin::edge())));
+        FrameRect(frame.dc, &bounds, HBRUSH(GetStockObject(DC_BRUSH).0));
         if !data.failed.get() {
             #[cfg(test)]
             super::PAINT_OBSERVER.with_borrow_mut(|observer| {
@@ -144,10 +147,19 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
                 }];
                 text(dc, &mut glyph, layout.mark, DT_CENTER | DT_NOPREFIX);
             }
+            let ink = SetTextColor(
+                dc,
+                COLORREF(skin::bgr(if row.enabled {
+                    skin::muted()
+                } else {
+                    skin::disabled()
+                })),
+            );
             text(dc, shortcut, layout.shortcut, DT_RIGHT | DT_NOPREFIX);
             if row.submenu {
                 text(dc, &mut ['›' as u16], layout.arrow, DT_CENTER | DT_NOPREFIX);
             }
+            SetTextColor(dc, ink);
             let mut label_rect = layout.label;
             if let Some(rgb) = row.accent.filter(|_| row.thumbnail.is_none()) {
                 let dot_d = font::scaled(7, data.dpi).clamp(5, 28);

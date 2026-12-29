@@ -1,5 +1,5 @@
 //! Per-row Direct2D capsule, Godot tree branch guides, drop-zone indicators, and ClearType title rendering.
-use super::{gdi_rgb, icons, icons::d2d_color, layout, px, skin, HitPart, Snapshot};
+use super::{gdi_rgb, icons, icons::d2d_color, layout, px, skin, HitPart, Snapshot, SIGNAL};
 use crate::editor::scene_tree::{DropZone, FlatSceneRow, SceneNodeId, SceneRowKind};
 use windows::Win32::{
     Foundation::RECT,
@@ -9,20 +9,20 @@ use windows::Win32::{
     },
 };
 
-fn selection_ink(_primary: bool) -> u32 {
-    if !_primary {
+fn selection_ink(primary: bool) -> u32 {
+    if !primary {
         return neuro_mini_ui::theme::Feedback::Info.ink(crate::desktop::strip_theme::current());
     }
-    skin::accent()
+    SIGNAL
 }
 
 fn selection_face(primary: bool, hovered: bool) -> (u32, u32) {
     use crate::desktop::{modal_shell::aa::mix, strip_theme};
     use neuro_mini_ui::theme::Feedback;
     if primary {
-        let state = skin::interaction(true, hovered, false);
-        let style = skin::command(skin::Command::Active, state, false);
-        (style.fill, style.ink)
+        // Both appearances use the same high-contrast active face. The Light
+        // theme's ordinary accent would be illegible on this dark background.
+        (0x232d21, SIGNAL)
     } else {
         // Additional selection is independent of link colors and drag targets.
         let theme = strip_theme::current();
@@ -110,7 +110,8 @@ pub(super) unsafe fn draw_row_d2d(
         brush.SetColor(&d2d_color(skin::edge(), 1.0));
         // A continuing sibling branch occupies its parent's disclosure column.
         let column = |depth| (layout::row_indent(rr.left, depth, dpi) + px(6, dpi)) as f32 + 0.5;
-        for depth in 1..row.depth.min(8) {
+        let visible_depth = row.depth.min(layout::GUIDE_DEPTH);
+        for depth in 1..visible_depth {
             if row.ancestor_pipes & (1 << depth) != 0 {
                 let x = column(depth - 1);
                 rt.DrawLine(
@@ -128,7 +129,7 @@ pub(super) unsafe fn draw_row_d2d(
                 );
             }
         }
-        let bx = column(row.depth - 1);
+        let bx = column(visible_depth - 1);
         let end_y = if row.is_last_sibling {
             cy
         } else {
@@ -209,8 +210,7 @@ pub(super) unsafe fn draw_row_d2d(
         brush,
         lock_cx,
         cy,
-        row.locked,
-        row_hovered,
+        row,
         snap.hover == Some(HitPart::Lock(idx)),
         s,
     );
@@ -255,17 +255,8 @@ pub(super) unsafe fn draw_row_text(
     bold_font: HFONT,
     dpi: u32,
 ) {
-    let indent_x = layout::row_indent(rr.left, row.depth, dpi);
-    let text_left = indent_x + px(27, dpi);
-    let link_pad = if row.link_color.is_some() {
-        px(14, dpi)
-    } else {
-        0
-    };
-    // The eye and hover-only lock occupy fixed columns even on unlocked rows.
-    let pad = if row.id == SceneNodeId::Root { 16 } else { 31 };
-    let right_limit = rr.right - px(pad, dpi) - link_pad;
-    if right_limit <= text_left {
+    let mut tr_rect = layout::label_rect(rr, row, dpi);
+    if tr_rect.right <= tr_rect.left {
         return;
     }
     let _ = SelectObject(
@@ -278,7 +269,9 @@ pub(super) unsafe fn draw_row_text(
         .into(),
     );
     let is_dragging = snap.dragging.as_ref() == Some(&row.id);
-    let hex = if !row.effective_visible || is_dragging {
+    let hex = if row.selected && row.primary_selected {
+        SIGNAL
+    } else if !row.effective_visible || is_dragging {
         skin::dim()
     } else if row.selected {
         selection_ink(row.primary_selected)
@@ -286,12 +279,6 @@ pub(super) unsafe fn draw_row_text(
         skin::text()
     };
     let _ = SetTextColor(hdc, gdi_rgb(hex));
-    let mut tr_rect = RECT {
-        left: text_left,
-        top: rr.top,
-        right: right_limit,
-        bottom: rr.bottom,
-    };
     let mut wide: Vec<u16> = if !row.expanded && row.has_children {
         format!("{} ({})", row.label, row.child_count)
             .encode_utf16()

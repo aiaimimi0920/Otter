@@ -268,7 +268,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     let forward_hud = !boolean_active
         || message == crate::desktop::capture_loupe_window::UPDATE
         || (message == WM_KEYDOWN
-            && matches!(wp.0, 0x5a | 0x57)
+            && matches!(wp.0, 0x5a | 0x57 | 0x09)
             && GetKeyState(VK_CONTROL.0 as i32) >= 0
             && GetKeyState(VK_MENU.0 as i32) >= 0);
     if forward_hud

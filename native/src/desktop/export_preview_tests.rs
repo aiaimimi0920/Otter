@@ -106,6 +106,7 @@ fn nested_preview_and_committed_png_use_the_same_dynamic_watermark_instant() {
     }));
     super::super::Choice {
         split: None,
+        replace: None,
         format: preview.desired,
         draft: preview.draft(),
         path: path.clone(),

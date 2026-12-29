@@ -83,6 +83,12 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
             send(WM_LBUTTONUP, 0, 0, 0);
             assert!(!enabled());
         }
+        command(26);
+        command(27);
+        assert_eq!(d.sheet.get().offset, [6, 6]);
+        command(26);
+        command(27);
+        assert_eq!(d.sheet.get().offset, [0, 0]);
         command(21);
         command(22);
         send(WM_LBUTTONDOWN, 1, 252, 148);
@@ -106,6 +112,9 @@ fn private_grid_resizes_drags_and_exports_only_committed_ranges() {
                 );
             };
             click(); // Table has no formula action.
+            command(20);
+            command(19);
+            assert_eq!(d.index.get(), 0);
             command(20);
             assert_eq!(d.sheet.get().range, None);
             SendMessageW(GetDlgItem(Some(h), 32).unwrap(), WM_MOUSEMOVE, None, None);

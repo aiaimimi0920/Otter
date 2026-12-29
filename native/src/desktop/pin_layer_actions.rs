@@ -8,7 +8,7 @@ use crate::{
         file_dialog, image::Image, modal_message, pin_egress_shortcuts as egress,
         pin_palette_source::Source,
     },
-    editor::{DocumentStamp, Editor, PreparedPinLayers as Prepared},
+    editor::{scene_tree::SceneNodeId, DocumentStamp, Editor, PreparedPinLayers as Prepared},
     loom_image_task::{Candidate, Kind},
     pixels::Pixels,
     ui_text::text as tr,
@@ -197,16 +197,36 @@ unsafe fn apply_preserving_annotations(
     app: &Application,
     hwnd: HWND,
     plan: Prepared,
+    before_blank: Option<(SceneNodeId, Vec<SceneNodeId>)>,
 ) -> Result<()> {
     let d = document(app, hwnd)?;
-    let plan = {
-        let c = d.state.canvas.borrow();
-        plan.preserving_annotations_from(&c.editor)
+    let stamp = {
+        let mut c = d.state.canvas.borrow_mut();
+        let editor = &mut c.editor;
+        // Sent messages can change only the selection while the worker runs;
+        // the document stamp guards content, not the user's newer focus.
+        let follow_blank = before_blank.is_some_and(|(primary, selection)| {
+            primary == editor.active_scene_node() && selection == editor.selected_scene_nodes()
+        });
+        let plan = plan.preserving_annotations_from(editor);
+        if !editor.commit_pin_layers(plan) {
+            return Err(stale());
+        }
+        if follow_blank {
+            if let Some(id) = editor.pin_layers().map(|stack| stack.selected) {
+                editor.select_scene_node(SceneNodeId::Layer(id));
+                // F2 needs a visible primary row even when the root was folded.
+                if editor
+                    .flatten_scene_rows("", "")
+                    .first()
+                    .is_some_and(|root| !root.expanded)
+                {
+                    editor.toggle_scene_expanded(&SceneNodeId::Root);
+                }
+            }
+        }
+        editor.document_stamp()
     };
-    if !d.state.canvas.borrow_mut().editor.commit_pin_layers(plan) {
-        return Err(stale());
-    }
-    let stamp = d.state.canvas.borrow().editor.document_stamp();
     crate::desktop::pin_settings::adopt_layer_document(&d.state, stamp);
     refresh(d);
     Ok(())
@@ -244,13 +264,20 @@ unsafe fn run_single_layer_edit(
 ) -> Result<()> {
     let d = document(app, hwnd)?;
     let frozen = Frozen::capture_layers_preserving_vectors(d)?;
+    let before_blank = matches!(edit, Edit::Blank).then(|| {
+        let c = d.state.canvas.borrow();
+        (
+            c.editor.active_scene_node(),
+            c.editor.selected_scene_nodes(),
+        )
+    });
     let plan = worker::run(d, move |stop| {
         let mut stack = frozen.stack;
         stack.selected = layer_id;
         let next = stack.edited(edit).map_err(failure)?;
         worker::compose(frozen.stamp, next, stop)
     })?;
-    apply_preserving_annotations(app, hwnd, plan)
+    apply_preserving_annotations(app, hwnd, plan, before_blank)
 }
 
 #[inline(never)]

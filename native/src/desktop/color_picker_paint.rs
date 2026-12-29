@@ -15,8 +15,10 @@ use windows::{
 };
 
 #[path = "color_picker_paint_controls.rs"]
-mod controls_paint;
-use crate::desktop::chrome_skin as skin;
+pub(super) mod controls_paint;
+#[path = "color_picker_frame.rs"]
+pub(super) mod frame;
+use crate::desktop::{chrome_skin as skin, render_frame};
 pub(super) use controls_paint::control;
 // A preferences picker borrows only the sheet's colors. Do not publish its draft
 // into the application: the nested pump can also paint unrelated windows.
@@ -98,7 +100,8 @@ pub(super) fn pack_rgba_over_checker(c: Rgba, x: i32, y: i32) -> u32 {
 }
 
 pub(super) struct Renderer {
-    pub _factory: ID2D1Factory,
+    factory: ID2D1Factory,
+    frame: std::cell::Cell<Option<(HWND, u32, u32)>>,
     pub target: ID2D1DCRenderTarget,
 }
 
@@ -109,14 +112,15 @@ impl Renderer {
             r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
             },
             dpiX: 96.0,
             dpiY: 96.0,
             ..Default::default()
         })?;
         Ok(Self {
-            _factory: factory,
+            factory,
+            frame: Default::default(),
             target,
         })
     }
@@ -154,47 +158,53 @@ impl Drop for Offscreen {
     }
 }
 
-pub(super) unsafe fn blit_gradient(
-    dc: HDC,
-    dest: RECT,
+/// Fill the exact path used by the outline. A rectangular GDI blit followed by
+/// a rounded outline leaves all four unpainted corners of the bitmap visible.
+unsafe fn gradient(
+    target: &ID2D1RenderTarget,
+    rr: &D2D1_ROUNDED_RECT,
     w: i32,
     h: i32,
     mut pixel: impl FnMut(i32, i32) -> u32,
 ) -> Result<()> {
     let buf: Vec<u32> = (0..h)
         .flat_map(|y| (0..w).map(move |x| (x, y)))
-        .map(|(x, y)| pixel(x, y))
+        .map(|(x, y)| 0xff000000 | pixel(x, y))
         .collect();
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
+    let bitmap = target.CreateBitmap(
+        D2D_SIZE_U {
+            width: w as u32,
+            height: h as u32,
         },
-        ..Default::default()
-    };
-    let ok = StretchDIBits(
-        dc,
-        dest.left,
-        dest.top,
-        dest.right - dest.left,
-        dest.bottom - dest.top,
-        0,
-        0,
-        w,
-        h,
         Some(buf.as_ptr().cast()),
-        &info,
-        DIB_RGB_COLORS,
-        SRCCOPY,
-    );
-    if ok == 0 || ok == GDI_ERROR {
-        return Err(Error::new(E_FAIL, "Color picker gradient blit failed"));
-    }
+        w as u32 * 4,
+        &D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        },
+    )?;
+    let mut transform = D2D1_LAYER_PARAMETERS::default().maskTransform;
+    transform.M11 = (rr.rect.right - rr.rect.left) / w as f32;
+    transform.M22 = (rr.rect.bottom - rr.rect.top) / h as f32;
+    transform.M31 = rr.rect.left;
+    transform.M32 = rr.rect.top;
+    let brush = target.CreateBitmapBrush(
+        &bitmap,
+        Some(&D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        }),
+        Some(&D2D1_BRUSH_PROPERTIES {
+            opacity: 1.0,
+            transform,
+        }),
+    )?;
+    target.FillRoundedRectangle(rr, &brush);
     Ok(())
 }
 
@@ -213,6 +223,7 @@ pub(super) unsafe fn draw_gdi_text(dc: HDC, font: HFONT, mut r: RECT, text: &str
 }
 
 pub(super) fn rrect(r: RECT, rad: f32) -> D2D1_ROUNDED_RECT {
+    let rad = rad.min((r.bottom - r.top - 1) as f32 * 0.5);
     D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
             left: r.left as f32 + 0.5,
@@ -226,84 +237,6 @@ pub(super) fn rrect(r: RECT, rad: f32) -> D2D1_ROUNDED_RECT {
 }
 
 pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
-    let chrome = d.chrome();
-    let lay: Layout = d.layout;
-    let (w, h) = (
-        lay.screen.right - lay.screen.left,
-        lay.screen.bottom - lay.screen.top,
-    );
-    let s = lay.dpi as f32 / 96.0;
-    let buf = Offscreen::new(dc, w, h)?;
-    let out = buf.dc;
-    let v = d.value.get();
-    let full = RECT {
-        left: 0,
-        top: 0,
-        right: w,
-        bottom: h,
-    };
-
-    d.renderer.target.BindDC(out, &full)?;
-    d.renderer.target.BeginDraw();
-    d.renderer.target.Clear(Some(&d2d_color(chrome.panel, 1.0)));
-    let brush = d
-        .renderer
-        .target
-        .CreateSolidColorBrush(&d2d_color(chrome.edge, 1.0), None)?;
-    let body_top = if lay.above { 0.5 * s } else { 6.0 * s };
-    let body_bot = if lay.above {
-        h as f32 - 6.0 * s
-    } else {
-        h as f32 - 0.5 * s
-    };
-    let shell_rr = D2D1_ROUNDED_RECT {
-        rect: D2D_RECT_F {
-            left: 0.5 * s,
-            top: body_top,
-            right: w as f32 - 0.5 * s,
-            bottom: body_bot,
-        },
-        radiusX: 8.0 * s,
-        radiusY: 8.0 * s,
-    };
-    d.renderer
-        .target
-        .DrawRoundedRectangle(&shell_rr, &brush, s, None);
-    let px_ptr = lay.pointer_x as f32;
-    let (tip_base_y, tip_apex_y) = if lay.above {
-        (body_bot, h as f32 - 0.5 * s)
-    } else {
-        (body_top, 0.5 * s)
-    };
-    brush.SetColor(&d2d_color(chrome.panel, 1.0));
-    d.renderer.target.DrawLine(
-        D2D_POINT_2F {
-            x: px_ptr - 4.5 * s,
-            y: tip_base_y,
-        },
-        D2D_POINT_2F {
-            x: px_ptr + 4.5 * s,
-            y: tip_base_y,
-        },
-        &brush,
-        2.0 * s,
-        None,
-    );
-    brush.SetColor(&d2d_color(chrome.edge, 1.0));
-    for (ax, ay, bx, by) in [
-        (px_ptr - 5.0 * s, tip_base_y, px_ptr, tip_apex_y),
-        (px_ptr, tip_apex_y, px_ptr + 5.0 * s, tip_base_y),
-    ] {
-        d.renderer.target.DrawLine(
-            D2D_POINT_2F { x: ax, y: ay },
-            D2D_POINT_2F { x: bx, y: by },
-            &brush,
-            s,
-            None,
-        );
-    }
-
-    use super::controls::{ID_B, ID_G, ID_HEX, ID_PERCENT, ID_R};
     use windows::Win32::UI::{
         Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::GetDlgCtrlID,
     };
@@ -313,6 +246,48 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
     } else {
         GetDlgCtrlID(focus)
     };
+    shell_with_focus(d, dc, focused)
+}
+
+pub(super) unsafe fn shell_with_focus(d: &Data, dc: HDC, focused: i32) -> Result<()> {
+    let chrome = d.chrome();
+    frame::refresh(d, &chrome)?;
+    let lay: Layout = d.layout;
+    let (w, h) = (
+        lay.screen.right - lay.screen.left,
+        lay.screen.bottom - lay.screen.top,
+    );
+    let buf = Offscreen::new(dc, w, h)?;
+    let out = buf.dc;
+    let full = RECT {
+        left: 0,
+        top: 0,
+        right: w,
+        bottom: h,
+    };
+
+    d.renderer.target.BindDC(out, &full)?;
+    render_frame::draw(&d.renderer.target, || draw_shell(d, &chrome, focused))?;
+    if let Some(pf) = lay.percent_frame() {
+        let mut unit_rc = lay.to_px(pf);
+        unit_rc.left = unit_rc.right - px(16, lay.dpi);
+        draw_gdi_text(out, d.small_font, unit_rc, "%", chrome.muted);
+    }
+    BitBlt(dc, 0, 0, w, h, Some(out), 0, 0, SRCCOPY)?;
+    Ok(())
+}
+
+unsafe fn draw_shell(d: &Data, chrome: &Chrome, focused: i32) -> Result<()> {
+    let lay = d.layout;
+    let s = lay.dpi as f32 / 96.0;
+    let v = d.value.get();
+    d.renderer.target.Clear(Some(&d2d_color(chrome.panel, 1.0)));
+    let brush = d
+        .renderer
+        .target
+        .CreateSolidColorBrush(&d2d_color(chrome.edge, 1.0), None)?;
+
+    use super::controls::{ID_B, ID_G, ID_HEX, ID_PERCENT, ID_R};
     let mut frames = Vec::new();
     match d.mode.get() {
         super::value::CodeMode::Hex => frames.push((ID_HEX, lay.to_px(lay.hex_frame()))),
@@ -340,6 +315,7 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
         d.renderer.target.DrawRoundedRectangle(&rr, &brush, s, None);
     }
     let div_y = px(lay.body_top() + 184, lay.dpi) as f32 + 0.5;
+    brush.SetColor(&d2d_color(chrome.edge, 1.0));
     d.renderer.target.DrawLine(
         D2D_POINT_2F {
             x: px(10, lay.dpi) as f32,
@@ -353,10 +329,10 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
         s,
         None,
     );
-    d.renderer.target.EndDraw(None, None)?;
-
     let sv_px = lay.to_px(lay.sv());
-    blit_gradient(out, sv_px, 228, 96, |x, y| {
+    let target = &d.renderer.target;
+    let sv = rrect(sv_px, 4.0 * s);
+    gradient(target, &sv, 228, 96, |x, y| {
         let (r, g, b) = (super::value::Hsva {
             h: v.h,
             s: x as f32 / 227.0,
@@ -366,10 +342,12 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
         .rgb();
         ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
     })?;
+    target.DrawRoundedRectangle(&sv, &brush, s, None);
     let hue_dip = lay.hue_bar();
     let hue_px = lay.to_px(hue_dip);
+    let hue = rrect(hue_px, 5.0 * s);
     let hw = (hue_dip.right - hue_dip.left).max(2);
-    blit_gradient(out, hue_px, hw, 10, |x, _| {
+    gradient(target, &hue, hw, 1, |x, _| {
         let (r, g, b) = (super::value::Hsva {
             h: x as f32 / (hw - 1) as f32 * 360.0,
             s: 1.0,
@@ -379,41 +357,31 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
         .rgb();
         ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
     })?;
+    target.DrawRoundedRectangle(&hue, &brush, s, None);
     if let Some(alpha_dip) = lay.alpha_bar() {
-        let alpha_px = lay.to_px(alpha_dip);
+        let alpha = rrect(lay.to_px(alpha_dip), 5.0 * s);
         let aw = (alpha_dip.right - alpha_dip.left).max(2);
         let (cr, cg, cb) = v.rgb();
-        blit_gradient(out, alpha_px, aw, 10, |x, y| {
-            let a = ((x as f32 / (aw - 1) as f32) * 255.0).round() as u8;
-            pack_rgba_over_checker(
-                Rgba {
-                    r: cr,
-                    g: cg,
-                    b: cb,
-                    a,
-                },
-                x,
-                y,
-            )
-        })?;
-    }
-
-    d.renderer.target.BindDC(out, &full)?;
-    d.renderer.target.BeginDraw();
-    let brush = d
-        .renderer
-        .target
-        .CreateSolidColorBrush(&d2d_color(chrome.edge, 1.0), None)?;
-    d.renderer
-        .target
-        .DrawRoundedRectangle(&rrect(sv_px, 4.0 * s), &brush, s, None);
-    d.renderer
-        .target
-        .DrawRoundedRectangle(&rrect(hue_px, 4.5 * s), &brush, s, None);
-    if let Some(ad) = lay.alpha_bar() {
-        d.renderer
-            .target
-            .DrawRoundedRectangle(&rrect(lay.to_px(ad), 4.5 * s), &brush, s, None);
+        gradient(
+            target,
+            &alpha,
+            aw,
+            alpha_dip.bottom - alpha_dip.top,
+            |x, y| {
+                let a = ((x as f32 / (aw - 1) as f32) * 255.0).round() as u8;
+                pack_rgba_over_checker(
+                    Rgba {
+                        r: cr,
+                        g: cg,
+                        b: cb,
+                        a,
+                    },
+                    x,
+                    y,
+                )
+            },
+        )?;
+        target.DrawRoundedRectangle(&alpha, &brush, s, None);
     }
     let sv_pt = D2D_POINT_2F {
         x: sv_px.left as f32 + v.s.clamp(0.0, 1.0) * (sv_px.right - sv_px.left) as f32,
@@ -459,13 +427,5 @@ pub(super) unsafe fn shell(d: &Data, dc: HDC) -> Result<()> {
         brush.SetColor(&d2d_color(0x090c11, 0.75));
         d.renderer.target.DrawEllipse(&ell, &brush, 1.2 * s, None);
     }
-    d.renderer.target.EndDraw(None, None)?;
-
-    if let Some(pf) = lay.percent_frame() {
-        let mut unit_rc = lay.to_px(pf);
-        unit_rc.left = unit_rc.right - px(16, lay.dpi);
-        draw_gdi_text(out, d.small_font, unit_rc, "%", chrome.muted);
-    }
-    BitBlt(dc, 0, 0, w, h, Some(out), 0, 0, SRCCOPY)?;
     Ok(())
 }

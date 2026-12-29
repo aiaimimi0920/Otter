@@ -1,9 +1,11 @@
-//! Child EDIT/BUTTON controls, region shaping, and HEX/RGB/swatch state synchronization for the modern color inspector.
+//! Child EDIT/BUTTON controls and HEX/RGB synchronization for the modern color inspector.
 use super::{
-    layout::{self, dip, inside, px, Layout},
-    value::{parse_flexible_hex, same_swatch, CodeMode},
+    layout::{self, px, Layout},
+    value::{parse_flexible_hex, CodeMode},
     Data,
 };
+#[path = "color_picker_palette.rs"]
+pub(super) mod palette;
 use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{
@@ -71,52 +73,6 @@ pub(super) unsafe fn make_font(dpi: u32, pt: i32) -> Result<HFONT> {
 
 fn font_ok(f: HFONT) -> HFONT {
     f
-}
-
-pub(super) unsafe fn apply_region(hwnd: HWND, lay: Layout) -> Result<()> {
-    let (w, h) = (
-        lay.screen.right - lay.screen.left,
-        lay.screen.bottom - lay.screen.top,
-    );
-    let top = if lay.above { 0 } else { px(6, lay.dpi) };
-    let bot = if lay.above { h - px(6, lay.dpi) } else { h };
-    let rad = px(16, lay.dpi);
-    let body = CreateRoundRectRgn(0, top, w + 1, bot + 1, rad, rad);
-    let base_y = if lay.above { bot - 1 } else { top + 1 };
-    let apex_y = if lay.above { h } else { 0 };
-    let tip = CreatePolygonRgn(
-        &[
-            POINT {
-                x: lay.pointer_x - px(5, lay.dpi),
-                y: base_y,
-            },
-            POINT {
-                x: lay.pointer_x,
-                y: apex_y,
-            },
-            POINT {
-                x: lay.pointer_x + px(5, lay.dpi),
-                y: base_y,
-            },
-        ],
-        WINDING,
-    );
-    if body.is_invalid() || tip.is_invalid() {
-        if !body.is_invalid() {
-            let _ = DeleteObject(HGDIOBJ(body.0));
-        }
-        if !tip.is_invalid() {
-            let _ = DeleteObject(HGDIOBJ(tip.0));
-        }
-        return Err(Error::from_win32());
-    }
-    let combined = CombineRgn(Some(body), Some(body), Some(tip), RGN_OR);
-    let _ = DeleteObject(HGDIOBJ(tip.0));
-    if combined == RGN_ERROR || SetWindowRgn(hwnd, Some(body), false) == 0 {
-        let _ = DeleteObject(HGDIOBJ(body.0));
-        return Err(Error::from_win32());
-    }
-    Ok(())
 }
 
 pub(super) unsafe fn create_controls(hwnd: HWND, data: &Data) -> Result<()> {
@@ -316,6 +272,7 @@ pub(super) unsafe fn on_edit_change(hwnd: HWND, d: &Data, id: i32, event: u16) {
         }
         _ => return,
     }
+    d.selected.set(None);
     sync_inputs(hwnd, d);
 }
 
@@ -341,76 +298,6 @@ pub(super) unsafe fn sample_drag(hwnd: HWND, d: &Data, p_dip: POINT) {
         _ => return,
     }
     d.value.set(v);
-    sync_inputs(hwnd, d);
-}
-
-pub(super) unsafe fn update_swatch_hover(hwnd: HWND, d: &Data, screen_pt: POINT) {
-    let mut cl = screen_pt;
-    if !ScreenToClient(hwnd, &mut cl).as_bool() {
-        return;
-    }
-    let p = POINT {
-        x: dip(cl.x, d.layout.dpi),
-        y: dip(cl.y, d.layout.dpi),
-    };
-    let (mut found, mut found_del) = (None, false);
-    if inside(d.layout.palette_area(), p) {
-        let len = d.palette.borrow().len();
-        for i in 0..=len {
-            let sr = d.layout.swatch(i, d.scroll.get());
-            let del = d.layout.swatch_remove(sr);
-            if i < len && d.palette.borrow()[i].a != 0 && inside(del, p) {
-                found = Some(i);
-                found_del = true;
-                break;
-            }
-            if inside(sr, p) {
-                found = Some(i);
-                break;
-            }
-        }
-    }
-    if d.hot_swatch.replace(found) != found || d.hot_remove.replace(found_del) != found_del {
-        let _ = InvalidateRect(Some(child(hwnd, ID_PALETTE)), None, false);
-    }
-}
-
-pub(super) unsafe fn click_palette(hwnd: HWND, d: &Data, p: POINT, right: bool) {
-    let len = d.palette.borrow().len();
-    for i in 0..=len {
-        let sr = d.layout.swatch(i, d.scroll.get());
-        let del = d.layout.swatch_remove(sr);
-        if i < len && d.palette.borrow()[i].a != 0 && (inside(del, p) || (right && inside(sr, p))) {
-            let removed = d.palette.borrow_mut().remove(i);
-            let mut rem = d.removed.borrow_mut();
-            if rem.len() < 4096 && !rem.iter().any(|c| same_swatch(*c, removed)) {
-                rem.push(removed);
-            }
-            d.selected.set(None);
-            d.scroll.set(
-                d.scroll
-                    .get()
-                    .min(Layout::max_scroll(d.palette.borrow().len())),
-            );
-            break;
-        }
-        if !right && inside(sr, p) {
-            if i == len {
-                let cur = d.value.get().rgba(d.layout.allow_alpha);
-                let mut pal = d.palette.borrow_mut();
-                if pal.len() < 4096 && !pal.iter().any(|c| same_swatch(*c, cur)) {
-                    pal.push(cur);
-                    d.selected.set(Some(pal.len() - 1));
-                }
-            } else {
-                let chosen = d.palette.borrow()[i];
-                let mut v = d.value.get();
-                v.load_rgba(chosen, d.layout.allow_alpha);
-                d.value.set(v);
-                d.selected.set(Some(i));
-            }
-            break;
-        }
-    }
+    d.selected.set(None);
     sync_inputs(hwnd, d);
 }

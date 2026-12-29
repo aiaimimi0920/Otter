@@ -223,10 +223,6 @@ impl State {
             edit_properties: Default::default(),
             pin_settings: Default::default(),
             pin_ai_spatial: Default::default(),
-            tool_panel_tool: Cell::new(None),
-            tool_panel_style: Cell::new(None),
-            tool_panel_enabled: Cell::new(0),
-            tool_panel_wheel: Cell::new([0; 2]),
             canvas: std::rc::Rc::new(RefCell::new(canvas)),
             error: RefCell::new(None),
             export: RefCell::new(None),
@@ -338,7 +334,6 @@ mod tests {
             assert!(canvas.editor.redo());
         }
         left.file_dialog.set(true);
-        left.tool_panel_wheel.set([37, -29]);
         {
             let canvas = right.canvas.borrow();
             assert!(original.matches(&canvas.editor));
@@ -353,7 +348,6 @@ mod tests {
                 .same_storage(&source.pixels));
         }
         assert!(!right.file_dialog.get());
-        assert_eq!(right.tool_panel_wheel.get(), [0; 2]);
         drop(left);
         // After one document is released, another retains valid shared pixels and independent edit history.
         let mut canvas = right.canvas.borrow_mut();

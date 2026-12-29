@@ -49,7 +49,7 @@ pub(super) unsafe fn verify(instance: HINSTANCE) -> Result<()> {
             || host.state.canvas.borrow().pinned
             || host.state.canvas.borrow().image.is_some()
             || IsWindowVisible(host.window.0).as_bool()
-            || app.capture_windows.borrow().len() != 2
+            || !crate::desktop::application::smoke::capture_owners_match(&app)
             || prior.iter().any(|hwnd| IsWindow(Some(*hwnd)).as_bool())
         {
             return Err(Error::new(

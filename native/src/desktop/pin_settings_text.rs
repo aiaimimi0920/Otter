@@ -1,5 +1,9 @@
-//! Original/translated-text buttons in pin settings; the host owns synchronous copying, target revalidation, and 1.6-second feedback without model execution.
+//! Pin text actions prefer current cached results. Only explicit clicks on empty slots may start work.
 use super::*;
+use crate::desktop::{
+    display_snapshot, extension_command_route::TRANSLATE, extension_commands, extension_document,
+    local_ocr_job, pin_palette_source::Source,
+};
 use crate::sticker_extra_text::{self, Kind as TextKind};
 use std::time::{Duration, Instant};
 pub(in crate::desktop) const OCR: u16 = 109;
@@ -10,55 +14,92 @@ pub(super) struct Feedback {
     copied: bool,
     until: Instant,
 }
-fn kind(id: u16) -> TextKind {
-    if id == TRANSLATION {
+
+// Offline recognition publishes outside the attachment store. Include its generation in queued
+// button credentials so a click on «copy» cannot turn into «recognize» or copy a newer result.
+pub(super) struct Stamp {
+    attachments: extension_document::Stamp,
+    local: Option<u64>,
+}
+impl Stamp {
+    pub(super) fn capture(state: &State) -> Self {
+        Self {
+            attachments: state.extension_document.borrow().stamp(),
+            local: local_ocr_job::copy_generation(state),
+        }
+    }
+    pub(super) fn matches(&self, state: &State) -> bool {
+        self.attachments.matches(&state.extension_document.borrow())
+            && self.local == local_ocr_job::copy_generation(state)
+    }
+}
+
+fn attached(d: &extension_document::Owner, id: u16) -> Option<&str> {
+    let kind = if id == TRANSLATION {
         TextKind::Translation
     } else {
         TextKind::Ocr
-    }
+    };
+    sticker_extra_text::text(kind, &d.store, d.revision(), &d.legacy_text)
+}
+fn has_text(state: &State, id: u16) -> bool {
+    (id == OCR && local_ocr_job::copy_generation(state).is_some())
+        || attached(&state.extension_document.borrow(), id).is_some()
+}
+fn can_start(state: &State, id: u16, availability: Option<Availability>) -> bool {
+    !extension_commands::busy(state)
+        && availability.is_some_and(Availability::extension_allowed)
+        && match id {
+            OCR => display_snapshot::static_pin_ready(state) && Source::display_available(state),
+            TRANSLATION => extension_commands::command_available(state, TRANSLATE),
+            _ => false,
+        }
 }
 pub(super) fn available(state: &State, id: u16) -> bool {
-    let d = state.extension_document.borrow();
-    sticker_extra_text::text(kind(id), &d.store, d.revision(), &d.legacy_text).is_some()
+    has_text(state, id)
+        || can_start(
+            state,
+            id,
+            Availability::capture(state).map(Availability::presentation),
+        )
 }
-pub(super) fn fields(feedback: Option<&Feedback>) -> Vec<Field> {
-    [(OCR, "pin-copy-ocr"), (TRANSLATION, "pin-copy-translation")]
-        .into_iter()
-        .map(|(id, label)| {
-            let feedback = feedback.filter(|f| f.id == id);
-            Field {
-                id,
-                label: crate::ui_text::text(feedback.map_or(label, |f| {
-                    if f.copied {
-                        "pin-text-copied"
-                    } else {
-                        "pin-text-copy-failed"
-                    }
-                })),
-                icon: feedback.is_none().then(|| {
-                    neuro_mini_ui::Icon::svg(if id == OCR {
-                        include_str!("../../assets/edit-strip/SettingsCopyOcr.svg")
-                    } else {
-                        include_str!("../../assets/edit-strip/SettingsCopyTranslation.svg")
-                    })
-                }),
-                kind: Kind::Action {
-                    // Icons preserve the compact paired row; feedback gets its whole text area.
-                    value: feedback
-                        .map_or("", |f| {
-                            crate::ui_text::text(if f.copied {
-                                "pin-text-copied"
-                            } else {
-                                "pin-text-copy-failed-short"
-                            })
-                        })
-                        .into(),
-                    active: false,
-                    width: 58,
-                },
-            }
-        })
-        .collect()
+const COPIED: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg>"#;
+const FAILED: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20L12 3ZM12 9v5m0 3v.1"/></svg>"#;
+pub(super) fn fields(state: &State, feedback: Option<&Feedback>) -> Vec<Field> {
+    [
+        (
+            OCR,
+            "pin-copy-ocr",
+            "pin-recognize-copy",
+            include_str!("../../assets/edit-strip/SettingsCopyOcr.svg"),
+        ),
+        (
+            TRANSLATION,
+            "pin-copy-translation",
+            "pin-run-translation",
+            include_str!("../../assets/edit-strip/SettingsCopyTranslation.svg"),
+        ),
+    ]
+    .into_iter()
+    .map(|(id, copy, run, icon)| {
+        let (label, svg) = match feedback.filter(|f| f.id == id) {
+            Some(f) if f.copied => ("pin-text-copied", COPIED),
+            Some(_) => ("pin-text-copy-failed", FAILED),
+            None if has_text(state, id) => (copy, icon),
+            None => (run, icon),
+        };
+        Field {
+            id,
+            label: crate::ui_text::text(label),
+            icon: Some(neuro_mini_ui::Icon::svg(svg)),
+            kind: Kind::Action {
+                value: String::new(),
+                active: false,
+                width: 72,
+            },
+        }
+    })
+    .collect()
 }
 pub(super) unsafe fn clear(owner: HWND, session: &mut Session) {
     if session.text_feedback.take().is_some() {
@@ -89,6 +130,18 @@ pub(in crate::desktop) fn set_feedback_deadline(state: &State, until: Instant) {
         .until = until;
 }
 pub(super) unsafe fn copy(owner: HWND, state: &State, id: u16) -> Result<()> {
+    if !has_text(state, id) {
+        if can_start(state, id, Availability::capture(state)) {
+            if id == OCR {
+                if !local_ocr_job::start_copy(owner, state) {
+                    return Err(Error::new(E_FAIL, crate::ui_text::text("toast-ocr-failed")));
+                }
+            } else {
+                extension_commands::request_command(owner, state, TRANSLATE)?;
+            }
+        }
+        return Ok(());
+    }
     copy_with(owner, state, id, |text, current| {
         super::super::clipboard::copy_full_text_checked(owner, text, current)
     })
@@ -99,23 +152,22 @@ pub(in crate::desktop) unsafe fn copy_with(
     id: u16,
     publish: impl FnOnce(&str, &dyn Fn() -> bool) -> Result<()>,
 ) -> Result<()> {
-    let (text, stamp) = {
-        let d = state.extension_document.borrow();
-        let Some(text) = sticker_extra_text::text(kind(id), &d.store, d.revision(), &d.legacy_text)
-        else {
-            return Ok(());
-        };
-        (text.to_owned(), d.stamp())
+    let stamp = Stamp::capture(state);
+    let text = if id == OCR && stamp.local.is_some() {
+        local_ocr_job::cached_full_text(state)
+    } else {
+        attached(&state.extension_document.borrow(), id).map(str::to_owned)
     };
+    let Some(text) = text else { return Ok(()) };
     let context = state.pin_settings.borrow().context;
     let current = || {
-        super::super::extension_document::observe(state);
+        extension_document::observe(state);
         state.lifetime.owns(owner)
             && ready(state)
             && IsWindowVisible(state.tool_panel.get()).as_bool()
             && state.pin_settings.borrow().open
             && state.pin_settings.borrow().context == context
-            && stamp.matches(&state.extension_document.borrow())
+            && stamp.matches(state)
     };
     if !current() {
         return Ok(());

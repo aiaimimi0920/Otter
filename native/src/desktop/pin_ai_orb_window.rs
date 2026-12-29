@@ -2,9 +2,11 @@
 //! Appears at the bottom-right of selected/created controls or the whole Pin, smoothly fades out
 //! after ~2.4s of inactivity, and vanishes instantaneously (0ms) when switching targets.
 use super::{
+    panel_paint::chrome::Tooltip,
     target::{dip_px, sync_popup_z_above_owner, topmost_ex_style},
     WM_AI_ORB_CLICKED,
 };
+use crate::desktop::{chrome_skin as skin, strip_theme};
 use std::{
     cell::Cell,
     rc::Rc,
@@ -20,7 +22,9 @@ use windows::{
         UI::{
             Controls::WM_MOUSELEAVE,
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
+            Input::KeyboardAndMouse::{
+                GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -30,6 +34,9 @@ const TIMER_FADE: usize = 0x51a1;
 const IDLE_BEFORE_FADE: Duration = Duration::from_millis(2400);
 const FADE_DURATION: Duration = Duration::from_millis(1250);
 const ORB_DIP: i32 = 28;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
+#[path = "pin_ai_orb_pixels_tests.rs"]
+mod tests;
 
 struct OrbRoute {
     hwnd: Cell<HWND>,
@@ -39,6 +46,33 @@ struct OrbRoute {
     alpha: Cell<u8>,
     size_px: Cell<i32>,
     clicked: Cell<bool>,
+    pressed: Cell<bool>,
+    tooltip: Tooltip,
+}
+
+impl strip_theme::Themed for OrbRoute {
+    unsafe fn repaint(&self, theme: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        let hwnd = self.hwnd.get();
+        if hwnd.is_invalid() {
+            return Ok(());
+        }
+        self.tooltip.style(theme)?;
+        if IsWindowVisible(hwnd).as_bool() {
+            let mut rc = RECT::default();
+            GetWindowRect(hwnd, &mut rc)?;
+            present_orb_layered(
+                hwnd,
+                POINT {
+                    x: rc.left,
+                    y: rc.top,
+                },
+                self.size_px.get(),
+                self.alpha.get(),
+                self.hovered.get(),
+            )?;
+        }
+        Ok(())
+    }
 }
 
 pub(in crate::desktop) struct OrbWindow {
@@ -75,6 +109,8 @@ impl OrbWindow {
             alpha: Cell::new(255),
             size_px: Cell::new(ORB_DIP),
             clicked: Cell::new(false),
+            pressed: Cell::new(false),
+            tooltip: Tooltip::default(),
         });
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | topmost_ex_style(owner),
@@ -94,7 +130,10 @@ impl OrbWindow {
         let raw = Rc::into_raw(route.clone());
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        Ok(Self { route })
+        let orb = Self { route };
+        orb.route.tooltip.attach(hwnd, instance)?;
+        strip_theme::watch(&orb.route)?;
+        Ok(orb)
     }
 
     pub(in crate::desktop) fn hwnd(&self) -> HWND {
@@ -116,6 +155,11 @@ impl OrbWindow {
         if !h.is_invalid() {
             let _ = KillTimer(Some(h), TIMER_FADE);
             self.route.hovered.set(false);
+            self.route.pressed.set(false);
+            if GetCapture() == h {
+                let _ = ReleaseCapture();
+            }
+            self.route.tooltip.show(None);
             self.route.alpha.set(0);
             if IsWindowVisible(h).as_bool() {
                 let _ = ShowWindow(h, SW_HIDE);
@@ -217,7 +261,14 @@ unsafe fn present_orb_layered(
         ..Default::default()
     };
     let mut bits: *mut core::ffi::c_void = core::ptr::null_mut();
-    let dib = CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
+    let dib = match CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+        Ok(dib) => dib,
+        Err(e) => {
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return Err(e);
+        }
+    };
     let old = SelectObject(mem_dc, dib.into());
     if !bits.is_null() {
         let buf = core::slice::from_raw_parts_mut(bits as *mut u8, (side * side * 4) as usize);
@@ -232,7 +283,7 @@ unsafe fn present_orb_layered(
         SourceConstantAlpha: alpha,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
-    let _ = UpdateLayeredWindow(
+    let result = UpdateLayeredWindow(
         hwnd,
         Some(screen_dc),
         Some(&dst_pt),
@@ -247,7 +298,7 @@ unsafe fn present_orb_layered(
     let _ = DeleteObject(dib.into());
     let _ = DeleteDC(mem_dc);
     let _ = ReleaseDC(None, screen_dc);
-    Ok(())
+    result
 }
 
 /// Software 4x supersampled circle + 4-point AI star glyph (`✦`) in 100% solid opaque premultiplied BGRA.
@@ -255,19 +306,18 @@ fn rasterize_orb_argb(buf: &mut [u8], side: i32, hovered: bool) {
     buf.fill(0);
     let c = side as f32 * 0.5;
     let outer_r = c - 0.6;
-    let ring_r = outer_r - 1.3;
-    let inner_r = ring_r - 1.5;
-    let bg: [u8; 3] = if hovered {
-        [0x3f, 0x2d, 0x22]
+    let s = side as f32 / ORB_DIP as f32;
+    let ring_r = outer_r - s;
+    let inner_r = ring_r - s;
+    let bgr = |rgb: u32| [rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8];
+    let bg = bgr(if hovered { skin::hot() } else { skin::panel() });
+    let border = bgr(if hovered {
+        skin::accent()
     } else {
-        [0x2e, 0x21, 0x19]
-    };
-    let border: [u8; 3] = if hovered {
-        [0x6b, 0xff, 0xe3]
-    } else {
-        [0x2e, 0xdf, 0xb8]
-    };
-    let star: [u8; 3] = [0x38, 0xff, 0xd9];
+        skin::edge()
+    });
+    let star = bgr(skin::accent());
+    let halo = bgr(skin::background());
 
     for y in 0..side {
         for x in 0..side {
@@ -301,7 +351,7 @@ fn rasterize_orb_argb(buf: &mut [u8], side: i32, hovered: bool) {
                 continue;
             }
             let a = (cov_outer * 255) / 4;
-            let mut rgb = [0x0f, 0x0a, 0x07]; // outer dark isolation halo
+            let mut rgb = halo;
             if cov_ring > 0 {
                 rgb = border;
             }
@@ -343,6 +393,7 @@ unsafe extern "system" fn orb_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
             if !route.hovered.replace(true) {
+                route.tooltip.show(Some(crate::ui_text::text("pin-ai-orb")));
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE,
@@ -368,6 +419,11 @@ unsafe extern "system" fn orb_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
+            route.tooltip.show(None);
+            route.pressed.set(false);
+            if GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
             route.hovered.set(false);
             route.shown_at.set(Instant::now());
             let mut rc = RECT::default();
@@ -386,6 +442,29 @@ unsafe extern "system" fn orb_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            route.pressed.set(true);
+            let _ = SetCapture(hwnd);
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            route.pressed.set(false);
+            if msg == WM_CANCELMODE && GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            if !route.pressed.take() || GetCapture() != hwnd {
+                return LRESULT(0);
+            }
+            let _ = ReleaseCapture();
+            let side = route.size_px.get();
+            let x = lp.0 as i16 as i32;
+            let y = (lp.0 >> 16) as i16 as i32;
+            if !(0..side).contains(&x) || !(0..side).contains(&y) {
+                return LRESULT(0);
+            }
+            route.tooltip.show(None);
             route.clicked.set(true);
             let _ = KillTimer(Some(hwnd), TIMER_FADE);
             let _ = ShowWindow(hwnd, SW_HIDE);

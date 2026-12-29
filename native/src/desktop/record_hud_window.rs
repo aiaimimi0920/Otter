@@ -1,9 +1,7 @@
 //! Modeless recording strip (`Hud`):
 //! - Window lifecycle, countdown/hotkey message dispatch, and timer status refresh.
 use super::*;
-use crate::desktop::{
-    modal_shell, overlay_board_dock::DockEdge, overlay_board_window::OverlayWindowSession,
-};
+use crate::desktop::{modal_shell, overlay_board_window::OverlayWindowSession};
 use std::cell::{Cell, RefCell};
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
@@ -21,19 +19,18 @@ pub(super) struct UiState {
     pub countdown_enabled: Cell<bool>,
     pub countdown_overlay: RefCell<Option<countdown::CountdownOverlay>>,
     pub last_readout: Cell<Option<(u64, bool, bool, bool, u64, u16)>>,
-    pub user_moved: Cell<bool>,
-    pub dock_edge: Cell<Option<DockEdge>>,
-    pub collapsed: Cell<bool>,
-    pub expanded_origin: Cell<POINT>,
-    pub expanded_size: Cell<(i32, i32)>,
-    pub leave_since: Cell<Option<Instant>>,
-    pub hover_since: Cell<Option<Instant>>,
-    pub tracking_leave: Cell<bool>,
-    pub dragging: Cell<Option<POINT>>,
+    pub previous_region: Cell<Option<RECT>>,
+    // A selected 1080p crop can occupy every pixel of a 1080p monitor without
+    // turning the user's explicit Region choice back into Fullscreen.
+    explicit_region: Cell<bool>,
+    pub docked_bottom: Cell<bool>,
+    pub work_area: Cell<Option<RECT>>,
+    popup: popup::Popup,
     pub frame_overlay: RefCell<Option<frame::FrameOverlay>>,
     pub webcam_preview: RefCell<Option<std::rc::Rc<webcam_preview::WebcamPreview>>>,
     pub webcam_session: RefCell<Option<otter_media::record_webcam_capture::WebcamSession>>,
     pub webcam_device: RefCell<Option<otter_media::record_webcam_capture::WebcamDeviceInfo>>,
+    camera: controls::webcam_menu::Devices,
     pub board_session: RefCell<Option<OverlayWindowSession>>,
     pub burnin_hook: RefCell<Option<burnin_hook::BurninHook>>,
     theme: theme::FontPool,
@@ -54,7 +51,50 @@ pub(super) struct Hud {
     pub(super) ui: UiState,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Ready,
+    Countdown,
+    Recording,
+    Paused,
+}
+
+impl Phase {
+    fn live(self) -> bool {
+        matches!(self, Self::Recording | Self::Paused)
+    }
+}
+
 impl Hud {
+    fn phase(&self) -> Phase {
+        if self.job.borrow().is_some() {
+            if self.flags.pause.load(Ordering::Acquire) {
+                Phase::Paused
+            } else {
+                Phase::Recording
+            }
+        } else if self.ui.countdown_overlay.borrow().is_some() {
+            Phase::Countdown
+        } else {
+            Phase::Ready
+        }
+    }
+
+    fn fullscreen(&self) -> bool {
+        !self.ui.explicit_region.get() && self.covers_monitor()
+    }
+
+    fn covers_monitor(&self) -> bool {
+        self.window.is_none()
+            && self.active_rect() == self.ui.monitor_bounds.get().unwrap_or(self.work)
+    }
+
+    fn more_count(&self) -> u8 {
+        let zoom = self.flags.auto_zoom_enabled.load(Ordering::Acquire)
+            && !self.flags.direct_mp4.load(Ordering::Acquire);
+        zoom as u8 + self.ui.countdown_enabled.get() as u8 + self.fullscreen() as u8
+    }
+
     pub(super) fn active_rect(&self) -> RECT {
         self.ui.live_rect.get().unwrap_or(self.rect)
     }
@@ -62,8 +102,6 @@ impl Hud {
 
 #[path = "record_hint_badge.rs"]
 pub(super) mod badge;
-#[path = "record_hud_collapse.rs"]
-pub(super) mod collapse;
 #[path = "record_hud_controls.rs"]
 mod controls;
 #[path = "record_countdown_overlay.rs"]
@@ -74,6 +112,8 @@ pub(super) mod frame;
 mod layout;
 #[path = "record_hud_paint.rs"]
 mod paint;
+#[path = "record_hud_popup.rs"]
+mod popup;
 #[path = "record_hud_session.rs"]
 mod session;
 pub(super) use session::Recorder;
@@ -85,8 +125,6 @@ use controls::{
     cleanup_and_revoke, command, on_frame_resized, remove_hook, start_recording_now,
     sync_live_overlays, teardown_overlays,
 };
-#[cfg(test)]
-use layout::outside;
 pub(super) use layout::template;
 #[cfg(test)]
 pub(super) use layout::STRIP_W_DIP;
@@ -96,9 +134,6 @@ unsafe fn on_timer(h: HWND, s: &Hud) -> Result<()> {
     if !s.closing.get() {
         hints::protected(h)?;
         sync_live_overlays(h, s);
-        if s.job.borrow().is_some() {
-            collapse::tick_collapse(h, s);
-        }
     }
     let ready = s.job.borrow_mut().as_mut().and_then(CaptureJob::take_ready);
     if let Some(out) = ready {
@@ -126,9 +161,6 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
     let Some(s) = (GetWindowLongPtrW(h, USER) as *const Hud).as_ref() else {
         return 0;
     };
-    if let Some(res) = collapse::handle_pointer(h, s, msg, lp) {
-        return res;
-    }
     let r = match msg {
         WM_INITDIALOG => {
             s.ui.hwnd.set(Some(h));
@@ -146,26 +178,44 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_DRAWITEM if lp.0 != 0 => {
             return paint::draw_item(h, s, &*(lp.0 as *const DRAWITEMSTRUCT)) as isize
         }
-        WM_DPICHANGED if s.window.is_some() => {
-            s.ui.theme.sync_dpi(h);
-            return 0;
+        WM_DPICHANGED => {
+            // A geometry failure must not travel down the worker-cancellation path.
+            if let Err(error) = layout::sync_dpi(h, s) {
+                eprintln!("native-record-hud-dpi: {error}");
+            }
+            return 1;
         }
-        WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED => command(h, s, 2),
+        WM_CLOSE | WM_DISPLAYCHANGE => command(h, s, 2),
         WM_POWERBROADCAST if wp.0 == PBT_APMSUSPEND as usize => command(h, s, 2),
         WM_ACTIVATEAPP if wp.0 == 0 => {
+            popup::close(s);
             consent::clear(h, &s.flags);
             s.hint.revoke(h, &s.flags.proof);
             Ok(())
         }
+        WM_COMMAND if wp.0 == 2 && lp.0 == 0 && s.ui.popup.is_open() => {
+            popup::close(s);
+            Ok(())
+        }
         WM_COMMAND if (wp.0 == 2 && lp.0 == 0) || hints::own_button(h, wp, lp) => {
-            command(h, s, wp.0 & 0xffff)
+            let id = wp.0 & 0xffff;
+            if let Some(panel) = popup::Panel::for_trigger(id as i32) {
+                popup::toggle(h, s, panel);
+                Ok(())
+            } else {
+                popup::close(s);
+                command(h, s, id)
+            }
         }
         WM_CONTEXTMENU => match controls::webcam_menu::handle_context_menu(h, s, lp) {
             Ok(true) => Ok(()),
             Ok(false) => return 0,
             Err(e) => Err(e),
         },
-        webcam_preview::MSG_WEBCAM_MENU => controls::webcam_menu::show_at_cursor(h, s),
+        webcam_preview::MSG_WEBCAM_MENU => {
+            popup::toggle(h, s, popup::Panel::Webcam);
+            Ok(())
+        }
         countdown::MSG_COUNTDOWN_CANCEL | countdown::MSG_COUNTDOWN_DONE => {
             if !countdown::consume(&s.ui.countdown_overlay, wp, lp) {
                 return 1;
@@ -174,8 +224,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             if msg == countdown::MSG_COUNTDOWN_DONE && ready {
                 start_recording_now(h, s)
             } else {
-                controls::webcam_menu::stop_webcam(h, s);
-                Ok(())
+                layout::refresh_controls(h, s)
             }
         }
         burnin_hook::MSG_HOTKEY_STOP if s.job.borrow().is_some() => command(h, s, 13),

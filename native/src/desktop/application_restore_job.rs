@@ -239,6 +239,7 @@ impl Application {
         };
         let job = self.restore_job.take().unwrap();
         if job.cancelled {
+            self.frozen_library.borrow_mut().batch.clear();
             return Ok(());
         }
         let session_job::Ready {
@@ -297,8 +298,13 @@ impl Application {
                     "Workspace changed before frozen append",
                 ));
             }
+            let prior = frozen.source.clone();
+            let retained = frozen.retained.clone().into();
             let append = self.prepare_append(batch, frozen.source, frozen.retained, space)?;
-            return self.publish_append(append, visible);
+            self.publish_append(append, visible)?;
+            self.sync_frozen_menu();
+            self.frozen_library.borrow_mut().appended(&prior, &retained);
+            return Ok(());
         }
         self.publish_restored_batch(batch, visible)?;
         self.restored_session
@@ -315,6 +321,7 @@ impl Application {
         visible: bool,
     ) -> Result<()> {
         if let Err(error) = self.poll_restore(visible) {
+            self.frozen_library.borrow_mut().batch.clear();
             if !visible {
                 return Err(error);
             }

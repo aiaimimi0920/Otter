@@ -1,16 +1,13 @@
-//! Capture action and conditional position in Interactions; capacity and auto-fold in Cache.
+//! Quick Access settings stay together even when Pin in place is the default action.
 use super::{
-    preferences_layout::{Hit, Layout, PrefsState},
+    preferences_layout::{Hit, PrefsState},
     preferences_paint_tabs_text::{rect, TabTextCtx},
-    preferences_selects::Selection,
+    preferences_selects::{with_current, Selection},
     preferences_theme::*,
 };
 use crate::ui_text::{format1, text};
-use otter_core::wave3_prefs::{AfterCaptureAction, AutoFoldTimeout, MAX_MAX_COUNT, MIN_MAX_COUNT};
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::{Direct2D::ID2D1DCRenderTarget, Gdi::*},
-};
+use otter_core::wave3_prefs::{AfterCaptureAction, AutoFoldTimeout, DockCorner};
+use windows::Win32::{Foundation::RECT, Graphics::Gdi::DT_RIGHT};
 
 fn fold_label_key(fold: AutoFoldTimeout) -> &'static str {
     match fold {
@@ -21,120 +18,43 @@ fn fold_label_key(fold: AutoFoldTimeout) -> &'static str {
     }
 }
 
-pub(super) fn layout_cache(dpi: u32, row: RECT, in_r: i32, hits: &mut Vec<(Hit, RECT)>) {
+// Label space (including a trailing gap) and select width in DIP, in reading order.
+const FIELDS: [(Hit, &str, i32, i32); 3] = [
+    (Hit::QaCornerSelect, "preferences-qa-position", 72, 148),
+    (Hit::QaMaxCountSelect, "preferences-qa-max-label", 48, 84),
+    (Hit::QaAutoFoldSelect, "preferences-qa-fold-label", 84, 108),
+];
+
+pub(super) fn layout(dpi: u32, row: RECT, in_r: i32, hits: &mut Vec<(Hit, RECT)>) {
     let h = px(dpi, 30);
     let top = row.top + (row.bottom - row.top - h) / 2;
-    let left = in_r - px(dpi, 108);
-    hits.push((Hit::QaAutoFoldSelect, rect(left, top, in_r, top + h)));
-    let right = left - px(dpi, 86);
-    hits.push((
-        Hit::QaMaxCountSelect,
-        rect(right - px(dpi, 86), top, right, top + h),
-    ));
+    let gap = px(dpi, 16);
+    let width: i32 = FIELDS
+        .iter()
+        .map(|&(_, _, label, w)| px(dpi, label) + px(dpi, w))
+        .sum();
+    let mut x = in_r - width - (FIELDS.len() as i32 - 1) * gap;
+    for (hit, _, label, w) in FIELDS {
+        let left = x + px(dpi, label);
+        let right = left + px(dpi, w);
+        hits.push((hit, rect(left, top, right, top + h)));
+        x = right + gap;
+    }
 }
 
-pub(super) unsafe fn paint_d2d(
-    rt: &ID2D1DCRenderTarget,
-    state: &PrefsState,
-    lay: &Layout,
-    is_hot: &dyn Fn(Hit) -> bool,
-) {
-    let dpi = lay.dpi;
-    let qa = state.draft.runtime_prefs.quick_access;
-    let (Some(pin), Some(quick)) = (
-        lay.rect_of(Hit::QaAfterPin),
-        lay.rect_of(Hit::QaAfterQuickAccess),
-    ) else {
-        return;
-    };
-    let track = rect(pin.left, pin.top, quick.right, pin.bottom);
-    fill_stroke_rr(rt, track, pxf(dpi, 6.), PANEL_SUB, LINE, pxf(dpi, 1.));
-    for (hit, mode) in [
-        (Hit::QaAfterPin, AfterCaptureAction::PinInPlace),
-        (Hit::QaAfterQuickAccess, AfterCaptureAction::QuickAccess),
-    ] {
-        if let Some(rc) = lay.rect_of(hit) {
-            let kind = if qa.after_capture == mode {
-                BtnKind::TabActive
-            } else {
-                BtnKind::TabIdle
-            };
-            let pad = px(dpi, 2);
-            let inner = rect(rc.left + pad, rc.top + pad, rc.right - pad, rc.bottom - pad);
-            draw_button_chrome(rt, inner, kind, is_hot(hit), false, dpi);
+pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState, row: RECT) {
+    let (dpi, qa) = (c.dpi, state.draft.runtime_prefs.quick_access);
+    for (hit, key, label, _) in FIELDS {
+        if let Some(rc) = c.lay.rect_of(hit) {
+            let left = rc.left - px(dpi, label);
+            if hit == Hit::QaCornerSelect {
+                c.title(row, text("preferences-qa-config-title"), left - px(dpi, 12));
+            }
+            let caption = rect(left, row.top, rc.left - px(dpi, 8), row.bottom);
+            draw_text(c.dc, c.fonts.small, caption, text(key), MUTED, DT_RIGHT);
         }
     }
-    let hit = Hit::QaCornerSelect;
-    if let Some(rc) = lay.rect_of(hit) {
-        draw_select_chrome(
-            rt,
-            rc,
-            state.open_select == Some(hit),
-            is_hot(hit),
-            false,
-            dpi,
-        );
-    }
-}
-
-pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState, base: usize) {
-    let (dpi, rows, in_r) = (c.dpi, &c.lay.rows, c.in_r);
-    if rows.len() <= base {
-        return;
-    }
-    let qa = state.draft.runtime_prefs.quick_access;
-    c.title(
-        rows[base],
-        text("preferences-qa-after-capture-title"),
-        in_r - px(dpi, 242),
-    );
-    if let Some(row) = rows.get(base + 1) {
-        c.title(*row, text("preferences-qa-position"), in_r - px(dpi, 224));
-        c.sel(Hit::QaCornerSelect, text(corner_key(qa.corner)));
-    }
-    c.btn(
-        Hit::QaAfterPin,
-        text("preferences-qa-after-pin"),
-        if qa.after_capture == AfterCaptureAction::PinInPlace {
-            TEXT
-        } else {
-            MUTED
-        },
-    );
-    c.btn(
-        Hit::QaAfterQuickAccess,
-        text("preferences-qa-after-quick-access"),
-        if qa.after_capture == AfterCaptureAction::QuickAccess {
-            TEXT
-        } else {
-            MUTED
-        },
-    );
-}
-
-pub(super) unsafe fn paint_cache(c: &TabTextCtx<'_>, state: &PrefsState, row: RECT) {
-    let (dpi, qa) = (c.dpi, state.draft.runtime_prefs.quick_access);
-    c.title(
-        row,
-        text("preferences-qa-config-title"),
-        c.in_r - px(dpi, 354),
-    );
-    if let Some(max_rc) = c.lay.rect_of(Hit::QaMaxCountSelect) {
-        let lbl_rc = rect(
-            max_rc.left - px(dpi, 68),
-            row.top,
-            max_rc.left - px(dpi, 8),
-            row.bottom,
-        );
-        draw_text(
-            c.dc,
-            c.fonts.small,
-            lbl_rc,
-            text("preferences-qa-max-label"),
-            MUTED,
-            DT_RIGHT,
-        );
-    }
+    c.sel(Hit::QaCornerSelect, text(corner_key(qa.corner)));
     let max_val = format1(
         "preferences-qa-max-value",
         "count",
@@ -142,22 +62,6 @@ pub(super) unsafe fn paint_cache(c: &TabTextCtx<'_>, state: &PrefsState, row: RE
     );
     c.sel(Hit::QaMaxCountSelect, &max_val);
 
-    if let Some(fold_rc) = c.lay.rect_of(Hit::QaAutoFoldSelect) {
-        let lbl_rc = rect(
-            fold_rc.left - px(dpi, 78),
-            row.top,
-            fold_rc.left - px(dpi, 8),
-            row.bottom,
-        );
-        draw_text(
-            c.dc,
-            c.fonts.small,
-            lbl_rc,
-            text("preferences-qa-fold-label"),
-            MUTED,
-            DT_RIGHT,
-        );
-    }
     c.sel(Hit::QaAutoFoldSelect, text(fold_label_key(qa.auto_fold)));
 }
 
@@ -171,7 +75,6 @@ pub(super) fn handle_hit(state: &mut PrefsState, hit: Hit) -> bool {
     true
 }
 
-use otter_core::wave3_prefs::DockCorner;
 fn corner_key(corner: DockCorner) -> &'static str {
     match corner {
         DockCorner::BottomRight => "preferences-qa-bottom-right",
@@ -195,15 +98,15 @@ pub(super) fn prepare_select(state: &PrefsState, hit: Hit) -> Option<Selection> 
             }),
         }),
         Hit::QaMaxCountSelect => {
-            let vals: Vec<u8> = (MIN_MAX_COUNT..=MAX_MAX_COUNT).collect();
+            // Older profiles accept up to 20. Keep their actual selection until changed
+            // explicitly, without offering other values above the new ten-item limit.
+            let current = state.draft.runtime_prefs.quick_access.max_count;
+            let vals = with_current(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], current);
             let items: Vec<String> = vals
                 .iter()
                 .map(|n| format1("preferences-qa-max-value", "count", n.to_string()))
                 .collect();
-            let cur = vals
-                .iter()
-                .position(|&v| v == state.draft.runtime_prefs.quick_access.max_count)
-                .unwrap_or(0);
+            let cur = vals.iter().position(|&v| v == current)?;
             Some(Selection {
                 items,
                 current: cur,

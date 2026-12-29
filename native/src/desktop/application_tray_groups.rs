@@ -1,5 +1,5 @@
 //! Application-side snapshot capture, preview-vs-apply desktop multi-group switching,
-//! in-place rename, direct delete, and deferred pin focus for the tray pin-groups flyout.
+//! in-place rename, staged deletion, and deferred pin focus for the tray pin-groups flyout.
 use super::*;
 use crate::{
     desktop::{
@@ -17,6 +17,73 @@ use otter_core::{
     group_switch_model::next_target_with_ungrouped,
 };
 use std::{cell::Cell, collections::HashMap};
+
+/// A single undo slot lives only for this tray tracking loop. Never rebuild group
+/// membership from displayed thumbnails: locked/hidden/offline units are not all visible.
+#[derive(Default)]
+pub(super) struct GroupSession {
+    thumbs: HashMap<UnitId, Thumbnail>,
+    pending: Option<UnitId>,
+}
+impl GroupSession {
+    pub(super) unsafe fn finish(self, app: &mut Application) -> Result<()> {
+        if let Some(id) = self.pending {
+            app.delete_group(&id)?;
+            app.sync_groups();
+            app.sync_workspace_chrome(true);
+        }
+        Ok(())
+    }
+    pub(super) unsafe fn step(
+        &mut self,
+        app: &mut Application,
+        flag: &Cell<bool>,
+        action: Option<GroupAction>,
+    ) -> GroupOutcome {
+        // An explicit next mutation commits the previous deletion. Hovering away,
+        // scrolling, and changing a preview do not expire the user's undo slot.
+        if matches!(action, Some(GroupAction::UndoDelete)) {
+            self.pending = None;
+        } else if action.is_some() && !matches!(action, Some(GroupAction::FocusPin(_))) {
+            if let Some(id) = self.pending.take() {
+                app.step_group_flyout(flag, &mut self.thumbs, Some(GroupAction::DeleteGroup(id)));
+            }
+        }
+        let sync_preview = action.is_none();
+        match action {
+            Some(GroupAction::DeleteGroup(id)) => self.pending = Some(id),
+            None | Some(GroupAction::UndoDelete) => {}
+            other => return app.step_group_flyout(flag, &mut self.thumbs, other),
+        }
+        let mut snapshot = app.capture_group_flyout(&mut self.thumbs);
+        if let Some(id) = &self.pending {
+            if let Some(index) = snapshot
+                .groups
+                .iter()
+                .position(|g| g.id.custom_id() == Some(id))
+            {
+                let removed = snapshot.groups.remove(index);
+                snapshot.deleted = Some(removed.name);
+                snapshot
+                    .desktop_active
+                    .retain(|g| g.custom_id() != Some(id));
+                snapshot.groups[0].count += removed.count;
+                for pin in snapshot
+                    .pins
+                    .iter_mut()
+                    .filter(|p| p.group_id.as_ref() == Some(id))
+                {
+                    pin.group_id = None;
+                    pin.group_color = Some(UNGROUPED_ACCENT_RGB);
+                }
+            }
+        }
+        GroupOutcome::Refresh {
+            snapshot,
+            sync_preview,
+        }
+    }
+}
 
 struct FlagSuspend<'a>(&'a Cell<bool>);
 impl Drop for FlagSuspend<'_> {
@@ -129,6 +196,7 @@ impl Application {
 
         GroupSnapshot {
             groups,
+            deleted: None,
             desktop_active,
             pins,
         }
@@ -218,6 +286,7 @@ impl Application {
                 self.sync_workspace_chrome(true);
                 false
             }
+            GroupAction::UndoDelete => false,
             GroupAction::FocusPin(_) => unreachable!(),
         };
         GroupOutcome::Refresh {

@@ -1,6 +1,8 @@
 //! Paint an immutable grid snapshot. Invalid monitor pixels are visibly distinct from sampled black.
 use super::*;
 use crate::capture_loupe_layout::scale;
+use crate::desktop::{modal_shell::bgr, strip_theme, tool_panel::font};
+use neuro_mini_ui::theme::Graphite;
 pub(super) struct Picture {
     pub window: Cell<HWND>,
     pub grid: Cell<Grid>,
@@ -61,13 +63,18 @@ fn loupe_gdi_grid_preserves_center_color_and_draws_contrasting_edges() {
             },
         )
         .unwrap();
-        for (rgb, ink) in [([250, 250, 250], 0), ([1, 2, 3], 0xffffff)] {
+        for (theme, rgb, ink) in [
+            (Graphite::Light, [250, 250, 250], 0),
+            (Graphite::Dark, [1, 2, 3], 0xffffff),
+        ] {
             let mut grid = [None; 225];
             grid[112] = Some(rgb);
             hud.picture.grid.set(grid);
-            render(dib.dc(), hwnd, &hud.picture);
+            render(dib.dc(), hwnd, &hud.picture, theme);
             GdiFlush().ok().unwrap();
             let at = |x, y| GetPixel(dib.dc(), s(x), s(y)).0;
+            assert_eq!(at(0, 0), bgr(theme.colors().edge).0);
+            assert_eq!(at(4, 4), bgr(theme.colors().panel).0);
             assert_eq!(at(84, 68), u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 0]));
             assert_eq!(at(80, 68), ink);
             assert_eq!(at(79, 68), ink ^ 0xffffff);
@@ -84,7 +91,8 @@ pub(super) unsafe fn attach(hwnd: HWND, picture: Rc<Picture>) -> Result<()> {
         drop(Rc::from_raw(ptr));
         return Err(Error::from_win32());
     }
-    Ok(())
+    // A single HWND-owned Microsoft YaHei UI font, not a GDI allocation per sample.
+    font::update(hwnd, GetDpiForWindow(hwnd))
 }
 unsafe extern "system" fn procedure(
     hwnd: HWND,
@@ -96,6 +104,12 @@ unsafe extern "system" fn procedure(
 ) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_DPICHANGED => {
+            if let Err(error) = font::update(hwnd, (wp.0 & 0xffff) as u32) {
+                eprintln!("native-picker-font: {error}");
+            }
+            DefSubclassProc(hwnd, msg, wp, lp)
+        }
         super::sampler::READY => {
             let picture = &*(data as *const Picture);
             picture.receive(hwnd);
@@ -109,10 +123,10 @@ unsafe extern "system" fn procedure(
                 let mut client = RECT::default();
                 let _ = GetClientRect(hwnd, &mut client);
                 if let Ok(Some(frame)) = crate::desktop::buffered_paint::Frame::begin(dc, &client) {
-                    render(frame.dc, hwnd, picture);
+                    render(frame.dc, hwnd, picture, strip_theme::current());
                     let _ = frame.commit();
                 } else {
-                    render(dc, hwnd, picture);
+                    render(dc, hwnd, picture, strip_theme::current());
                 }
             }
             let _ = EndPaint(hwnd, &ps);
@@ -120,6 +134,7 @@ unsafe extern "system" fn procedure(
         }
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_NCDESTROY => {
+            font::release(hwnd);
             let _ = RemoveWindowSubclass(hwnd, Some(procedure), ID);
             Rc::from_raw(data as *const Picture)
                 .window
@@ -129,7 +144,7 @@ unsafe extern "system" fn procedure(
         _ => DefSubclassProc(hwnd, msg, wp, lp),
     }
 }
-unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture) {
+unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture, theme: Graphite) {
     let dpi = GetDpiForWindow(hwnd);
     let s = |v| scale(v, dpi);
     let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
@@ -144,12 +159,21 @@ unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture) {
         FillRect(dc, &rect, brush);
     };
     let grid = p.grid.get();
-    fill(area(0, 0, 168, p.height()), 0x282421);
+    let colors = theme.colors();
+    let bounds = area(0, 0, 168, p.height());
+    fill(bounds, bgr(colors.panel).0);
+    SetDCBrushColor(dc, bgr(colors.edge));
+    FrameRect(dc, &bounds, brush);
     for (i, c) in grid.iter().enumerate() {
         let x = (i % 15) as i32;
         let y = (i / 15) as i32;
         let rgb = c.map_or(
-            if (x + y) % 2 == 0 { 0x686868 } else { 0xa0a0a0 },
+            bgr(if (x + y) % 2 == 0 {
+                colors.edge
+            } else {
+                colors.control
+            })
+            .0,
             |[r, g, b]| u32::from_le_bytes([r, g, b, 0]),
         );
         fill(area(24 + x * 8, 8 + y * 8, 32 + x * 8, 16 + y * 8), rgb);
@@ -169,8 +193,8 @@ unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture) {
             brush,
         );
     }
+    let old_font = SelectObject(dc, font::object(hwnd));
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, COLORREF(0xffffff));
     let format = p.format.get();
     let header = match format {
         Format::Hex => "capture-loupe-hex",
@@ -195,6 +219,7 @@ unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture) {
             .into(),
         ),
     ] {
+        SetTextColor(dc, bgr(if y == 181 { colors.muted } else { colors.text }));
         let mut units: Vec<_> = text.encode_utf16().collect();
         DrawTextW(
             dc,
@@ -204,6 +229,7 @@ unsafe fn render(dc: HDC, hwnd: HWND, p: &Picture) {
         );
     }
     if let Some(base) = p.base.get() {
-        super::wcag_paint::render(dc, dpi, base, center);
+        super::wcag_paint::render(dc, dpi, base, center, theme);
     }
+    SelectObject(dc, old_font);
 }

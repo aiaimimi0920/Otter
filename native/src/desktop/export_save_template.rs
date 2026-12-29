@@ -1,4 +1,4 @@
-//! Layout constants, dynamic card geometry, and accordion positioning for the dark-glass Export modal.
+//! The left cards may grow; neither the dialog nor the preview is sized by their contents.
 use crate::desktop::modal_slider::RangeSlider;
 use windows::{
     core::Result,
@@ -34,8 +34,12 @@ pub(super) const FORMAT_LABEL: i32 = 352;
 pub(super) const FORMAT_TAG: i32 = 353;
 pub(super) const QUALITY_VALUE: i32 = 354;
 pub(super) const PREVIEW_EXTENT: i32 = 355;
+pub(super) const OVERWRITE_ID: i32 = 356;
 
 pub(super) const MODAL_W: i32 = 384;
+pub(super) const FOOTER_Y: i32 = 227;
+pub(super) const BODY_TOP: i32 = 30;
+pub(super) const BODY_GAP: i32 = 6;
 pub(super) const ACTION_H: i32 = 16;
 pub(super) const BEAUTIFY_HEADER_H: i32 = ACTION_H + 2 * 5;
 
@@ -50,31 +54,39 @@ pub(super) struct LayoutFlags {
 }
 
 pub(super) struct CardLayout {
-    pub cards: [[i32; 4]; 5],
+    pub cards: [[i32; 4]; 4],
     pub dividers: [[i32; 3]; 2],
     pub footer_y: i32,
+    pub max_scroll: i32,
     pub beautify_y: i32,
     pub wm_y: i32,
     pub dest_y: i32,
 }
 
 pub(super) fn compute(flags: LayoutFlags) -> CardLayout {
+    compute_at(flags, FOOTER_Y)
+}
+
+pub(super) fn compute_at(flags: LayoutFlags, footer_y: i32) -> CardLayout {
     let c1_h = (if flags.lossy { 68 } else { 40 }) + flags.zoom_height;
-    let beautify_y = 30 + c1_h + 5;
-    let c2_h = BEAUTIFY_HEADER_H + if flags.beautify { 144 } else { 0 };
+    let beautify_y = BODY_TOP + c1_h + 5;
+    let c2_h = BEAUTIFY_HEADER_H
+        + if flags.beautify {
+            super::beautify::BODY_H
+        } else {
+            0
+        };
     let wm_y = beautify_y + c2_h + 5;
     let c3_h = if flags.lsb_hint { 50 } else { 25 };
     let dest_y = wm_y + c3_h;
     let c4_h = if flags.long { 64 } else { 45 };
-    let footer_y = (dest_y + c4_h + 6).max(204);
-    let preview_h = footer_y - 36;
+    let preview_h = footer_y - BODY_TOP - BODY_GAP;
     CardLayout {
         cards: [
-            [8, 30, 204, c1_h],
+            [8, BODY_TOP, 204, c1_h],
             [8, beautify_y, 204, c2_h],
             [8, wm_y, 204, c3_h + c4_h],
-            [0, 0, 0, 0],
-            [218, 30, 158, preview_h],
+            [218, BODY_TOP, 158, preview_h],
         ],
         dividers: [
             if flags.beautify {
@@ -85,6 +97,7 @@ pub(super) fn compute(flags: LayoutFlags) -> CardLayout {
             [16, dest_y, 188],
         ],
         footer_y,
+        max_scroll: (dest_y + c4_h + BODY_GAP - footer_y).max(0),
         beautify_y,
         wm_y,
         dest_y,
@@ -123,7 +136,11 @@ pub(super) unsafe fn place_hwnd_dlu(
     } else {
         SET_WINDOW_POS_FLAGS(0)
     };
-    if MapDialogRect(modal, &mut rc).is_ok() {
+    let mut client = RECT::default();
+    if MapDialogRect(modal, &mut rc).is_ok() && GetClientRect(modal, &mut client).is_ok() {
+        // Horizontal DLUs depend on font metrics. Scale both columns to the fixed DIP width.
+        rc.left = column(client.right, x);
+        rc.right = column(client.right, x + w);
         let _ = SetWindowPos(
             ctl,
             None,
@@ -138,14 +155,29 @@ pub(super) unsafe fn place_hwnd_dlu(
     }
 }
 
+pub(super) fn column(width: i32, x: i32) -> i32 {
+    (width * x + MODAL_W / 2) / MODAL_W
+}
+
 pub(super) unsafe fn apply_accordion(
     hwnd: HWND,
     flags: LayoutFlags,
+    footer_y: i32,
     quality_slider: Option<&RangeSlider>,
     beautify: &super::beautify::Controls,
-) -> Result<CardLayout> {
-    let geom = compute(flags);
+) -> CardLayout {
+    let geom = compute_at(flags, footer_y);
     // Card 1: conditional quality row
+    place_dlu(hwnd, FORMAT_LABEL, 16, 35, 62, 11, true);
+    place_dlu(hwnd, FORMAT_TAG, 80, 35, 124, 11, true);
+    for (id, x, w) in [
+        (FMT_PNG, 17, 38),
+        (FMT_JPEG, 57, 40),
+        (FMT_WEBP_LOSSY, 99, 40),
+        (FMT_WEBP_LOSSLESS, 141, 62),
+    ] {
+        place_dlu(hwnd, id, x, 49, w, 15, true);
+    }
     place_dlu(hwnd, QUALITY_LABEL_ID, 16, 70, 128, 11, flags.lossy);
     place_dlu(hwnd, QUALITY_VALUE, 148, 70, 56, 11, flags.lossy);
     if let Some(sl) = quality_slider {
@@ -174,34 +206,22 @@ pub(super) unsafe fn apply_accordion(
         place_dlu(hwnd, SPLIT_LABEL_ID, 16, dy + 45, 136, 12, true);
         place_dlu(hwnd, SPLIT_COMBO_ID, 156, dy + 43, 48, 80, true);
     }
-    let fy = geom.footer_y;
+    geom
+}
+
+pub(super) unsafe fn place_fixed(hwnd: HWND, fy: i32) {
+    use crate::desktop::modal_shell::{CLOSE_ID, TITLE_ID};
+    place_dlu(hwnd, i32::from(TITLE_ID), 2, 2, 344, 20, true);
+    place_dlu(hwnd, i32::from(CLOSE_ID), 360, 4, 16, 16, true);
+    place_dlu(hwnd, PREVIEW_HEADING, 226, 36, 54, 11, true);
+    place_dlu(hwnd, PREVIEW_AFTER, 283, 34, 41, 14, true);
+    place_dlu(hwnd, PREVIEW_BEFORE, 326, 34, 41, 14, true);
     place_dlu(hwnd, PREVIEW_ID, 226, 52, 142, fy - 76, true);
-    place_dlu(hwnd, PREVIEW_EXTENT, 226, fy - 20, 142, 12, true);
+    place_dlu(hwnd, PREVIEW_EXTENT, 226, fy - 20, 70, 12, true);
+    place_dlu(hwnd, OVERWRITE_ID, 298, fy - 22, 70, 14, true);
     place_dlu(hwnd, STATUS_LABEL_ID, 8, fy + 5, 232, 18, true);
     place_dlu(hwnd, IDCANCEL.0, 246, fy + 5, 56, 18, true);
     place_dlu(hwnd, IDOK.0, 308, fy + 5, 68, 18, true);
-    let mut desired = RECT {
-        right: MODAL_W,
-        bottom: fy + 28,
-        ..Default::default()
-    };
-    MapDialogRect(hwnd, &mut desired)?;
-    let mut client = RECT::default();
-    let mut window = RECT::default();
-    GetClientRect(hwnd, &mut client)?;
-    GetWindowRect(hwnd, &mut window)?;
-    if client.bottom != desired.bottom {
-        SetWindowPos(
-            hwnd,
-            None,
-            0,
-            0,
-            window.right - window.left,
-            window.bottom - window.top - client.bottom + desired.bottom,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
-        )?;
-    }
-    Ok(geom)
 }
 
 pub(super) fn active_format_id(fmt: crate::desktop::export::codec::Format) -> i32 {
@@ -268,15 +288,15 @@ pub(super) unsafe fn draw_button(
             (bs, modal_shell::BG_CARD)
         }
     };
-    modal_shell::controls::draw(item, style, bg);
+    modal_shell::controls::draw_export(item, style, bg);
     true
 }
 
 pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result<()> {
     use crate::desktop::modal_shell;
-    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     crate::desktop::capture_protection::inherit(GetWindow(hwnd, GW_OWNER)?, hwnd)?;
     panel.footer.bind(hwnd)?;
+    panel.viewport.resize(hwnd, None)?;
     panel.zoom.create(hwnd)?;
     let buttons: Vec<i32> = [
         FMT_PNG,
@@ -338,6 +358,8 @@ pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result
         modal_shell::BG_CARD,
     )?);
     panel.beautify.initialize(hwnd)?;
+    super::template::install_checkbox(hwnd)?;
+    super::scroll::install(hwnd)?;
     super::label(hwnd, QUALITY_VALUE, &format!("{}%", panel.quality))?;
     super::sync_invisible_label(hwnd, &panel.mark)?;
 
@@ -346,9 +368,6 @@ pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result
     let initial_file =
         super::unique_filename(&panel.default_dir, &panel.stem, panel.preview.desired.ext());
     super::label(hwnd, FILE_EDIT_ID, &initial_file)?;
-    if let Ok(edit) = GetDlgItem(Some(hwnd), FILE_EDIT_ID) {
-        let _ = SetFocus(Some(edit));
-    }
     super::sync_layout(hwnd, panel)?;
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Win32 child HWND hosting Tab 3 (`节点`) inside PinSettings without altering the 125 DIP panel width or flickering sibling tabs.
+//! Win32 child HWND hosting Tab 3 (`节点`) inside the shared PinSettings viewport.
 use super::{
     capability_parameter_menu::Snapshot as ParamSnapshot,
     parameter_slider::Range,

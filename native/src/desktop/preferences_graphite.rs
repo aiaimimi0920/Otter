@@ -1,7 +1,7 @@
 //! One form per preferences window. Preview is private to the draft until Apply succeeds.
 use super::{
     preferences_layout::{Layout, Page},
-    preferences_theme::px,
+    preferences_theme::{install_theme_segment, px},
     preferences_window::WindowHost,
 };
 use neuro_mini_ui::{
@@ -64,6 +64,7 @@ impl WindowHost {
                     last: i == 2,
                 },
             )?;
+            install_theme_segment(control, &self.form, i)?;
             self.picker[i] = control;
             SendMessageW(
                 control,
@@ -80,7 +81,7 @@ impl WindowHost {
             .rows
             .first()
             .filter(|_| self.state.page == Page::General);
-        let h = px(self.dpi, 34);
+        let h = px(self.dpi, 30);
         let top = row.map_or(0, |r| (r.top + r.bottom - h) / 2);
         let bottom = top + h;
         let show = row.is_some() && bottom > lay.sheet.top && top < lay.sheet.bottom;

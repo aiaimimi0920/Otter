@@ -127,6 +127,7 @@ pub(super) unsafe fn start_pin(hwnd: HWND, state: &State) -> bool {
         anchor,
         sequence,
         private,
+        None,
     )
 }
 
@@ -155,24 +156,28 @@ pub(super) unsafe fn start_card(
     origin: POINT,
     unit: &crate::workspace_id::UnitId,
     meta: Option<&super::capture_window_meta::Meta>,
+    id: u64,
 ) -> bool {
+    use super::quick_access_dock::{finish_card, Receipt};
     if !state.lifetime.owns(hwnd) || state.modals.blocked() || state.session_end.paused() {
+        finish_card(id, Receipt::Failed("qa-notice-host"));
         return false;
     }
     let prefs = state.vault_export_prefs.borrow().clone();
     if !prefs.is_configured() {
-        prompt_configure(hwnd, state);
+        finish_card(id, Receipt::Failed("qa-notice-vault-unset"));
+        let _ = super::reference_ui::preferences(hwnd, state, Page::Naming);
         return false;
     }
     if prefs.validate().is_err() {
-        warn(hwnd, Some(origin), text("toast-vault-failed"));
+        finish_card(id, Receipt::Failed("qa-notice-vault-unset"));
         return false;
     }
     let sequence = GetClipboardSequenceNumber();
     let private = state.force_redaction();
     let Some(stem) = export_naming::card_stem(state, (image.width, image.height), unit, meta)
     else {
-        warn(hwnd, Some(origin), text("toast-vault-failed"));
+        finish_card(id, Receipt::Failed("qa-notice-filename"));
         return false;
     };
     let anchor = POINT {
@@ -180,12 +185,22 @@ pub(super) unsafe fn start_card(
         y: origin.y.saturating_add(image.height as i32 / 2),
     };
     let Some(payload) = card_payload(image, private) else {
-        warn(hwnd, Some(origin), text("toast-vault-failed"));
+        finish_card(id, Receipt::Failed("qa-notice-encode"));
         return false;
     };
-    launch(hwnd, prefs, stem, payload, anchor, sequence, private)
+    launch(
+        hwnd,
+        prefs,
+        stem,
+        payload,
+        anchor,
+        sequence,
+        private,
+        Some(id),
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn launch(
     hwnd: HWND,
     prefs: VaultExportPrefs,
@@ -194,10 +209,11 @@ unsafe fn launch(
     anchor: POINT,
     expected_sequence: u32,
     private: bool,
+    card: Option<u64>,
 ) -> bool {
     let ticket = silent_capture_job::Ticket::get();
     let started = JOBS.with_borrow_mut(|jobs| {
-        jobs.start(hwnd, ticket, TIMER, "otter-vault-export", move |stop| {
+        let run = move |stop: &silent_capture_job::Stop| {
             let result = stage_export(&prefs, &stem, payload, &stop.cancel);
             Ok(Outcome {
                 result,
@@ -205,11 +221,23 @@ unsafe fn launch(
                 anchor,
                 expected_sequence,
             })
-        })
+        };
+        if card.is_some() {
+            jobs.start_for_card(hwnd, ticket, TIMER, "otter-vault-export", card, run)
+        } else {
+            jobs.start(hwnd, ticket, TIMER, "otter-vault-export", run)
+        }
     });
     if let Err(err) = started {
         eprintln!("native-vault-export: {err}");
-        warn(hwnd, Some(anchor), text("toast-vault-failed"));
+        if let Some(id) = card {
+            super::quick_access_dock::finish_card(
+                id,
+                super::quick_access_dock::Receipt::Failed("qa-notice-worker"),
+            );
+        } else {
+            warn(hwnd, Some(anchor), text("toast-vault-failed"));
+        }
         return false;
     }
     true
@@ -329,10 +357,15 @@ fn publish(
 }
 
 pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
+    use super::quick_access_dock::{finish_card, Receipt};
+    let card = JOBS.with_borrow(Jobs::active_card);
     let Some((_, res)) = JOBS.with_borrow_mut(|jobs| jobs.take_result(hwnd, TIMER)) else {
         return;
     };
     let Ok(outcome) = res else {
+        if let Some(id) = card {
+            finish_card(id, Receipt::Failed("qa-notice-worker"));
+        }
         return;
     };
     if !state.lifetime.owns(hwnd) || state.session_end.paused() {
@@ -362,7 +395,11 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
                 valid,
             );
             if copied.is_err() {
-                warn(hwnd, Some(outcome.anchor), text("toast-vault-copy-failed"));
+                if let Some(id) = card {
+                    finish_card(id, Receipt::Failed("qa-notice-vault-copy"));
+                } else {
+                    warn(hwnd, Some(outcome.anchor), text("toast-vault-copy-failed"));
+                }
                 return;
             }
             let _ = silent_capture_toast::show(
@@ -377,7 +414,11 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
         }
         Err(err) => {
             eprintln!("native-vault-export: {err}");
-            warn(hwnd, Some(outcome.anchor), text("toast-vault-failed"));
+            if let Some(id) = card {
+                finish_card(id, Receipt::Failed("qa-notice-vault-write"));
+            } else {
+                warn(hwnd, Some(outcome.anchor), text("toast-vault-failed"));
+            }
         }
     }
 }

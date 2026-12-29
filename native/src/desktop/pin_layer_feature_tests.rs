@@ -31,6 +31,79 @@ fn annotate(s: &State) -> Node {
 }
 
 #[test]
+fn blank_exposes_a_renameable_primary_row_without_reparenting_annotations() {
+    with_pins(|app, a, _| unsafe {
+        let s = &app.documents[0].state;
+        let child = annotate(s);
+        actions::select_node_modified(a, s, child.clone(), false, false);
+        actions::enqueue_layer_edit(a, s, 2, Edit::Rename("Patch renamed".into()));
+        app.process_layer_history();
+        let s = &app.documents[0].state;
+        {
+            let mut c = s.canvas.borrow_mut();
+            assert_eq!(
+                c.editor.pin_layers().unwrap().layers[1].name,
+                "Patch renamed"
+            );
+            assert_eq!(c.editor.active_scene_node(), child);
+            assert_eq!(c.selected_indices(), [0]);
+            assert!(c.editor.toggle_scene_expanded(&Node::Root));
+        }
+        actions::enqueue_layer_edit(a, s, 2, Edit::Blank);
+        app.process_layer_history();
+        let s = &app.documents[0].state;
+        let rows = actions::capture_tree(s);
+        assert!(rows.iter().any(|r| {
+            r.id == Node::Layer(3) && r.primary_selected && r.selected && !r.effective_locked
+        }));
+        assert!(rows
+            .iter()
+            .any(|r| r.id == child && r.parent == Some(Node::Layer(2))));
+        {
+            let c = s.canvas.borrow();
+            assert_eq!(c.editor.pin_layers().unwrap().layers.len(), 3);
+            assert_eq!(c.editor.selected_scene_nodes(), [Node::Layer(3)]);
+            assert_eq!(c.editor.paste_parent(), Node::Layer(3));
+        }
+        actions::enqueue_layer_edit(a, s, 3, Edit::Rename("蒙版".into()));
+        app.process_layer_history();
+        let mut c = app.documents[0].state.canvas.borrow_mut();
+        let e = &mut c.editor;
+        assert_eq!(e.pin_layers().unwrap().layers[2].name, "蒙版");
+        assert!(e.undo());
+        assert_eq!(e.pin_layers().unwrap().layers[2].name, "#3");
+        assert!(e.undo());
+        assert_eq!(e.pin_layers().unwrap().layers.len(), 2);
+        assert_eq!(e.active_scene_node(), child);
+    })
+}
+
+#[test]
+fn blank_worker_result_preserves_an_annotation_selected_in_flight() {
+    with_pins(|app, a, _| unsafe {
+        let doc = &app.documents[0];
+        let child = annotate(&doc.state);
+        let frozen = Frozen::capture_layers_preserving_vectors(doc).unwrap();
+        let stack = frozen.stack.edited(Edit::Blank).unwrap();
+        let plan = Prepared::compose(frozen.stamp, stack, || false).unwrap();
+        let previous = {
+            let c = doc.state.canvas.borrow();
+            (
+                c.editor.active_scene_node(),
+                c.editor.selected_scene_nodes(),
+            )
+        };
+        actions::select_node_modified(a, &doc.state, child.clone(), false, false);
+        apply_preserving_annotations(app, a, plan, Some(previous)).unwrap();
+        let c = doc.state.canvas.borrow();
+        assert_eq!(c.editor.pin_layers().unwrap().layers.len(), 3);
+        assert_eq!(c.editor.active_scene_node(), child);
+        assert_eq!(c.editor.selected_scene_nodes(), [child]);
+        assert_eq!(c.selected_indices(), [0]);
+    })
+}
+
+#[test]
 fn modified_click_enters_edit_and_batch_preview_matches_commit() {
     with_pins(|app, a, _| unsafe {
         let s = &app.documents[0].state;

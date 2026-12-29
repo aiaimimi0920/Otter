@@ -3,11 +3,23 @@ use crate::editor::scene_tree::{DropZone, FlatSceneRow, SceneNodeId};
 use windows::Win32::Foundation::{POINT, RECT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::desktop) enum Action {
+    New,
+    Merge,
+    Delete,
+}
+
+impl Action {
+    pub const ALL: [Self; 3] = [Self::New, Self::Merge, Self::Delete];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::desktop) enum HitPart {
     Row(usize),
     Expand(usize),
     Eye(usize),
     Lock(usize),
+    Button(Action),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -17,12 +29,15 @@ pub(in crate::desktop) struct Snapshot {
     pub hover: Option<HitPart>,
     pub dragging: Option<SceneNodeId>,
     pub drop_hint: Option<(usize, DropZone)>,
+    pub enabled: [bool; 3],
+    pub pressed: Option<Action>,
 }
 
 pub(in crate::desktop) struct Layout {
     pub top_divider_y: i32,
     pub tree: RECT,
     pub row_h: i32,
+    pub buttons: [RECT; 3],
 }
 
 pub(in crate::desktop) fn px(v: i32, dpi: u32) -> i32 {
@@ -33,7 +48,12 @@ pub(in crate::desktop) fn compute_layout(client: RECT, dpi: u32) -> Layout {
     let sec_pad = px(4, dpi);
     let top_divider_y = (client.top + sec_pad).min(client.bottom);
     let tree_top = (client.top + sec_pad * 2).min(client.bottom);
-    let tree_bottom = (client.bottom - sec_pad).max(tree_top);
+    let bottom = (client.bottom - sec_pad).max(tree_top);
+    let top = (bottom - px(28, dpi)).max(tree_top);
+    let tree_bottom = (top - px(8, dpi)).max(tree_top);
+    let gap = px(6, dpi);
+    let left = client.left + sec_pad;
+    let width = (client.right - sec_pad - left - gap * 2).max(0);
 
     Layout {
         top_divider_y,
@@ -44,11 +64,80 @@ pub(in crate::desktop) fn compute_layout(client: RECT, dpi: u32) -> Layout {
             bottom: tree_bottom,
         },
         row_h: px(26, dpi).max(20),
+        buttons: std::array::from_fn(|i| {
+            let i = i as i32;
+            RECT {
+                left: left + (width * i) / 3 + gap * i,
+                right: left + (width * (i + 1)) / 3 + gap * i,
+                top,
+                bottom,
+            }
+        }),
     }
 }
 
+// Bound the guide columns, not the logical depth: even linked rows with a
+// scrollbar need space for a label, disclosure, kind, eye and lock at 164 DIP.
+pub(super) const GUIDE_DEPTH: usize = 3;
 pub(in crate::desktop) fn row_indent(tree_left: i32, depth: usize, dpi: u32) -> i32 {
-    tree_left + px(4 + (depth.min(7) as i32) * 14, dpi)
+    tree_left + px(4 + (depth.min(GUIDE_DEPTH) as i32) * 9, dpi)
+}
+
+pub(in crate::desktop) fn label_rect(rr: RECT, row: &FlatSceneRow, dpi: u32) -> RECT {
+    let icons = if row.id == SceneNodeId::Root { 16 } else { 32 };
+    let link = if row.link_color.is_some() { 14 } else { 0 };
+    RECT {
+        left: row_indent(rr.left, row.depth, dpi) + px(27, dpi),
+        right: rr.right - px(icons + link, dpi),
+        ..rr
+    }
+}
+
+pub(in crate::desktop) fn button_at(layout: &Layout, pt: POINT) -> Option<Action> {
+    Action::ALL.into_iter().find(|&button| {
+        let r = layout.buttons[button as usize];
+        pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
+    })
+}
+
+pub(in crate::desktop) fn compute_drop_hint(
+    layout: &Layout,
+    rows: &[FlatSceneRow],
+    scroll: i32,
+    source_id: &SceneNodeId,
+    pt: POINT,
+) -> Option<(usize, DropZone)> {
+    let r = layout.tree;
+    if pt.x < r.left || pt.x >= r.right || pt.y < r.top || pt.y >= r.bottom {
+        return None;
+    }
+    let rel_y = pt.y - r.top + scroll;
+    let idx = (rel_y / layout.row_h) as usize;
+    let target = rows.get(idx)?;
+    if &target.id == source_id {
+        return None;
+    }
+    if let Some(src_idx) = rows.iter().position(|r| &r.id == source_id) {
+        if idx > src_idx
+            && rows[src_idx + 1..=idx]
+                .iter()
+                .all(|r| r.depth > rows[src_idx].depth)
+        {
+            return None;
+        }
+    }
+    if target.id == SceneNodeId::Root {
+        return Some((idx, DropZone::Inside));
+    }
+    let within = (rel_y % layout.row_h) as f32 / layout.row_h as f32;
+    let zone = if within < 0.33 {
+        DropZone::Before
+    } else if within > 0.67 {
+        DropZone::After
+    } else {
+        DropZone::Inside
+    };
+    Some((idx, zone))
 }
 
 #[test]
@@ -76,10 +165,10 @@ fn godot_columns_and_disclosure_hit_box_scale_in_dips() {
             },
             dpi,
         );
-        assert_eq!(l.tree.bottom, 400 - px(4, dpi));
+        assert_eq!(l.tree.bottom, 400 - px(40, dpi));
         let x = row_indent(10, 1, dpi);
-        assert_eq!(x, 10 + px(18, dpi));
-        assert_eq!(row_indent(10, 2, dpi), 10 + px(32, dpi));
+        assert_eq!(x, 10 + px(13, dpi));
+        assert_eq!(row_indent(10, 2, dpi), 10 + px(22, dpi));
         let hit = |x| {
             hit_test(
                 &l,
@@ -95,6 +184,60 @@ fn godot_columns_and_disclosure_hit_box_scale_in_dips() {
         assert_eq!(hit(x), Some(HitPart::Expand(1)));
         assert_eq!(hit(x + px(13, dpi) - 1), Some(HitPart::Expand(1)));
         assert_eq!(hit(x + px(13, dpi)), Some(HitPart::Row(1)));
+    }
+}
+
+#[test]
+fn deep_linked_labels_and_fixed_actions_survive_scroll_and_fractional_dpi() {
+    use crate::{
+        editor::{Editor, Tool},
+        viewport::Point,
+    };
+    let mut e = Editor::default();
+    e.begin(Tool::Brush, Point { x: 1., y: 2. }).unwrap();
+    assert!(e.commit());
+    let mut rows = e.flatten_scene_rows("", "");
+    rows[1].link_color = Some(0x0099cc);
+    for dpi in [96, 120, 144, 192, 384] {
+        let layout = compute_layout(
+            RECT {
+                right: px(156, dpi),
+                bottom: px(235, dpi),
+                ..Default::default()
+            },
+            dpi,
+        );
+        let (track, _, scroll, _) = scrollbar_metrics(&layout, 100, 0, dpi).unwrap();
+        for depth in [3, 4, 64] {
+            rows[1].depth = depth;
+            let rr = RECT {
+                right: track.left,
+                ..layout.tree
+            };
+            let label = label_rect(rr, &rows[1], dpi);
+            assert!(
+                label.right - label.left >= px(40, dpi),
+                "depth={depth} dpi={dpi} label={label:?}"
+            );
+            assert_eq!(label.left, row_indent(rr.left, 3, dpi) + px(27, dpi));
+        }
+        let first = layout.buttons[0];
+        for action in Action::ALL {
+            let rect = layout.buttons[action as usize];
+            assert!(((rect.right - rect.left) - (first.right - first.left)).abs() <= 1);
+            assert_eq!(rect.bottom - rect.top, px(28, dpi));
+            assert_eq!(rect.top, track.bottom + px(8, dpi));
+            let pt = POINT {
+                x: (rect.left + rect.right) / 2,
+                y: rect.top + 1,
+            };
+            assert_eq!(
+                hit_test(&layout, &rows, scroll, pt, dpi),
+                Some(HitPart::Button(action))
+            );
+            assert!(scrollbar_press(&layout, 100, scroll, pt, dpi).is_none());
+            assert_eq!(compute_drop_hint(&layout, &rows, 0, &rows[1].id, pt), None);
+        }
     }
 }
 
@@ -179,7 +322,7 @@ fn short_tree_long_drag_clamps_to_the_direction_of_motion() {
             left: 0,
             top: 0,
             right: 400,
-            bottom: 121,
+            bottom: 121 + px(36, 384),
         },
         384,
     );
@@ -277,6 +420,9 @@ pub(in crate::desktop) fn hit_test(
     pt: POINT,
     dpi: u32,
 ) -> Option<HitPart> {
+    if let Some(action) = button_at(layout, pt) {
+        return Some(HitPart::Button(action));
+    }
     let view_h = (layout.tree.bottom - layout.tree.top).max(1);
     let has_scroll = (rows.len() as i32) * layout.row_h > view_h;
     let row_right = if has_scroll {

@@ -20,14 +20,14 @@ pub(in crate::desktop::record_entry::export_dialog) struct ZoomDrag {
 
 impl ZoomDrag {
     pub(super) unsafe fn begin(bar: HWND, s: &State, x: i32, span: [u32; 2]) -> Self {
-        let duration = s.preview.duration;
+        let axis = seek::Axis::new(bar, s.preview.duration);
         let hot = modal_shell::px(bar, 5) as u32;
-        let ms = px_to_ms(bar, x, duration);
+        let ms = axis.ms(x);
         let plan = *s.zoom.borrow();
         let mut target = Target::Gap(ms);
         for (i, seg) in plan.segments().iter().enumerate() {
-            let left = bar_px(bar, seg.start_ms, duration);
-            let right = bar_px(bar, seg.end_ms, duration);
+            let left = axis.px(seg.start_ms);
+            let right = axis.px(seg.end_ms);
             let (a, b) = (x.abs_diff(left), x.abs_diff(right));
             if a.min(b) <= hot {
                 target = Target::Edge(i, b < a);
@@ -88,7 +88,7 @@ impl ZoomDrag {
                 {
                     return (plan, None);
                 }
-                let mut cursor = px_to_ms(bar, self.x, duration).clamp(a, b);
+                let mut cursor = seek::Axis::new(bar, duration).ms(self.x).clamp(a, b);
                 for seg in plan.segments() {
                     if seg.end_ms <= anchor {
                         cursor = cursor.max(seg.end_ms);
@@ -111,11 +111,16 @@ impl ZoomDrag {
         (plan, sel)
     }
 
+    pub(super) unsafe fn scrubbing(self, bar: HWND) -> bool {
+        matches!(self.target, Target::Body(_))
+            && self.press.abs_diff(self.x) >= modal_shell::px(bar, 4) as u32
+    }
+
     pub(super) unsafe fn finish(self, bar: HWND, s: &State) {
         let (plan, sel) = self.preview(bar, s);
         let t = match sel.and_then(|i| plan.segments().get(i)) {
-            Some(seg) => u32::midpoint(seg.start_ms, seg.end_ms),
-            None => px_to_ms(bar, self.x, s.preview.duration),
+            Some(seg) if !self.scrubbing(bar) => u32::midpoint(seg.start_ms, seg.end_ms),
+            _ => seek::Axis::new(bar, s.preview.duration).ms(self.x),
         };
         *s.zoom.borrow_mut() = plan;
         s.selected_zoom.set(sel);

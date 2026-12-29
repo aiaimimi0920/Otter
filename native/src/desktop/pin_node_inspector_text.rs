@@ -1,14 +1,21 @@
 //! ClearType single-row text and micro-stepper glyph rendering for PinSettings Tab 3 (`节点`).
-use super::{skin, text_rgb};
+use super::{active_face, skin, text_rgb};
 use crate::desktop::{
     pin_layer_tree_paint::gdi_rgb,
-    pin_node_inspector_layout::{px, HitPart, Layout},
+    pin_node_inspector_layout::{px, trigger_layout, value_split, HitPart, Layout},
     pin_node_inspector_model::{NodeRow, RowControl},
+    strip_theme,
 };
+use neuro_mini_ui::theme::Graphite;
 use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
-// Link color is shared with the external port rail, not a chrome accent.
-const PORT_BADGE: u32 = 0xc084fc;
+// Preserve the port hue but use a darker ink against a light field.
+fn port_badge() -> u32 {
+    match strip_theme::current() {
+        Graphite::Light => 0x7e22ce,
+        Graphite::Dark => 0xc084fc,
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn paint_row_text(
@@ -43,7 +50,7 @@ pub(super) unsafe fn paint_row_text(
     let muted = skin::muted();
     let disabled = skin::disabled();
     let accent = skin::accent();
-    let lbl_color = if linked { PORT_BADGE } else { muted };
+    let lbl_color = if linked { port_badge() } else { muted };
 
     match &row.control {
         RowControl::Port { output } => {
@@ -52,7 +59,7 @@ pub(super) unsafe fn paint_row_text(
             } else {
                 "pin-node-port-in"
             });
-            let bw = px(20, dpi);
+            let bw = px(28, dpi);
             draw_str(
                 &row.label,
                 RECT {
@@ -70,7 +77,7 @@ pub(super) unsafe fn paint_row_text(
                     right: r.right - px(4, dpi),
                     ..r
                 },
-                PORT_BADGE,
+                port_badge(),
                 DT_RIGHT,
             );
         }
@@ -95,7 +102,7 @@ pub(super) unsafe fn paint_row_text(
             let fg = if !*enabled {
                 disabled
             } else if *checked {
-                accent
+                active_face().1
             } else {
                 skin::muted()
             };
@@ -112,24 +119,11 @@ pub(super) unsafe fn paint_row_text(
         }
         RowControl::StickerImage { text, enabled, .. }
         | RowControl::Trigger { text, enabled, .. } => {
-            let pill_left = (r.left + layout.eye_w + px(34, dpi)).min(r.right - px(46, dpi));
-            draw_str(
-                &row.label,
-                RECT {
-                    left: lbl_left,
-                    right: pill_left - px(2, dpi),
-                    ..r
-                },
-                lbl_color,
-                DT_LEFT,
-            );
+            let trigger = trigger_layout(layout, r, &row.control, dpi);
+            draw_str(&row.label, trigger.label, lbl_color, DT_LEFT);
             draw_str(
                 text,
-                RECT {
-                    left: pill_left + px(4, dpi),
-                    right: r.right - px(5, dpi),
-                    ..r
-                },
+                trigger.value,
                 if *enabled { skin::text() } else { disabled },
                 DT_CENTER,
             );
@@ -137,7 +131,7 @@ pub(super) unsafe fn paint_row_text(
         RowControl::Select {
             current, enabled, ..
         } => {
-            let split = lbl_left + ((r.right - lbl_left) * 42 / 100).max(px(26, dpi));
+            let split = value_split(layout, r, dpi);
             draw_str(
                 &row.label,
                 RECT {
@@ -170,7 +164,7 @@ pub(super) unsafe fn paint_row_text(
             );
         }
         RowControl::Number { text, enabled, .. } => {
-            let split = lbl_left + ((r.right - lbl_left) * 42 / 100).max(px(26, dpi));
+            let split = value_split(layout, r, dpi);
             draw_str(
                 &row.label,
                 RECT {

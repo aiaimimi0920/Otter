@@ -211,7 +211,7 @@ pub(in crate::desktop) unsafe fn deliver_history(
 pub(super) trait TrayOps {
     unsafe fn remove(
         &mut self,
-        choice: Option<super::frozen_library_ui::Choice>,
+        choices: Option<Vec<super::frozen_library_ui::Choice>>,
     ) -> Result<Option<crate::session_source::Source>>;
     unsafe fn group(
         &mut self,

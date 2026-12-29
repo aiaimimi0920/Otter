@@ -276,8 +276,8 @@ pub(super) unsafe fn populate(hwnd: HWND, state: &State) -> Result<()> {
     let btn_top = footer_top + (footer_h - btn_h) / 2;
     let mut right = dlg_w - pad;
     let mut button_ids = Vec::with_capacity(state.spec.buttons.len());
-    // Place buttons right-aligned while preserving left-to-right Win32 command order.
-    for spec in state.spec.buttons.iter().rev() {
+    // Place the affirmative action on the right without changing Win32 default slots.
+    for spec in &state.spec.buttons {
         let left = (right - btn_w).max(pad);
         spawn(
             hwnd,

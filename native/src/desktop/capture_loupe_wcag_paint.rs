@@ -92,7 +92,15 @@ impl Picture {
     }
 }
 
-pub(super) unsafe fn render(dc: HDC, dpi: u32, base: [u8; 3], sample: Option<[u8; 3]>) {
+pub(super) unsafe fn render(
+    dc: HDC,
+    dpi: u32,
+    base: [u8; 3],
+    sample: Option<[u8; 3]>,
+    theme: neuro_mini_ui::theme::Graphite,
+) {
+    use neuro_mini_ui::theme::Feedback;
+    let ui = |rgb: u32| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
     let area = |l, t, r, b| RECT {
         left: scale(l, dpi),
         top: scale(t, dpi),
@@ -126,7 +134,7 @@ pub(super) unsafe fn render(dc: HDC, dpi: u32, base: [u8; 3], sample: Option<[u8
     block(a, base);
     text(a, "A", ink(base));
     let Some(sample) = sample else {
-        text(area(45, 205, 166, 222), "—", white);
+        text(area(45, 205, 166, 222), "—", ui(theme.colors().muted));
         return;
     };
     block(b, sample);
@@ -138,7 +146,7 @@ pub(super) unsafe fn render(dc: HDC, dpi: u32, base: [u8; 3], sample: Option<[u8
     text(
         area(77, 205, 166, 222),
         &format!("{:.2}:1", audit.ratio),
-        white,
+        ui(theme.colors().text),
     );
     for (bounds, key, grade) in [
         (area(0, 224, 84, 246), "capture-wcag-normal", audit.normal),
@@ -151,12 +159,12 @@ pub(super) unsafe fn render(dc: HDC, dpi: u32, base: [u8; 3], sample: Option<[u8
             grade.label()
         };
         let badge = format!("{} {}", crate::ui_text::text(key), label);
-        let rgb = if failed {
-            [255, 174, 170]
+        let feedback = if failed {
+            Feedback::Danger
         } else {
-            [170, 239, 191]
+            Feedback::Success
         };
-        text(bounds, &badge, rgb);
+        text(bounds, &badge, ui(feedback.ink(theme)));
     }
 }
 

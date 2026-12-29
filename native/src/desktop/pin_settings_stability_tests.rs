@@ -69,29 +69,45 @@ fn unavailable_copy_buttons_do_not_toggle_or_repaint_on_unchanged_refresh() {
     unsafe {
         let f = Fixture::new();
         let panel = open(&f);
-        let copy = field(panel, settings::text::OCR);
-        assert!(!IsWindowEnabled(copy).as_bool());
+        let recognize = field(panel, settings::text::OCR);
+        let translate = field(panel, settings::text::TRANSLATION);
+        assert!(
+            IsWindowEnabled(recognize).as_bool(),
+            "local OCR needs no grant"
+        );
+        assert!(
+            !IsWindowEnabled(translate).as_bool(),
+            "translation is not authorized"
+        );
         let width = field(panel, settings::WIDTH);
         SetWindowTextW(width, windows::core::w!("456")).unwrap();
+        let controls = [panel, recognize, translate, width];
+        for h in controls {
+            windows::Win32::Graphics::Gdi::UpdateWindow(h).ok().unwrap();
+        }
         let mut counts = Counts::default();
-        for h in [panel, copy, width] {
+        for h in controls {
             SetWindowSubclass(h, Some(observe), 607, &mut counts as *mut _ as usize)
                 .ok()
                 .unwrap();
         }
         for _ in 0..8 {
             tool_panel::refresh(f.owner.0);
+            for h in controls {
+                windows::Win32::Graphics::Gdi::UpdateWindow(h).ok().unwrap();
+            }
         }
-        for h in [panel, copy, width] {
+        for h in controls {
             RemoveWindowSubclass(h, Some(observe), 607).ok().unwrap();
         }
+        assert_eq!(field(panel, settings::text::OCR), recognize);
+        assert_eq!(field(panel, settings::text::TRANSLATION), translate);
+        assert!(IsWindowEnabled(recognize).as_bool());
+        assert!(!IsWindowEnabled(translate).as_bool());
         let mut text = [0u16; 16];
         let n = GetWindowTextW(width, &mut text) as usize;
         assert_eq!(String::from_utf16_lossy(&text[..n]), "456");
-        assert_eq!(
-            counts.enabled, 0,
-            "disabled button changed state: {counts:?}"
-        );
+        assert_eq!(counts.enabled, 0, "text button changed state: {counts:?}");
         assert_eq!(counts.layout, 0, "stable panel moved: {counts:?}");
         assert_eq!(counts.paint, 0, "stable panel repainted: {counts:?}");
     }

@@ -281,8 +281,7 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
             sidecar_ui::add_toolbar_region(
                 hwnd,
                 combined.0,
-                width,
-                px(48, dpi),
+                input.recording.nav.zoom.strip(),
                 dpi,
                 move_toolbar,
             )?;
@@ -395,6 +394,10 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | stable_z,
     )?;
+    // A resize may synchronously paint. Never copy or blit the previous size's chrome.
+    if panoramic {
+        *input.recording.nav.surface.borrow_mut() = Some(bitmap);
+    }
     SetWindowPos(
         hwnd,
         Some(HWND_TOPMOST),
@@ -402,10 +405,16 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         rect.top,
         width,
         height,
-        SWP_NOACTIVATE | SWP_SHOWWINDOW | stable_z,
+        SWP_NOACTIVATE
+            | SWP_SHOWWINDOW
+            | stable_z
+            | if resized {
+                SWP_NOCOPYBITS
+            } else {
+                SET_WINDOW_POS_FLAGS(0)
+            },
     )?;
     if panoramic {
-        *input.recording.nav.surface.borrow_mut() = Some(bitmap);
         let _ = InvalidateRect(Some(hwnd), Some(&input.recording.nav.zoom.strip()), false);
     }
     if resized {

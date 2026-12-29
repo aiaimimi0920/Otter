@@ -203,6 +203,7 @@ pub(in crate::desktop) unsafe fn paint_surface_with_dividers(
         dividers_dlu,
         footer_dlu_y,
         (BG_FOOTER, BORDER_CARD),
+        None,
     );
 }
 
@@ -213,6 +214,7 @@ pub(in crate::desktop) unsafe fn paint_surface_with_footer(
     dividers_dlu: &[[i32; 3]],
     footer_dlu_y: Option<i32>,
     (footer_bg, footer_line): (u32, u32),
+    body_clip: Option<RECT>,
 ) {
     let mut rc = RECT::default();
     if GetClientRect(hwnd, &mut rc).is_err() || rc.right <= 0 || rc.bottom <= 0 {
@@ -225,10 +227,8 @@ pub(in crate::desktop) unsafe fn paint_surface_with_footer(
         aa::fill(mem, rc, c.map_or_else(bg_modal, |c| c.background));
         if GetDlgItem(Some(hwnd), TITLE_ID as i32).is_ok() {
             let mut hdr = RECT {
-                left: 0,
-                top: 0,
-                right: 4,
                 bottom: 24,
+                ..Default::default()
             };
             let hdr_bottom = if MapDialogRect(hwnd, &mut hdr).is_ok() && hdr.bottom > 0 {
                 hdr.bottom
@@ -256,10 +256,8 @@ pub(in crate::desktop) unsafe fn paint_surface_with_footer(
 
         if let Some(fy) = footer_dlu_y {
             let mut m = RECT {
-                left: 0,
                 top: fy,
-                right: 10,
-                bottom: fy + 1,
+                ..Default::default()
             };
             let _ = MapDialogRect(hwnd, &mut m);
             let footer = RECT {
@@ -276,6 +274,12 @@ pub(in crate::desktop) unsafe fn paint_surface_with_footer(
             aa::fill(mem, line, footer_line);
         }
 
+        // Scrollable dialogs keep the chrome and footer outside the cards' clip.
+        let saved = body_clip.map(|r| {
+            let saved = SaveDC(mem);
+            IntersectClipRect(mem, r.left, r.top, r.right, r.bottom);
+            saved
+        });
         for &[x, y, w, h] in cards_dlu {
             if w <= 0 || h <= 0 {
                 continue;
@@ -292,6 +296,9 @@ pub(in crate::desktop) unsafe fn paint_surface_with_footer(
         }
         paint_dividers(hwnd, mem, dividers_dlu);
         segments::paint(hwnd, mem);
+        if let Some(saved) = saved {
+            RestoreDC(mem, saved).ok()?;
+        }
 
         let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
         let old = SetDCBrushColor(mem, bgr(c.map_or(BORDER_OUTER, |c| c.edge)));
@@ -483,15 +490,13 @@ unsafe fn child_rect(parent: HWND, child: HWND) -> Option<RECT> {
 }
 
 unsafe fn child_inside_card(hwnd: HWND, child: HWND, cards_dlu: &[[i32; 4]]) -> bool {
-    let mut wrc = RECT::default();
-    if GetWindowRect(child, &mut wrc).is_err() {
+    let Some(wrc) = child_rect(hwnd, child) else {
         return false;
-    }
-    let mut pt = POINT {
+    };
+    let pt = POINT {
         x: (wrc.left + wrc.right) / 2,
         y: (wrc.top + wrc.bottom) / 2,
     };
-    let _ = ScreenToClient(hwnd, &mut pt);
     cards_dlu.iter().any(|&[x, y, w, h]| {
         let mut c = RECT {
             left: x,
@@ -504,23 +509,12 @@ unsafe fn child_inside_card(hwnd: HWND, child: HWND, cards_dlu: &[[i32; 4]]) -> 
 }
 
 unsafe fn child_in_footer(hwnd: HWND, child: HWND, footer_dlu_y: i32) -> bool {
-    if child.is_invalid() {
+    let Some(wrc) = child_rect(hwnd, child) else {
         return false;
-    }
-    let mut wrc = RECT::default();
-    if GetWindowRect(child, &mut wrc).is_err() {
-        return false;
-    }
-    let mut pt = POINT {
-        x: wrc.left,
-        y: (wrc.top + wrc.bottom) / 2,
     };
-    let _ = ScreenToClient(hwnd, &mut pt);
     let mut m = RECT {
-        left: 0,
         top: footer_dlu_y,
-        right: 4,
-        bottom: footer_dlu_y + 1,
+        ..Default::default()
     };
-    MapDialogRect(hwnd, &mut m).is_ok() && pt.y >= m.top
+    MapDialogRect(hwnd, &mut m).is_ok() && (wrc.top + wrc.bottom) / 2 >= m.top
 }

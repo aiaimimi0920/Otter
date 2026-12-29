@@ -29,18 +29,13 @@ fn search_and_click_share_scaled_grid_and_ordered_selection() {
         m.input(WM_KEYDOWN, 13, POINT::default(), false),
         Some(Hit::Paste)
     );
-    for c in "item 28".encode_utf16() {
-        m.input(WM_CHAR, c as _, POINT::default(), false);
-    }
+    assert!(m.set_query("item 28".into()));
     assert_eq!(m.slots, [28]);
     assert!(m.selected.is_empty());
-    m.input(WM_KEYDOWN, 65, POINT::default(), true);
-    for c in "🐾".encode_utf16() {
-        m.input(WM_CHAR, c as _, POINT::default(), false);
-    }
+    assert!(m.set_query("🐾".into()));
     assert_eq!(m.query, "🐾");
     assert_eq!(m.slots.len(), 30);
-    m.input(WM_KEYDOWN, 8, POINT::default(), false);
+    assert!(m.set_query(String::new()));
     assert!(m.query.is_empty());
     let p = POINT {
         x: m.px(110),
@@ -200,9 +195,11 @@ fn favorite_theme_repaints_in_place_without_losing_filtered_selection_or_thumbna
                 m.thumbs
                     .push((i, Thumbnail::from_rgba(2, 1, &rgba.repeat(2)).unwrap()));
             }
-            for ch in "Study".encode_utf16() {
-                m.input(WM_CHAR, ch as usize, POINT::default(), false);
-            }
+        }
+        SetWindowTextW(win.search.edit, w!("Study")).unwrap();
+        assert!(win.search.sync(&win, &mut Default::default()));
+        {
+            let mut m = win.model.borrow_mut();
             m.apply_wheel(-120);
             m.selected = vec![5, 4];
             m.hot = Some(Hit::Card(6));
@@ -227,7 +224,7 @@ fn favorite_theme_repaints_in_place_without_losing_filtered_selection_or_thumbna
             GetWindowDisplayAffinity(h, &mut affinity).unwrap();
             assert_eq!(affinity, WDA_NONE.0);
             let m = win.model.borrow();
-            assert!(m.focus && m.query == "Study");
+            assert!(!m.focus && m.query == "Study");
             assert_eq!((m.scroll, m.hot), (75, Some(Hit::Card(6))));
             assert_eq!(m.slots, (1..31).collect::<Vec<_>>());
             let ids: Vec<_> = m

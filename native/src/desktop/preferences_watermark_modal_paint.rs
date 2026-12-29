@@ -2,10 +2,9 @@
 use super::{
     pin_layer_tree_paint::with_d2d,
     preferences_theme::*,
-    preferences_watermark_modal_layout::{
-        WHit, WLayout, WSlot, COLOR_PRESETS, INV_CHIPS, VIS_CHIPS,
-    },
-    preferences_watermark_modal_text::paint_tab_text,
+    preferences_watermark_modal::ModalHost,
+    preferences_watermark_modal_layout::{WHit, WLayout, COLOR_PRESETS, INV_CHIPS, VIS_CHIPS},
+    preferences_watermark_modal_text::{paint_tab_text, paint_visible_watermark_preview},
 };
 use crate::{desktop::export::watermark::Settings as Mark, ui_text::text};
 use otter_core::invisible_watermark::{Algorithm, Strength};
@@ -34,24 +33,20 @@ pub(super) struct DetectView<'a> {
     pub(super) ok: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn paint_modal(
-    hdc: HDC,
-    local: RECT,
-    dpi: u32,
-    tab: u8,
-    mark: &Mark,
-    lay: &WLayout,
-    hover: Option<WHit>,
-    focused: Option<WSlot>,
-    detect: &DetectView<'_>,
-    error: &str,
-) {
+pub(super) unsafe fn paint_modal(hdc: HDC, local: RECT, lay: &WLayout, host: &ModalHost) {
+    let (dpi, tab, mark, hover) = (host.dpi, host.tab, &host.mark, host.hover);
+    let detect = DetectView {
+        busy: host.det_job.is_some() || host.det_selecting,
+        status: &host.det_status,
+        meta: &host.det_meta,
+        payload: &host.det_payload,
+        ok: host.det_ok,
+    };
     let (w, h) = (local.right, local.bottom);
     let mem = CreateCompatibleDC(Some(hdc));
     let bmp = CreateCompatibleBitmap(hdc, w, h);
     let old = SelectObject(mem, HGDIOBJ(bmp.0));
-    let fonts = Fonts::create(dpi);
+    let fonts = &host.fonts;
 
     let _ = with_d2d(|rt| {
         if rt.BindDC(mem, &local).is_err() {
@@ -91,7 +86,6 @@ pub(super) unsafe fn paint_modal(
             );
         }
 
-        // Unified obsidian sheet
         fill_rr(rt, lay.sheet, pxf(dpi, 6.0), PANEL);
         let clip = D2D_RECT_F {
             left: (lay.sheet.left + 1) as f32,
@@ -102,18 +96,23 @@ pub(super) unsafe fn paint_modal(
         rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
         if let Some(prev) = lay.preview {
             fill_rect(rt, prev, PANEL_SUB);
-            let card = preview_card_rect(prev, dpi);
-            fill_stroke_rr(rt, card, pxf(dpi, 6.0), 0x161E2A, 0x2B3646, pxf(dpi, 1.0));
+            if host.context.is_none() {
+                let card = preview_card_rect(prev, dpi);
+                fill_stroke_rr(rt, card, pxf(dpi, 6.0), 0x161E2A, 0x2B3646, pxf(dpi, 1.0));
+            }
+            for (hit, selected) in [(WHit::LensEye, !host.xray), (WHit::LensXray, host.xray)] {
+                if let Some(rc) = lay.rect_of(hit) {
+                    let kind = if selected {
+                        BtnKind::Choice
+                    } else {
+                        BtnKind::Secondary
+                    };
+                    draw_button_chrome(rt, rc, kind, hover == Some(hit), false, dpi);
+                }
+            }
         }
         if let Some(dc) = lay.detect_card {
             fill_rect(rt, dc, PANEL_SUB);
-            let out_rc = r(
-                dc.left + px(dpi, 18),
-                dc.top + px(dpi, 42),
-                dc.right - px(dpi, 18),
-                dc.bottom - px(dpi, 16),
-            );
-            fill_stroke_rr(rt, out_rc, pxf(dpi, 6.0), CONTROL, LINE, pxf(dpi, 1.0));
         }
         for (i, row) in lay.rows.iter().enumerate() {
             if i == 0 && lay.preview.is_none() {
@@ -131,36 +130,28 @@ pub(super) unsafe fn paint_modal(
             );
         }
         for ep in &lay.edits {
-            let (b, bw) = if focused == Some(ep.slot) {
+            let (b, bw) = if host.focused == Some(ep.slot) {
                 (focus_color(), pxf(dpi, 1.6))
             } else {
                 (LINE, pxf(dpi, 1.0))
             };
             fill_stroke_rr(rt, ep.box_rc, pxf(dpi, 6.0), field_color(), b, bw);
         }
-        paint_tab_chrome_d2d(rt, tab, mark, lay, hover, detect, dpi);
+        paint_tab_chrome_d2d(rt, tab, mark, lay, hover, &detect, dpi);
         rt.PopAxisAlignedClip();
         stroke_rr(rt, lay.sheet, pxf(dpi, 6.0), LINE, pxf(dpi, 1.0));
 
-        if let Some(rc) = lay.rect_of(WHit::Cancel) {
-            draw_button_chrome(
-                rt,
-                rc,
-                BtnKind::Secondary,
-                hover == Some(WHit::Cancel),
-                false,
-                dpi,
-            );
+        for (hit, kind) in [
+            (WHit::Cancel, BtnKind::Secondary),
+            (WHit::SaveDefault, BtnKind::Secondary),
+            (WHit::Confirm, BtnKind::Primary),
+        ] {
+            if let Some(rc) = lay.rect_of(hit) {
+                draw_button_chrome(rt, rc, kind, hover == Some(hit), false, dpi);
+            }
         }
-        if let Some(rc) = lay.rect_of(WHit::Confirm) {
-            draw_button_chrome(
-                rt,
-                rc,
-                BtnKind::Primary,
-                hover == Some(WHit::Confirm),
-                false,
-                dpi,
-            );
+        if let Some(rc) = host.key_hit.and_then(|hit| lay.rect_of(hit)) {
+            super::preferences_focus::paint_ring(rt, rc, dpi);
         }
         stroke_rr(rt, local, pxf(dpi, 8.0), LINE, pxf(dpi, 1.0));
         let _ = rt.EndDraw(None, None);
@@ -188,28 +179,38 @@ pub(super) unsafe fn paint_modal(
                 );
             }
         }
-        paint_tab_text(mem, &fonts, tab, mark, lay, hover, detect, dpi);
-        if let Some(rc) = lay.rect_of(WHit::Cancel) {
-            draw_text(mem, fonts.body, rc, text("common-cancel"), TEXT, DT_CENTER);
+        paint_tab_text(mem, fonts, tab, mark, lay, hover, &detect, dpi);
+        if let Some(prev) = lay.preview {
+            if host.context.is_some() {
+                paint_export_preview(mem, prev, lay, host);
+            } else if host.valid {
+                paint_visible_watermark_preview(mem, preview_card_rect(prev, dpi), mark, dpi);
+            }
+        }
+        for (hit, key) in [
+            (WHit::Cancel, "common-cancel"),
+            (WHit::SaveDefault, "watermark-set-default"),
+        ] {
+            if let Some(rc) = lay.rect_of(hit) {
+                draw_text(mem, fonts.body, rc, text(key), TEXT, DT_CENTER);
+            }
         }
         if let Some(rc) = lay.rect_of(WHit::Confirm) {
             draw_text(
                 mem,
                 fonts.bold,
                 rc,
-                text("preferences-save"),
+                text(if host.context.is_some() {
+                    "watermark-this-export"
+                } else {
+                    "common-ok"
+                }),
                 ON_PRIMARY,
                 DT_CENTER,
             );
         }
-        if !error.is_empty() {
-            let er = r(
-                px(dpi, 20),
-                lay.footer.top,
-                w - px(dpi, 196),
-                lay.footer.bottom,
-            );
-            draw_text(mem, fonts.small, er, error, DANGER, DT_LEFT);
+        if !host.error.is_empty() {
+            draw_text(mem, fonts.small, lay.error, &host.error, DANGER, DT_LEFT);
         }
     });
 
@@ -219,7 +220,68 @@ pub(super) unsafe fn paint_modal(
     let _ = DeleteDC(mem);
 }
 
-pub(super) fn preview_card_rect(prev: RECT, dpi: u32) -> RECT {
+unsafe fn paint_export_preview(dc: HDC, prev: RECT, lay: &WLayout, host: &ModalHost) {
+    use crate::desktop::thumbnail_display::{fitted_rect, paint_stretched};
+    let Some(context) = &host.context else { return };
+    let p = px(host.dpi, 12);
+    let mut stage = r(prev.left + p, prev.top + p, prev.right - p, prev.bottom - p);
+    let enabled = host.mark.invisible.enabled;
+    let mut xray = false;
+    if let (Some(eye), Some(lens)) = (lay.rect_of(WHit::LensEye), lay.rect_of(WHit::LensXray)) {
+        xray = host.xray && enabled;
+        stage.right = eye.left - p;
+        for (rc, key, chosen) in [
+            (eye, "watermark-lens-eye", !host.xray),
+            (lens, "watermark-lens-xray", host.xray),
+        ] {
+            draw_text(
+                dc,
+                host.fonts.body,
+                rc,
+                text(key),
+                sheet_ink(chosen, false),
+                DT_CENTER,
+            );
+        }
+        let (status, psnr) = context.lens_labels(enabled, host.valid, host.xray);
+        let start = eye.bottom + p;
+        let middle = (start + stage.bottom) / 2;
+        draw_text(
+            dc,
+            host.fonts.small,
+            r(eye.left, start, lens.right, middle),
+            &status,
+            TEXT,
+            DT_LEFT,
+        );
+        draw_text(
+            dc,
+            host.fonts.small,
+            r(eye.left, middle, lens.right, stage.bottom),
+            &psnr,
+            MUTED,
+            DT_LEFT,
+        );
+    }
+    // Never substitute the Preferences sample, a stale thumbnail or the normal
+    // image for a pending residual. Match the export preview's HALFTONE reduction.
+    if !host.valid {
+        return;
+    }
+    if let Some(image) = context.image(xray) {
+        let saved = SaveDC(dc);
+        if saved != 0 {
+            SetStretchBltMode(dc, HALFTONE);
+            let _ = SetBrushOrgEx(dc, 0, 0, None);
+        }
+        paint_stretched(dc, fitted_rect(stage, [image.width, image.height]), image);
+        if saved != 0 {
+            let _ = RestoreDC(dc, saved);
+        }
+    }
+}
+
+fn preview_card_rect(prev: RECT, dpi: u32) -> RECT {
     let cw = px(dpi, 420).min(prev.right - prev.left - px(dpi, 32));
     let ch = px(dpi, 108).min(prev.bottom - prev.top - px(dpi, 20));
     let left = (prev.left + prev.right - cw) / 2;
@@ -250,7 +312,7 @@ unsafe fn paint_tab_chrome_d2d(
             for i in 0..6 {
                 if let Some(rc) = lay.rect_of(WHit::VisPos(i)) {
                     let kind = if mark.position as usize == i {
-                        BtnKind::TabActive
+                        BtnKind::Choice
                     } else {
                         BtnKind::Secondary
                     };
@@ -309,7 +371,7 @@ unsafe fn paint_tab_chrome_d2d(
             {
                 if let Some(rc) = lay.rect_of(WHit::InvAlg(i)) {
                     let kind = if mark.invisible.algorithm == *alg {
-                        BtnKind::TabActive
+                        BtnKind::Choice
                     } else {
                         BtnKind::Secondary
                     };
@@ -323,7 +385,7 @@ unsafe fn paint_tab_chrome_d2d(
             {
                 if let Some(rc) = lay.rect_of(WHit::InvStr(i)) {
                     let kind = if !lsb && mark.invisible.strength == *st {
-                        BtnKind::TabActive
+                        BtnKind::Choice
                     } else {
                         BtnKind::Secondary
                     };

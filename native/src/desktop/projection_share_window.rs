@@ -65,7 +65,16 @@ pub(super) unsafe fn place(m: &Model) {
     let y =
         (rect.top + (rect.bottom - rect.top - height) / 2).clamp(work.top, work.bottom - height);
     let mut old = RECT::default();
-    if GetWindowRect(hwnd, &mut old).is_ok()
+    let positioned = GetWindowRect(hwnd, &mut old).is_ok();
+    let (x, y) = if positioned && m.moved.get() {
+        (
+            old.left.clamp(work.left, work.right - width),
+            old.top.clamp(work.top, work.bottom - height),
+        )
+    } else {
+        (x, y)
+    };
+    if positioned
         && old
             == (RECT {
                 left: x,
@@ -200,6 +209,11 @@ unsafe extern "system" fn edit_proc(
     }
     result
 }
+// The unoccupied title span starts after the two scope tabs and ends before ×.
+fn title_hit(p: POINT, width: i32, dpi: u32) -> bool {
+    let px = |n: i32| (n * dpi.max(96) as i32 + 48) / 96;
+    (0..px(32)).contains(&p.y) && (px(156)..width - px(34)).contains(&p.x)
+}
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         let ptr = lp.0 as *const Model;
@@ -238,6 +252,25 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     let retained = Rc::from_raw(ptr);
     let m = &*retained;
     match message {
+        WM_NCHITTEST => {
+            let mut point = POINT {
+                x: lp.0 as i16 as i32,
+                y: (lp.0 >> 16) as i16 as i32,
+            };
+            let mut bounds = RECT::default();
+            if ScreenToClient(hwnd, &mut point).as_bool()
+                && GetClientRect(hwnd, &mut bounds).is_ok()
+                && title_hit(point, bounds.right, GetDpiForWindow(hwnd))
+            {
+                SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), HTCAPTION as isize);
+                return 1;
+            }
+            0
+        }
+        WM_EXITSIZEMOVE => {
+            m.moved.set(true);
+            0
+        }
         WM_CLOSE => {
             m.create_pending.set(false);
             m.cancel_decode();

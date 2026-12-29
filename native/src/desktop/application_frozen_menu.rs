@@ -52,6 +52,7 @@ impl Application {
                 && doc.is_alive()
                 && request.target.matches(&doc.state.canvas.borrow())
         }) else {
+            self.frozen_library.borrow_mut().batch.clear();
             return Ok(());
         };
         if !self
@@ -78,6 +79,7 @@ impl Application {
         };
         self.sync_frozen_menu();
         if let Err(error) = result {
+            self.frozen_library.borrow_mut().batch.clear();
             if !visible {
                 return Err(error);
             }

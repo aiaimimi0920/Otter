@@ -223,7 +223,7 @@ pub(super) unsafe fn paint_preset_strip_d2d(
     for (i, _) in presets.slots.iter().enumerate() {
         if let Some(rc) = lay.rect_of(MHit::Preset(i)) {
             let kind = if presets.active == i {
-                BtnKind::TabActive
+                BtnKind::Choice
             } else {
                 BtnKind::Secondary
             };
@@ -279,11 +279,7 @@ pub(super) unsafe fn paint_preset_strip_text(
 ) {
     for (i, slot) in presets.slots.iter().enumerate() {
         if let Some(rc) = lay.rect_of(MHit::Preset(i)) {
-            let col = if presets.active == i || hover == Some(MHit::Preset(i)) {
-                TEXT
-            } else {
-                MUTED
-            };
+            let col = sheet_ink(presets.active == i, hover == Some(MHit::Preset(i)));
             let label = slot.display_label();
             draw_text(mem, fonts.small, rc, &label, col, DT_CENTER);
         }

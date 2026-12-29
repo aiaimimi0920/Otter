@@ -4,6 +4,35 @@ use windows::Win32::{
     Foundation::HWND, System::DataExchange::GetClipboardSequenceNumber,
     UI::WindowsAndMessaging::IsWindow,
 };
+
+/// Check the sequence *inside* the clipboard transaction, before clearing it. The post-clear
+/// revalidation checks the target only, since our own write changes the sequence too.
+pub(in crate::desktop) unsafe fn copy_guarded(
+    hwnd: HWND,
+    text: &str,
+    expected_sequence: u32,
+    sequence: impl FnOnce() -> u32,
+    valid: impl Fn() -> bool,
+) -> Result<(), &'static str> {
+    let mut changed = false;
+    clipboard::copy_extension_text_guarded(
+        hwnd,
+        text,
+        || {
+            changed = expected_sequence != 0 && sequence() != expected_sequence;
+            expected_sequence != 0 && !changed && valid()
+        },
+        &valid,
+    )
+    .map_err(|_| {
+        if changed {
+            "toast-ocr-clipboard-changed"
+        } else {
+            "toast-ocr-copy-failed"
+        }
+    })
+}
+
 pub(super) unsafe fn deliver_copy_result(
     hwnd: HWND,
     state: &State,
@@ -26,21 +55,22 @@ pub(super) unsafe fn deliver_copy_result(
     }
     let valid =
         || state.lifetime.owns(hwnd) && IsWindow(Some(hwnd)).as_bool() && evidence.current(state);
-    let copied = clipboard::copy_extension_text_guarded(
+    let copied = copy_guarded(
         hwnd,
         trimmed,
-        || expected_sequence != 0 && GetClipboardSequenceNumber() == expected_sequence && valid(),
-        valid,
+        expected_sequence,
+        || GetClipboardSequenceNumber(),
+        &valid,
     );
     if !valid() {
         return;
     }
-    if copied.is_err() {
+    if let Err(message) = copied {
         let _ = silent_capture_toast::show(
             hwnd,
             None,
             Tone::Warning,
-            crate::ui_text::text("toast-ocr-failed"),
+            crate::ui_text::text(message),
             "",
             Action::None,
             Some(2400),

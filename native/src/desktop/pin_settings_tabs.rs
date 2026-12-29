@@ -11,7 +11,7 @@ use windows::{
     },
 };
 
-// Pure icon-only tabs preserve the exact 125 DIP panel width (`38 + 1 + 39 + 1 + 38 = 117 DIP`).
+// Leave room for the scrollbar even on small work areas. Never wrap the tab row.
 pub(super) fn row() -> Vec<(Field, bool)> {
     let tab = |id, key, svg, width| {
         (
@@ -33,19 +33,19 @@ pub(super) fn row() -> Vec<(Field, bool)> {
             TAB_SETTINGS,
             "pin-tab-settings",
             include_str!("../../assets/edit-strip/Settings.svg"),
-            38,
+            49,
         ),
         tab(
             TAB_LAYERS,
             "pin-tab-layers",
             include_str!("../../assets/edit-strip/SettingsLayers.svg"),
-            39,
+            48,
         ),
         tab(
             TAB_NODE,
             "pin-tab-node",
             include_str!("../../assets/edit-strip/SettingsNode.svg"),
-            38,
+            49,
         ),
     ]
 }

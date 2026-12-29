@@ -102,6 +102,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         route.view.borrow_mut().take();
         return DefWindowProcW(h, msg, w, l);
     }
+    if msg == WM_ERASEBKGND {
+        return LRESULT(1);
+    }
     if !matches!(
         msg,
         WM_PAINT
@@ -127,7 +130,18 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         let mut ps = PAINTSTRUCT::default();
         let dc = BeginPaint(h, &mut ps);
         if let Some(v) = route.view.borrow().as_ref() {
-            v.paint(dc, r);
+            // Render both images and their divider before presenting. A failed
+            // allocation/blit still gets a usable direct-paint fallback.
+            match crate::desktop::buffered_paint::Frame::begin(dc, &ps.rcPaint) {
+                Ok(Some(frame)) => {
+                    v.paint(frame.dc, r);
+                    if frame.commit().is_err() {
+                        v.paint(dc, r);
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => v.paint(dc, r),
+            }
         }
         let _ = EndPaint(h, &ps);
         return LRESULT(0);

@@ -31,12 +31,6 @@ unsafe fn rounded_impl(dc: HDC, rc: RECT, radius: i32, body: Option<u32>, edge: 
         return;
     }
     let r = radius.clamp(0, w.min(h) / 2);
-    if r == 0 {
-        if let Some(body) = body {
-            fill(dc, rc, body);
-        }
-        return;
-    }
     // Opaque strips never need rasterization. DIB size is bounded by the corner,
     // not by the dimensions of the window, card, or destination DC.
     let r = r.min(64);
@@ -57,6 +51,10 @@ unsafe fn rounded_impl(dc: HDC, rc: RECT, radius: i32, body: Option<u32>, edge: 
         fill(dc, rect(l + r, y - 1, x - r, y), edge);
         fill(dc, rect(l, t + r, l + 1, y - r), edge);
         fill(dc, rect(x - 1, t + r, x, y - r), edge);
+    }
+    // A zero radius still needs the four straight edges, but no corner raster.
+    if r == 0 {
+        return;
     }
     let corner = |xx, yy| {
         let outer = coverage(xx, yy, r, 0);
@@ -269,4 +267,34 @@ unsafe fn dib(dc: HDC, rc: RECT, sample: impl Fn(i32, i32) -> u32) {
         let _ = DeleteObject(HGDIOBJ(bitmap.0));
     }
     let _ = DeleteDC(mem);
+}
+
+#[test]
+fn square_outline_keeps_edges_and_preserves_the_center() {
+    unsafe {
+        let bitmap = crate::software_dib::Bitmap::new(
+            windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
+                width: 12,
+                height: 10,
+            },
+        )
+        .unwrap();
+        let dc = bitmap.dc();
+        let r = RECT {
+            left: 1,
+            top: 1,
+            right: 11,
+            bottom: 9,
+        };
+        rounded(dc, r, 0, 0x335566, 0xaabbee);
+        for edge in [0xaabbee, 0x554422] {
+            if edge != 0xaabbee {
+                outline(dc, r, 0, edge);
+            }
+            for (x, y) in [(1, 1), (5, 1), (10, 5), (5, 8), (1, 5)] {
+                assert_eq!(GetPixel(dc, x, y), bgr(edge));
+            }
+            assert_eq!(GetPixel(dc, 5, 5), bgr(0x335566));
+        }
+    }
 }

@@ -308,13 +308,10 @@ fn copy_and_save_expire_only_feedback_and_retain_cards_and_history() {
             assert!(IsWindowVisible(notice).as_bool());
             notice
         };
+        let failed = |reason| (Receipt::Failed(reason), reason, "qa-notice-retry");
         for (receipt, title, detail) in [
-            (
-                Receipt::CopyFailed,
-                "pin-text-copy-failed",
-                "qa-notice-retry",
-            ),
-            (Receipt::SaveFailed, "toast-save-failed", "qa-notice-retry"),
+            failed("qa-notice-clipboard-busy"),
+            failed("qa-notice-folder"),
             (
                 Receipt::QrCopied,
                 "qa-toast-qr-copied",
@@ -465,7 +462,7 @@ fn eviction_and_delete_route_to_recycle_bin_while_preserving_capture_history() {
             corner: Default::default(),
             auto_fold: AutoFoldTimeout::Never,
         });
-        quick_access_dock::test_escape_hovered();
+        quick_access_dock::test_hover_ignores_escape_until_delete_clicked();
 
         assert_eq!(quick_access_dock::test_snapshot().4, 0);
         let (_, _, queued_history) = app.test_quick_access_state();

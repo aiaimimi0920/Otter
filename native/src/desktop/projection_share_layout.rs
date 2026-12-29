@@ -157,7 +157,7 @@ pub(super) unsafe fn arrange(hwnd: HWND, m: &Model, dpi: u32) {
         ),
         (
             108,
-            if m.receive { 8 } else { width / 2 + 3 },
+            if m.receive { 8 } else { 12 },
             height - 36,
             if m.receive { 180 } else { inner / 2 - 7 },
             28,
@@ -165,7 +165,7 @@ pub(super) unsafe fn arrange(hwnd: HWND, m: &Model, dpi: u32) {
         ),
         (
             1,
-            if m.receive { width - 96 } else { 12 },
+            if m.receive { width - 96 } else { width / 2 + 3 },
             height - 36,
             if m.receive { 88 } else { inner / 2 - 7 },
             28,

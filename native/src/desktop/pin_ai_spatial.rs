@@ -10,6 +10,8 @@ pub(in crate::desktop) mod actions;
 pub(in crate::desktop) mod composer;
 #[path = "pin_ai_spatial_follow.rs"]
 mod follow;
+#[path = "pin_ai_spatial_gate.rs"]
+pub(in crate::desktop) mod gate;
 #[path = "pin_ai_yellow_highlight.rs"]
 pub(in crate::desktop) mod highlight;
 #[path = "pin_ai_spatial_model.rs"]
@@ -34,7 +36,7 @@ pub(in crate::desktop) use actions::on_orb_clicked;
 pub(in crate::desktop) use follow::{
     clear_recent_element, dispatch_frame_button, follow, hide_orb_instant, hide_yellow_highlight,
     moving_positions, note_created_element, observe_canvas_selection, present_in_place_review,
-    refresh_ui,
+    refresh_ui, settle_hint,
 };
 
 use crate::ai_flow_contract::PresetFlow;
@@ -90,9 +92,12 @@ pub(in crate::desktop) struct Session {
     pub hover_dirty: bool,
     pub pending_pick_start: Option<PickMode>,
     pub pending_orb_autoselect: bool,
+    pub pending_hint: Option<std::time::Instant>,
     pub tasks: Vec<AiTask>,
     pub next_task_id: u64,
     pub editing_task_id: Option<u64>,
+    inline_original: Option<Zeroizing<String>>,
+    pub composer_task_id: Option<u64>,
     pub scroll_index: usize,
     pub review: Option<InPlaceReview>,
     pub worker: exec::WorkerSlot,
@@ -125,9 +130,12 @@ impl Default for Session {
             hover_dirty: false,
             pending_pick_start: None,
             pending_orb_autoselect: false,
+            pending_hint: None,
             tasks: Vec::new(),
             next_task_id: 1,
             editing_task_id: None,
+            inline_original: None,
+            composer_task_id: None,
             scroll_index: 0,
             review: None,
             worker: Default::default(),
@@ -139,6 +147,50 @@ impl Default for Session {
             ab_overlay: None,
             highlight: None,
         }
+    }
+}
+
+impl Session {
+    // The inline EDIT mirrors EN_CHANGE into the row. Keep the last submitted
+    // prompt until commit, so Esc cannot silently rewrite a subsequent retry.
+    fn begin_inline(&mut self, id: u64) {
+        if self.editing_task_id != Some(id) {
+            self.end_inline(false);
+            self.inline_original = self
+                .tasks
+                .iter()
+                .find(|t| t.id == id && t.status != model::TaskStatus::Editing)
+                .map(|t| t.prompt.clone());
+            self.editing_task_id = Some(id);
+        }
+        if let Some(i) = self.tasks.iter().position(|t| t.id == id) {
+            self.reveal(i);
+        }
+    }
+
+    fn end_inline(&mut self, commit: bool) {
+        let id = self.editing_task_id.take();
+        let saved = self.inline_original.take();
+        if let (false, Some(id), Some(prompt)) = (commit, id, saved) {
+            if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) {
+                t.prompt = prompt;
+            }
+        }
+    }
+
+    pub(in crate::desktop) fn reveal(&mut self, index: usize) {
+        let rows = panel_layout::MAX_VISIBLE_TASKS;
+        self.scroll_index = self.scroll_index.min(self.tasks.len().saturating_sub(rows));
+        if index < self.scroll_index || index >= self.scroll_index + rows {
+            self.scroll_index = index.min(self.tasks.len().saturating_sub(rows));
+        }
+    }
+
+    pub(in crate::desktop) fn deadline(&self) -> Option<std::time::Instant> {
+        self.running
+            .as_ref()
+            .and_then(|r| r.job.deadline())
+            .or_else(|| self.worker.deadline())
     }
 }
 
@@ -246,7 +298,7 @@ pub(in crate::desktop) unsafe fn open_panel(owner: HWND, state: &State) -> Resul
 pub(in crate::desktop) unsafe fn close_panel(state: &State) {
     let panel = if let Ok(mut s) = state.pin_ai_spatial.try_borrow_mut() {
         s.panel_open = false;
-        s.editing_task_id = None;
+        s.end_inline(false);
         s.panel.clone()
     } else {
         None

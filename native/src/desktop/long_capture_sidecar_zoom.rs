@@ -7,6 +7,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 const TIMER_ZOOM: usize = 0x4f67;
+#[path = "long_capture_zoom_controls.rs"]
+mod controls;
+use controls::Hit;
 
 // The worker sends a disposable, binary-alpha display layer. Matte holes once
 // on receipt, never copy the large image on paint or alter coverage evidence.
@@ -146,7 +149,7 @@ impl State {
     }
 
     // The base rectangle is pinned by the original navigation owner. Only
-    // a slider gesture changes size; arriving frames never move the panel.
+    // a zoom gesture changes size; arriving frames never move the panel.
     pub(super) fn layout(
         &self,
         base: RECT,
@@ -238,12 +241,14 @@ impl State {
         } else {
             drag.fit + ((100 - drag.fit) * part + span / 2).div_euclid(span).max(1)
         };
+        self.apply(value, drag.envelope)
+    }
+    fn apply(&self, value: u32, envelope: (u32, u32)) -> bool {
         if self.percent.replace(value) == value {
             return false;
         }
         let scale = |n: u32| ((i64::from(n) * i64::from(value) + 50) / 100) as i32;
-        self.canvas
-            .set((scale(drag.envelope.0), scale(drag.envelope.1)));
+        self.canvas.set((scale(envelope.0), scale(envelope.1)));
         true
     }
 
@@ -269,7 +274,12 @@ impl State {
                 {
                     return false;
                 }
-                if let Ok(cursor) = LoadCursorW(None, IDC_SIZEWE) {
+                let shape = match self.hit(p.x) {
+                    Hit::Rail => IDC_SIZEWE,
+                    Hit::Step(_) => IDC_HAND,
+                    Hit::Label => IDC_ARROW,
+                };
+                if let Ok(cursor) = LoadCursorW(None, shape) {
                     SetCursor(Some(cursor));
                     SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32), 1);
                 }
@@ -288,6 +298,20 @@ impl State {
                 else {
                     return true;
                 };
+                match self.hit(p.x) {
+                    Hit::Label => return true,
+                    Hit::Step(delta) => {
+                        if self.step(delta, envelope) {
+                            input.recording.nav.pin(hwnd);
+                            refresh(hwnd);
+                            if IsWindow(Some(hwnd)).as_bool() && enabled() && self.changed() {
+                                recording::request_detail(hwnd, input);
+                            }
+                        }
+                        return true;
+                    }
+                    Hit::Rail => {}
+                }
                 let mut origin = POINT::default();
                 if !ClientToScreen(hwnd, &mut origin).as_bool() {
                     return true;
@@ -409,7 +433,7 @@ impl State {
         };
         for (left, right, text) in [
             (r.left, a - px(5, dpi), "−"),
-            (b + px(6, dpi), b + px(25, dpi), "+"),
+            (b + px(6, dpi), b + px(24, dpi), "+"),
             (b + px(24, dpi), r.right, &label),
         ] {
             DrawTextW(

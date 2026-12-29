@@ -273,7 +273,9 @@ fn synchronous_catalog_replacement_reclaims_unpublished_window_and_keeps_source(
         assert!(app.add_connected_art(&source, pending).is_err());
         assert!(before.matches(&app.workspace));
         assert_eq!(app.documents.len(), 1);
-        assert_eq!(app.capture_windows.borrow().len(), 2);
+        assert!(crate::desktop::application::smoke::capture_owners_match(
+            &app
+        ));
         assert!(!IsWindow(Some(desktop::workspace_window_fixture::take_candidate())).as_bool());
         assert!(!app.modals.blocked());
         app.shutdown();
@@ -419,7 +421,9 @@ fn local_candidate_rechecks_catalog_explicit_origin_and_session_before_starting_
             assert!(add_local_child_for_test(&mut app, &source, pending).is_err());
             assert!(before.matches(&app.workspace));
             assert_eq!(app.documents.len(), 1);
-            assert_eq!(app.capture_windows.borrow().len(), 2);
+            assert!(crate::desktop::application::smoke::capture_owners_match(
+                &app
+            ));
             assert!(!app.local_arts.busy());
             assert!(!IsWindow(Some(desktop::workspace_window_fixture::take_candidate())).as_bool());
             desktop::session_end::dispatch(

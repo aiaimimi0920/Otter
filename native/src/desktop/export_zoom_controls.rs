@@ -136,7 +136,7 @@ impl Controls {
             GRID => Style::InlineSwitch { on: self.bake },
             _ => return false,
         };
-        modal_shell::controls::draw(item, style, modal_shell::BG_CARD);
+        modal_shell::controls::draw_export(item, style, modal_shell::BG_CARD);
         true
     }
     pub fn event(&mut self, id: i32) -> bool {

@@ -82,7 +82,8 @@ fn edit_strip_icon_catalog_matches_each_visible_command() {
             0x6105, 0x6106, 0x57, 0x102e
         ]
     );
-    assert_eq!(dividers, [8, 15]);
+    // The extension group paints its own separator only when a slot is visible.
+    assert_eq!(dividers, [8]);
     assert_eq!(slots, (0x6300..0x6308).collect::<Vec<_>>());
     assert_eq!(commands, FACES.iter().map(|f| f.0).collect::<Vec<_>>());
     for &(command, expected) in FACES {

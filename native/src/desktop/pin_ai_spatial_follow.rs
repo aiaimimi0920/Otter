@@ -39,9 +39,12 @@ pub(in crate::desktop) unsafe fn hide_yellow_highlight(state: &State) {
 pub(in crate::desktop) unsafe fn hide_orb_instant(state: &State) {
     let orb = state
         .pin_ai_spatial
-        .try_borrow()
+        .try_borrow_mut()
         .ok()
-        .and_then(|s| s.orb.clone());
+        .and_then(|mut s| {
+            s.pending_hint = None;
+            s.orb.clone()
+        });
     if let Some(orb) = orb {
         orb.hide_instant();
     }
@@ -110,6 +113,7 @@ pub(in crate::desktop) unsafe fn observe_canvas_selection(
 
     let Some(target) = next_target else {
         let orb = if let Ok(mut s) = state.pin_ai_spatial.try_borrow_mut() {
+            s.pending_hint = None;
             s.active_target = None;
             s.orb.clone()
         } else {
@@ -121,7 +125,7 @@ pub(in crate::desktop) unsafe fn observe_canvas_selection(
         return;
     };
 
-    let (auto_hint, in_review, hide_comp, hide_orb, existing_orb) = {
+    let (auto_hint, in_review, hide_comp, hide_orb) = {
         let Ok(mut s) = state.pin_ai_spatial.try_borrow_mut() else {
             return;
         };
@@ -130,12 +134,12 @@ pub(in crate::desktop) unsafe fn observe_canvas_selection(
             .as_ref()
             .is_none_or(|prev| prev.key() != target.key());
         s.active_target = Some(target.clone());
+        s.pending_hint = None;
         (
             s.auto_hint,
             !s.extra_expand && s.review.is_some(),
             changed.then(|| s.composer.clone()).flatten(),
             changed.then(|| s.orb.clone()).flatten(),
-            s.orb.clone(),
         )
     };
     if let Some(c) = hide_comp {
@@ -150,7 +154,52 @@ pub(in crate::desktop) unsafe fn observe_canvas_selection(
         hide_orb_instant(state);
         return;
     }
-    let Some(origin) = screen_orb_origin(owner, state, &target) else {
+    match super::gate::available(state) {
+        Some(true) => show_orb(owner, state, &target),
+        Some(false) => hide_orb_instant(state),
+        None => {
+            hide_orb_instant(state);
+            state.pin_ai_spatial.borrow_mut().pending_hint = Some(std::time::Instant::now());
+        }
+    }
+}
+
+pub(in crate::desktop) unsafe fn settle_hint(owner: HWND, state: &State, ready: Option<bool>) {
+    let target = {
+        let mut s = state.pin_ai_spatial.borrow_mut();
+        if ready != Some(true) && s.orb.as_ref().is_some_and(|o| o.is_visible()) {
+            let orb = s.orb.clone();
+            drop(s);
+            if let Some(orb) = orb {
+                orb.hide_instant();
+            }
+            return;
+        }
+        let Some(at) = s.pending_hint else { return };
+        if !s.auto_hint
+            || ready == Some(false)
+            || at.elapsed() > std::time::Duration::from_secs(2)
+            || (!s.extra_expand && s.review.is_some())
+            || s.composer.as_ref().is_some_and(|c| c.is_visible())
+        {
+            s.pending_hint = None;
+            return;
+        }
+        if ready.is_none() {
+            return;
+        }
+        s.pending_hint = None;
+        s.active_target.clone()
+    };
+    if let Some(target) = target.filter(|_| IsWindowVisible(owner).as_bool() && eligible_pin(state))
+    {
+        show_orb(owner, state, &target);
+    }
+}
+
+unsafe fn show_orb(owner: HWND, state: &State, target: &AiTarget) {
+    let existing_orb = state.pin_ai_spatial.borrow().orb.clone();
+    let Some(origin) = screen_orb_origin(owner, state, target) else {
         hide_orb_instant(state);
         return;
     };
@@ -210,6 +259,9 @@ pub(in crate::desktop) unsafe fn present_in_place_review(owner: HWND, state: &St
         }
         (s.panel.clone(), s.ab_overlay.clone())
     };
+    if !IsWindowVisible(owner).as_bool() {
+        return;
+    }
     if let Some(ab) = ab {
         let _ = ab.present_over_pin(owner);
     }
@@ -219,6 +271,11 @@ pub(in crate::desktop) unsafe fn present_in_place_review(owner: HWND, state: &St
 }
 
 pub(in crate::desktop) unsafe fn refresh_ui(owner: HWND, state: &State) {
+    // A worker may finish after its pin has been hidden. Keep the new state
+    // for follow() without exposing an orphaned popup on the desktop.
+    if !IsWindowVisible(owner).as_bool() {
+        return;
+    }
     let (panel_open, show_ab, panel, ab) = {
         let Ok(s) = state.pin_ai_spatial.try_borrow() else {
             return;
@@ -255,9 +312,10 @@ pub(in crate::desktop) unsafe fn moving_positions(
 ) -> Vec<(HWND, RECT)> {
     let mut out = Vec::new();
     let (orb, comp, panel, ab) = {
-        let Ok(s) = state.pin_ai_spatial.try_borrow() else {
+        let Ok(mut s) = state.pin_ai_spatial.try_borrow_mut() else {
             return out;
         };
+        s.pending_hint = None;
         (
             s.orb.clone(),
             s.composer.clone(),

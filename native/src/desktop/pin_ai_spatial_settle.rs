@@ -7,11 +7,14 @@ use crate::{
     desktop::{
         application::{self, Application},
         capability_selection, document_state,
-        pin_ai_spatial::{self, model::TaskStatus},
+        pin_ai_spatial::{
+            self,
+            model::{TaskFailure, TaskStatus},
+        },
         tool_panel, State,
     },
     editor::DocumentStamp,
-    loom_image_task::{Candidate, Kind},
+    loom_image_task::{Candidate, Fault, Kind},
 };
 use windows::{
     core::Result,
@@ -20,8 +23,19 @@ use windows::{
 
 const COMPARE_ART_ID: &str = "neuro.official/image-ab-compare";
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
+#[path = "pin_ai_spatial_status_tests.rs"]
+mod status_tests;
+
 pub(in crate::desktop) unsafe fn poll_application(app: &mut Application, visible: bool) {
     app.poll_spatial_ai_cross_pin();
+    let requested = app
+        .documents
+        .iter()
+        .any(|d| d.state.pin_ai_spatial.borrow().pending_hint.is_some());
+    let ready = pin_ai_spatial::gate::poll(&mut app.authorization.borrow_mut(), requested, || {
+        app.execution_wake.callback()
+    });
 
     let mut deliveries: Vec<(HWND, Vec<u64>, SpatialDelivery)> = Vec::new();
     let mut applies: Vec<HWND> = Vec::new();
@@ -30,6 +44,7 @@ pub(in crate::desktop) unsafe fn poll_application(app: &mut Application, visible
         if !doc.is_alive() {
             continue;
         }
+        pin_ai_spatial::settle_hint(doc.window.0, &doc.state, ready);
         let mut s = doc.state.pin_ai_spatial.borrow_mut();
         if s.apply_requested {
             s.apply_requested = false;
@@ -45,13 +60,8 @@ pub(in crate::desktop) unsafe fn poll_application(app: &mut Application, visible
             match outcome {
                 Ok(Ok(delivery)) => deliveries.push((doc.window.0, ids, delivery)),
                 _ => {
-                    for t in &mut s.tasks {
-                        if ids.contains(&t.id) {
-                            t.status = TaskStatus::Failed;
-                        }
-                    }
                     drop(s);
-                    pin_ai_spatial::refresh_ui(doc.window.0, &doc.state);
+                    fail_tasks(doc.window.0, &doc.state, &ids, TaskFailure::Worker);
                 }
             }
         }
@@ -79,13 +89,18 @@ unsafe fn settle_delivery(
     else {
         return;
     };
-    let still_current = delivery.evidence.current(&app.documents[doc_idx].state);
-    let (Ok(groups), Some(clean_base)) = (delivery.groups, delivery.clean_base) else {
-        mark_tasks_status(app, hwnd, all_ids, TaskStatus::Failed);
+    let state = &app.documents[doc_idx].state;
+    let groups = match delivery.groups {
+        Ok(groups) if !groups.is_empty() => groups,
+        Ok(_) => return fail_tasks(hwnd, state, all_ids, TaskFailure::Loom(Fault::Invalid)),
+        Err(fault) => return fail_tasks(hwnd, state, all_ids, TaskFailure::Loom(fault)),
+    };
+    let Some(clean_base) = delivery.clean_base else {
+        fail_tasks(hwnd, state, all_ids, TaskFailure::Worker);
         return;
     };
-    if !still_current {
-        mark_tasks_status(app, hwnd, all_ids, TaskStatus::Failed);
+    if !delivery.evidence.current(state) {
+        fail_tasks(hwnd, state, all_ids, TaskFailure::Source);
         return;
     }
 
@@ -143,7 +158,7 @@ unsafe fn settle_delivery(
                 mark_tasks_status(app, hwnd, &group_ids, status);
             }
             FlowOutcome::IndependentPins { images } => {
-                let mut ok = false;
+                let mut ok = !images.is_empty();
                 for img in images {
                     let cand = Candidate {
                         size: (img.width, img.height),
@@ -157,9 +172,9 @@ unsafe fn settle_delivery(
                         delivery.stamp.clone(),
                         cand,
                     )
-                    .is_ok()
+                    .is_err()
                     {
-                        ok = true;
+                        ok = false;
                     }
                 }
                 mark_tasks_status(
@@ -250,17 +265,43 @@ unsafe fn settle_delivery(
     }
 }
 
+unsafe fn fail_tasks(hwnd: HWND, state: &State, ids: &[u64], reason: TaskFailure) {
+    if matches!(
+        reason,
+        TaskFailure::Loom(Fault::Offline | Fault::Denied | Fault::Changed)
+    ) {
+        state.authorization.borrow_mut().ai_gate.invalidate();
+        pin_ai_spatial::hide_orb_instant(state);
+    }
+    let mut s = state.pin_ai_spatial.borrow_mut();
+    let Some(index) = s.tasks.iter().position(|t| ids.contains(&t.id)) else {
+        return;
+    };
+    for t in &mut s.tasks {
+        if ids.contains(&t.id) {
+            t.fail(reason);
+        }
+    }
+    s.reveal(index);
+    drop(s);
+    let _ = pin_ai_spatial::open_panel(hwnd, state);
+}
+
 unsafe fn mark_tasks_status(app: &Application, hwnd: HWND, ids: &[u64], status: TaskStatus) {
     if let Some(doc) = app
         .documents
         .iter()
         .find(|d| d.window.0 == hwnd && d.is_alive())
     {
+        if status == TaskStatus::Failed {
+            return fail_tasks(hwnd, &doc.state, ids, TaskFailure::Apply);
+        }
         {
             let mut s = doc.state.pin_ai_spatial.borrow_mut();
             for t in &mut s.tasks {
                 if ids.contains(&t.id) {
                     t.status = status;
+                    t.failure = None;
                 }
             }
         }

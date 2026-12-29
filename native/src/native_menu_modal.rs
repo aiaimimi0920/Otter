@@ -264,7 +264,7 @@ fn run_updated_with(
         ready(root);
         let mut pressed_button = None;
         while !menu.closed() {
-            if unsafe { GetCapture() != root || GetForegroundWindow() != foreground } {
+            if !menu.side.active(root, foreground) {
                 menu.cancel();
                 break;
             }
@@ -299,17 +299,23 @@ fn run_updated_with(
             }
             // GetMessage may dispatch sent messages; recheck before consuming retrieved input.
             if menu.pages.iter().any(|page| !page.panel.alive())
-                || unsafe { GetCapture() != root || GetForegroundWindow() != foreground }
+                || !menu.side.active(root, foreground)
             {
                 menu.cancel();
                 break;
+            }
+            if unsafe { menu.side.dispatch_edit(root, &mut message) } {
+                continue;
             }
             if menu.side.anchor.is_some()
                 && matches!(message.message, wm::WM_CHAR | wm::WM_KEYDOWN)
                 && !(message.message == WM_KEYDOWN
                     && matches!(message.wParam.0, 0x12 | 0x79 | 0x26 | 0x28))
             {
-                if message.message == WM_KEYDOWN && !matches!(message.wParam.0, 8 | 13 | 27) {
+                if message.message == WM_KEYDOWN
+                    && menu.side.edit.is_none()
+                    && !matches!(message.wParam.0, 8 | 13 | 27)
+                {
                     unsafe {
                         let _ = TranslateMessage(&message);
                     }
@@ -377,6 +383,7 @@ fn run_updated_with(
         }
         Ok(menu.take_command())
     })();
+    menu.side.release_edit();
     // Reused raw root values must not release someone else's capture/timers.
     if menu.pages.first().is_some_and(|page| page.panel.alive()) {
         unsafe {

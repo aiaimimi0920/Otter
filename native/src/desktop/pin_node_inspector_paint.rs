@@ -1,14 +1,17 @@
 //! PinSettings Tab 3 (`节点`): the D2D controls, ClearType text and live EDIT share the same roles.
 #[path = "pin_node_inspector_icons.rs"]
 mod icons;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+#[path = "pin_node_inspector_tests.rs"]
+mod tests;
 #[path = "pin_node_inspector_text.rs"]
 mod text;
 
 use super::{
-    button_visual_scheme::d2d_color,
+    button_visual_scheme::{active_face, d2d_color},
     chrome_skin as skin,
     pin_layer_tree_paint::{gdi_rgb, with_d2d},
-    pin_node_inspector_layout::{compute_layout, px, row_rect, HitPart},
+    pin_node_inspector_layout::{compute_layout, px, row_rect, trigger_layout, HitPart},
     pin_node_inspector_model::{NodeSnapshot, RowControl, TopSlot},
 };
 use icons::{draw_eye_icon, draw_top_icon};
@@ -39,8 +42,7 @@ enum Key {
     Run,
 }
 
-/// Keep the status light on latching keys and the capsule on one-shot actions.
-/// Return the ink paired with the actual face, especially for Run on light panels.
+/// Use the tab face itself as the latched indicator. Reserve capsules for one-shot actions.
 unsafe fn draw_key(
     rt: &ID2D1RenderTarget,
     brush: &ID2D1SolidColorBrush,
@@ -49,13 +51,17 @@ unsafe fn draw_key(
     key: Key,
     state: Interaction,
 ) -> u32 {
-    let enabled = state != Interaction::Disabled;
-    let role = match key {
-        Key::Run => skin::Command::Primary,
-        Key::Toggle(true) => skin::Command::Active,
-        Key::Toggle(false) | Key::Trigger => skin::Command::Standard,
+    let (fill, ink, edge) = if matches!(key, Key::Toggle(true)) && state != Interaction::Disabled {
+        active_face()
+    } else {
+        let role = if matches!(key, Key::Run) {
+            skin::Command::Primary
+        } else {
+            skin::Command::Standard
+        };
+        let style = skin::command(role, state, false);
+        (style.fill, style.ink, style.edge)
     };
-    let style = skin::command(role, state, false);
     let radius = if matches!(key, Key::Toggle(_)) {
         4.0 * s
     } else {
@@ -66,28 +72,11 @@ unsafe fn draw_key(
         radiusX: radius,
         radiusY: radius,
     };
-    brush.SetColor(&d2d_color(style.fill, 1.0));
+    brush.SetColor(&d2d_color(fill, 1.0));
     rt.FillRoundedRectangle(&shape, brush);
-    brush.SetColor(&d2d_color(style.edge, 1.0));
+    brush.SetColor(&d2d_color(edge, 1.0));
     rt.DrawRoundedRectangle(&shape, brush, s, None);
-    if let Key::Toggle(active) = key {
-        let dot = D2D1_ELLIPSE {
-            point: D2D_POINT_2F {
-                x: rect.right - 4.4 * s,
-                y: rect.top + 4.4 * s,
-            },
-            radiusX: 1.85 * s,
-            radiusY: 1.85 * s,
-        };
-        if active {
-            brush.SetColor(&d2d_color(style.ink, 1.0));
-            rt.FillEllipse(&dot, brush);
-        } else {
-            brush.SetColor(&d2d_color(skin::dim(), if enabled { 1.0 } else { 0.5 }));
-            rt.DrawEllipse(&dot, brush, s, None);
-        }
-    }
-    style.ink
+    ink
 }
 
 unsafe fn ui_font(dpi: u32, size: i32) -> HFONT {
@@ -182,7 +171,7 @@ pub(in crate::desktop) unsafe fn paint(
             };
             let state = skin::interaction(cell.enabled, hot, down);
             let fg = draw_key(rt, &brush, f, s, key, state);
-            let dy = if run && down && cell.enabled { s } else { 0.0 };
+            let dy = if down && cell.enabled { s } else { 0.0 };
             draw_top_icon(rt, &brush, f, s, cell.slot, cell.active, fg, dy);
         }
 
@@ -296,11 +285,12 @@ pub(in crate::desktop) unsafe fn paint(
                     );
                 }
                 RowControl::StickerImage { enabled, .. } | RowControl::Trigger { enabled, .. } => {
+                    let trigger = trigger_layout(&layout, r, &row.control, dpi);
                     let sub = D2D_RECT_F {
-                        left: (rf.left + layout.eye_w as f32 + 34.0 * s).min(rf.right - 46.0 * s),
-                        top: rf.top + 2.5 * s,
-                        right: rf.right - 2.5 * s,
-                        bottom: rf.bottom - 2.5 * s,
+                        left: trigger.button.left as f32,
+                        top: trigger.button.top as f32,
+                        right: trigger.button.right as f32,
+                        bottom: trigger.button.bottom as f32,
                     };
                     let down = pressed == Some(HitPart::RowBody(idx));
                     draw_key(
@@ -311,6 +301,22 @@ pub(in crate::desktop) unsafe fn paint(
                         Key::Trigger,
                         skin::interaction(*enabled, row_hot, down),
                     );
+                    if let Some((chip, rgb)) = trigger.swatch {
+                        let shape = D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: chip.left as f32,
+                                top: chip.top as f32,
+                                right: chip.right as f32,
+                                bottom: chip.bottom as f32,
+                            },
+                            radiusX: 2.5 * s,
+                            radiusY: 2.5 * s,
+                        };
+                        brush.SetColor(&d2d_color(rgb, 1.0));
+                        rt.FillRoundedRectangle(&shape, &brush);
+                        brush.SetColor(&d2d_color(skin::edge(), 1.0));
+                        rt.DrawRoundedRectangle(&shape, &brush, s, None);
+                    }
                 }
                 _ => {}
             }

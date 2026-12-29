@@ -26,7 +26,6 @@ pub(super) fn layout_rows(
     let ctl_h = px(dpi, 30);
     let sw_w = px(dpi, 38);
     let sw_h = px(dpi, 22);
-    let gap = px(dpi, 6);
     let cy = |row: RECT, ch: i32| row.top + ((row.bottom - row.top) - ch) / 2;
     let row = rect(sheet_l, *y, sheet_r, *y + rh);
     rows.push(row);
@@ -46,7 +45,7 @@ pub(super) fn layout_rows(
             hit,
             rect(right - w, cy(row, ctl_h), right, cy(row, ctl_h) + ctl_h),
         ));
-        right -= w + gap;
+        right -= w;
     }
 }
 
@@ -58,17 +57,26 @@ pub(super) unsafe fn paint_d2d(
 ) {
     let dpi = lay.dpi;
     let ai = state.draft.runtime_prefs.ai_vision;
+    if let (Some(first), Some(last)) = (
+        lay.rect_of(Hit::AiEdgeOriginal),
+        lay.rect_of(Hit::AiEdgeCompact1092),
+    ) {
+        draw_segment_track(
+            rt,
+            RECT {
+                right: last.right,
+                ..first
+            },
+            dpi,
+        );
+    }
     for (hit, mode) in [
         (Hit::AiEdgeOriginal, AiMaxLongEdge::Original),
         (Hit::AiEdgeOptimal1568, AiMaxLongEdge::Optimal1568),
         (Hit::AiEdgeCompact1092, AiMaxLongEdge::Compact1092),
     ] {
         if let Some(rc) = lay.rect_of(hit) {
-            let kind = if ai.max_long_edge == mode {
-                BtnKind::TabActive
-            } else {
-                BtnKind::Secondary
-            };
+            let kind = BtnKind::Segment(ai.max_long_edge == mode);
             draw_button_chrome(rt, rc, kind, is_hot(hit), false, dpi);
         }
     }
@@ -112,15 +120,7 @@ pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState, base: us
             AiMaxLongEdge::Compact1092,
         ),
     ] {
-        c.btn(
-            hit,
-            text(key),
-            if ai.max_long_edge == mode {
-                TEXT
-            } else {
-                MUTED
-            },
-        );
+        c.btn(hit, text(key), segment_ink(ai.max_long_edge == mode));
     }
     if let Some(sw) = c.lay.rect_of(Hit::AiTrimMarginsToggle) {
         let rc = rect(

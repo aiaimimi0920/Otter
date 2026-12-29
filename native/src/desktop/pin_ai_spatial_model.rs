@@ -7,6 +7,7 @@ use crate::{
     desktop::pin_palette_source::Evidence,
     desktop::{image::Image, pin_palette_source::buffer},
     editor::DocumentStamp,
+    loom_image_task::Fault,
     pixels::Pixels,
     ui_text::{self, text as tr},
 };
@@ -61,6 +62,39 @@ pub(in crate::desktop) enum TaskStatus {
     Failed,
 }
 
+/// Only typed, display-safe reasons cross the worker/UI boundary. Never display
+/// transport errors, prompts, gateway addresses or server response bodies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::desktop) enum TaskFailure {
+    Loom(Fault),
+    Source,
+    Apply,
+    Busy,
+    MaskHint,
+    Worker,
+}
+
+impl TaskFailure {
+    fn label(self) -> &'static str {
+        tr(match self {
+            Self::Loom(Fault::Offline) => "pin-ai-error-offline",
+            Self::Loom(Fault::Denied) => "pin-ai-error-denied",
+            Self::Loom(Fault::Changed) => "pin-ai-error-changed",
+            Self::Loom(Fault::Invalid) => "pin-ai-error-invalid",
+            Self::Loom(Fault::Limit) => "pin-ai-error-limit",
+            Self::Loom(Fault::Unknown) => "pin-ai-error-unknown",
+            Self::Loom(Fault::Stopped) => "pin-ai-error-stopped",
+            Self::Loom(Fault::Timeout) => "pin-ai-error-timeout",
+            Self::Loom(Fault::Failed) => "pin-ai-error-failed",
+            Self::Source => "pin-ai-error-source",
+            Self::Apply => "pin-ai-error-apply",
+            Self::Busy => "pin-ai-error-busy",
+            Self::MaskHint => "pin-ai-error-mask",
+            Self::Worker => "pin-ai-error-worker",
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::desktop) struct AiTask {
     pub id: u64,
@@ -69,9 +103,24 @@ pub(in crate::desktop) struct AiTask {
     pub preset: PresetFlow,
     pub references: Vec<DraftRef>,
     pub status: TaskStatus,
+    pub failure: Option<TaskFailure>,
 }
 
 impl AiTask {
+    pub(in crate::desktop) fn fail(&mut self, reason: TaskFailure) {
+        self.status = TaskStatus::Failed;
+        self.failure = Some(reason);
+    }
+
+    pub(in crate::desktop) fn failure_reason(&self) -> Option<&'static str> {
+        (self.status == TaskStatus::Failed)
+            .then(|| self.failure.unwrap_or(TaskFailure::Worker).label())
+    }
+
+    pub(in crate::desktop) fn editable(&self) -> bool {
+        !self.is_review() && self.status != TaskStatus::Running
+    }
+
     pub(in crate::desktop) fn is_review(&self) -> bool {
         matches!(self.status, TaskStatus::Review { .. })
     }

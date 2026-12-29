@@ -98,7 +98,7 @@ fn playback_keeps_previous_frame_until_complete_commit_including_loop() {
 }
 
 #[test]
-fn record_seek_below_video_scrubs_only_playback_and_keeps_trim_and_both_tracks() {
+fn record_dual_track_playhead_scrubs_only_playback_and_keeps_trim_and_both_edits() {
     private_export_process::run(|| unsafe {
         use otter_core::record_timeline_edits::SegmentOp;
         let dir = Dir::new();
@@ -121,15 +121,21 @@ fn record_seek_below_video_scrubs_only_playback_and_keeps_trim_and_both_tracks()
         .unwrap();
         let _win = crate::desktop::Window(h);
         let ctl = |id| GetDlgItem(Some(h), i32::from(id)).unwrap();
-        let bar = ctl(layout::ID_SEEK);
+        assert!(GetDlgItem(Some(h), 58).is_err(), "no independent seek bar");
+        let edit = ctl(TIMELINE_ID);
+        let zoom = ctl(zoom_ui::ID_ZOOM_TRACK);
         let bounds = |w| {
             let mut rc = RECT::default();
             GetWindowRect(w, &mut rc).unwrap();
             rc
         };
-        let (video, line, play) = (bounds(ctl(30)), bounds(bar), bounds(ctl(ID_PLAY)));
-        assert_eq!((line.left, line.right), (video.left, video.right));
-        assert!(video.bottom <= line.top && line.bottom <= play.top);
+        let (video, line, play) = (bounds(ctl(30)), bounds(edit), bounds(ctl(ID_PLAY)));
+        assert!(video.bottom <= play.top && play.bottom <= line.top);
+        let lower = bounds(zoom);
+        assert_eq!(
+            (line.left, line.right, line.bottom),
+            (lower.left, lower.right, lower.top)
+        );
         SetDlgItemTextW(h, 32, w!("100")).unwrap();
         SetDlgItemTextW(h, 34, w!("1100")).unwrap();
         s.plan
@@ -157,17 +163,36 @@ fn record_seek_below_video_scrubs_only_playback_and_keeps_trim_and_both_tracks()
         };
         let before = snapshot();
         let w = line.right - line.left;
-        let send = |msg, x| {
-            SendMessageW(bar, msg, None, Some(coords(x, 3)));
-        };
-        send(WM_LBUTTONDOWN, -20);
-        assert_eq!(GetCapture(), bar);
-        assert_eq!(s.focus.get(), ScrubFocus::Playhead(100));
-        send(WM_MOUSEMOVE, w / 2);
-        assert!(matches!(s.focus.get(), ScrubFocus::Playhead(598..=601)));
-        send(WM_LBUTTONUP, w + 20);
-        assert!(GetCapture().is_invalid() && !s.playing.get());
-        assert_eq!(s.focus.get(), ScrubFocus::Playhead(1099));
+        for bar in [edit, zoom] {
+            let send = |msg, x| SendMessageW(bar, msg, None, Some(coords(x, 3)));
+            send(WM_LBUTTONDOWN, -20);
+            assert_eq!(GetCapture(), bar);
+            assert_eq!(s.focus.get(), ScrubFocus::Playhead(100));
+            send(WM_MOUSEMOVE, w / 2);
+            let ScrubFocus::Playhead(t @ 598..=601) = s.focus.get() else {
+                panic!("incorrect seek position: {:?}", s.focus.get());
+            };
+            for track in [edit, zoom] {
+                let (_dib, item) = surface(track);
+                SendMessageW(
+                    track,
+                    WM_PRINTCLIENT,
+                    Some(WPARAM(item.hDC.0 as usize)),
+                    Some(LPARAM(4)),
+                );
+                let pad = modal_shell::px(track, 6);
+                let x = pad + (w - 2 * pad) * t as i32 / 1200;
+                let accent =
+                    modal_shell::bgr(crate::desktop::strip_theme::current().colors().accent);
+                for y in 0..item.rcItem.bottom {
+                    assert_eq!(GetPixel(item.hDC, x, y), accent, "playhead at {x}, {y}");
+                }
+            }
+            send(WM_LBUTTONUP, w + 20);
+            assert!(GetCapture().is_invalid() && !s.playing.get());
+            assert_eq!(s.focus.get(), ScrubFocus::Playhead(1099));
+            assert_eq!(snapshot(), before);
+        }
         let (_dib, item) = surface(ctl(30));
         let preview_pixel = || {
             SendMessageW(
@@ -179,8 +204,11 @@ fn record_seek_below_video_scrubs_only_playback_and_keeps_trim_and_both_tracks()
             GetPixel(item.hDC, item.rcItem.right / 2, item.rcItem.bottom / 2)
         };
         assert_eq!(preview_pixel(), COLORREF(0x3c230f));
+        let send = |msg, x| SendMessageW(zoom, msg, None, Some(coords(x, 3)));
         player::toggle_play(h, &s);
         send(WM_LBUTTONDOWN, 0);
+        SendMessageW(edit, WM_CANCELMODE, None, None);
+        assert_eq!(s.seeking.get(), Some(zoom));
         player::on_play_tick(h, &s);
         assert_eq!(s.focus.get(), ScrubFocus::Playhead(100));
         assert_eq!(preview_pixel(), COLORREF(0x050f23));
@@ -189,7 +217,7 @@ fn record_seek_below_video_scrubs_only_playback_and_keeps_trim_and_both_tracks()
         assert_eq!(s.focus.get(), ScrubFocus::Playhead(150));
         send(WM_LBUTTONDOWN, w);
         send(WM_CANCELMODE, 0);
-        assert!(GetCapture().is_invalid() && !s.seeking.get());
+        assert!(GetCapture().is_invalid() && s.seeking.get().is_none());
         send(WM_MOUSEMOVE, 0);
         assert_eq!(s.focus.get(), ScrubFocus::Playhead(1099));
         assert_eq!(snapshot(), before);
@@ -220,7 +248,6 @@ unsafe fn check_chrome(h: HWND) {
         (ID_FILENAME, false),
         (zoom_ui::ID_ZOOM_RIGHT, false),
         (TIMELINE_ID, false),
-        (layout::ID_SEEK, false),
         (zoom_ui::ID_ZOOM_TRACK, false),
         (beautify_ui::ID_PIP_SIZE, false),
     ] {

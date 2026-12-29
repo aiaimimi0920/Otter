@@ -31,6 +31,79 @@ fn frame() -> Crop {
 }
 
 #[test]
+fn board_clear_moves_ink_scene_and_serial_into_one_bounded_history_entry() {
+    let mut board = Editor::default();
+    mark(&mut board, 1.0);
+    assert_eq!(
+        board
+            .insert_serial(Point { x: 40.0, y: 40.0 }, 12.0, "Arial")
+            .unwrap(),
+        Some(1)
+    );
+    let id = scene_tree::SceneNodeId::Annotation(board.elements[0].annotation_id().to_owned());
+    assert!(board.toggle_scene_node_visible(&id).unwrap());
+    let allocation = board.elements.as_ptr();
+    let revision = board.revision();
+    let stamp = board.document_stamp();
+    assert!(board.clear_board_annotations());
+    assert!(stamp.same_document(&board));
+    assert_eq!(board.revision(), revision + 1);
+    assert!(board.elements().is_empty());
+    assert!(board.scene.meta.is_empty());
+    assert_eq!(board.serial_count(), 0);
+    assert_eq!(board.retained_points, 3);
+    assert!(!board.clear_board_annotations());
+    assert_eq!(board.revision(), revision + 1);
+
+    assert!(board.undo());
+    assert_eq!(board.elements.as_ptr(), allocation);
+    assert_eq!(board.elements().len(), 2);
+    assert!(!board.element_effective_visible(0));
+    assert_eq!(board.serial_count(), 1);
+    assert_eq!(board.elements[1].text.as_ref().unwrap().content(), "1");
+    assert!(
+        board.undo(),
+        "the previous visibility edit must still be undoable"
+    );
+    assert!(board.element_effective_visible(0));
+    assert!(board.redo());
+    assert!(board.redo());
+    assert!(board.elements().is_empty());
+    assert_eq!(board.serial_count(), 0);
+    for x in 0..50 {
+        mark(&mut board, x as f32);
+    }
+    assert_eq!(
+        board.retained_points, 50,
+        "eviction releases all cleared points"
+    );
+}
+
+#[test]
+fn board_clear_rejects_empty_draft_and_raster_documents_without_losing_redo() {
+    let mut board = Editor::default();
+    mark(&mut board, 1.0);
+    assert!(board.begin(Tool::Brush, Point::default()).unwrap());
+    let stamp = board.document_stamp();
+    assert!(!board.clear_board_annotations());
+    assert!(stamp.matches(&board));
+    assert!(board.cancel());
+    assert!(board.undo());
+    assert!(!board.clear_board_annotations());
+    assert_eq!(board.history_state(), (false, true));
+    assert!(board.redo());
+    assert_eq!(board.elements().len(), 1);
+
+    let mut pin = image(12);
+    mark(&mut pin, 1.0);
+    let stamp = pin.document_stamp();
+    assert!(!pin.clear_board_annotations());
+    assert!(stamp.matches(&pin));
+    assert_eq!(pin.elements().len(), 1);
+    assert_eq!(pin.layers().unwrap().base.as_ref(), &[12; 128]);
+}
+
+#[test]
 fn annotation_and_source_rebase_are_one_transaction_and_undo_never_resurrects_old_pixels() {
     let mut target = image(10);
     mark(&mut target, 1.0);

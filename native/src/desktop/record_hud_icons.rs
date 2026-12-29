@@ -12,17 +12,15 @@ use windows::Win32::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HudIcon {
-    Trim,
-    DirectMp4,
-    AutoZoom,
-    Fullscreen,
+    More,
+    Record,
+    Stop,
     FollowCursor { locked: bool },
     Speaker { on: bool },
     Mic { on: bool },
     Webcam { on: bool },
     Ripple,
     Keycap,
-    Timer3s,
     BoardPen,
     Pause,
     Play,
@@ -137,32 +135,13 @@ pub(super) unsafe fn draw_icon(dc: HDC, box_rc: RECT, icon: HudIcon, rgb: u32, b
         d2d.target.BeginDraw();
         d2d.target.Clear(Some(&d2d_color(bg)));
         match icon {
-            HudIcon::Trim => {
-                draw_rr(3.5, 6.0, 20.5, 18.0, 2.2);
-                for x in [8.5, 15.5] {
-                    line(x, 4.2, x, 19.8);
-                    line(x - 1.5, 4.2, x + 1.5, 4.2);
-                    line(x - 1.5, 19.8, x + 1.5, 19.8);
-                }
-            }
-            HudIcon::DirectMp4 => poly(
-                &[
-                    13.2, 3.8, 7.2, 12.6, 12.2, 12.6, 10.8, 20.2, 16.8, 11.4, 11.8, 11.4,
-                ],
-                true,
-            ),
-            HudIcon::AutoZoom => {
-                draw_el(10.5, 10.5, 5.8, 1.0);
-                line(14.8, 14.8, 19.6, 19.6);
-                line(10.5, 7.8, 10.5, 13.2);
-                line(7.8, 10.5, 13.2, 10.5);
-            }
-            HudIcon::Fullscreen => {
-                for (x, dx) in [(4.5, 4.2), (19.5, -4.2)] {
-                    for (y, dy) in [(4.5, 4.2), (19.5, -4.2)] {
-                        line(x, y, x + dx, y);
-                        line(x, y, x, y + dy);
-                    }
+            HudIcon::Record => d2d.target.FillEllipse(&el(12., 12., 7.5), &brush),
+            HudIcon::Stop => d2d
+                .target
+                .FillRoundedRectangle(&rr(5., 5., 19., 19., 2.), &brush),
+            HudIcon::More => {
+                for x in [4.5, 12., 19.5] {
+                    d2d.target.FillEllipse(&el(x, 12., 1.8), &brush);
                 }
             }
             HudIcon::FollowCursor { locked } => {
@@ -231,12 +210,6 @@ pub(super) unsafe fn draw_icon(dc: HDC, box_rc: RECT, icon: HudIcon, rgb: u32, b
                     line(x, 9.6, x + 1.8, 9.6);
                 }
                 line(8.0, 14.4, 16.0, 14.4);
-            }
-            HudIcon::Timer3s => {
-                draw_el(12.0, 13.0, 6.8, 1.0);
-                line(9.8, 3.8, 14.2, 3.8);
-                line(12.0, 3.8, 12.0, 6.0);
-                poly(&[12.0, 9.2, 12.0, 13.0, 15.2, 14.5], false);
             }
             HudIcon::BoardPen => {
                 poly(

@@ -173,17 +173,13 @@ pub(super) fn number(id: u16, label: &'static str, value: f32, min: i32, max: i3
     )
 }
 pub(super) fn action(id: u16, label: &'static str, value: &str, active: bool) -> Field {
-    if matches!(id, FONT | DASH | SHAPE) {
+    if matches!(id, FONT | SHAPE) {
         return field(
             id,
             label,
             Kind::Dropdown {
                 value: value.into(),
-                width: match id {
-                    FONT => 110,
-                    SHAPE => 56,
-                    _ => 46,
-                },
+                width: if id == FONT { 110 } else { 56 },
             },
         );
     }
@@ -193,12 +189,7 @@ pub(super) fn action(id: u16, label: &'static str, value: &str, active: bool) ->
         Kind::Action {
             value: value.into(),
             active,
-            width: match id {
-                FONT => 110,
-                SOLID_COLOR => 84,
-                DASH => 46,
-                _ => 28,
-            },
+            width: if id == SOLID_COLOR { 84 } else { 28 },
         },
     )
 }

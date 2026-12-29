@@ -77,7 +77,7 @@ unsafe fn paint_frame(h: HWND, screen_dc: HDC, st: &FrameState) {
         ] {
             fill_rect_box(dc, brush, l, t, r, b);
         }
-        if !st.recording.get() && st.allow_resize {
+        if st.editable() {
             let thick = modal_shell::px(h, 3).max(3);
             let arm = modal_shell::px(h, 16)
                 .min((w - pad * 2) / 3)
@@ -120,33 +120,10 @@ pub(super) unsafe extern "system" fn frame_proc(
     let Some(st) = (GetWindowLongPtrW(h, GWLP_USERDATA) as *const FrameState).as_ref() else {
         return DefWindowProcW(h, msg, wp, lp);
     };
-    let active_edit = !st.recording.get() && st.allow_resize;
+    let active_edit = st.editable();
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => LRESULT(1),
-        header::MSG_HEADER_PAN if active_edit => {
-            let pan = presets::apply_pan(
-                to_b(st.rect.get()),
-                to_b(st.monitor),
-                wp.0 as isize as i32,
-                lp.0 as i32,
-            );
-            apply_new_rect(h, st, from_b(pan), true);
-            LRESULT(0)
-        }
-        header::MSG_HEADER_PRESET if active_edit => {
-            let preset = match wp.0 {
-                1 => FramePreset::FullHd1080,
-                2 => FramePreset::Hd720,
-                3 => FramePreset::Ratio16x9,
-                4 => FramePreset::Ratio1x1,
-                _ => FramePreset::Free,
-            };
-            st.preset.set(preset);
-            let next = presets::apply_preset(to_b(st.rect.get()), to_b(st.monitor), preset);
-            apply_new_rect(h, st, from_b(next), true);
-            LRESULT(0)
-        }
         WM_SETCURSOR if active_edit => {
             let (mut cursor, mut wrc) = (POINT::default(), RECT::default());
             let (pad, hs, hot) = metrics(h);
@@ -203,7 +180,7 @@ pub(super) unsafe extern "system" fn frame_proc(
             }
             LRESULT(0)
         }
-        WM_MOUSEMOVE if !st.recording.get() && GetCapture() == h => {
+        WM_MOUSEMOVE if active_edit && GetCapture() == h => {
             let mut wrc = RECT::default();
             if let (Some((zone, start_pt, start_rc)), Ok(())) =
                 (st.drag.get(), GetWindowRect(h, &mut wrc))

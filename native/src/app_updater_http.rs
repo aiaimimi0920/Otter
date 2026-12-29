@@ -301,6 +301,7 @@ pub(super) fn https_get(
     max_bytes: usize,
     api_json: bool,
     alive: &AtomicBool,
+    progress: Option<&body::DownloadProgress>,
 ) -> Result<Vec<u8>, String> {
     proxy.validate()?;
     let cfg = tls_config()?;
@@ -380,7 +381,7 @@ pub(super) fn https_get(
         if code != 200 {
             return Err(format!("HTTP {code}"));
         }
-        return read_body(&mut tls, max_bytes, content_len, chunked);
+        return body::read(&mut tls, max_bytes, content_len, chunked, progress);
     }
     Err("Too many redirects".into())
 }
@@ -415,93 +416,22 @@ impl<T: Write> Write for Cancellable<'_, T> {
     }
 }
 
+#[path = "app_updater_body.rs"]
+pub(super) mod body;
+
+#[cfg(test)]
 fn read_body(
     reader: &mut impl Read,
     max_bytes: usize,
     len: Option<usize>,
     chunked: bool,
 ) -> Result<Vec<u8>, String> {
-    if let Some(len) = len {
-        if len > max_bytes || chunked {
-            return Err("Invalid response length".into());
-        }
-        let bytes = read_bounded(&mut reader.take(len as u64), len)?;
-        if bytes.len() != len {
-            return Err("Incomplete response".into());
-        }
-        Ok(bytes)
-    } else if chunked {
-        read_chunked(reader, max_bytes)
-    } else {
-        read_bounded(reader, max_bytes)
-    }
+    body::read(reader, max_bytes, len, chunked, None)
 }
 
-fn read_bounded(reader: &mut impl Read, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut buf = [0u8; 16 * 1024];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => return Ok(out),
-            Ok(n) => {
-                if out.len().saturating_add(n) > max_bytes {
-                    return Err("Response exceeds size limit".into());
-                }
-                out.extend_from_slice(&buf[..n]);
-            }
-            Err(e) => return Err(format!("Read body failed: {e}")),
-        }
-    }
-}
-
+#[cfg(test)]
 pub(super) fn read_chunked(reader: &mut impl Read, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    loop {
-        let mut line = Vec::new();
-        let mut b = [0u8; 1];
-        while line.len() < 128 {
-            let n = reader
-                .read(&mut b)
-                .map_err(|e| format!("Chunk header failed: {e}"))?;
-            if n == 0 {
-                return Err("Unexpected EOF in chunked stream".into());
-            }
-            line.push(b[0]);
-            if line.ends_with(b"\r\n") {
-                break;
-            }
-        }
-        if !line.ends_with(b"\r\n") {
-            return Err("Chunk header too long".into());
-        }
-        let s = std::str::from_utf8(&line)
-            .map_err(|_| "Invalid chunk size".to_owned())?
-            .trim();
-        let hex = s.split(';').next().unwrap_or("");
-        let len = usize::from_str_radix(hex, 16).map_err(|_| "Invalid chunk size".to_owned())?;
-        if len == 0 {
-            read_crlf(reader)?;
-            return Ok(out);
-        }
-        if out.len().saturating_add(len) > max_bytes {
-            return Err("Response exceeds size limit".into());
-        }
-        let start = out.len();
-        out.resize(start + len, 0);
-        reader
-            .read_exact(&mut out[start..])
-            .map_err(|e| format!("Chunk body failed: {e}"))?;
-        read_crlf(reader)?;
-    }
-}
-
-fn read_crlf(reader: &mut impl Read) -> Result<(), String> {
-    let mut crlf = [0u8; 2];
-    reader.read_exact(&mut crlf).map_err(|_| "Missing CRLF")?;
-    if &crlf != b"\r\n" {
-        return Err("Invalid chunk terminator".into());
-    }
-    Ok(())
+    read_body(reader, max_bytes, None, true)
 }
 
 #[cfg(test)]

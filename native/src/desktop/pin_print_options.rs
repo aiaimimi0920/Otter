@@ -146,6 +146,13 @@ pub(super) unsafe fn lock_for_spool(hwnd: HWND) {
     ui::value(hwnd, ui::STATUS, tr("pin-print-spooling"));
 }
 
+pub(super) unsafe fn spooled(hwnd: HWND, first: usize, count: usize, can_print: bool) {
+    editable(hwnd, true);
+    nav(hwnd, first, count);
+    ui::enable(hwnd, ui::ACCEPT, can_print);
+    ui::value(hwnd, ui::STATUS, tr("pin-print-spooled"));
+}
+
 pub(super) unsafe fn stale(hwnd: HWND) {
     editable(hwnd, false);
     nav(hwnd, 0, 0);

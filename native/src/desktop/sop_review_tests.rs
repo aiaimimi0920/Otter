@@ -245,7 +245,16 @@ unsafe fn inspect_detail(hwnd: HWND) {
 fn review_native_fields_drag_and_undo_keep_current_step_and_exported_preview() {
     with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
-        let (_window, hwnd, _) = fixture(10);
+        let (_window, hwnd, dir) = fixture(10);
+        let escape = MSG {
+            hwnd,
+            message: WM_KEYDOWN,
+            wParam: WPARAM(27),
+            ..Default::default()
+        };
+        assert!(translate(&escape));
+        assert!(IsWindow(Some(hwnd)).as_bool() && dir.is_dir());
+        assert_eq!(read(|s| s.doc.steps.len()), Some(10));
         check_fields(hwnd);
         let [doc, title, note, serial] = read(|s| s.edits).unwrap();
         assert_eq!(fields::get(serial), "1");

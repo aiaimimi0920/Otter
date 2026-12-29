@@ -25,8 +25,7 @@ unsafe fn current(owner: HWND, panel: HWND, state: &State) -> bool {
         && panel_owner(panel) == owner
 }
 unsafe fn panel_owner(panel: HWND) -> HWND {
-    neuro_mini_ui::owner(panel)
-        .unwrap_or_else(|| HWND(GetWindowLongPtrW(panel, GWLP_USERDATA) as *mut _))
+    neuro_mini_ui::owner(panel).unwrap_or_default()
 }
 pub(super) unsafe fn owner(state: &State) -> Option<HWND> {
     let panel = state.tool_panel.get();
@@ -54,6 +53,9 @@ pub(super) unsafe fn dispatch(
         return None;
     }
     let panel = state.tool_panel.get();
+    if panel.is_invalid() {
+        return None;
+    }
     if first_press(lp) && current(owner, panel, state) && available(state) {
         let showing = !IsWindowVisible(panel).as_bool();
         if showing {
@@ -61,11 +63,7 @@ pub(super) unsafe fn dispatch(
                 eprintln!("native-tool-panel-prepare: {error}");
                 return Some(LRESULT(0));
             }
-            if let Err(error) = if neuro_mini_ui::is_toolbar(panel) {
-                strip::place(owner, state, None)
-            } else {
-                position::fit(panel, None)
-            } {
+            if let Err(error) = strip::place(owner, state, None) {
                 eprintln!("native-tool-panel-position: {error}");
             }
         }

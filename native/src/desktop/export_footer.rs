@@ -3,7 +3,7 @@ use super::layout;
 use crate::desktop::{modal_shell::bgr, preferences_dialog::graphite};
 use neuro_mini_ui::{
     form::{Button, ButtonState, Form},
-    theme::{Density, Interaction, Preference},
+    theme::{Density, Face, Interaction, Metrics, Preference, Surface},
 };
 use windows::{
     core::{w, Result},
@@ -106,8 +106,97 @@ impl Footer {
         };
         len > 0
             && self
-                .form
-                .paint_button(item.hDC, item.rcItem, state, &mut text[..len])
+                .paint(item.hDC, item.rcItem, state, &mut text[..len])
                 .is_ok()
+    }
+
+    unsafe fn paint(
+        &self,
+        dc: HDC,
+        bounds: RECT,
+        state: ButtonState,
+        text: &mut [u16],
+    ) -> Result<()> {
+        if state.kind != Button::Primary || state.interaction == Interaction::Disabled {
+            return self.form.paint_button(dc, bounds, state, text);
+        }
+        // The form owns the DPI font, primary face and focus ring. Its default
+        // label ink is not Otter's on-lime color, so composite our label once.
+        let density = self.form.density();
+        let gap = Metrics::new(self.form.dpi(), density).focus_margin;
+        let mut area = bounds;
+        let _ = InflateRect(&mut area, -gap, -gap);
+        let button = Surface {
+            bounds: area,
+            density,
+            face: Face::Primary,
+            interaction: state.interaction,
+            keyboard_focus: state.focus,
+        };
+        neuro_mini_ui::paint_batch::control(dc, bounds, |out| {
+            self.form.panel(out, bounds, &[button])?;
+            let font = self.form.body_font();
+            let saved = SaveDC(out);
+            if saved == 0 {
+                return Err(windows::core::Error::from_win32());
+            }
+            let old = SelectObject(out, font.handle().into());
+            let _ = SetBkMode(out, TRANSPARENT);
+            let _ = SetTextColor(out, bgr(crate::desktop::modal_shell::controls::EXPORT_INK));
+            let height = DrawTextW(
+                out,
+                text,
+                &mut area,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+            RestoreDC(out, saved).ok()?;
+            if old.is_invalid() || height == 0 {
+                return Err(windows::core::Error::from_win32());
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_footer_renders_lime_and_caption_ink_in_both_themes() {
+    use crate::software_dib::Bitmap;
+    use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+    for mode in [Preference::Light, Preference::Dark] {
+        for dpi in [96, 144] {
+            let form = Form::new(graphite::resolve(mode), Density::Normal, dpi).unwrap();
+            let footer = Footer { form, mode };
+            let (width, height) = (dpi, dpi * 40 / 96);
+            let bounds = RECT {
+                right: width as i32,
+                bottom: height as i32,
+                ..Default::default()
+            };
+            let state = ButtonState {
+                kind: Button::Primary,
+                checked: false,
+                interaction: Interaction::Idle,
+                focus: true,
+            };
+            let mut bytes = vec![0; (width * height * 4) as usize];
+            unsafe {
+                let bitmap = Bitmap::new(D2D_SIZE_U { width, height }).unwrap();
+                // A wide stem gives fully covered pixels even with ClearType.
+                footer
+                    .paint(bitmap.dc(), bounds, state, &mut [0x2588])
+                    .unwrap();
+                bitmap.copy_rect(0, 0, width, &mut bytes).unwrap();
+            }
+            let pixel = |x, y| {
+                let i = ((y * width + x) * 4u32) as usize;
+                u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) & 0xffffff
+            };
+            assert_eq!(pixel(width / 4, height / 2), 0xd9ff38, "{mode:?} @ {dpi}");
+            assert!(
+                (width / 3..width * 2 / 3).any(|x| pixel(x, height / 2) == 0x10150e),
+                "{mode:?} @ {dpi}"
+            );
+        }
     }
 }

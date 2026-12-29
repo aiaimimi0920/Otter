@@ -40,7 +40,7 @@ enum Completion {
 // These edits only need the original source. Keep frozen snapshots out of the
 // thread payload and dispatch once, before preparing the candidate.
 enum LibraryEdit {
-    Remove(crate::session_library::Kind, String),
+    Remove(crate::session_library::Kind, Vec<String>),
     Clear(crate::session_library::Kind),
     Prune(crate::session_library::recycle::policy::Policy, i64),
 }
@@ -137,10 +137,10 @@ impl Job {
     pub fn start_library_remove(
         source: crate::session_source::Source,
         kind: crate::session_library::Kind,
-        entry_id: String,
+        entry_ids: Vec<String>,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
-        Self::start_edit(source, LibraryEdit::Remove(kind, entry_id), notify)
+        Self::start_edit(source, LibraryEdit::Remove(kind, entry_ids), notify)
     }
     fn start_edit(
         source: crate::session_source::Source,
@@ -149,9 +149,10 @@ impl Job {
     ) -> std::io::Result<Self> {
         use crate::session_library::{prune, remove};
         Self::start_library(notify, move |cancel| match edit {
-            LibraryEdit::Remove(kind, entry_id) => {
-                remove::prepare(&source, kind, &entry_id, cancel).map(Some)
-            }
+            LibraryEdit::Remove(kind, ids) => match ids.as_slice() {
+                [id] => remove::prepare(&source, kind, id, cancel).map(Some),
+                _ => remove::prepare_many(&source, kind, &ids, cancel).map(Some),
+            },
             LibraryEdit::Clear(kind) => remove::clear(&source, kind, cancel),
             LibraryEdit::Prune(policy, now_ms) => prune::prepare(&source, policy, now_ms, cancel),
         })

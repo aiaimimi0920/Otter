@@ -1,5 +1,9 @@
 //! Region-first delayed capture on the workspace UI thread. Select bounds first, keep click-through frame + countdown visible during the delay, then lock pixels on expiry.
-use super::{capture_input, tool_panel_availability::Availability, State, Window};
+use super::{
+    capture_input, tool_panel::font, tool_panel_availability::Availability, State, Window,
+};
+#[path = "capture_countdown_cancel.rs"]
+mod close;
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
@@ -24,6 +28,7 @@ struct Pending {
     timer: usize,
     deadline: Instant,
     region: RECT,
+    close: close::Button,
     hud: Window,
     _frame: [Window; 4],
     shown: u32,
@@ -112,32 +117,9 @@ unsafe extern "system" fn badge_proc(
                 let accent = super::modal_shell::bgr(colors.accent);
                 SetDCBrushColor(dc, super::modal_shell::bgr(colors.panel));
                 FillRect(dc, &client, brush);
-                SetDCBrushColor(dc, accent);
+                SetDCBrushColor(dc, super::modal_shell::bgr(colors.edge));
                 FrameRect(dc, &client, brush);
-                let dpi = GetDpiForWindow(hwnd).max(96);
-                let font_h = -crate::capture_loupe_layout::scale(13, dpi).max(12);
-                let custom_font = CreateFontW(
-                    font_h,
-                    0,
-                    0,
-                    0,
-                    FW_SEMIBOLD.0 as i32,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET,
-                    OUT_DEFAULT_PRECIS,
-                    CLIP_DEFAULT_PRECIS,
-                    CLEARTYPE_QUALITY,
-                    0,
-                    w!("Microsoft YaHei UI"),
-                );
-                let font_obj = if custom_font.is_invalid() {
-                    GetStockObject(DEFAULT_GUI_FONT)
-                } else {
-                    HGDIOBJ(custom_font.0)
-                };
-                let old = SelectObject(dc, font_obj);
+                let old = SelectObject(dc, font::object(hwnd));
                 SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, accent);
                 let mut buf = [0u16; 128];
@@ -150,14 +132,12 @@ unsafe extern "system" fn badge_proc(
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 );
                 let _ = SelectObject(dc, old);
-                if !custom_font.is_invalid() {
-                    let _ = DeleteObject(HGDIOBJ(custom_font.0));
-                }
             }
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
         WM_NCDESTROY => {
+            font::release(hwnd);
             let _ = RemoveWindowSubclass(hwnd, Some(badge_proc), id);
             DefSubclassProc(hwnd, msg, wp, lp)
         }
@@ -185,7 +165,10 @@ unsafe fn overlay_window(text: &HSTRING) -> Result<Window> {
     Ok(w)
 }
 
-unsafe fn build_overlay(region: RECT, seconds: u32) -> Result<(Window, [Window; 4])> {
+unsafe fn build_overlay(
+    region: RECT,
+    seconds: u32,
+) -> Result<(Window, close::Button, [Window; 4])> {
     if region.right <= region.left || region.bottom <= region.top {
         return Err(Error::new(E_INVALIDARG, "Invalid delayed capture region"));
     }
@@ -202,13 +185,22 @@ unsafe fn build_overlay(region: RECT, seconds: u32) -> Result<(Window, [Window; 
     let hud = overlay_window(&label(seconds, region))?;
     SetLayeredWindowAttributes(hud.0, COLORREF(0), 242, LWA_ALPHA)?;
     SetWindowSubclass(hud.0, Some(badge_proc), BADGE_SUBCLASS, 0).ok()?;
-    let dpi = GetDpiForWindow(hud.0).max(96);
+    // The unpositioned badge may still be on another display. Size both targets together.
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut dx, mut dy) = (96, 96);
+    let dpi = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() {
+        dx
+    } else {
+        GetDpiForWindow(hud.0)
+    }
+    .clamp(96, 768);
+    font::update(hud.0, dpi)?;
     let s = |n| crate::capture_loupe_layout::scale(n, dpi);
     let bw = s(288);
     let bh = s(30);
     let bx = region.left.clamp(
         info.rcWork.left + s(4),
-        (info.rcWork.right - bw - s(4)).max(info.rcWork.left + s(4)),
+        (info.rcWork.right - bw - bh - s(4)).max(info.rcWork.left + s(4)),
     );
     let by = if region.top - bh - s(6) >= info.rcWork.top {
         region.top - bh - s(6)
@@ -274,7 +266,8 @@ unsafe fn build_overlay(region: RECT, seconds: u32) -> Result<(Window, [Window; 
         bh,
         SWP_NOACTIVATE | SWP_SHOWWINDOW,
     )?;
-    Ok((hud, frame))
+    let button = close::create(bx + bw, by, bh)?;
+    Ok((hud, button, frame))
 }
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) -> Result<()> {
@@ -301,7 +294,7 @@ unsafe fn start_region(hwnd: HWND, state: &State, seconds: u32, region: RECT) ->
             Some(v)
         })
         .ok_or_else(|| Error::new(E_OUTOFMEMORY, "Capture timer identity exhausted"))?;
-    let (hud, frame) = build_overlay(region, seconds)?;
+    let (hud, close, frame) = build_overlay(region, seconds)?;
     if !IsWindow(Some(hwnd)).as_bool() || !ready(state) || active() {
         return Ok(());
     }
@@ -314,6 +307,7 @@ unsafe fn start_region(hwnd: HWND, state: &State, seconds: u32, region: RECT) ->
             timer,
             deadline: Instant::now() + Duration::from_secs(seconds.into()),
             region,
+            close,
             hud,
             _frame: frame,
             shown: seconds,
@@ -466,7 +460,7 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
             WPARAM(old),
             |_| panic!("early capture")
         ));
-        cancel();
+        close::verify_click();
         assert!(!IsWindow(Some(hud)).as_bool() && !IsWindow(Some(border)).as_bool());
         start_region(owner.0, &state, 5, target).unwrap();
         assert!(!dispatch_with(
@@ -482,6 +476,7 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
         assert!(!active());
         start_region(owner.0, &state, 3, target).unwrap();
         let (id, hud, border, _) = read().unwrap();
+        let button = ACTIVE.with_borrow(|p| p.as_ref().unwrap().close.window.0);
         ACTIVE.with_borrow_mut(|slot| slot.as_mut().unwrap().deadline = Instant::now());
         let called = Cell::new(None);
         assert!(dispatch_with(
@@ -492,6 +487,7 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
             |rect| {
                 assert!(
                     !active()
+                        && !IsWindow(Some(button)).as_bool()
                         && !IsWindow(Some(hud)).as_bool()
                         && !IsWindow(Some(border)).as_bool()
                 );

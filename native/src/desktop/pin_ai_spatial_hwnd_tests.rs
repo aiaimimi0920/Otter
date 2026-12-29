@@ -131,7 +131,20 @@ fn spatial_ai_hwnds_yellow_hover_highlight_and_multi_pin_picker_commit_cleanly()
         let mut private = original;
         private.force_redaction = true;
         st.pin_interaction.set(private);
+        observe_canvas_selection(hwnd1, st, true);
+        assert!(st.pin_ai_spatial.borrow().orb.is_none());
+        crate::desktop::pin_ai_spatial::gate::fixture(st, false);
+        observe_canvas_selection(hwnd1, st, true);
+        assert!(st.pin_ai_spatial.borrow().orb.is_none());
+        crate::desktop::pin_ai_spatial::gate::fixture(st, true);
         observe_canvas_selection(hwnd1, &app.documents[0].state, true);
+        assert!(st
+            .pin_ai_spatial
+            .borrow()
+            .orb
+            .as_ref()
+            .unwrap()
+            .is_visible());
         on_orb_clicked(hwnd1, &app.documents[0].state);
         let mut quit_msg = MSG::default();
         assert!(!PeekMessageW(&mut quit_msg, None, WM_QUIT, WM_QUIT, PM_NOREMOVE).as_bool());
@@ -290,6 +303,7 @@ fn spatial_ai_hwnds_yellow_hover_highlight_and_multi_pin_picker_commit_cleanly()
                 preset: PresetFlow::None,
                 references: Vec::new(),
                 status: TaskStatus::Review { approved: true },
+                failure: None,
             }];
             let orig = solid_image(220, 140, [30, 40, 50, 255]);
             let gen_im = solid_image(220, 140, [100, 140, 200, 255]);

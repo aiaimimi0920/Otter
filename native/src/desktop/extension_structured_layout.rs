@@ -15,7 +15,7 @@ pub(super) fn template() -> Vec<u32> {
         WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_MODALFRAME as u32 | DS_SETFONT as u32,
     );
     word(&mut v, 0);
-    v.extend([17 + grid::PAGE as u16, 0, 0, 350, 248, 0, 0]);
+    v.extend([20 + grid::PAGE as u16, 0, 0, 350, 248, 0, 0]);
     string(&mut v, text("ocr-structured-title"));
     v.push(9);
     string(&mut v, "Segoe UI");
@@ -59,11 +59,13 @@ pub(super) fn template() -> Vec<u32> {
     item(33, 0x82, 0x100, 7, 63, 335, 93, "");
     item(34, 0x82, SS_NOPREFIX, 9, 158, 331, 20, "");
     for (id, x, w, key) in [
-        (21, 6, 78, "ocr-grid-rows"),
-        (22, 88, 78, "ocr-grid-cols"),
-        (23, 170, 78, "ocr-grid-all"),
+        (26, 6, 48, "ocr-grid-prev-rows"),
+        (21, 56, 48, "ocr-grid-rows"),
+        (27, 108, 48, "ocr-grid-prev-cols"),
+        (22, 158, 48, "ocr-grid-cols"),
+        (23, 210, 56, "ocr-grid-all"),
         (24, 170, 90, "ocr-formula-copy"),
-        (25, 252, 91, "ocr-grid-extend"),
+        (25, 270, 73, "ocr-grid-extend"),
     ] {
         item(id, 0x80, od_btn, x, 184, w, 16, text(key));
     }
@@ -88,12 +90,22 @@ pub(super) fn template() -> Vec<u32> {
         );
     }
     item(
-        20,
+        19,
         0x80,
         od_btn,
         6,
         227,
-        100,
+        74,
+        16,
+        text("ocr-structured-prev"),
+    );
+    item(
+        20,
+        0x80,
+        od_btn,
+        84,
+        227,
+        74,
         16,
         text("ocr-structured-next"),
     );
@@ -107,7 +119,7 @@ pub(super) fn template() -> Vec<u32> {
 }
 
 pub(super) unsafe fn install_theme(h: HWND) -> Result<()> {
-    let mut buttons = vec![2, 10, 11, 12, 13, 20, 21, 22, 23, 24, 25];
+    let mut buttons = vec![2, 10, 11, 12, 13, 19, 20, 21, 22, 23, 24, 25, 26, 27];
     for slot in 0..grid::PAGE {
         buttons.push(40 + slot as i32);
     }
@@ -227,6 +239,8 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
     for (id, visible) in [
         (32, !table),
         (33, table),
+        (26, table),
+        (27, table),
         (21, table),
         (22, table),
         (23, table),
@@ -249,7 +263,15 @@ pub(super) unsafe fn refresh(h: HWND, d: &Dialog<'_>) -> Result<()> {
     repaint_child_bg(h, 32);
     let _ =
         windows::Win32::Graphics::Gdi::InvalidateRect(Some(GetDlgItem(Some(h), 33)?), None, false);
-    let _ = EnableWindow(GetDlgItem(Some(h), 20)?, d.blocks.len() > 1);
+    for id in [19, 20] {
+        let _ = EnableWindow(GetDlgItem(Some(h), id)?, d.blocks.len() > 1);
+    }
+    if let Block::Table(g) = b {
+        let (rows, cols) = g.size();
+        for (id, n) in [(21, rows), (26, rows), (22, cols), (27, cols)] {
+            let _ = EnableWindow(GetDlgItem(Some(h), id)?, n > grid::PAGE);
+        }
+    }
     status(h, d)
 }
 

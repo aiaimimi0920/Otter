@@ -95,7 +95,9 @@ unsafe fn set(hwnd: HWND, state: &State, enabled: bool) -> Result<()> {
         composer,
     ];
     apply(&state.capture_protection, enabled, |index, value| {
-        if index >= 2 && windows[index].is_invalid() {
+        if windows[index].is_invalid()
+            && (index >= 2 || index == 1 && !state.canvas.borrow().pinned)
+        {
             return Ok(()); // Uncreated panels expose nothing; creation must explicitly inherit the request before allowing display.
         }
         SetWindowDisplayAffinity(
@@ -135,7 +137,8 @@ pub(super) unsafe fn smoke(hwnd: HWND, state: &State) -> Result<()> {
         ));
     }
     println!(
-        "native-capture-protection-smoke: host=true panel=true reset=true desktop-access=false"
+        "native-capture-protection-smoke: host=true panel={} reset=true desktop-access=false",
+        !state.tool_panel.get().is_invalid()
     );
     Ok(())
 }

@@ -1,16 +1,13 @@
 //! Excluded (`WDA_EXCLUDEFROMCAPTURE`) recording region frame overlay:
-//! - Prepare: DPI-adaptive `3 DIP` `#38BDF8` corner brackets, 4-edge pan (`IDC_SIZEALL`), 8-handle resize, and header pill.
-//! - Active: click-through (`WS_EX_TRANSPARENT`) `#E11D48` (rec) / `#F59E0B` (paused) border.
+//! - Prepare: 4-edge pan and 8-handle resize. The HUD owns the preset picker.
+//! - Countdown and active: click-through border with no resize handles.
 #[path = "record_frame_overlay_proc.rs"]
 mod frame_overlay_proc;
 use frame_overlay_proc::frame_proc;
 
 use crate::desktop::modal_shell;
 use otter_core::record_frame_presets::{self as presets, Bounds, FramePreset, HitZone};
-use std::{
-    cell::{Cell, RefCell},
-    sync::OnceLock,
-};
+use std::{cell::Cell, sync::OnceLock};
 use windows::{
     core::{w, Error, Result},
     Win32::{
@@ -20,9 +17,6 @@ use windows::{
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
-
-#[path = "record_frame_header.rs"]
-mod header;
 
 pub(super) const MSG_FRAME_RESIZED: u32 = WM_APP + 0x379;
 const KEY_RGB: u32 = 0x00FF00FF;
@@ -42,10 +36,14 @@ struct FrameState {
     paused: Cell<bool>,
     follow_guide: Cell<bool>,
     drag: Cell<Option<(HitZone, POINT, RECT)>>,
-    header: RefCell<Option<header::FrameHeader>>,
+    countdown: Cell<bool>,
 }
 
 impl FrameState {
+    fn editable(&self) -> bool {
+        self.allow_resize && !self.recording.get() && !self.countdown.get()
+    }
+
     unsafe fn end_drag(&self, hwnd: HWND) {
         if self.drag.take().is_some() && GetCapture() == hwnd {
             let _ = ReleaseCapture();
@@ -112,9 +110,6 @@ unsafe fn apply_new_rect(h: HWND, st: &FrameState, next: RECT, notify_hud: bool)
         (ob.bottom - ob.top).max(1),
         SWP_NOACTIVATE,
     );
-    if let Some(hdr) = st.header.borrow().as_ref() {
-        hdr.sync_rect(next);
-    }
     let _ = InvalidateRect(Some(h), None, false);
     if notify_hud {
         let _ = SendMessageW(st.hud_hwnd, MSG_FRAME_RESIZED, None, None);
@@ -150,7 +145,7 @@ impl FrameOverlay {
             paused: Cell::new(false),
             follow_guide: Cell::new(false),
             drag: Cell::new(None),
-            header: RefCell::new(None),
+            countdown: Cell::new(false),
         }));
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -177,11 +172,6 @@ impl FrameOverlay {
             return Err(Error::from(E_ACCESSDENIED));
         }
         SetLayeredWindowAttributes(hwnd, modal_shell::bgr(KEY_RGB), 0, LWA_COLORKEY)?;
-        if allow_resize {
-            (*raw).header.replace(Some(header::FrameHeader::spawn(
-                hwnd, hud_hwnd, rect, monitor,
-            )?));
-        }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(hwnd), None, false);
         Ok(overlay)
@@ -190,14 +180,8 @@ impl FrameOverlay {
     pub fn hwnd(&self) -> HWND {
         self.hwnd
     }
-    pub fn header_hwnd(&self) -> Option<HWND> {
-        unsafe {
-            (*self.raw)
-                .header
-                .borrow()
-                .as_ref()
-                .map(header::FrameHeader::hwnd)
-        }
+    pub fn preset(&self) -> FramePreset {
+        unsafe { (*self.raw).preset.get() }
     }
     pub fn current_rect(&self) -> RECT {
         unsafe { (*self.raw).rect.get() }
@@ -205,15 +189,11 @@ impl FrameOverlay {
     pub unsafe fn set_rect(&self, next: RECT) {
         apply_new_rect(self.hwnd, &*self.raw, next, false);
     }
-    pub unsafe fn sync_header(&self) {
-        let st = &*self.raw;
-        if let Some(hdr) = st.header.borrow().as_ref() {
-            hdr.sync_rect(st.rect.get());
-        }
-    }
-    #[cfg(test)]
     pub unsafe fn apply_preset(&self, preset: FramePreset) {
         let st = &*self.raw;
+        if !st.editable() {
+            return;
+        }
         st.preset.set(preset);
         let next = from_b(presets::apply_preset(
             to_b(st.rect.get()),
@@ -222,18 +202,29 @@ impl FrameOverlay {
         ));
         apply_new_rect(self.hwnd, st, next, true);
     }
+    pub unsafe fn set_countdown(&self, countdown: bool) {
+        if (*self.raw).countdown.replace(countdown) != countdown {
+            self.sync_editable();
+        }
+    }
     pub unsafe fn set_recording_state(&self, recording: bool, paused: bool) {
-        let changed_rec = (*self.raw).recording.replace(recording) != recording;
-        let changed_pause = (*self.raw).paused.replace(paused) != paused;
-        if changed_rec && recording {
-            (*self.raw).end_drag(self.hwnd);
-            (*self.raw).header.borrow_mut().take();
-            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | (WS_EX_TRANSPARENT.0 as isize));
-        }
-        if changed_rec || changed_pause {
-            let _ = InvalidateRect(Some(self.hwnd), None, false);
-        }
+        (*self.raw).countdown.set(false);
+        (*self.raw).recording.set(recording);
+        (*self.raw).paused.set(paused);
+        self.sync_editable();
+    }
+    unsafe fn sync_editable(&self) {
+        let st = &*self.raw;
+        let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+        let pass = WS_EX_TRANSPARENT.0 as isize;
+        let next = if st.editable() {
+            ex & !pass
+        } else {
+            st.end_drag(self.hwnd);
+            ex | pass
+        };
+        SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, next);
+        let _ = InvalidateRect(Some(self.hwnd), None, false);
     }
     pub unsafe fn set_follow_guide(&self, show: bool) {
         if (*self.raw).follow_guide.replace(show) != show {
@@ -249,7 +240,6 @@ impl FrameOverlay {
 impl Drop for FrameOverlay {
     fn drop(&mut self) {
         unsafe {
-            (*self.raw).header.borrow_mut().take();
             if IsWindow(Some(self.hwnd)).as_bool() {
                 SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                 let _ = DestroyWindow(self.hwnd);

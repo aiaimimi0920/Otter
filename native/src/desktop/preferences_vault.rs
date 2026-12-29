@@ -75,7 +75,7 @@ pub(super) fn layout_rows(
         in_r,
         cy(r_tpl, ctl_h) + ctl_h,
     );
-    let png_r = webp_rc.left - px(dpi, 4);
+    let png_r = webp_rc.left;
     let png_rc = rect(
         png_r - fmt_w,
         cy(r_tpl, ctl_h),
@@ -143,16 +143,25 @@ pub(super) unsafe fn paint_d2d(
             draw_button_chrome(rt, rc, kind, is_hot(hit), false, dpi);
         }
     }
+    if let (Some(first), Some(last)) = (
+        lay.rect_of(Hit::VaultFmtPng),
+        lay.rect_of(Hit::VaultFmtWebp),
+    ) {
+        draw_segment_track(
+            rt,
+            RECT {
+                right: last.right,
+                ..first
+            },
+            dpi,
+        );
+    }
     for (hit, fmt) in [
         (Hit::VaultFmtPng, VaultImageFormat::Png),
         (Hit::VaultFmtWebp, VaultImageFormat::Webp),
     ] {
         if let Some(rc) = lay.rect_of(hit) {
-            let kind = if vault.format == fmt {
-                BtnKind::TabActive
-            } else {
-                BtnKind::Secondary
-            };
+            let kind = BtnKind::Segment(vault.format == fmt);
             draw_button_chrome(rt, rc, kind, is_hot(hit), false, dpi);
         }
     }
@@ -198,20 +207,12 @@ pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState) {
     c.btn(
         Hit::VaultFmtPng,
         text("preferences-vault-fmt-png"),
-        if vault.format == VaultImageFormat::Png {
-            TEXT
-        } else {
-            MUTED
-        },
+        segment_ink(vault.format == VaultImageFormat::Png),
     );
     c.btn(
         Hit::VaultFmtWebp,
         text("preferences-vault-fmt-webp"),
-        if vault.format == VaultImageFormat::Webp {
-            TEXT
-        } else {
-            MUTED
-        },
+        segment_ink(vault.format == VaultImageFormat::Webp),
     );
 }
 

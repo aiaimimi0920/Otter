@@ -61,12 +61,13 @@ fn compact_strip_faces_and_expanded_rows_round_absolute_dip_edges() {
         preset: PresetFlow::None,
         references: vec![],
         status: TaskStatus::Queued,
+        failure: None,
     };
     for (dpi, height, compact, wide, divider, top, bottom) in [
-        (96, 38, 152, 188, 150, 7, 31),
-        (120, 48, 190, 235, 188, 9, 39),
-        (144, 57, 228, 282, 225, 11, 47),
-        (192, 76, 304, 376, 300, 14, 62),
+        (96, 38, 152, 188, 150, 5, 33),
+        (120, 48, 190, 235, 188, 6, 41),
+        (144, 57, 228, 282, 225, 8, 50),
+        (192, 76, 304, 376, 300, 10, 66),
     ] {
         let px = |dip: i32| (dip * dpi as i32 + 48) / 96;
         for slot in [
@@ -81,17 +82,17 @@ fn compact_strip_faces_and_expanded_rows_round_absolute_dip_edges() {
             assert_eq!((bar.width, bar.height), size);
             for (i, (_, face)) in bar.toggles.iter().enumerate() {
                 let x = i as i32 * 28;
-                assert_eq!(*face, rect(px(8 + x), top, px(32 + x), bottom));
+                assert_eq!(*face, rect(px(6 + x), top, px(34 + x), bottom));
             }
             assert_eq!(bar.top_divider_x, action.then_some(divider));
             assert_eq!(
                 bar.primary,
-                action.then_some(rect(px(156), top, px(180), bottom))
+                action.then_some(rect(px(154), top, px(182), bottom))
             );
             assert_eq!(hit_test(&bar, POINT { x: divider, y: top }), None);
             if action {
                 assert_eq!(
-                    hit_test(&bar, POINT { x: px(156), y: top }),
+                    hit_test(&bar, POINT { x: px(154), y: top }),
                     Some(HitPart::Primary)
                 );
             }
@@ -222,6 +223,7 @@ fn primary_slot_hides_send_unless_batch_mode_and_pure_icon_row_has_five_toggles(
         preset: PresetFlow::None,
         references: Vec::new(),
         status: TaskStatus::Queued,
+        failure: None,
     };
     let review_task = AiTask {
         id: 2,
@@ -230,6 +232,7 @@ fn primary_slot_hides_send_unless_batch_mode_and_pure_icon_row_has_five_toggles(
         preset: PresetFlow::None,
         references: Vec::new(),
         status: TaskStatus::Review { approved: true },
+        failure: None,
     };
 
     for (name, batch, expand, in_review, tasks, expected) in [
@@ -372,6 +375,7 @@ fn per_task_approval_and_binary_alpha_mask_polarity_match_flow_contract() {
             preset: PresetFlow::None,
             references: Vec::new(),
             status: TaskStatus::Review { approved: true },
+            failure: None,
         },
         AiTask {
             id: 20,
@@ -386,6 +390,7 @@ fn per_task_approval_and_binary_alpha_mask_polarity_match_flow_contract() {
             preset: PresetFlow::None,
             references: Vec::new(),
             status: TaskStatus::Review { approved: true },
+            failure: None,
         },
     ];
     let outputs = vec![

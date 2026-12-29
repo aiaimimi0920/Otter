@@ -1,7 +1,7 @@
 //! Non-dropdown actions for Preferences: color picker, temp cache cleanup, Shell directory/URL
 //! openers, shortcut presets/reset/recording with OS occupancy checks, and live naming preview.
 use super::{
-    preferences_layout::{format_bytes, Page, PrefsState, UpdateUi},
+    preferences_layout::{PrefsState, UpdateUi},
     preferences_shortcuts_catalog::{action_label, CATALOG},
 };
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     file_naming,
     shortcut_policy::{Chord, ALT, CTRL, GLOBAL, SHIFT},
     shortcut_presets::Preset,
-    ui_text::{format, format1, text},
+    ui_text::{format1, text},
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -37,105 +37,77 @@ pub(super) enum UpdateEvent {
     InstallFinished(Result<app_updater::Staged, String>),
 }
 
-pub(super) const CACHE_TIMER: usize = 0x531;
-
-struct CacheReport {
-    removed: usize,
-    freed: u64,
-    remaining: (u64, usize),
+pub(in crate::desktop) struct CacheReport {
+    pub removed: std::io::Result<(usize, u64)>,
+    pub remaining: Option<(u64, usize)>,
 }
 
-pub(super) struct CacheCleanup {
+impl CacheReport {
+    fn stopped() -> Self {
+        Self {
+            removed: Err(std::io::Error::other("Cache cleanup worker stopped")),
+            remaining: None,
+        }
+    }
+}
+
+// The application owns this slot: applying or cancelling the draft cannot cancel disk work.
+pub(in crate::desktop) struct CacheCleanup {
     cancel: Arc<AtomicBool>,
-    result: mpsc::Receiver<std::io::Result<CacheReport>>,
+    result: mpsc::Receiver<CacheReport>,
+    worker: Option<otter_core::unwind::JoinHandle<()>>,
 }
 
 impl CacheCleanup {
-    fn start(dir: std::path::PathBuf) -> std::io::Result<Self> {
+    pub(in crate::desktop) fn start(
+        dir: std::path::PathBuf,
+        notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::io::Result<Self> {
         let cancel = Arc::new(AtomicBool::new(false));
         let signal = Arc::clone(&cancel);
         let (tx, result) = mpsc::channel();
         // Lock acquisition and ownership hashes (including large animated originals) stay off the UI thread.
-        std::thread::Builder::new()
-            .name("otter-cache-clear".into())
-            .spawn(move || {
-                let report = crate::clipboard_cache::clear_unlocked(&dir, &signal).map(
-                    |(removed, freed)| CacheReport {
-                        removed,
-                        freed,
-                        remaining: crate::clipboard_cache::inspect_usage(&dir),
-                    },
-                );
-                let _ = tx.send(report);
-            })?;
-        Ok(Self { cancel, result })
+        let worker = otter_core::unwind::spawn_typed("otter-cache-clear", move || {
+            let report = otter_core::unwind::catch_once(|| {
+                let removed = crate::clipboard_cache::clear_unlocked(&dir, &signal);
+                // A partial failure can still have removed some files. inspect_usage returns zero
+                // for unreadable directories too, so never claim an empty cache on failure.
+                let remaining = (!signal.load(Ordering::Acquire))
+                    .then(|| crate::clipboard_cache::inspect_usage(&dir))
+                    .filter(|&(_, count)| removed.is_ok() || count > 0);
+                CacheReport { removed, remaining }
+            })
+            .unwrap_or_else(|_| CacheReport::stopped());
+            let _ = tx.send(report);
+            notify();
+        })?;
+        Ok(Self {
+            cancel,
+            result,
+            worker: Some(worker),
+        })
+    }
+
+    pub(in crate::desktop) fn poll(&self) -> Option<CacheReport> {
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(_) => Some(CacheReport::stopped()),
+        }
     }
 }
 
 impl Drop for CacheCleanup {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
-    }
-}
-
-impl super::preferences_window::WindowHost {
-    pub(super) unsafe fn clear_temp_cache(&mut self, hwnd: HWND) {
-        let Some(dir) = self.state.draft.storage_stats.profile_dir.clone() else {
-            return;
-        };
-        if self.cleanup.is_some() || self.state.done {
-            return;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
         }
-        self.state.status.clear();
-        let job = if SetTimer(Some(hwnd), CACHE_TIMER, 75, None) == 0 {
-            Err(std::io::Error::last_os_error())
-        } else {
-            CacheCleanup::start(dir)
-        };
-        match job {
-            Ok(job) => self.cleanup = Some(job),
-            Err(error) => {
-                let _ = KillTimer(Some(hwnd), CACHE_TIMER);
-                self.state.status_is_error = true;
-                self.state.status = error.to_string();
-            }
-        }
-    }
-
-    pub(super) unsafe fn poll_cache_cleanup(&mut self, hwnd: HWND) {
-        let Some(job) = &self.cleanup else { return };
-        let result = match job.result.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err(std::io::Error::other("Cache cleanup worker stopped")),
-        };
-        self.cleanup = None;
-        let _ = KillTimer(Some(hwnd), CACHE_TIMER);
-        let state = &mut self.state;
-        if let Ok(report) = &result {
-            let stats = &mut state.draft.storage_stats;
-            (stats.temp_bytes, stats.temp_files) = report.remaining;
-        }
-        if !matches!(state.page, Page::Cache | Page::Recycle) || !state.status.is_empty() {
-            return;
-        }
-        state.status_is_error = result.is_err();
-        state.status = match result {
-            Ok(report) if report.removed == 0 => text("preferences-storage-temp-empty").into(),
-            Ok(report) => format(
-                "preferences-storage-temp-cleared",
-                &[
-                    ("count", report.removed.to_string().into()),
-                    ("size", format_bytes(report.freed).into()),
-                ],
-            ),
-            Err(error) => error.to_string(),
-        };
     }
 }
 
 #[test]
-fn preferences_cache_worker_cancels_behind_a_held_lock_on_window_teardown() {
+fn preferences_cache_worker_cancels_behind_a_held_lock_on_application_teardown() {
     use std::os::windows::fs::OpenOptionsExt;
     struct CacheDir(std::path::PathBuf);
     impl Drop for CacheDir {
@@ -154,11 +126,11 @@ fn preferences_cache_worker_cancels_behind_a_held_lock_on_window_teardown() {
         .share_mode(0)
         .open(dir.join("cache.lock"))
         .unwrap();
-    let mut job = CacheCleanup::start(root.path().to_owned()).unwrap();
+    let mut job = CacheCleanup::start(root.path().to_owned(), Arc::new(|| {})).unwrap();
     let rx = std::mem::replace(&mut job.result, mpsc::channel().1);
     drop(job);
     let result = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-    assert!(matches!(result, Err(e) if e.kind() == std::io::ErrorKind::Interrupted));
+    assert!(matches!(result.removed, Err(e) if e.kind() == std::io::ErrorKind::Interrupted));
 }
 
 pub(super) unsafe fn open_profile_dir(hwnd: HWND, state: &PrefsState) {
@@ -235,20 +207,26 @@ impl super::preferences_window::WindowHost {
         }
         self.state.auto_checked = true;
         self.state.update = install.as_ref().map_or(UpdateUi::Checking, |info| {
-            UpdateUi::Downloading(info.version.clone())
+            UpdateUi::Downloading(info.version.as_str().into())
         });
-        let (tx, rx) = mpsc::channel();
+        // Only a terminal result crosses the channel. The timer samples the
+        // current ZIP counter even if many network reads finished in one frame.
+        let (tx, rx) = mpsc::sync_channel(1);
         let alive = Arc::clone(&self.alive);
-        if SetTimer(Some(hwnd), UPDATE_TIMER, 75, None) == 0 {
+        let interval = if install.is_some() { 33 } else { 75 };
+        if SetTimer(Some(hwnd), UPDATE_TIMER, interval, None) == 0 {
             self.state.update = UpdateUi::Failed("Update timer unavailable".into());
             return;
         }
+        let install =
+            install.map(|info| (info, Arc::new(app_updater::DownloadProgress::default())));
+        let progress = install.as_ref().map(|(_, meter)| Arc::clone(meter));
         let worker = std::thread::Builder::new()
             .name("otter-update".into())
             .spawn(move || {
                 let event = match install {
-                    Some(info) => UpdateEvent::InstallFinished(
-                        app_updater::download_and_stage_update(&info, &proxy, &alive),
+                    Some((info, meter)) => UpdateEvent::InstallFinished(
+                        app_updater::download_and_stage_update(&info, &proxy, &alive, &meter),
                     ),
                     None => UpdateEvent::Checked(app_updater::check_latest(
                         env!("CARGO_PKG_VERSION"),
@@ -259,7 +237,10 @@ impl super::preferences_window::WindowHost {
                 let _ = tx.send(event);
             });
         match worker {
-            Ok(_) => self.updates = Some(rx),
+            Ok(_) => {
+                self.updates = Some(rx);
+                self.download_progress = progress;
+            }
             Err(err) => {
                 let _ = KillTimer(Some(hwnd), UPDATE_TIMER);
                 self.state.update = UpdateUi::Failed(err.to_string());
@@ -267,17 +248,27 @@ impl super::preferences_window::WindowHost {
         }
     }
 
-    pub(super) unsafe fn poll_update(&mut self, hwnd: HWND) {
+    pub(super) unsafe fn poll_update(&mut self, hwnd: HWND) -> bool {
         if self.state.done {
-            return;
+            return false;
         }
-        let Some(rx) = &self.updates else { return };
+        let Some(rx) = &self.updates else {
+            return false;
+        };
         let event = match rx.try_recv() {
             Ok(event) => event,
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => {
+                return match (&mut self.state.update, &self.download_progress) {
+                    (UpdateUi::Downloading(download), Some(meter)) => {
+                        download.refresh(meter.snapshot())
+                    }
+                    _ => false,
+                };
+            }
             Err(_) => UpdateEvent::Checked(Err("Update worker stopped".into())),
         };
         self.updates = None;
+        self.download_progress = None;
         let _ = KillTimer(Some(hwnd), UPDATE_TIMER);
         self.state.update = match event {
             UpdateEvent::Checked(Ok(CheckOutcome::UpToDate { latest, .. })) => {
@@ -288,17 +279,18 @@ impl super::preferences_window::WindowHost {
                 UpdateUi::Failed(err)
             }
             UpdateEvent::InstallFinished(Ok(stage)) => {
-                let UpdateUi::Downloading(version) = &self.state.update else {
-                    return;
+                let UpdateUi::Downloading(download) = &self.state.update else {
+                    return false;
                 };
-                // Updating is not an implicit click on Apply (especially not on Clear History).
+                // Completing an update must never apply the rest of the draft.
                 let mut result = self.state.initial.clone();
                 result.restart_for_update = Some(Arc::new(stage));
                 self.state.result = Some(result);
                 self.state.done = true;
-                UpdateUi::ReadyToRestart(version.clone())
+                UpdateUi::ReadyToRestart(download.version.clone())
             }
         };
+        true
     }
 }
 

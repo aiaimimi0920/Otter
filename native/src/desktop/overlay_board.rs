@@ -98,6 +98,14 @@ impl OverlayBoard {
         self.special == OverlaySpecial::PassThrough
     }
 
+    /// Undo/redo history alone is neither visible ink nor a reason to enable Clear.
+    pub(super) fn has_ink(&self) -> bool {
+        !self.editor().elements().is_empty()
+            || self.editor().draft().is_some()
+            || !matches!(self.text_gesture, TextGesture::None)
+            || self.trail.points().next().is_some()
+    }
+
     pub(super) fn clear_transient(&mut self) {
         self.canvas.editor.cancel();
         self.canvas.path_drag = None;
@@ -136,11 +144,14 @@ impl OverlayBoard {
                 return BoardOutcome::Repaint;
             }
             c if c == ID_CLEAR as usize => {
+                let has_ink = self.has_ink();
                 self.clear_transient();
-                let st = self.canvas.editor.style();
-                self.canvas.editor = Editor::default();
-                self.canvas.editor.set_style(st);
+                if !has_ink {
+                    return BoardOutcome::Idle;
+                }
+                self.canvas.editor.clear_board_annotations();
                 self.canvas.selected = None;
+                self.canvas.multi_selection = None;
                 self.cache = Cache::default();
                 self.cache_factory = None;
                 self.trail.clear();

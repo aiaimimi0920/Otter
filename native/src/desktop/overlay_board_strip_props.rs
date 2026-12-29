@@ -15,7 +15,7 @@ use crate::{
         popup_menu::target::MenuTarget,
         property_panel_captions,
     },
-    stroke_style::{Color, DashPattern},
+    stroke_style::Color,
 };
 use neuro_mini_ui::{ColorAction, Icon, MenuItem, Rgba};
 use std::cell::{Cell, RefCell};
@@ -43,11 +43,16 @@ pub(super) unsafe fn refresh_properties(strip: &OverlayStrip, context: u64, boar
     // On transparent/live overlays, omit static-bitmap controls (Eraser marks-only and Spotlight background blur).
     list.retain(|f| f.id != ONLY_MARKS && f.id != SPOT_BLUR);
 
+    let active = !list.is_empty();
     let captions = property_panel_captions::Captions::new(list.iter());
     if neuro_mini_ui::set_properties(panel, context, list, true).is_ok() {
         split::sync_buttons(panel, &[REVIEW_MARK, TEXT_ALIGN_H, TEXT_ALIGN_V]);
         if let Some(prop_hwnd) = neuro_mini_ui::property_window(panel) {
             let _ = SetWindowDisplayAffinity(prop_hwnd, WDA_EXCLUDEFROMCAPTURE);
+            if let Err(e) = crate::desktop::edit_properties::chrome::sync(panel, prop_hwnd, active)
+            {
+                eprintln!("overlay-board-properties-chrome: {e}");
+            }
             let _ = SetWindowPos(
                 prop_hwnd,
                 Some(strip.band()),
@@ -392,18 +397,7 @@ unsafe fn track_dash_or_shape_menu(
                 false,
             )
         } else {
-            let cur = match v.style.dash() {
-                DashPattern::Solid => 0,
-                DashPattern::Dash => 1,
-                _ => 2,
-            };
-            (
-                ["edit-solid-line", "edit-dashed-line", "edit-dotted-line"]
-                    .map(|k| (crate::ui_text::text(k).to_owned(), Icon::stroke("")))
-                    .into(),
-                cur,
-                true,
-            )
+            crate::desktop::edit_properties::dash::choices(v.style.dash())
         }
     };
     let entries = items

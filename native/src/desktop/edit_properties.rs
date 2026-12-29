@@ -13,10 +13,14 @@ pub(in crate::desktop) mod align;
 pub(in crate::desktop) mod apply;
 #[path = "edit_property_badge.rs"]
 pub(in crate::desktop) mod badge;
+#[path = "edit_property_chrome.rs"]
+pub(in crate::desktop) mod chrome;
 #[path = "edit_property_color.rs"]
 mod color_picker;
 #[path = "crop_properties.rs"]
 pub(in crate::desktop) mod crop;
+#[path = "edit_property_dash.rs"]
+pub(in crate::desktop) mod dash;
 #[path = "edit_property_fields.rs"]
 pub(in crate::desktop) mod fields;
 #[path = "edit_property_font.rs"]
@@ -130,6 +134,7 @@ pub(super) unsafe fn refresh(state: &State) {
     );
     drop(session);
     drop(c);
+    let active = !fields.is_empty();
     let captions = super::property_panel_captions::Captions::new(fields.iter());
     let result = (|| -> Result<()> {
         neuro_mini_ui::set_properties(panel, context, fields, enabled)?;
@@ -150,6 +155,7 @@ pub(super) unsafe fn refresh(state: &State) {
         ) else {
             return Ok(());
         };
+        chrome::sync(panel, root, active)?;
         captions.sync(root, owner, || {
             state.lifetime.owns(owner)
                 && state.tool_panel.get() == panel
@@ -268,6 +274,8 @@ pub(super) unsafe fn execute(owner: HWND, state: &State, id: u16) -> Result<()> 
         STROKE | FILL | SOLID_COLOR | LEADER_COLOR | DASH | FONT | SHAPE
     ) {
         super::tool_panel::popup::preserve(state, || menus::execute(owner, state, id, &target))?;
+    } else if id == STRENGTH && state.canvas.borrow().tool == crate::editor::Tool::Select {
+        return apply::selected_blur(owner, state, edit.value.as_deref());
     } else if id == SPOT_BLUR {
         if super::spotlight_blur_input::apply(owner, state, edit.value.as_deref())? {
             return Ok(());

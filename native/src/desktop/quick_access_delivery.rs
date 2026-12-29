@@ -11,6 +11,10 @@ use windows::Win32::Foundation::HWND;
 const DELIVERY_FLASH: Duration = Duration::from_millis(1200);
 const NOTICE_TIME: Duration = Duration::from_millis(2800);
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[path = "quick_access_failure_tests.rs"]
+mod tests;
+
 // Receipts own transient feedback only. Never replay a receipt on another slot.
 pub(in crate::desktop) fn finish_card(id: u64, receipt: Receipt) {
     let button = match &receipt {
@@ -55,7 +59,7 @@ pub(in crate::desktop) fn cancel_progress(
     }
 }
 
-pub(in crate::desktop) fn dismiss_notice(hwnd: HWND) {
+pub(in crate::desktop) fn dismiss_notice(hwnd: HWND) -> Option<u64> {
     let cleared = DOCK.with_borrow_mut(|d| {
         let id = d
             .cards
@@ -67,9 +71,66 @@ pub(in crate::desktop) fn dismiss_notice(hwnd: HWND) {
             .find(|item| item.id == id)?
             .notice
             .take_if(|(r, _)| !r.pending())
+            .map(|_| id)
     });
     if cleared.is_some() {
         sync_windows();
+    }
+    cleared
+}
+
+// Host preparation can re-enter the message pump. Resolve the item by ID on both sides.
+pub(in crate::desktop) fn promote(id: u64, prepare: impl FnOnce() -> windows::core::Result<()>) {
+    if !DOCK.with_borrow(|d| d.items.iter().any(|item| item.id == id && item.promoting)) {
+        return;
+    }
+    let result = prepare();
+    DOCK.with_borrow_mut(|d| {
+        if result.is_ok() {
+            d.model.remove(id);
+            d.take_item(id);
+        } else if let Some(item) = d.items.iter_mut().find(|item| item.id == id) {
+            item.promoting = false;
+        }
+    });
+    if let Err(error) = result {
+        eprintln!("native-qa-promote: {error}");
+        finish_card(id, Receipt::Failed("qa-notice-pin"));
+    } else {
+        sync_windows();
+    }
+}
+
+// Restore a refused hand-off without creating another history entry or evicting a newer item.
+pub(in crate::desktop) fn recycle_failed(mut item: super::QuickAccessItem) -> bool {
+    let id = item.id;
+    let restored = DOCK.with_borrow_mut(|d| {
+        if d.model.len() >= d.model.max_count() {
+            return false;
+        }
+        item.thumb = super::build_thumbnail(&item.image);
+        d.qr.enqueue(id, item.image.clone());
+        d.clear_card_hover();
+        let evicted = d.model.push(id, d.now_ms());
+        debug_assert!(evicted.is_empty());
+        d.items.insert(0, item);
+        true
+    });
+    if restored {
+        finish_card(id, Receipt::Failed("qa-notice-recycle"));
+    }
+    restored
+}
+
+fn copy_receipt(result: windows::core::Result<clipboard::Attempt>) -> Receipt {
+    match result {
+        Ok(clipboard::Attempt::Finished(Some(_))) => Receipt::Copied,
+        // A lost sequence race and an unverifiable post-close owner both return None.
+        Ok(clipboard::Attempt::Finished(None)) => {
+            Receipt::Failed("qa-notice-clipboard-unconfirmed")
+        }
+        Ok(clipboard::Attempt::Busy(_)) => Receipt::Failed("qa-notice-clipboard-busy"),
+        Err(_) => Receipt::Failed("qa-notice-clipboard-write"),
     }
 }
 
@@ -90,27 +151,20 @@ pub(in crate::desktop) unsafe fn poll_workers(owner: HWND, protected: bool) {
     // EmptyClipboard may synchronously notify a previous owner. Never hold the dock
     // borrow across that call or report success after losing the clipboard race.
     if let Some((id, sequence, payload)) = ready {
-        let copied = !protected
-            && payload.is_some_and(|payload| {
-                matches!(
-                    clipboard::copy_formats_checked(
-                        owner,
-                        &payload,
-                        &[],
-                        Some(sequence),
-                        &mut None
-                    ),
-                    Ok(clipboard::Attempt::Finished(Some(_)))
-                )
-            });
-        finish_card(
-            id,
-            if copied {
-                Receipt::Copied
-            } else {
-                Receipt::CopyFailed
-            },
-        );
+        let receipt = if protected {
+            Receipt::ReviewRequired
+        } else if let Some(payload) = payload {
+            copy_receipt(clipboard::copy_formats_checked(
+                owner,
+                &payload,
+                &[],
+                Some(sequence),
+                &mut None,
+            ))
+        } else {
+            Receipt::Failed("qa-notice-encode")
+        };
+        finish_card(id, receipt);
         return;
     }
     if changed {
@@ -124,8 +178,8 @@ pub(in crate::desktop) fn start_copy_worker(
     image: Image,
     style: Option<export::style::Snapshot>,
 ) {
-    if !DOCK.with_borrow_mut(|d| d.copy.start(id, sequence, image, style)) {
-        finish_card(id, Receipt::CopyFailed);
+    if let Err(reason) = DOCK.with_borrow_mut(|d| d.copy.start(id, sequence, image, style)) {
+        finish_card(id, Receipt::Failed(reason));
     }
 }
 
@@ -147,23 +201,29 @@ pub(in crate::desktop) unsafe fn on_timer() {
         }
         ready
     });
-    if let Some((ready, dibv5)) = ready_drag {
-        let cancel = Arc::new(AtomicBool::new(false));
-        if !DOCK.with_borrow(|d| d.protected) {
-            // The drag offers a copy; neither completion nor cancellation consumes a card.
-            let _ = super::super::drag_batch_prepare::run_ole_export_with_dibv5(
+    if let Some((id, result)) = ready_drag {
+        // The drag offers a copy. Cancellation is not a failure and never consumes a card.
+        let failure = match result {
+            Err(reason) => Some(Receipt::Failed(reason)),
+            Ok(_) if DOCK.with_borrow(|d| d.protected) => Some(Receipt::ReviewRequired),
+            Ok((ready, dibv5)) => super::super::drag_batch_prepare::run_ole_export_with_dibv5(
                 ready,
                 dibv5,
-                cancel,
+                Arc::new(AtomicBool::new(false)),
                 |_| Ok(()),
-            );
-        }
+            )
+            .err()
+            .map(|_| Receipt::Failed("qa-notice-drag-drop")),
+        };
         DOCK.with_borrow_mut(|d| {
             let now = d.now_ms();
             d.press = None;
             d.model.set_dragging(false, now);
             d.drag.dragged_ids.clear();
         });
+        if let Some(receipt) = failure {
+            finish_card(id, receipt);
+        }
         sync_windows();
         return;
     }

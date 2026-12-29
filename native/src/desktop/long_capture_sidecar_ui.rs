@@ -334,12 +334,14 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn draw_button
 pub(super) unsafe fn add_toolbar_region(
     hwnd: HWND,
     combined: HRGN,
-    width: i32,
-    header: i32,
+    strip: RECT,
     dpi: u32,
     reposition: bool,
 ) -> Result<()> {
-    for (tid, tr) in toolbar_rects(width, header, dpi) {
+    // The mode and finish groups stay attached to the zoom rail, not the growing image.
+    for (tid, mut tr) in toolbar_rects(strip.right - strip.left, strip.top, dpi) {
+        tr.left += strip.left;
+        tr.right += strip.left;
         let part = OwnedRegion(CreateRectRgn(tr.left, tr.top, tr.right, tr.bottom));
         if part.0.is_invalid()
             || CombineRgn(Some(combined), Some(combined), Some(part.0), RGN_OR) == RGN_ERROR

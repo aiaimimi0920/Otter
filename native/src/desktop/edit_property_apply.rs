@@ -119,6 +119,33 @@ pub(in crate::desktop) unsafe fn font(
     }
     Ok(())
 }
+
+pub(super) fn selected_blur_request(
+    canvas: &Canvas,
+    pending: Option<&crate::blur_job::Request>,
+    raw: Option<&str>,
+) -> Result<Option<crate::blur_job::Request>> {
+    let strength = raw
+        .and_then(|s| crate::desktop::numeric_style::Kind::BlurStrength.parse(s))
+        .ok_or_else(invalid)?;
+    Ok(crate::desktop::blur_selection::absolute(
+        canvas, pending, strength,
+    ))
+}
+
+/// Reuse the selected-image worker, which checks the source and selection before committing pixels.
+pub(super) unsafe fn selected_blur(owner: HWND, state: &State, raw: Option<&str>) -> Result<()> {
+    let request = selected_blur_request(
+        &state.canvas.borrow(),
+        state.blur_job.borrow().current_request(),
+        raw,
+    )?;
+    if let Some(request) = request {
+        crate::desktop::blur_input::submit(owner, state, request);
+    }
+    Ok(())
+}
+
 pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str>) -> Result<()> {
     let Some(v) = fields::view(c) else {
         return Ok(());
@@ -136,7 +163,7 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
             };
             return Ok(());
         }
-        SOLID_MASK if tool == Tool::Mosaic => {
+        SOLID_MASK if tool == Tool::Mosaic && v.selected.is_none() => {
             Some(style.with_solid_mask(if style.solid_mask().is_some() {
                 None
             } else {
@@ -145,10 +172,12 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
         }
         LENS_ZOOM if tool == Tool::Magnifier => {
             let percent = number(raw, 150, 800)? as u16;
-            c.tool_profiles.lens.percent = percent;
             if let Some(i) = v.selected {
                 c.editor.set_lens_zoom(i, percent).map_err(|_| invalid())?;
                 c.selected = Some((i, c.editor.revision()));
+            }
+            if c.tool != Tool::Select {
+                c.tool_profiles.lens.percent = percent;
             }
             return Ok(());
         }
@@ -159,10 +188,12 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
                 Some(2) => crate::editor::LensShape::Ellipse,
                 _ => return Err(invalid()),
             };
-            c.tool_profiles.lens.shape = shape;
             if let Some(i) = v.selected {
                 c.editor.set_lens_shape(i, shape).map_err(|_| invalid())?;
                 c.selected = Some((i, c.editor.revision()));
+            }
+            if c.tool != Tool::Select {
+                c.tool_profiles.lens.shape = shape;
             }
             return Ok(());
         }
@@ -173,8 +204,8 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
                 Some(2) => Tool::SpotEllipse,
                 _ => return Err(invalid()),
             };
-            c.tool_profiles.spotlight_shape = next_tool;
             if c.tool.spotlight() {
+                c.tool_profiles.spotlight_shape = next_tool;
                 c.tool = next_tool;
             }
             if let Some(i) = v.selected {
@@ -251,19 +282,33 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
             }
             return Ok(());
         }
-        WIDTH => {
-            let (min, max) = match tool {
-                Tool::Mosaic | Tool::Blur => (4, 200),
-                Tool::Eraser => (4, 96),
-                Tool::Brush | Tool::Paintbrush | Tool::Highlighter => (1, 999),
-                _ => (0, 999),
-            };
-            style.with_width_value(number(raw, min, max)?)
+        WIDTH
+            if !v
+                .selected
+                .is_some_and(|i| c.editor.elements()[i].effect_rect) =>
+        {
+            let (min, max) = crate::desktop::numeric_style::Kind::width(tool).bounds();
+            style.with_width_value(number(raw, min as i32, max as i32)?)
         }
-        RADIUS => style.with_corner_radius_value(number(raw, 0, 999)?),
-        SIDES => Some(style.with_sides(number(raw, 3, 12)? as u8)),
+        RADIUS => {
+            let radius = number(raw, 0, 999)?;
+            if let Some(i) = v
+                .selected
+                .filter(|_| matches!(tool, Tool::Rectangle | Tool::RoundedRectangle))
+            {
+                c.editor
+                    .set_rectangle_radius(i, radius)
+                    .map_err(|e| Error::new(E_FAIL, format!("Rectangle radius: {e:?}")))?;
+                c.selected = Some((i, c.editor.revision()));
+                return Ok(());
+            }
+            style.with_corner_radius_value(radius)
+        }
+        SIDES if tool == Tool::Polygon => Some(style.with_sides(number(raw, 3, 12)? as u8)),
         OPACITY => style.with_opacity(number(raw, 0, 100)? / 100.0),
-        CELL => style.with_mosaic_cell_value(number(raw, 2, 64)?),
+        CELL if tool == Tool::Mosaic && style.solid_mask().is_none() => {
+            style.with_mosaic_cell_value(number(raw, 2, 64)?)
+        }
         ARROW => {
             let enabled = !(tool == Tool::Arrow || style.arrow());
             if let Some(i) = v.selected {
@@ -278,11 +323,11 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
             }
             Some(c.editor.style().with_arrow(enabled))
         }
-        CONSTRAIN => {
+        CONSTRAIN if v.selected.is_none() => {
             c.tool_profiles.shapes.lock_aspect = !c.tool_profiles.shapes.lock_aspect;
             return Ok(());
         }
-        RATIO => {
+        RATIO if v.selected.is_none() => {
             if let Some(raw) = raw {
                 if !c.tool_profiles.shapes.set_ratio(raw) {
                     return Err(invalid());
@@ -293,22 +338,22 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
             }
             return Ok(());
         }
-        STEP => {
+        STEP if v.selected.is_none() => {
             if !c.tool_profiles.shapes.set_step(raw.unwrap_or("")) {
                 return Err(invalid());
             }
             return Ok(());
         }
-        ANGLE => {
+        ANGLE if v.selected.is_none() => {
             c.tool_profiles.toggle_angle_snap(tool);
             return Ok(());
         }
-        SMOOTH => {
+        SMOOTH if v.selected.is_none() => {
             c.tool_profiles
                 .set_smoothing(tool, number(raw, 0, 100)? as u8);
             return Ok(());
         }
-        STRENGTH => {
+        STRENGTH if tool == Tool::Blur && v.selected.is_none() => {
             c.tool_profiles.set_blur_strength(number(raw, 2, 64)?);
             c.blur_ready = None;
             return Ok(());
@@ -338,11 +383,18 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
             font(c, &family, Some(size))?;
             return Ok(());
         }
-        GLOW => {
-            c.tool_profiles.toggle_brush_highlighter();
+        GLOW if matches!(tool, Tool::Brush | Tool::Highlighter) => {
+            if let Some(i) = v.selected {
+                c.editor
+                    .set_brush_highlighter(i, tool == Tool::Brush)
+                    .map_err(|e| Error::new(E_FAIL, format!("Brush highlighter: {e:?}")))?;
+                c.selected = Some((i, c.editor.revision()));
+            } else {
+                c.tool_profiles.toggle_brush_highlighter();
+            }
             return Ok(());
         }
-        ONLY_MARKS => {
+        ONLY_MARKS if tool == Tool::Eraser => {
             c.erase_annotations_only = !c.erase_annotations_only;
             return Ok(());
         }

@@ -1,7 +1,11 @@
 //! Subclass message handler, modifier multi-select, and 3-zone / cross-Pin Shift-drag gestures for the Godot SceneTree HWND.
 //! No RefCell borrow is ever held across Win32 calls or action dispatches, and FFI callbacks catch unwinds.
+#[path = "pin_layer_tree_keyboard.rs"]
+mod keyboard;
 #[path = "pin_layer_tree_menu.rs"]
 mod menu;
+#[path = "pin_layer_tree_rename.rs"]
+pub(super) mod rename;
 #[cfg(test)]
 pub(in crate::desktop) use menu::{
     dispatch_menu_command_for_test, menu_items as menu_items_for_test, MENU_COPY_TO_PIN,
@@ -11,7 +15,7 @@ pub(in crate::desktop) use menu::{
 
 use super::{actions, paint, paint::HitPart, DragGesture, TreeHost, CACHED_TREE, TREE_SUBCLASS};
 use crate::desktop::application::pin_layer_actions::preview;
-use crate::editor::scene_tree::{DropZone, FlatSceneRow, SceneNodeId};
+use crate::editor::scene_tree::SceneNodeId;
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
@@ -75,6 +79,11 @@ unsafe fn route_tree(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, ptr: usize) -
     let hold = Rc::from_raw(ptr as *const TreeHost);
     let host = &*hold;
     match msg {
+        WM_GETDLGCODE => return LRESULT(DLGC_WANTARROWS as isize),
+        WM_KEYDOWN if keyboard::dispatch(hwnd, host, wp, lp) => return LRESULT(0),
+        WM_CTLCOLOREDIT => return rename::colors(wp),
+        WM_SIZE => rename::dismiss(hwnd),
+        WM_SHOWWINDOW if wp.0 == 0 => rename::dismiss(hwnd),
         WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
         WM_SETCURSOR => {
             if let Ok(cursor) = LoadCursorW(None, IDC_ARROW) {
@@ -102,6 +111,9 @@ unsafe fn route_tree(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, ptr: usize) -
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
+            if rename::active(hwnd) {
+                return LRESULT(0);
+            }
             let delta = ((wp.0 >> 16) as i16) as i32;
             let dpi = GetDpiForWindow(hwnd).max(96);
             let step = paint::px(26, dpi);
@@ -133,7 +145,7 @@ unsafe fn route_tree(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, ptr: usize) -
             return LRESULT(0);
         }
         WM_RBUTTONDOWN => {
-            menu::focus_owner(host);
+            menu::focus_tree(hwnd, host);
             menu::ensure_right_click_row_selected(hwnd, host, lparam_pt(lp));
             return LRESULT(0);
         }
@@ -169,11 +181,11 @@ unsafe fn route_tree(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, ptr: usize) -
             if let Ok(mut drag) = host.drag.try_borrow_mut() {
                 drag.take();
             }
-            if host
-                .snapshot
-                .try_borrow_mut()
-                .is_ok_and(|mut s| s.dragging.take().is_some() | s.drop_hint.take().is_some())
-            {
+            if host.snapshot.try_borrow_mut().is_ok_and(|mut s| {
+                s.dragging.take().is_some()
+                    | s.drop_hint.take().is_some()
+                    | s.pressed.take().is_some()
+            }) {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             return LRESULT(0);
@@ -234,7 +246,13 @@ unsafe fn handle_mouse_move(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) 
                     let new_hint = if cross_pin {
                         None
                     } else {
-                        compute_drop_hint(&layout, &snap.rows, snap.scroll, &d.source_id, pt)
+                        paint::layout::compute_drop_hint(
+                            &layout,
+                            &snap.rows,
+                            snap.scroll,
+                            &d.source_id,
+                            pt,
+                        )
                     };
                     if snap.drop_hint != new_hint {
                         snap.drop_hint = new_hint;
@@ -287,12 +305,26 @@ unsafe fn handle_mouse_move(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) 
 }
 
 unsafe fn handle_left_down(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) {
-    menu::focus_owner(host);
+    menu::focus_tree(hwnd, host);
     let (ctrl, shift) = key_modifiers(wp);
     let dpi = GetDpiForWindow(hwnd).max(96);
     let mut cr = RECT::default();
     let _ = GetClientRect(hwnd, &mut cr);
     let layout = paint::compute_layout(cr, dpi);
+    if let Some(button) = paint::layout::button_at(&layout, pt) {
+        if host.snapshot.try_borrow_mut().is_ok_and(|mut s| {
+            if !s.enabled[button as usize] {
+                return false;
+            }
+            s.pressed = Some(button);
+            s.hover = Some(HitPart::Button(button));
+            true
+        }) {
+            let _ = SetCapture(hwnd);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        return;
+    }
     let row_count = host.snapshot.try_borrow().map_or(0, |s| s.rows.len());
     if let Some(hit) =
         paint::layout::scrollbar_press(&layout, row_count, host.scroll.get(), pt, dpi)
@@ -327,7 +359,7 @@ unsafe fn handle_left_down(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) {
         (None, None)
     };
     let Some((row_id, draggable, multi_selected)) = row_info else {
-        menu::handle_non_row_click(host, hit, true);
+        menu::handle_non_row_click(host, hit);
         return;
     };
     let deferred_click = if multi_selected && !ctrl {
@@ -381,6 +413,23 @@ unsafe fn handle_left_up(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) {
     let _ = GetClientRect(hwnd, &mut cr);
     let layout = paint::compute_layout(cr, dpi);
     let outside = !inside_rect(cr, pt);
+    let pressed = host
+        .snapshot
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut s| s.pressed.take());
+    if let Some(button) = pressed {
+        if GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        if paint::layout::button_at(&layout, pt) == Some(button) {
+            if let Some(state) = menu::active_state(host) {
+                actions::activate(host.owner.get(), state, button);
+            }
+        }
+        return;
+    }
     // Extract drag state BEFORE ReleaseCapture, which synchronously dispatches WM_CAPTURECHANGED.
     let (was_active_drag, deferred_click, drop_op, cross_pin_nodes) = {
         let finished = host.drag.try_borrow_mut().ok().and_then(|mut d| d.take());
@@ -431,13 +480,6 @@ unsafe fn handle_left_up(hwnd: HWND, host: &TreeHost, wp: WPARAM, pt: POINT) {
         if let Some(state) = menu::active_state(host) {
             actions::select_node_modified(host.owner.get(), state, id, false, shift_up);
         }
-    } else {
-        let hit = host
-            .snapshot
-            .try_borrow()
-            .ok()
-            .and_then(|snap| paint::hit_test(&layout, &snap.rows, snap.scroll, pt, dpi));
-        menu::handle_non_row_click(host, hit, false);
     }
 }
 
@@ -448,54 +490,4 @@ unsafe fn paint_client(hwnd: HWND, hdc: HDC, host: &TreeHost) {
     if let Some(snap) = host.snapshot.try_borrow().ok().map(|s| s.clone()) {
         paint::paint(hdc, cr, &snap, dpi);
     }
-}
-
-fn is_in_subtree(rows: &[FlatSceneRow], src_idx: usize, dst_idx: usize) -> bool {
-    if dst_idx <= src_idx {
-        return dst_idx == src_idx;
-    }
-    let Some(src_depth) = rows.get(src_idx).map(|r| r.depth) else {
-        return false;
-    };
-    rows[src_idx + 1..=dst_idx]
-        .iter()
-        .all(|r| r.depth > src_depth)
-}
-
-fn compute_drop_hint(
-    layout: &paint::Layout,
-    rows: &[FlatSceneRow],
-    scroll: i32,
-    source_id: &SceneNodeId,
-    pt: POINT,
-) -> Option<(usize, DropZone)> {
-    if !inside_rect(layout.tree, pt) {
-        return None;
-    }
-    let rel_y = pt.y - layout.tree.top + scroll;
-    if rel_y < 0 {
-        return None;
-    }
-    let idx = (rel_y / layout.row_h) as usize;
-    let target = rows.get(idx)?;
-    if &target.id == source_id {
-        return None;
-    }
-    if let Some(src_idx) = rows.iter().position(|r| &r.id == source_id) {
-        if is_in_subtree(rows, src_idx, idx) {
-            return None;
-        }
-    }
-    if target.id == SceneNodeId::Root {
-        return Some((idx, DropZone::Inside));
-    }
-    let within = (rel_y % layout.row_h) as f32 / (layout.row_h.max(1) as f32);
-    let zone = if within < 0.33 {
-        DropZone::Before
-    } else if within > 0.67 {
-        DropZone::After
-    } else {
-        DropZone::Inside
-    };
-    Some((idx, zone))
 }

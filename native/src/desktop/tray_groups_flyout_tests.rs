@@ -10,6 +10,7 @@ fn sample_snapshot() -> GroupSnapshot {
     let p2 = UnitId::parse("p2").unwrap();
     let p3 = UnitId::parse("p3").unwrap();
     GroupSnapshot {
+        deleted: None,
         groups: vec![
             GroupTab {
                 id: GroupFilterId::Ungrouped,
@@ -81,6 +82,37 @@ fn click_at(m: &mut GroupModel, pt: POINT, now: Instant) -> Option<GroupAction> 
     m.input_at(WM_LBUTTONUP, 0, pt, false, now)
 }
 
+#[test]
+fn delete_undo_hit_is_separate_from_rows_and_apply() {
+    for dpi in [96, 144, 192] {
+        let mut m = GroupModel::default();
+        m.dpi = dpi;
+        let mut snapshot = sample_snapshot();
+        m.apply_snapshot(sample_snapshot(), true);
+        let group = snapshot.groups.remove(1);
+        m.preview_selected = vec![group.id.clone()];
+        let row = m.rail_rows().into_iter().find(|(i, _)| *i == 1).unwrap().1;
+        let delete = center(m.group_delete_button_for(1, row).unwrap());
+        assert_eq!(
+            click_at(&mut m, delete, Instant::now()),
+            Some(GroupAction::DeleteGroup(
+                group.id.custom_id().unwrap().clone()
+            ))
+        );
+        snapshot.deleted = Some(group.name);
+        m.apply_snapshot(snapshot, false);
+        assert!(m.preview_selected.is_empty());
+        let undo = m.undo_rect();
+        assert!(undo.bottom < m.apply_button_rect().top);
+        assert_eq!(
+            click_at(&mut m, center(undo), Instant::now()),
+            Some(GroupAction::UndoDelete)
+        );
+        m.apply_snapshot(sample_snapshot(), false);
+        assert_eq!(m.preview_selected, vec![group.id]);
+        assert_ne!(m.hit(center(undo)), Some(GroupHit::UndoDelete));
+    }
+}
 #[test]
 fn group_theme_preserves_pending_preview_group_colors_and_pin_pixels() {
     use crate::desktop::{
@@ -344,6 +376,7 @@ fn ten_plus_groups_scroll_rail_independently_from_thumbnail_grid() {
     m.dpi = 96;
     m.apply_snapshot(
         GroupSnapshot {
+            deleted: None,
             groups,
             desktop_active: Vec::new(),
             pins,

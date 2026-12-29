@@ -4,7 +4,7 @@ use crate::{
     app_settings_document::{LogLevel, ProxyMode, ProxyProtocol},
     display_language::DisplayLanguage,
     file_naming_settings,
-    shortcut_policy::{Fullscreen, Policy, Scope, CANVAS, GLOBAL},
+    shortcut_policy::{Policy, CANVAS, GLOBAL},
     shortcut_presets::Preset,
     ui_text::{format1, text},
 };
@@ -188,35 +188,6 @@ fn prepare(state: &PrefsState, hit: Hit) -> Option<Selection> {
                     DisplayLanguage::English
                 } else {
                     DisplayLanguage::SimplifiedChinese
-                };
-            })
-        }
-        Hit::FullscreenSelect => {
-            let items = vec![
-                text("preferences-fullscreen-off").into(),
-                text("preferences-fullscreen-games").into(),
-                text("preferences-fullscreen-all").into(),
-            ];
-            let fs = state.draft.shortcuts.fullscreen;
-            let cur = match (fs.enabled, fs.scope) {
-                (false, _) => 0,
-                (true, Scope::GamesOnly) => 1,
-                (true, Scope::AllFullscreen) => 2,
-            };
-            menu(items, cur, move |state, idx| {
-                state.draft.shortcuts.fullscreen = match idx {
-                    1 => Fullscreen {
-                        enabled: true,
-                        scope: Scope::GamesOnly,
-                    },
-                    2 => Fullscreen {
-                        enabled: true,
-                        scope: Scope::AllFullscreen,
-                    },
-                    _ => Fullscreen {
-                        enabled: false,
-                        scope: Scope::GamesOnly,
-                    },
                 };
             })
         }

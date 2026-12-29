@@ -78,6 +78,36 @@ fn receiver_offline_successful_read_automatically_submits_then_checkpoint_and_re
     unsafe { received(true) }
 }
 #[test]
+fn local_one_way_still_reads_two_way_session_without_returning_local_edits() {
+    use crate::projection_edit::Mode;
+    let _serial = crate::loom_bridge_client::tests::execution_job::SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _com = Apartment::new().unwrap();
+    unsafe {
+        let mut fixture = accepted_two_way(false);
+        state(&fixture).choose_receive_flow(Mode::OneWay);
+        shift(&fixture, 0.25);
+        let mut response = wire(&fixture.origin, 2, false);
+        response["snapshot"] = Value::Null;
+        response["editing"]["mode"] = json!("two_way");
+        let rx = peer(&mut fixture, vec![response]);
+        cycle(&mut fixture, &rx);
+        joined(&mut fixture);
+        let current = snapshot(&fixture);
+        assert_eq!(current.document().revision(), 2);
+        assert_eq!(current.document().mode(), Mode::TwoWay);
+        assert!(crate::projection_delivery_runtime::edit::automatic(
+            &current
+        ));
+        assert!(!fixture.app.projection_edit.busy());
+        assert!(!fixture.files.root().join("projection-edit.json").exists());
+        state(&fixture).choose_receive_flow(Mode::TwoWay);
+        assert!(state(&fixture).wants_automatic_return());
+        assert!(state(&fixture).authorization.borrow().request.is_none());
+    }
+}
+#[test]
 fn receiver_one_way_or_real_object_conflict_never_automatically_write() {
     let _serial = crate::loom_bridge_client::tests::execution_job::SERIAL
         .lock()
@@ -90,6 +120,7 @@ fn receiver_one_way_or_real_object_conflict_never_automatically_write() {
             } else {
                 accepted(false)
             };
+            state(&fixture).choose_receive_flow(crate::projection_edit::Mode::TwoWay);
             modes(&fixture, two_way);
             shift(&fixture, 0.25);
             let mut response = wire(&fixture.origin, 2, false);

@@ -5,7 +5,7 @@ use super::{
     preferences_watermark_modal_layout::{
         WHit, WLayout, WSlot, ALG_KEYS, INV_CHIPS, POS_KEYS, STR_KEYS, VIS_CHIPS,
     },
-    preferences_watermark_modal_paint::{preview_card_rect, DetectView},
+    preferences_watermark_modal_paint::DetectView,
 };
 use crate::{desktop::export::watermark::Settings as Mark, ui_text::text};
 use otter_core::invisible_watermark::{Algorithm, Strength};
@@ -89,9 +89,6 @@ pub(super) unsafe fn paint_tab_text(
     };
     match tab {
         0 => {
-            if let Some(prev) = lay.preview {
-                paint_visible_watermark_preview(dc, preview_card_rect(prev, dpi), mark, dpi);
-            }
             if lay.rows.len() >= 4 {
                 title(lay.rows[0], "preferences-wm-vis-enable");
                 title(lay.rows[1], "preferences-wm-pattern");
@@ -113,11 +110,8 @@ pub(super) unsafe fn paint_tab_text(
             }
             for (i, key) in POS_KEYS.iter().enumerate() {
                 if let Some(rc) = lay.rect_of(WHit::VisPos(i)) {
-                    let col = if mark.position as usize == i || hover == Some(WHit::VisPos(i)) {
-                        TEXT
-                    } else {
-                        MUTED
-                    };
+                    let col =
+                        sheet_ink(mark.position as usize == i, hover == Some(WHit::VisPos(i)));
                     draw_text(dc, fonts.small, rc, text(key), col, DT_CENTER);
                 }
             }
@@ -136,11 +130,10 @@ pub(super) unsafe fn paint_tab_text(
                 .enumerate()
             {
                 if let Some(rc) = lay.rect_of(WHit::InvAlg(i)) {
-                    let col = if mark.invisible.algorithm == alg || hover == Some(WHit::InvAlg(i)) {
-                        TEXT
-                    } else {
-                        MUTED
-                    };
+                    let col = sheet_ink(
+                        mark.invisible.algorithm == alg,
+                        hover == Some(WHit::InvAlg(i)),
+                    );
                     draw_text(dc, fonts.small, rc, text(key), col, DT_CENTER);
                 }
             }
@@ -153,10 +146,11 @@ pub(super) unsafe fn paint_tab_text(
                 if let Some(rc) = lay.rect_of(WHit::InvStr(i)) {
                     let col = if lsb {
                         DISABLED
-                    } else if mark.invisible.strength == st || hover == Some(WHit::InvStr(i)) {
-                        TEXT
                     } else {
-                        MUTED
+                        sheet_ink(
+                            mark.invisible.strength == st,
+                            hover == Some(WHit::InvStr(i)),
+                        )
                     };
                     draw_text(dc, fonts.small, rc, text(key), col, DT_CENTER);
                 }
@@ -222,29 +216,12 @@ pub(super) unsafe fn paint_tab_text(
                     format!("{} · {}", detect.status, detect.meta)
                 };
                 draw_text(dc, fonts.small, st_rc, &st_line, st_col, DT_LEFT);
-                let out_rc = r(
-                    card.left + px(dpi, 30),
-                    card.top + px(dpi, 54),
-                    card.right - px(dpi, 30),
-                    card.bottom - px(dpi, 28),
-                );
-                let body = if detect.payload.is_empty() {
-                    "—"
-                } else {
-                    detect.payload
-                };
-                let col = if detect.payload.is_empty() {
-                    MUTED
-                } else {
-                    TEXT
-                };
-                draw_text(dc, fonts.mono, out_rc, body, col, DT_LEFT);
             }
         }
     }
 }
 
-unsafe fn paint_visible_watermark_preview(dc: HDC, card: RECT, mark: &Mark, dpi: u32) {
+pub(super) unsafe fn paint_visible_watermark_preview(dc: HDC, card: RECT, mark: &Mark, dpi: u32) {
     if !mark.enabled {
         return;
     }

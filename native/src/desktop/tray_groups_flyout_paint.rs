@@ -357,7 +357,7 @@ pub(super) unsafe fn paint(dc: HDC, m: &GroupModel) {
         0,
         m.px(RAIL_TOP_H),
         m.px(RAIL_WIDTH),
-        m.px(RAIL_APPLY_Y),
+        m.px(m.rail_bottom()),
     );
     for (idx, row_rc) in m.rail_rows() {
         draw_group_row(dc, m, idx, row_rc, ui_obj, badge_obj);
@@ -365,6 +365,41 @@ pub(super) unsafe fn paint(dc: HDC, m: &GroupModel) {
     draw_scrollbar(dc, m, ScrollAxis::Rail);
     let _ = RestoreDC(dc, saved_rail);
 
+    if let Some(name) = &m.snapshot.deleted {
+        let row = m.undo_rect();
+        rounded(
+            dc,
+            row,
+            m.px(5),
+            if m.hot == Some(GroupHit::UndoDelete) {
+                c.hot
+            } else {
+                c.low
+            },
+            c.edge,
+        );
+        let split = row.right - m.px(46);
+        draw_text(
+            dc,
+            badge_obj,
+            RECT {
+                left: row.left + m.px(4),
+                right: split,
+                ..row
+            },
+            &crate::ui_text::format1("tray-group-deleted", "name", name.as_str()),
+            c.muted,
+            DT_LEFT,
+        );
+        draw_text(
+            dc,
+            badge_obj,
+            RECT { left: split, ..row },
+            &format!("· {}", tr("common-undo")),
+            c.text,
+            DT_CENTER,
+        );
+    }
     draw_rail_apply(dc, m, badge_obj);
 
     let div_x = m.px(RAIL_WIDTH) - 1;

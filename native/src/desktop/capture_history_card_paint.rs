@@ -48,11 +48,18 @@ pub(super) unsafe fn draw_text(
     let _ = SelectObject(dc, old);
 }
 
-pub(super) unsafe fn draw_shot_card(
+pub(super) struct Card<'a> {
+    pub key: &'a Arc<()>,
+    pub caption: &'a str,
+    pub preview: Option<&'a crate::image_thumbnail::Thumbnail>,
+    pub annotated: bool,
+    pub recapture: bool,
+}
+
+pub(super) unsafe fn draw_card(
     dc: HDC,
     rank: usize,
-    shot: &crate::capture_history::Screenshot,
-    preview: Option<&crate::capture_history::image::Preview>,
+    item: Card<'_>,
     ctx: &CardContext<'_>,
     scroll: i32,
 ) -> Option<RECT> {
@@ -64,7 +71,7 @@ pub(super) unsafe fn draw_shot_card(
     let order = ctx
         .selected
         .iter()
-        .position(|k| Arc::ptr_eq(k, &shot.key))
+        .position(|k| Arc::ptr_eq(k, item.key))
         .map(|i| i + 1);
     let hot = matches!(
         ctx.hover,
@@ -95,8 +102,8 @@ pub(super) unsafe fn draw_shot_card(
         card.right - pad,
         card.bottom - m.scale(22),
     );
-    if let Some(p) = preview {
-        let _ = crate::image_thumbnail::draw::draw(dc, thumb, &p.small, modal_shell::bgr(body).0);
+    if let Some(p) = item.preview {
+        let _ = crate::image_thumbnail::draw::draw(dc, thumb, p, modal_shell::bgr(body).0);
     } else {
         // A preview may still be decoding; only the owning worker can declare failure.
         aa::rounded(dc, thumb, m.scale(4), c.empty, c.line);
@@ -121,20 +128,13 @@ pub(super) unsafe fn draw_shot_card(
         card.right - pad,
         card.bottom - m.scale(2),
     );
-    let fg = if preview.is_some() {
+    let fg = if item.preview.is_some() {
         c.text
     } else {
         c.disabled
     };
-    draw_text(
-        dc,
-        ctx.font,
-        caption,
-        &format!("{}×{}", shot.width, shot.height),
-        fg,
-        DT_CENTER,
-    );
-    if shot.vector_digest.is_some() || shot.pending_vectors.is_some() {
+    draw_text(dc, ctx.font, caption, item.caption, fg, DT_CENTER);
+    if item.annotated {
         let dot = m.scale(6).max(5);
         let cy = (caption.top + caption.bottom) / 2;
         let mark = rect(
@@ -169,7 +169,7 @@ pub(super) unsafe fn draw_shot_card(
         };
         aa::rounded(dc, del, m.scale(4), del_bg, del_bd);
         draw_cross(dc, del, danger);
-        if shot.region.is_some() {
+        if item.recapture {
             let rec = m.recapture_rect(card);
             let rec_hot = ctx.hover == Some(grid::Hit::CardRecapture(rank));
             let (rec_bg, rec_bd) = if rec_hot {

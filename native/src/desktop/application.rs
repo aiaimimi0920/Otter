@@ -310,7 +310,7 @@ pub(super) struct Application {
     account_projection: account_owner::Owner,
     projection_edit: projection_edit::Owner,
     recycle_maintenance_pending: bool,
-    pending_library_clears: std::collections::VecDeque<crate::session_library::Kind>,
+    storage_cleanup: Option<frozen_menu::settings::storage::Cleanup>,
     recycle_policy: crate::session_library::recycle::policy::Policy,
     runtime_prefs: std::cell::RefCell<crate::app_settings_document::LocalRuntimePrefs>,
     interaction_extras: std::rc::Rc<std::cell::Cell<otter_core::wave2_prefs::InteractionExtras>>,

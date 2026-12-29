@@ -1,7 +1,9 @@
 //! A document owns the export draft until the main pump observes the closed HWND.
 //! Never run a nested DialogBox loop here: only Application can publish new pins.
 use super::*;
-use crate::desktop::{application::appearance::Shared, modal_scope::ExportGuard, State};
+#[cfg(test)]
+use crate::desktop::application::appearance::Shared;
+use crate::desktop::{modal_scope::ExportGuard, State};
 use otter_core::export_zoom_policy::PinZoomSnapshot;
 use std::cell::UnsafeCell;
 use windows::core::Error;
@@ -46,7 +48,10 @@ impl<'a> Window<'a> {
                 .take()
                 .unwrap_or_else(|| Error::from(E_ABORT)));
         }
-        window._guard = host.map(|s| s.modals.enter_export(hwnd));
+        window._guard = host.map(|s| {
+            s.modals
+                .enter_export_with_keys(hwnd, window.draft.get_mut().watermark_editor.keys())
+        });
         let _ = EnableWindow(owner, false);
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         Ok(window)
@@ -105,7 +110,7 @@ pub(in crate::desktop::export_job) unsafe fn open(
     app: Option<String>,
     zoom: Option<PinZoomSnapshot>,
 ) -> Result<Window<'static>> {
-    let panel = prepare(
+    let mut panel = prepare(
         owner,
         source,
         stem,
@@ -115,6 +120,9 @@ pub(in crate::desktop::export_job) unsafe fn open(
         zoom,
         Some(&host.appearance),
     )?;
+    // Only a production export has a policy destination. Detached previews and fixtures never
+    // fall back to the user's LOCALAPPDATA when the explicit save-default action is invoked.
+    panel.watermark_editor.root = crate::desktop::paired_watermark::profile::root();
     Window::create(owner, panel, Some(host))
 }
 
@@ -141,6 +149,7 @@ pub(super) unsafe fn choose_remembered(
         snapshot,
         profile,
     )?;
+    let keys = panel.watermark_editor.keys();
     let window = Window::create(hwnd, panel, host)?;
     let mut msg = MSG::default();
     while window.bound() {
@@ -152,7 +161,9 @@ pub(super) unsafe fn choose_remembered(
             }
             _ => {}
         }
-        if !window.bound() || !IsDialogMessageW(window.hwnd, &msg).as_bool() {
+        if !window.bound()
+            || !(keys.translate(&msg) || IsDialogMessageW(window.hwnd, &msg).as_bool())
+        {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

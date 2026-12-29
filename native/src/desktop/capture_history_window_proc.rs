@@ -159,13 +159,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 pub(super) unsafe fn translate(hwnd: HWND, state: &State, message: &MSG) -> bool {
     if (message.hwnd != hwnd && !IsChild(hwnd, message.hwnd).as_bool())
         || message.message != WM_KEYDOWN
+        || crate::native_menu::cascade::side_edit::composing(message.hwnd)
     {
         return false;
     }
     let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
     if message.wParam.0 == VK_ESCAPE.0 as usize || (ctrl && message.wParam.0 == b'H' as usize) {
-        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-        return true;
+        return grid_nav::key_down(hwnd, state, message.wParam);
     }
     (message.hwnd == hwnd || message.wParam.0 == VK_TAB.0 as usize)
         && grid_nav::key_down(hwnd, state, message.wParam)

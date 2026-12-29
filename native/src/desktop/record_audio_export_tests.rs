@@ -8,9 +8,12 @@ pub(super) unsafe fn assert_half_source_estimate(h: HWND, bytes: u64) {
     let expected = ui_text::format(
         "record-trim-info",
         &[
-            ("selected", "150".into()),
-            ("total", "300".into()),
-            ("estimate", bytes.div_ceil(2).to_string().into()),
+            ("selected", "00:00.1".into()),
+            ("total", "00:00.3".into()),
+            (
+                "estimate",
+                format!("{} KB", bytes.div_ceil(2 * 1024)).into(),
+            ),
         ],
     );
     assert_eq!(String::from_utf16(&buf[..n as usize]).unwrap(), expected);

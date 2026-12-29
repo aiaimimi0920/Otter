@@ -8,6 +8,8 @@ mod connections;
 mod layer_tree;
 #[path = "pin_settings_move_tests.rs"]
 mod movement;
+#[path = "pin_settings_opacity_lock_tests.rs"]
+mod opacity_lock;
 #[path = "pin_settings_projection_tests.rs"]
 mod projection;
 #[path = "pin_settings_stability_tests.rs"]
@@ -72,6 +74,54 @@ unsafe fn dispatch(f: &Fixture) {
     panic!("setting notification was not delivered");
 }
 #[test]
+fn snapshot_disables_only_outgoing_invitations_and_keeps_both_button_slots() {
+    use crate::ui_text::{self, DisplayLanguage};
+    let _reset = projection::LanguageReset(ui_text::current_language());
+    for language in DisplayLanguage::ALL {
+        ui_text::set_language(language);
+        unsafe {
+            let f = Fixture::new();
+            f.state.authorization.borrow_mut().origin = Some("https://loom.example".into());
+            let panel = open(&f);
+            let bounds = |id| {
+                let mut r = RECT::default();
+                GetWindowRect(field(panel, id), &mut r).unwrap();
+                r
+            };
+            let slots = [222, 223].map(bounds);
+            let outgoing = ["pin-qr-out", "pin-link-out"];
+            let direct = ["pin-snapshot-direct-only"; 2];
+            let incoming = ["pin-qr-in", "pin-link-in"];
+            for (choice, enabled, labels) in [
+                (212, false, direct),
+                (203, true, incoming),
+                (202, false, direct),
+                (205, true, outgoing),
+                (212, false, direct),
+                (206, true, outgoing),
+            ] {
+                SendMessageW(field(panel, choice), BM_CLICK, None, None);
+                dispatch(&f);
+                assert_eq!([222, 223].map(bounds), slots);
+                for (id, label) in [222, 223].into_iter().zip(labels) {
+                    let button = field(panel, id);
+                    assert!(IsWindowVisible(button).as_bool());
+                    assert_eq!(IsWindowEnabled(button).as_bool(), enabled, "{choice}: {id}");
+                    assert_eq!(projection::tooltip(panel, button), ui_text::text(label));
+                }
+                if !enabled {
+                    for id in [208, 209, 218] {
+                        assert!(IsWindowEnabled(field(panel, id)).as_bool());
+                    }
+                }
+                let view = f.state.authorization.borrow();
+                assert!(view.share.is_none() && view.request.is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn content_border_radius_recolor_and_undo_go_through_actual_settings_controls() {
     unsafe {
         let f = Fixture::new();
@@ -106,6 +156,35 @@ fn content_border_radius_recolor_and_undo_go_through_actual_settings_controls() 
         assert!(!history::step(f.owner.0, &f.state, false).unwrap());
         assert!(history::step(f.owner.0, &f.state, true).unwrap());
         assert_eq!(f.state.canvas.borrow().frame_style, red);
+        assert!(f.state.error.borrow().is_none());
+    }
+}
+#[test]
+fn settings_height_updates_width_and_replays_one_proportional_resize() {
+    use crate::desktop::pin_settings_geometry as geometry;
+    unsafe {
+        let f = Fixture::new();
+        let window = open(&f);
+        let before = history::frame(f.owner.0).unwrap();
+        let dpi = GetDpiForWindow(f.owner.0).max(96);
+        let height = field(window, settings::HEIGHT);
+        assert!(IsWindowEnabled(height).as_bool());
+        enter(&f, height, "360");
+        dispatch(&f);
+        let after = geometry::height(before, 360, dpi).unwrap();
+        assert_eq!(history::frame(f.owner.0).unwrap(), after);
+        assert_eq!(
+            projection::caption(field(window, settings::WIDTH)),
+            geometry::logical(after.width, dpi).to_string()
+        );
+        assert_eq!(projection::caption(height), "360");
+        enter(&f, height, "360");
+        dispatch(&f);
+        assert!(history::step(f.owner.0, &f.state, false).unwrap());
+        assert_eq!(history::frame(f.owner.0).unwrap(), before);
+        assert!(!history::step(f.owner.0, &f.state, false).unwrap());
+        assert!(history::step(f.owner.0, &f.state, true).unwrap());
+        assert_eq!(history::frame(f.owner.0).unwrap(), after);
         assert!(f.state.error.borrow().is_none());
     }
 }
@@ -370,6 +449,9 @@ fn mini_opacity_history_keeps_view_stamp_and_normal_opacity_independent() {
             c.window_opacity = 0.8;
         }
         let window = open(&f);
+        for id in [settings::WIDTH, settings::HEIGHT] {
+            assert!(!IsWindowEnabled(field(window, id)).as_bool());
+        }
         enter(&f, field(window, settings::OPACITY), "30");
         dispatch(&f);
         for (redo, expected) in [(None, 0.3), (Some(false), 0.8), (Some(true), 0.3)] {

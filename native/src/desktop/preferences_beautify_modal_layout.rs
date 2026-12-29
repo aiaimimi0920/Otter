@@ -21,7 +21,7 @@ pub(super) const RATIOS: [SavedRatio; 5] = [
 pub(super) const HEADERS: [SavedHeader; 3] =
     [SavedHeader::None, SavedHeader::Mac, SavedHeader::Windows];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MHit {
     Close,
     Cancel,
@@ -55,6 +55,7 @@ impl MSlot {
     }
 }
 
+#[cfg(test)]
 pub(in crate::desktop::preferences_dialog) fn default_template() -> BeautifySavedTemplate {
     BeautifySavedTemplate {
         enabled: true,
@@ -95,7 +96,7 @@ pub(super) struct MLayout {
     pub(super) footer: RECT,
     pub(super) rows: [RECT; 5],
     pub(super) custom_sep_x: Option<i32>,
-    hits: Vec<(MHit, RECT)>,
+    pub(super) hits: Vec<(MHit, RECT)>,
     pub(super) edit_boxes: [(MSlot, RECT, RECT); 3],
 }
 

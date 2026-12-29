@@ -1,4 +1,4 @@
-//! Native HWND contract for the fixed-size 2-tab Settings/Layers full panel, auto-edit multi-selection, Shift-drag, and context menu.
+//! Native HWND contract for the fixed-size Layers page, selection, Shift-drag and context menu.
 use super::*;
 use crate::{
     desktop::{
@@ -306,8 +306,11 @@ fn clicking_raster_row_auto_enters_edit_mode_exposing_three_cyan_handles_and_can
         let layout = crate::desktop::pin_layer_tree_paint::layout::compute_layout(cr, dpi);
         assert_eq!(
             layout.tree.bottom,
-            cr.bottom - crate::desktop::pin_layer_tree_paint::layout::px(4, dpi),
-            "tree viewport must extend to bottom of panel with footer buttons removed"
+            layout.buttons[0].top - crate::desktop::pin_layer_tree_paint::layout::px(8, dpi)
+        );
+        assert_eq!(
+            layout.buttons[0].bottom,
+            cr.bottom - crate::desktop::pin_layer_tree_paint::layout::px(4, dpi)
         );
 
         // Row [1] (`原图`) starts locked by default to prevent accidental canvas drag: clicking it
@@ -385,5 +388,7 @@ fn clicking_raster_row_auto_enters_edit_mode_exposing_three_cyan_handles_and_can
     }
 }
 
+#[path = "pin_layer_tree_input_tests.rs"]
+mod input_tests;
 #[path = "pin_layer_tree_menu_tests.rs"]
 mod menu_tests;

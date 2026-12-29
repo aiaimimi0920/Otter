@@ -15,7 +15,8 @@ use crate::{
     desktop::{
         image::Image,
         pin_ai_spatial::{
-            model::{build_region_mask, sanitize_wire_prompt, AiTarget},
+            gate,
+            model::{build_region_mask, sanitize_wire_prompt, AiTarget, TaskFailure},
             refs::DraftRef,
         },
         pin_palette_source::{Evidence, Source},
@@ -76,31 +77,32 @@ pub(in crate::desktop) fn start_spatial_job(
     items: Vec<QueuedExecutionItem>,
     extra_expand: bool,
     polish_enabled: bool,
-) -> bool {
+) -> std::result::Result<(), TaskFailure> {
     if items.is_empty() {
-        return false;
+        return Err(TaskFailure::Loom(Fault::Invalid));
     }
     let worker = {
         let s = state.pin_ai_spatial.borrow();
         s.worker.reap();
         if !s.worker.is_idle() {
-            return false;
+            return Err(TaskFailure::Busy);
         }
         s.worker.clone()
     };
 
     // Send acknowledges the inline mask cue. A policy change before the cue was
-    // drawn must not fabricate review evidence for Loom; leave the task queued.
+    // drawn must not fabricate review evidence for Loom; offer an explicit retry.
     let private = state.force_redaction()
         || items
             .iter()
             .any(|it| it.references.iter().any(|r| r.private));
     if private && !hint_drawn {
-        return false;
+        return Err(TaskFailure::MaskHint);
     }
 
+    let loom_id = gate::loom_id(state).ok_or(TaskFailure::Loom(Fault::Offline))?;
     let Some((source, evidence)) = Source::capture_document(state) else {
-        return false;
+        return Err(TaskFailure::Source);
     };
     let frame = capture::Frame(source.bounds);
     let scene_manifest = capture::capture(state, frame);
@@ -129,14 +131,14 @@ pub(in crate::desktop) fn start_spatial_job(
         .collect();
     drop(c);
     if batch_specs.len() != task_ids.len() {
-        return false;
+        return Err(TaskFailure::Loom(Fault::Invalid));
     }
 
     let job_res = worker.start_output("otter-spatial-ai-task", move |_| {
         let mut captured_original: Option<Image> = None;
         let mut guide = None;
         let groups = (|| -> std::result::Result<Vec<GroupDelivery>, Fault> {
-            let target = Target::discover(&stop)?;
+            let target = Target::discover_for(&loom_id, &stop)?;
             let (original, composited) = source.compose_dual(stop.flag()).map_err(|_| {
                 if stop.is_stopped() {
                     Fault::Stopped
@@ -224,8 +226,8 @@ pub(in crate::desktop) fn start_spatial_job(
                 cancel,
                 job,
             });
-            true
+            Ok(())
         }
-        Err(_) => false,
+        Err(_) => Err(TaskFailure::Worker),
     }
 }

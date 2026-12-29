@@ -1,4 +1,6 @@
 //! Seamless full-panel Direct2D + ClearType painter for the PinSettings Layers tab, sharing neuro-mini-ui's exact palette and control geometry.
+#[path = "pin_layer_tree_footer.rs"]
+mod footer;
 #[path = "pin_layer_tree_icons.rs"]
 mod icons;
 #[path = "pin_layer_tree_layout.rs"]
@@ -7,6 +9,7 @@ pub(super) mod layout;
 mod row_paint;
 pub(super) use layout::{compute_layout, hit_test, px, HitPart, Layout, Snapshot};
 
+use super::button_visual_scheme::SIGNAL;
 use super::chrome_skin as skin;
 use icons::d2d_color;
 use std::cell::RefCell;
@@ -70,7 +73,7 @@ pub(in crate::desktop) unsafe fn with_d2d(f: impl FnOnce(&ID2D1DCRenderTarget)) 
     })
 }
 
-unsafe fn ui_font(dpi: u32, size: i32, bold: bool) -> HFONT {
+pub(super) unsafe fn ui_font(dpi: u32, size: i32, bold: bool) -> HFONT {
     CreateFontW(
         -px(size, dpi),
         0,
@@ -189,6 +192,7 @@ pub(super) unsafe fn paint(hdc: HDC, client: RECT, snap: &Snapshot, dpi: u32) {
             );
         }
         rt.PopAxisAlignedClip();
+        footer::draw(rt, &brush, &geom, snap, s);
         drew_d2d = rt.EndDraw(None, None).is_ok();
     });
 

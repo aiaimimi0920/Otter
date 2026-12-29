@@ -8,6 +8,7 @@ pub(in crate::desktop) enum Section {
     Loom,
     Receive,
     Flow,
+    Conflict,
     Policy,
     Devices,
     Groups,
@@ -45,7 +46,7 @@ pub(in crate::desktop) unsafe fn items(
             live::append_direct(menu.0, &view)?;
             live::append_stops(menu.0, &view)?;
         }
-        Section::Flow => {
+        Section::Flow | Section::Conflict => {
             editing::append_menu(menu.0, state, &view)?;
             if GetMenuItemCount(Some(menu.0)) == 0 {
                 AppendMenuW(
@@ -60,6 +61,9 @@ pub(in crate::desktop) unsafe fn items(
         }
     }
     let mut result = crate::native_menu::snapshot(menu.0)?;
+    if matches!(section, Section::Conflict) {
+        result.retain(|item| matches!(item.command, editing::KEEP_LOCAL | editing::USE_REMOTE));
+    }
     // Projection targets originally lived under global context menus; attached entries show the same catalog directly, avoiding a redundant menu level.
     if matches!(section, Section::Devices | Section::Groups) && result.len() == 1 {
         if let Some(children) = result[0].children.take() {
@@ -118,7 +122,7 @@ pub(in crate::desktop) unsafe fn show(
         ));
     }
     choose_with(owner, state, section, |items| {
-        let track = if matches!(section, Section::Policy) {
+        let track = if matches!(section, Section::Policy | Section::Conflict) {
             crate::native_menu::cascade::track_compact
         } else {
             crate::native_menu::cascade::track

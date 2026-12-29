@@ -29,7 +29,7 @@ impl Application {
         let wave3_prefs_update_requested = initial.state.wave3_prefs_update_requested.clone();
         let group_switch_next = initial.state.group_switch_next.clone();
         let group_show_all = initial.state.group_show_all.clone();
-        *capture_windows.borrow_mut() = vec![initial.window.0, initial.panel.0];
+        *capture_windows.borrow_mut() = initial.capture_handles().collect();
         let execution_wake = wake::Wake::new();
         initial
             .state
@@ -149,7 +149,7 @@ impl Application {
             account_projection: Default::default(),
             projection_edit: Default::default(),
             recycle_maintenance_pending: false,
-            pending_library_clears: Default::default(),
+            storage_cleanup: None,
             recycle_policy: Default::default(),
             runtime_prefs: Default::default(),
             interaction_extras,

@@ -4,27 +4,24 @@
 mod proc;
 
 use super::{
-    panel_layout::{compute_layout, compute_panel_size, place_below_pin, primary_slot, HitPart},
+    panel_layout::{
+        compute_layout, compute_panel_size, place_below_pin, primary_slot, HitPart, PrimarySlot,
+    },
+    panel_paint::chrome,
     target::{dip_px, sync_popup_z_above_owner, topmost_ex_style},
 };
 use crate::{desktop::State, ui_text::text as tr};
 use proc::{inline_edit_proc, panel_proc};
 use std::{cell::Cell, rc::Rc, sync::OnceLock};
 use windows::{
-    core::{w, Error, Result, HSTRING, PWSTR},
+    core::{w, Error, Result, HSTRING},
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::{
-                EM_SETCUEBANNER, TOOLTIPS_CLASSW, TTF_SUBCLASS, TTM_ACTIVATE, TTM_ADDTOOLW,
-                TTM_SETMAXTIPWIDTH, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
-            },
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::SetFocus,
-            Shell::SetWindowSubclass,
-            WindowsAndMessaging::*,
+            Controls::EM_SETCUEBANNER, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus,
+            Shell::SetWindowSubclass, WindowsAndMessaging::*,
         },
     },
 };
@@ -33,48 +30,14 @@ pub(super) struct PanelRoute {
     pub hwnd: Cell<HWND>,
     pub owner: Cell<HWND>,
     pub inline_edit: Cell<HWND>,
-    pub tooltip: Cell<HWND>,
+    pub tooltip: chrome::Tooltip,
     pub edit_font: Cell<HFONT>,
     font_dpi: Cell<u32>,
     region_key: Cell<(i32, i32, u32)>,
     pub hover: Cell<Option<HitPart>>,
-    pub pressed: Cell<Option<HitPart>>,
+    pub pressed: Cell<Option<(HitPart, PrimarySlot)>>,
     pub editing_has_text: Cell<bool>,
     pub mask_hint_drawn: Cell<bool>,
-}
-
-impl PanelRoute {
-    pub(super) unsafe fn update_tooltip(&self, text: Option<&str>) {
-        let tip = self.tooltip.get();
-        let hwnd = self.hwnd.get();
-        if tip.is_invalid() || hwnd.is_invalid() {
-            return;
-        }
-        let mut wide: Vec<u16> = text
-            .unwrap_or("")
-            .encode_utf16()
-            .chain(core::iter::once(0))
-            .collect();
-        let mut info = TTTOOLINFOW {
-            cbSize: size_of::<TTTOOLINFOW>() as u32,
-            hwnd,
-            uId: 1,
-            lpszText: PWSTR(wide.as_mut_ptr()),
-            ..Default::default()
-        };
-        let _ = SendMessageW(
-            tip,
-            TTM_UPDATETIPTEXTW,
-            Some(WPARAM(0)),
-            Some(LPARAM(&mut info as *mut _ as isize)),
-        );
-        let _ = SendMessageW(
-            tip,
-            TTM_ACTIVATE,
-            Some(WPARAM(usize::from(text.is_some()))),
-            Some(LPARAM(0)),
-        );
-    }
 }
 
 pub(in crate::desktop) struct BottomAiPanel {
@@ -110,7 +73,7 @@ impl BottomAiPanel {
             hwnd: Cell::new(HWND::default()),
             owner: Cell::new(owner),
             inline_edit: Cell::new(HWND::default()),
-            tooltip: Cell::new(HWND::default()),
+            tooltip: chrome::Tooltip::default(),
             edit_font: Cell::new(HFONT::default()),
             font_dpi: Cell::new(0),
             region_key: Cell::default(),
@@ -137,45 +100,10 @@ impl BottomAiPanel {
         route.hwnd.set(hwnd);
         let raw = Rc::into_raw(route.clone());
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
-
-        if let Ok(tip) = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            TOOLTIPS_CLASSW,
-            w!(""),
-            WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX),
-            0,
-            0,
-            0,
-            0,
-            Some(hwnd),
-            None,
-            Some(instance),
-            None,
-        ) {
-            route.tooltip.set(tip);
-            let mut empty = [0u16];
-            let mut info = TTTOOLINFOW {
-                cbSize: size_of::<TTTOOLINFOW>() as u32,
-                uFlags: TTF_SUBCLASS,
-                hwnd,
-                uId: 1,
-                rect: RECT {
-                    left: 0,
-                    top: 0,
-                    right: 4096,
-                    bottom: 512,
-                },
-                lpszText: PWSTR(empty.as_mut_ptr()),
-                ..Default::default()
-            };
-            let _ = SendMessageW(
-                tip,
-                TTM_ADDTOOLW,
-                Some(WPARAM(0)),
-                Some(LPARAM(&mut info as *mut _ as isize)),
-            );
-            let _ = SendMessageW(tip, TTM_SETMAXTIPWIDTH, Some(WPARAM(0)), Some(LPARAM(320)));
-        }
+        let panel = Self {
+            route: route.clone(),
+        };
+        route.tooltip.attach(hwnd, instance)?;
 
         let inline_edit = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -193,9 +121,8 @@ impl BottomAiPanel {
         )?;
         route.inline_edit.set(inline_edit);
         let _ = SendMessageW(inline_edit, 0x00c5, Some(WPARAM(4000)), Some(LPARAM(0)));
-        let _ = SetWindowSubclass(inline_edit, Some(inline_edit_proc), 1, hwnd.0 as usize);
+        SetWindowSubclass(inline_edit, Some(inline_edit_proc), 1, hwnd.0 as usize).ok()?;
 
-        let panel = Self { route };
         crate::desktop::strip_theme::watch(&panel.route)?;
         Ok(panel)
     }
@@ -309,17 +236,10 @@ impl BottomAiPanel {
         };
         debug_assert_eq!((layout.width, layout.height), (w, h_px));
         if self.route.region_key.get() != (w, h_px, dpi) {
-            let r = dip_px(9, dpi);
-            let rgn = CreateRoundRectRgn(0, 0, w + 1, h_px + 1, r * 2, r * 2);
-            if rgn.is_invalid() {
-                return Err(Error::from_win32());
-            }
-            if SetWindowRgn(h, Some(rgn), false) == 0 {
-                let error = Error::from_win32();
-                // Windows takes ownership only on success.
-                let _ = DeleteObject(rgn.into());
-                return Err(error);
-            }
+            chrome::clip(h, w, h_px, dpi)?;
+            self.route
+                .tooltip
+                .style(crate::desktop::strip_theme::current())?;
             self.route.region_key.set((w, h_px, dpi));
         }
         crate::desktop::capture_protection::inherit(owner, h)?;
@@ -433,12 +353,6 @@ impl BottomAiPanel {
 
 impl Drop for BottomAiPanel {
     fn drop(&mut self) {
-        let tip = self.route.tooltip.replace(HWND::default());
-        if !tip.is_invalid() {
-            unsafe {
-                let _ = DestroyWindow(tip);
-            }
-        }
         let h = self.route.hwnd.replace(HWND::default());
         if !h.is_invalid() {
             unsafe {
@@ -455,7 +369,8 @@ impl Drop for BottomAiPanel {
     }
 }
 impl crate::desktop::strip_theme::Themed for PanelRoute {
-    unsafe fn repaint(&self, _: neuro_mini_ui::theme::Graphite) -> Result<()> {
+    unsafe fn repaint(&self, theme: neuro_mini_ui::theme::Graphite) -> Result<()> {
+        self.tooltip.style(theme)?;
         crate::desktop::chrome_skin::repaint_editor(self, self.hwnd.get(), self.inline_edit.get())
     }
 }

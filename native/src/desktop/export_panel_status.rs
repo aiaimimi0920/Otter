@@ -111,12 +111,39 @@ pub(super) unsafe fn sync_invisible_label(hwnd: HWND, mark: &Mark) -> Result<()>
 pub(super) unsafe fn sync_layout(hwnd: HWND, p: &mut Panel) -> Result<bool> {
     let flags = p.layout_flags();
     if p.applied_flags != Some(flags) {
-        let geom = layout::apply_accordion(hwnd, flags, p.slider.as_ref(), &p.beautify)?;
+        let geom = layout::apply_accordion(
+            hwnd,
+            flags,
+            p.viewport.footer_y,
+            p.slider.as_ref(),
+            &p.beautify,
+        );
         p.zoom.place(hwnd, flags.lossy);
-        p.cards = geom.cards;
-        p.footer_y = geom.footer_y;
+        p.viewport.content(hwnd, geom)?;
         p.applied_flags = Some(flags);
         return Ok(true);
     }
     Ok(false)
+}
+
+/// Page outputs are always create-new. Do not restore an old overwrite consent
+/// when switching back to single-file mode, even for an invalid page size.
+pub(super) unsafe fn sync_overwrite(hwnd: HWND, panel: &mut Panel, click: bool) -> Result<()> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    let checkbox = GetDlgItem(Some(hwnd), layout::OVERWRITE_ID)?;
+    let allowed = matches!(split::selection(hwnd, panel.preview.desired), Ok(None));
+    let checked = SendMessageW(checkbox, BM_GETCHECK, None, None).0 == 1;
+    panel.overwrite = allowed && (checked ^ click);
+    if checked != panel.overwrite {
+        SendMessageW(
+            checkbox,
+            BM_SETCHECK,
+            Some(WPARAM(panel.overwrite as usize)),
+            None,
+        );
+    }
+    if IsWindowEnabled(checkbox).as_bool() != allowed {
+        let _ = EnableWindow(checkbox, allowed);
+    }
+    Ok(())
 }

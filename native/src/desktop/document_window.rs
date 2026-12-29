@@ -40,26 +40,30 @@ fn initial_size(width: f32, height: f32, captured: bool) -> (i32, i32) {
 }
 
 impl DocumentWindow {
+    /// Hosts without a pin have no toolbar. Never publish a null capture target.
+    pub(super) fn capture_handles(&self) -> impl Iterator<Item = HWND> {
+        [self.window.0, self.panel.0]
+            .into_iter()
+            .filter(|h| !h.is_invalid())
+    }
+
     /// Empty documents carry only commands, tray, and hotkeys; explicit images/restored imageless Art still display normally.
     pub unsafe fn show_content(&self, command: SHOW_WINDOW_CMD) {
-        let (pinned, empty) = {
+        let empty = {
             let canvas = self.state.canvas.borrow();
-            (canvas.pinned, !canvas.pinned && canvas.image.is_none())
+            !canvas.pinned && canvas.image.is_none()
         };
         if empty {
             return;
         }
         if self.state.group_hidden.get() {
-            super::tray::groups::defer_initial_show(&self.state, pinned);
+            super::tray::groups::defer_initial_show(&self.state);
             return;
         }
         if self.state.shake.hidden.get() || super::tray::is_hidden(&self.state) {
             return;
         }
         let _ = ShowWindow(self.window.0, command);
-        if !pinned {
-            let _ = ShowWindow(self.panel.0, SW_SHOWNOACTIVATE);
-        }
     }
 
     pub unsafe fn is_alive(&self) -> bool {
@@ -94,7 +98,7 @@ impl DocumentWindow {
         let panel_owner = if moved.state.canvas.borrow().pinned {
             neuro_mini_ui::owner(panel) == Some(host)
         } else {
-            GetWindowLongPtrW(panel, GWLP_USERDATA) == host.0 as isize
+            panel.is_invalid()
         };
         if !panel_owner || moved.state.tool_panel.get() != panel {
             return Err(Error::new(
@@ -104,19 +108,21 @@ impl DocumentWindow {
         }
         SendMessageW(moved.window.0, WM_NULL, None, None);
         moved.icons.verify(moved.window.0)?;
-        moved.icons.verify(moved.panel.0)?;
+        if !panel.is_invalid() {
+            moved.icons.verify(panel)?;
+        }
         restore_smoke::verify(moved.window.0)?;
         println!("native-document-owner-smoke: relocated=true state-stable=true icons=true");
         Ok(moved)
     }
 
     pub unsafe fn create(instance: HINSTANCE, state: State, visible_panel: bool) -> Result<Self> {
-        Self::create_inner(instance, state, visible_panel, None, true)
+        Self::create_inner(instance, state, visible_panel, None)
     }
 
-    /// Empty resident tray/hotkey hosts stay hidden until shown; defer child BUTTON creation until first show.
+    /// A resident host has no edit strip until a separate pin is created.
     pub unsafe fn create_empty_host(instance: HINSTANCE, state: State) -> Result<Self> {
-        Self::create_inner(instance, state, false, None, false)
+        Self::create_inner(instance, state, false, None)
     }
 
     pub(super) fn valid_physical_frame(frame: crate::pin_geometry::PinRect) -> bool {
@@ -141,7 +147,7 @@ impl DocumentWindow {
                 "Invalid restored physical window frame",
             ));
         }
-        Self::create_inner(instance, state, false, Some(frame), true)
+        Self::create_inner(instance, state, false, Some(frame))
     }
 
     unsafe fn create_inner(
@@ -149,7 +155,6 @@ impl DocumentWindow {
         state: State,
         visible_panel: bool,
         frame: Option<crate::pin_geometry::PinRect>,
-        eager_panel_controls: bool,
     ) -> Result<Self> {
         // Fix the address before registering HWND. On construction failure, reverse local destruction order satisfies the same lifetime constraints.
         let state = Box::new(state);
@@ -220,14 +225,12 @@ impl DocumentWindow {
             super::pin_window::fit(window.0, &state);
         }
         let panel = super::smoke_timing::run("document-panel", || {
-            if eager_panel_controls {
-                tool_panel::create(window.0, &state, visible_panel)
-            } else {
-                tool_panel::create_deferred(window.0, &state)
-            }
+            tool_panel::create(window.0, &state, visible_panel)
         })?;
         icons.attach(window.0);
-        icons.attach(panel.0);
+        if !panel.0.is_invalid() {
+            icons.attach(panel.0);
+        }
         Ok(Self {
             parameters: None,
             panel,

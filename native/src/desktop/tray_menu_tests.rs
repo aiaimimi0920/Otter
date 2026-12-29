@@ -76,17 +76,18 @@ fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_comman
         );
         assert!(more[3].children.is_none());
         let receive = tree[10].children.as_ref().unwrap();
+        assert_eq!(more[3].label, crate::ui_text::text("tray-delay"));
         let keys = [
-            "integration-pause",
-            "integration-receive",
-            "integration-reject",
-            "integration-automatic",
+            "tray-policy-pause",
+            "tray-policy-auto",
+            "tray-policy-ask",
+            "tray-policy-reject",
         ];
         assert_eq!(receive.len(), keys.len());
         for (item, key) in receive.iter().zip(keys) {
             assert_eq!(item.label, crate::ui_text::text(key));
-            assert_eq!(item.radio, key == "integration-receive", "{key}: radio");
-            assert_eq!(item.checked, key == "integration-receive", "{key}: checked");
+            assert_eq!(item.radio, key == "tray-policy-ask", "{key}: radio");
+            assert_eq!(item.checked, key == "tray-policy-ask", "{key}: checked");
         }
         assert!(tree[18]
             .label

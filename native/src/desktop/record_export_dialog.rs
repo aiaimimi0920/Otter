@@ -12,7 +12,7 @@ use super::{
     *,
 };
 use crate::desktop::modal_shell::{self, controls::Style};
-use otter_core::record_timecode::{parse_timecode_or_ms, ScalePreset};
+use otter_core::record_timecode::{format_timecode, ScalePreset};
 use otter_core::record_timeline_edits::TimelinePlan;
 use otter_core::record_webcam_pip::PipEdit;
 use std::cell::{Cell, RefCell};
@@ -44,6 +44,8 @@ mod seek;
 pub(super) mod segments_ui;
 #[path = "record_export_studio.rs"]
 pub(in crate::desktop) mod studio;
+#[path = "record_export_timing.rs"]
+mod timing;
 #[path = "record_export_zoom_ui.rs"]
 pub(super) mod zoom_ui;
 
@@ -72,7 +74,8 @@ pub(super) struct State {
     pub(in crate::desktop::record_entry::export_dialog) zoom_drag: Cell<Option<zoom_ui::ZoomDrag>>,
     pub(super) focus: Cell<ScrubFocus>,
     pub(super) playing: Cell<bool>,
-    seeking: Cell<bool>,
+    seeking: Cell<Option<HWND>>,
+    trim_fields: timing::TrimFields,
     selected: Cell<Format>,
     scale: Cell<ScalePreset>,
     pub(super) plan: RefCell<TimelinePlan>,
@@ -139,7 +142,8 @@ impl State {
             zoom_drag: Cell::new(None),
             focus: Cell::new(ScrubFocus::Start),
             playing: Cell::new(false),
-            seeking: Cell::new(false),
+            seeking: Cell::new(None),
+            trim_fields: Default::default(),
             selected: Cell::new(Format::Mp4),
             scale: Cell::new(ScalePreset::Original),
             plan: RefCell::new(TimelinePlan::full(dur)),
@@ -291,7 +295,13 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             {
                 confirm(h, s, id == ID_SAVE_AS);
                 return 1;
+            } else if matches!(id, 32 | 34) && notify == EN_KILLFOCUS {
+                s.trim_fields.normalize(h, id);
+                return 1;
             } else if matches!(id, 32 | 34) && notify == EN_CHANGE {
+                if !s.trim_fields.edited(id) {
+                    return 1;
+                }
                 player::stop_play(h, s);
                 s.focus.set(if id == 34 {
                     ScrubFocus::End

@@ -15,6 +15,12 @@ use windows::{
 use neuro_mini_ui::theme::{Face, Graphite, Interaction};
 #[path = "preferences_chrome.rs"]
 mod chrome;
+#[path = "preferences_segment.rs"]
+mod segment;
+pub(super) use segment::{draw_segment_track, install_theme_segment, segment_ink, sheet_ink};
+#[cfg(test)]
+#[path = "preferences_segment_tests.rs"]
+mod segment_tests;
 pub(super) fn focus_color() -> u32 {
     chrome::current().colors().accent
 }
@@ -23,8 +29,9 @@ pub(super) fn field_color() -> u32 {
 }
 pub(super) use chrome::Frame;
 pub(super) const SURFACE: u32 = Graphite::Dark.colors().background;
-pub(super) const PANEL: u32 = Graphite::Dark.colors().panel;
-pub(super) const PANEL_SUB: u32 = Graphite::Dark.colors().low;
+pub(super) const PANEL: u32 = 0x1B1F26;
+pub(super) const BAR: u32 = 0x1C2026;
+pub(super) const PANEL_SUB: u32 = 0x171B21;
 pub(super) const CONTROL: u32 = 0x111720;
 pub(super) const CONTROL_HOVER: u32 = 0x18222C;
 pub(super) const ROW_HOVER: u32 = 0x131922;
@@ -35,12 +42,16 @@ pub(super) const TEXT: u32 = 0xF7F8EF;
 pub(super) const MUTED: u32 = 0x929A9F;
 pub(super) const DISABLED: u32 = 0x555D65;
 pub(super) const SIGNAL: u32 = 0xD9FF38;
+const SEGMENT_ON: u32 = 0x2B313A;
+// A text-only role above the 24-bit RGB range: keep lime on dark selected faces in Light.
+const SEGMENT_INK: u32 = (1 << 24) | SIGNAL;
 pub(super) const SIGNAL_SOFT: u32 = 0x1F2717;
 pub(super) const SIGNAL_LINE: u32 = 0x6E8228;
 pub(super) const ON_PRIMARY: u32 = 0x10150E;
 pub(super) const DANGER: u32 = 0xF43F5E;
-pub(super) const DANGER_SOFT: u32 = 0x26131A;
-pub(super) const DANGER_LINE: u32 = 0x7A2738;
+pub(super) const DANGER_SOFT: u32 = 0x2C161D;
+const DANGER_HOT: u32 = 0x3D1D27;
+pub(super) const DANGER_LINE: u32 = 0x8C3448;
 pub(super) const KBD_BEVEL: u32 = 0x3A4350;
 pub(super) const SCROLL_THUMB: u32 = 0x3A414B;
 pub(super) const SCROLL_THUMB_HOT: u32 = 0x596370;
@@ -49,8 +60,10 @@ pub(super) const SCROLL_THUMB_HOT: u32 = 0x596370;
 pub(super) enum BtnKind {
     Primary,
     Secondary,
+    Segment(bool),
     Danger,
     TabActive,
+    Choice,
     TabIdle,
     Chip,
 }
@@ -290,8 +303,13 @@ pub(super) unsafe fn draw_switch(
         Interaction::Idle
     };
     let style = chrome::current().style(Face::Switch { on }, state, false);
-    let knob = style.ink;
-    fill_stroke_rr(rt, rc, r, style.fill, style.edge, pxf(dpi, 1.0));
+    let (fill, knob) = if on && !disabled {
+        chrome::switch_on().unwrap_or((style.fill, style.ink))
+    } else {
+        (style.fill, style.ink)
+    };
+    let edge = if hot || disabled { style.edge } else { fill };
+    fill_stroke_rr(rt, rc, r, fill, edge, pxf(dpi, 1.0));
     let pad = pxf(dpi, 3.0);
     let kr = (h * 0.5 - pad).max(2.0);
     let cx = if on {
@@ -381,9 +399,17 @@ pub(super) unsafe fn draw_button_chrome(
             };
             fill_stroke_rr(rt, rc, r, fill, border, pxf(dpi, 1.0));
         }
+        BtnKind::Segment(active) => segment::draw(rt, rc, active, hot, disabled, dpi),
+        BtnKind::Choice => fill_rr(rt, rc, r, SEGMENT_ON),
         BtnKind::Danger => {
-            let fill = if hot { 0x331923 } else { DANGER_SOFT };
-            let border = if hot { DANGER } else { DANGER_LINE };
+            let fill = if disabled {
+                PANEL_SUB
+            } else if hot {
+                DANGER_HOT
+            } else {
+                DANGER_SOFT
+            };
+            let border = if disabled { DIVIDER } else { DANGER_LINE };
             fill_stroke_rr(rt, rc, r, fill, border, pxf(dpi, 1.0));
         }
         BtnKind::TabActive => {

@@ -75,7 +75,8 @@ pub(super) unsafe fn translate(msg: &MSG) -> bool {
             redraw(hwnd);
         } else if msg.hwnd != hwnd {
             focus(hwnd, Focus::List);
-        } else {
+        } else if read(|s| s.history.exported && !s.transfer.pending()) == Some(true) {
+            // Only explicit close may discard the last unexported working copy.
             close(hwnd);
         }
         return true;

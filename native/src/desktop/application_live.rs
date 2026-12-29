@@ -308,17 +308,23 @@ impl Application {
             .chain(self.file_import_reap_deadline())
             .chain(self.retired_edits.deadline())
             .chain(self.frozen_library.borrow().workers.deadline())
+            .chain(
+                self.history_window
+                    .as_ref()
+                    .and_then(|window| window.deadline()),
+            )
             .chain(self.documents.iter().flat_map(|doc| {
                 [
                     doc.state.pin_print_worker.deadline(),
                     doc.state.loom_mcp_worker.deadline(),
-                    doc.state.pin_ai_spatial.borrow().worker.deadline(),
+                    doc.state.pin_ai_spatial.borrow().deadline(),
                 ]
                 .into_iter()
                 .flatten()
             }))
             .chain(self.local_arts.deadline())
             .chain(self.local_loom.deadline())
+            .chain(self.authorization.borrow().ai_gate.deadline())
             .chain(self.authorization.borrow().targets.next)
             .chain(
                 self.authorization

@@ -209,7 +209,14 @@ impl Canvas {
         let result = if self.tool == Tool::Brush && self.tool_profiles.brush_highlighter_enabled() {
             self.editor.begin_brush_highlighter(image_point)
         } else {
-            self.editor.begin_timed(self.tool, image_point, time)
+            // The strip has one rectangle tool; only the rounded geometry consumes a radius.
+            let tool = match self.tool {
+                Tool::Rectangle if self.editor.style().corner_radius() > 0. => {
+                    Tool::RoundedRectangle
+                }
+                tool => tool,
+            };
+            self.editor.begin_timed(tool, image_point, time)
         };
         if self.tool == Tool::Magnifier {
             if let Ok(true) = result {

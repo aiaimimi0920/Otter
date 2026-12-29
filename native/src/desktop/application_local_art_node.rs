@@ -159,7 +159,7 @@ impl Application {
         self.workspace = workspace;
         self.capture_windows
             .borrow_mut()
-            .extend([hwnd, document.panel.0]);
+            .extend(document.capture_handles());
         self.documents.push(document);
         self.saved_state = None;
         self.display_cache.borrow_mut().take();

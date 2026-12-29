@@ -152,15 +152,15 @@ fn bottom_triangle_drawer_is_retired_and_tab_3_node_grid_controls_pin_and_art_se
             HTCLIENT as isize,
             "node inspector STATIC window must be hittable for OS wheel and mouse routing"
         );
-        // Verify 3 pure icon-only Row-1 tabs fit on 1 row inside the exact 125 DIP panel width.
+        // Verify 3 pure icon-only Row-1 tabs fit on 1 row inside the exact 164 DIP panel width.
         let mut root_rc = RECT::default();
         GetWindowRect(root, &mut root_rc).unwrap();
         let root_dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(root).max(96);
-        let expected_w = ((125i64 * i64::from(root_dpi) + 48) / 96) as i32;
+        let expected_w = ((164i64 * i64::from(root_dpi) + 48) / 96) as i32;
         assert_eq!(
             root_rc.right - root_rc.left,
             expected_w,
-            "panel width must stay 125 DIP"
+            "panel width must stay 164 DIP"
         );
         let mut tab_tops = Vec::new();
         for id in [

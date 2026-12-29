@@ -5,9 +5,9 @@ pub(in crate::desktop::record_entry) use hud_template::template;
 pub(in crate::desktop::record_entry) use hud_template::STRIP_W_DIP;
 use hud_template::{control_tooltips, place_strip, STRIP_H_DIP};
 pub(super) use hud_template::{
-    outside, strip_visible, ID_ACTIVE_READOUT, ID_AUDIO_MIC, ID_AUDIO_MUTE, ID_AUDIO_SYS,
-    ID_AUTO_ZOOM, ID_BURNIN_KEYS, ID_BURNIN_RIPPLE, ID_DELAY_3S, ID_FOLLOW_CURSOR, ID_FPS_15,
-    ID_FPS_30, ID_FPS_60, ID_FULLSCREEN, ID_GRIP, ID_MODE_DIRECT, ID_MODE_TRIM, ID_REC_BOARD,
+    ID_ACTIVE_READOUT, ID_AUDIO_MIC, ID_AUDIO_MUTE, ID_AUDIO_SYS, ID_AUTO_ZOOM, ID_BURNIN_KEYS,
+    ID_BURNIN_RIPPLE, ID_DELAY_3S, ID_DIM_READOUT, ID_FOLLOW_CURSOR, ID_FPS_15, ID_FPS_30,
+    ID_FPS_60, ID_FULLSCREEN, ID_MODE_DIRECT, ID_MODE_TRIM, ID_MORE, ID_REC_BOARD, ID_REGION,
     ID_WEBCAM_PIP, STRIP_DIVIDERS, STRIP_RECTS,
 };
 
@@ -17,60 +17,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 
 pub(super) unsafe fn init(h: HWND, s: &Hud) -> Result<()> {
     super::theme::exclude_from_capture(h)?;
-    s.ui.theme.sync_dpi(h);
-    let btns = [
-        ID_FULLSCREEN,
-        ID_FOLLOW_CURSOR,
-        ID_FPS_15,
-        ID_FPS_30,
-        ID_FPS_60,
-        ID_MODE_TRIM,
-        ID_MODE_DIRECT,
-        ID_AUTO_ZOOM,
-        ID_AUDIO_SYS,
-        ID_AUDIO_MIC,
-        ID_WEBCAM_PIP,
-        ID_BURNIN_RIPPLE,
-        ID_BURNIN_KEYS,
-        ID_DELAY_3S,
-        ID_REC_BOARD,
-        12,
-        13,
-        2,
-    ];
+    let btns = STRIP_RECTS.map(|(id, ..)| id);
     modal_shell::install(h, &[], &[], &btns)?;
-    place_strip(h);
-    let (pw, ph) = (
-        modal_shell::px(h, STRIP_W_DIP),
-        modal_shell::px(h, STRIP_H_DIP),
-    );
-    let mut cur = RECT::default();
-    GetWindowRect(h, &mut cur)?;
-    SetWindowPos(
-        h,
-        Some(HWND_TOPMOST),
-        cur.left,
-        cur.top,
-        pw,
-        ph,
-        SWP_NOACTIVATE | SWP_NOREDRAW,
-    )?;
-    super::theme::apply_strip_region(h, pw, ph);
-    s.ui.expanded_size.set((pw, ph));
-    let _ = EnableWindow(GetDlgItem(Some(h), ID_REC_BOARD)?, false);
-    s.ui.theme.bind_tooltips(h, &control_tooltips(false));
-    s.ui.theme
-        .bind_tooltips(h, &[(2, ui_text::text("common-cancel"))]);
-    if s.window.is_some() {
-        for id in [ID_FULLSCREEN, ID_FOLLOW_CURSOR] {
-            if let Ok(ctl) = GetDlgItem(Some(h), id) {
-                let _ = EnableWindow(ctl, false);
-            }
-        }
-    }
-    position(h, s.active_rect(), s.work, s)?;
+    sync_dpi(h, s)?;
     badge::install(h, s)?;
-    let _ = EnableWindow(GetDlgItem(Some(h), 13)?, false);
     let _ = EnableWindow(GetDlgItem(Some(h), 18)?, false);
     let _ = EnableWindow(GetDlgItem(Some(h), 20)?, hints::protected(h).is_ok());
     super::controls::set_direct(h, s, false)?;
@@ -88,69 +38,93 @@ pub(super) unsafe fn init(h: HWND, s: &Hud) -> Result<()> {
         return Err(Error::from_win32());
     }
     status(h, s)?;
+    refresh_controls(h, s)
+}
+
+pub(super) unsafe fn sync_dpi(h: HWND, s: &Hud) -> Result<()> {
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96);
+    s.flags
+        .dpi_scale_x100
+        .store(dpi * 100 / 96, Ordering::Release);
+    s.ui.theme.sync_dpi(h);
+    place_strip(h);
+    if !s.ui.theme.tooltip().is_invalid() {
+        refresh_tooltips(h, s);
+    }
+    modal_shell::apply_dark_frame(h);
+    position(
+        h,
+        s.active_rect(),
+        s.ui.work_area.get().unwrap_or(s.work),
+        s,
+    )?;
     modal_shell::present_atomic(h);
     Ok(())
+}
+
+pub(super) fn anchor(rect: RECT, work: RECT, w: i32, h: i32, gap: i32) -> (i32, i32, bool) {
+    let x = rect.left.clamp(work.left, (work.right - w).max(work.left));
+    let above = rect.top - gap - h;
+    let below = above < work.top;
+    let top = if below { rect.bottom + gap } else { above };
+    (
+        x,
+        top.clamp(work.top, (work.bottom - h).max(work.top)),
+        below,
+    )
 }
 
 pub(super) unsafe fn position(h: HWND, rect: RECT, work: RECT, s: &Hud) -> Result<()> {
-    if s.ui.user_moved.get() || s.ui.collapsed.get() {
-        return Ok(());
-    }
+    let px = |dip| modal_shell::px(h, dip);
+    let (w, height) = (px(STRIP_W_DIP), px(STRIP_H_DIP));
+    let (x, y, below) = anchor(rect, work, w, height, px(8));
+    s.ui.docked_bottom.set(below);
+    s.ui.work_area.set(Some(work));
     let mut bounds = RECT::default();
     GetWindowRect(h, &mut bounds)?;
-    let (w, hgt) = (
-        (bounds.right - bounds.left).max(1),
-        (bounds.bottom - bounds.top).max(1),
-    );
-    let gap = modal_shell::px(h, 14);
-    let padded = RECT {
-        left: rect.left - gap,
-        top: rect.top - gap,
-        right: rect.right + gap,
-        bottom: rect.bottom + gap,
-    };
-    let (x, y) = outside(padded, work, w, hgt)
-        .or_else(|| outside(rect, work, w, hgt))
-        .unwrap_or_else(|| {
-            (
-                (work.right - w - modal_shell::px(h, 16)).max(work.left),
-                (work.bottom - hgt - modal_shell::px(h, 16)).max(work.top),
-            )
-        });
-    if (x, y) != (bounds.left, bounds.top) {
-        SetWindowPos(
-            h,
-            Some(HWND_TOPMOST),
-            x,
-            y,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOACTIVATE,
-        )?;
-    }
-    if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
-        fo.sync_header();
+    if (x, y, x + w, y + height) != (bounds.left, bounds.top, bounds.right, bounds.bottom) {
+        SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, height, SWP_NOACTIVATE)?;
+        popup::reposition(h, s);
     }
     Ok(())
 }
 
-pub(super) unsafe fn enter_active_mode(h: HWND, s: &Hud) -> Result<()> {
-    for &(id, ..) in &STRIP_RECTS {
-        let ctl = GetDlgItem(Some(h), id)?;
-        let visible = strip_visible(id, true);
-        if !visible || matches!(id, ID_AUTO_ZOOM | ID_FULLSCREEN | ID_DELAY_3S) {
-            let _ = EnableWindow(ctl, false);
-        }
-        modal_shell::set_child_visible_quiet(ctl, visible);
+pub(super) unsafe fn refresh_controls(h: HWND, s: &Hud) -> Result<()> {
+    let phase = s.phase();
+    let ready = phase == Phase::Ready;
+    let live = phase.live();
+    let region = s.window.is_none();
+    let follow = s.flags.follow_enabled.load(Ordering::Acquire);
+    let mic = s.flags.effective_audio_sources().microphone;
+    for (id, enabled) in [
+        (ID_DIM_READOUT, ready && region),
+        (ID_ACTIVE_READOUT, ready),
+        (ID_MORE, ready),
+        (ID_FULLSCREEN, ready && region),
+        (ID_AUTO_ZOOM, ready),
+        (ID_FOLLOW_CURSOR, region && (ready || (live && follow))),
+        (ID_AUDIO_SYS, ready),
+        (ID_AUDIO_MIC, ready || (live && mic)),
+        (ID_REC_BOARD, live),
+        (13, live),
+    ] {
+        controls::enable_if_changed(GetDlgItem(Some(h), id)?, enabled);
     }
-    let _ = EnableWindow(GetDlgItem(Some(h), ID_REC_BOARD)?, true);
-    let _ = EnableWindow(
-        GetDlgItem(Some(h), ID_AUDIO_MIC)?,
-        s.flags.effective_audio_sources().microphone,
-    );
-    s.ui.theme.bind_tooltips(h, &control_tooltips(true));
+    if let Some(fo) = s.ui.frame_overlay.borrow().as_ref() {
+        fo.set_countdown(phase == Phase::Countdown);
+    }
+    refresh_tooltips(h, s);
+    controls::sync_excluded_hwnds(h, s);
     modal_shell::present_atomic(h);
     Ok(())
+}
+
+pub(super) unsafe fn refresh_tooltips(h: HWND, s: &Hud) {
+    let tips = control_tooltips(s);
+    s.ui.theme.bind_tooltips(h, &tips);
+    for (id, text) in tips {
+        let _ = SetDlgItemTextW(h, id, &HSTRING::from(text));
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -180,7 +154,9 @@ pub(super) unsafe fn status(h: HWND, s: &Hud) -> Result<()> {
         GetMonitorInfoW(MonitorFromRect(&rect, MONITOR_DEFAULTTONULL), &mut info).ok()?;
         position(h, rect, info.rcWork, s)?;
     }
-    if s.job.borrow().is_some() {
+    if s.phase() == Phase::Countdown {
+        let _ = InvalidateRect(Some(GetDlgItem(Some(h), ID_ACTIVE_READOUT)?), None, false);
+    } else if s.job.borrow().is_some() {
         let ms = s.flags.elapsed.load(Ordering::Acquire);
         let snap = (
             ms / 100,
@@ -191,13 +167,9 @@ pub(super) unsafe fn status(h: HWND, s: &Hud) -> Result<()> {
             s.flags.live_mix.vu() / 40,
         );
         if s.ui.last_readout.replace(Some(snap)) != Some(snap) {
-            if s.ui.collapsed.get() {
-                let _ = InvalidateRect(Some(h), None, false);
-            } else {
-                for ctl_id in [ID_ACTIVE_READOUT, ID_AUDIO_MIC] {
-                    if let Ok(rd) = GetDlgItem(Some(h), ctl_id) {
-                        let _ = InvalidateRect(Some(rd), None, false);
-                    }
+            for ctl_id in [ID_ACTIVE_READOUT, ID_AUDIO_MIC] {
+                if let Ok(rd) = GetDlgItem(Some(h), ctl_id) {
+                    let _ = InvalidateRect(Some(rd), None, false);
                 }
             }
         }
@@ -211,6 +183,14 @@ pub(super) unsafe fn status(h: HWND, s: &Hud) -> Result<()> {
     };
     if s.last_status.get() == Some(value) {
         return Ok(());
+    }
+    if s.last_status
+        .get()
+        .is_some_and(|old| old.language != value.language)
+    {
+        refresh_tooltips(h, s);
+        modal_shell::present_atomic(h);
+        popup::refresh(s);
     }
     let key = if value.direct {
         "record-direct-status"

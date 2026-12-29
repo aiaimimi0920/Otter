@@ -1,267 +1,263 @@
-//! Recording controls, timer and collapsed pill use the applied Graphite theme.
+//! A constant Graphite shell with two readouts and eleven icon-only buttons.
 #[path = "record_hud_buttons.rs"]
 mod hud_buttons;
 #[path = "record_hud_icons.rs"]
 mod icons;
-use icons::{draw_icon, HudIcon};
-
 use super::{layout::*, *};
-use crate::desktop::modal_shell::{self, aa};
-use hud_buttons::{
-    draw_close_btn, draw_fps_chip, draw_grip, draw_icon_btn, draw_label, draw_mic_btn,
-    draw_record_cta, draw_stop_cta,
-};
-use neuro_mini_ui::theme::Feedback;
-use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED};
+use crate::desktop::modal_shell::aa;
+use icons::{draw_icon, HudIcon};
+use neuro_mini_ui::theme::{Feedback, Interaction};
 
-unsafe fn draw_rec_dot(h: HWND, dc: HDC, left: i32, cy: i32, ms: u64, paused: bool) -> i32 {
-    let t = appearance::current();
-    let dot_rgb = if paused {
-        appearance::paused()
-    } else if (ms / 500) % 2 == 0 {
-        Feedback::Danger.mark()
-    } else {
-        aa::mix(t.colors().panel, Feedback::Danger.ink(t), 3, 5)
-    };
-    let d = modal_shell::px(h, 7).max(5);
-    aa::rounded(
+pub(super) unsafe fn label(dc: HDC, mut rc: RECT, text: &str, fg: u32, flags: DRAW_TEXT_FORMAT) {
+    let _ = SetBkMode(dc, TRANSPARENT);
+    let _ = SetTextColor(dc, modal_shell::bgr(fg));
+    let mut wide: Vec<_> = text.encode_utf16().collect();
+    DrawTextW(
         dc,
-        RECT {
-            left,
-            top: cy - d / 2,
-            right: left + d,
-            bottom: cy + (d + 1) / 2,
-        },
-        d / 2,
-        dot_rgb,
-        dot_rgb,
+        &mut wide,
+        &mut rc,
+        flags | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
     );
-    d
 }
 
-pub(super) unsafe fn paint_backdrop(h: HWND, dc: HDC, s: &Hud) {
+pub(super) unsafe fn arrow(dc: HDC, x: i32, y: i32, r: i32, ink: u32) {
+    for row in 0..r {
+        let span = r - row;
+        let top = y - r / 2 + row;
+        aa::fill(
+            dc,
+            RECT {
+                left: x - span,
+                right: x + span,
+                top,
+                bottom: top + 1,
+            },
+            ink,
+        );
+    }
+}
+
+pub(super) unsafe fn paint_backdrop(h: HWND, dc: HDC, _s: &Hud) {
     let mut rc = RECT::default();
     if GetClientRect(h, &mut rc).is_err() || rc.right <= 0 || rc.bottom <= 0 {
         return;
     }
-    if s.ui.collapsed.get() {
-        paint_collapsed_pill(h, dc, rc, s);
-        return;
-    }
     let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-        aa::fill(mem, rc, appearance::current().colors().edge);
-        aa::fill(mem, aa::inset(rc, 1), appearance::current().colors().panel);
+        let c = appearance::current().colors();
+        aa::fill(mem, rc, c.edge);
+        aa::fill(mem, aa::inset(rc, 1), c.panel);
         for dx in STRIP_DIVIDERS {
-            let cx = modal_shell::px(h, dx);
-            let y0 = modal_shell::px(h, 11);
+            let left = modal_shell::px(h, dx);
+            let top = modal_shell::px(h, 10);
             aa::fill(
                 mem,
                 RECT {
-                    left: cx,
-                    top: y0,
-                    right: cx + 1,
-                    bottom: (rc.bottom - y0).max(y0 + 2),
+                    left,
+                    top,
+                    right: left + 1,
+                    bottom: rc.bottom - top,
                 },
-                appearance::current().colors().line,
+                c.line,
             );
         }
-        Ok(())
-    });
-}
-
-unsafe fn draw_collapsed_mic(mem: HDC, cx: i32, cy: i32, sz: i32, on: bool, ink: u32) {
-    let ibox = RECT {
-        left: cx - sz / 2,
-        top: cy - sz / 2,
-        right: cx + (sz + 1) / 2,
-        bottom: cy + (sz + 1) / 2,
-    };
-    let _ = draw_icon(
-        mem,
-        ibox,
-        HudIcon::Mic { on },
-        ink,
-        appearance::current().colors().panel,
-    );
-}
-
-unsafe fn paint_collapsed_pill(h: HWND, dc: HDC, rc: RECT, s: &Hud) {
-    let _ = neuro_mini_ui::paint_batch::control(dc, rc, |mem| {
-        let paused = s.flags.pause.load(Ordering::Acquire);
-        let border = if paused {
-            appearance::paused()
-        } else {
-            appearance::current().colors().accent
-        };
-        aa::fill(mem, rc, border);
-        aa::fill(mem, aa::inset(rc, 1), appearance::current().colors().panel);
-        let ms = s.flags.elapsed.load(Ordering::Acquire);
-        let time_str = format!("{:02}:{:02}", ms / 60_000, (ms / 1000) % 60);
-        let has_mic = s.flags.effective_audio_sources().microphone;
-        let mic_on = has_mic && !s.flags.live_mix.is_mic_muted();
-        let mic_ink = if mic_on {
-            appearance::current().colors().accent
-        } else {
-            appearance::current().colors().muted
-        };
-        let vertical = (rc.bottom - rc.top) > modal_shell::px(h, 30);
-        let old = s.ui.theme.select_mono(mem, h);
-        if vertical && has_mic {
-            let mid = (rc.top + rc.bottom) / 2 + modal_shell::px(h, 2);
-            let pad = modal_shell::px(h, 7);
-            let d = draw_rec_dot(h, mem, pad, (rc.top + mid) / 2, ms, paused);
-            let trc = RECT {
-                left: pad + d + modal_shell::px(h, 4),
-                right: rc.right - modal_shell::px(h, 4),
-                bottom: mid,
-                ..rc
-            };
-            draw_label(
-                mem,
-                trc,
-                &time_str,
-                appearance::current().colors().text,
-                DT_LEFT,
-            );
-            draw_collapsed_mic(
-                mem,
-                (rc.left + rc.right) / 2,
-                (mid + rc.bottom) / 2,
-                modal_shell::px(h, 15),
-                mic_on,
-                mic_ink,
-            );
-        } else {
-            let (pad, cy) = (modal_shell::px(h, 8), (rc.top + rc.bottom) / 2);
-            let d = draw_rec_dot(h, mem, pad, cy, ms, paused);
-            let r_pad = modal_shell::px(h, if has_mic { 22 } else { 6 });
-            let trc = RECT {
-                left: pad + d + modal_shell::px(h, 5),
-                right: (rc.right - r_pad).max(pad + d + 8),
-                ..rc
-            };
-            draw_label(
-                mem,
-                trc,
-                &time_str,
-                appearance::current().colors().text,
-                DT_LEFT,
-            );
-            if has_mic {
-                let sz = modal_shell::px(h, 16);
-                draw_collapsed_mic(mem, rc.right - pad - sz / 2, cy, sz, mic_on, mic_ink);
-            }
-        }
-        let _ = SelectObject(mem, old);
         Ok(())
     });
 }
 
 pub(super) unsafe fn draw_item(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) -> bool {
-    let (id, active_rec) = (item.CtlID as i32, s.job.borrow().is_some());
+    let id = item.CtlID as i32;
+    let phase = s.phase();
     let sources = s.flags.effective_audio_sources();
-    let direct = s.flags.direct_mp4.load(Ordering::Acquire);
-    match id {
-        ID_GRIP => draw_grip(h, item),
-        ID_ACTIVE_READOUT => draw_active_readout(h, s, item),
-        ID_MODE_TRIM => draw_icon_btn(h, item, HudIcon::Trim, !direct),
-        ID_MODE_DIRECT => draw_icon_btn(h, item, HudIcon::DirectMp4, direct),
-        ID_AUTO_ZOOM => draw_icon_btn(
-            h,
-            item,
-            HudIcon::AutoZoom,
-            s.flags.auto_zoom_enabled.load(Ordering::Acquire) && !direct,
-        ),
-        ID_FPS_15 => draw_fps_chip(h, s, item, s.fps.get() == 15),
-        ID_FPS_30 => draw_fps_chip(h, s, item, s.fps.get() == 30),
-        ID_FPS_60 => draw_fps_chip(h, s, item, s.fps.get() == 60),
-        ID_FULLSCREEN => draw_icon_btn(h, item, HudIcon::Fullscreen, false),
+    let (icon, on) = match id {
+        ID_DIM_READOUT | ID_ACTIVE_READOUT => {
+            readout(h, s, item, id == ID_DIM_READOUT);
+            return true;
+        }
         ID_FOLLOW_CURSOR => {
             let enabled = s.flags.follow_enabled.load(Ordering::Acquire);
             let locked = enabled && s.flags.follow_locked.load(Ordering::Acquire);
-            draw_icon_btn(h, item, HudIcon::FollowCursor { locked }, enabled);
+            (HudIcon::FollowCursor { locked }, enabled)
         }
-        ID_AUDIO_SYS => draw_icon_btn(
-            h,
-            item,
+        ID_AUDIO_SYS => (
             HudIcon::Speaker {
                 on: sources.loopback,
             },
             sources.loopback,
         ),
         ID_AUDIO_MIC => {
-            let muted = s.flags.live_mix.is_mic_muted();
-            draw_mic_btn(h, s, item, sources.microphone, muted);
+            let on = sources.microphone && !s.flags.live_mix.is_mic_muted();
+            (HudIcon::Mic { on }, on)
         }
         ID_WEBCAM_PIP => {
             let on = s.flags.webcam_frame.is_active();
-            draw_icon_btn(h, item, HudIcon::Webcam { on }, on);
+            (HudIcon::Webcam { on }, on)
         }
-        ID_BURNIN_RIPPLE => draw_icon_btn(
-            h,
-            item,
+        ID_BURNIN_RIPPLE => (
             HudIcon::Ripple,
             s.flags.burnin.ripples_enabled.load(Ordering::Acquire),
         ),
-        ID_BURNIN_KEYS => draw_icon_btn(
-            h,
-            item,
+        ID_BURNIN_KEYS => (
             HudIcon::Keycap,
             s.flags.burnin.keycast_enabled.load(Ordering::Acquire),
         ),
-        ID_DELAY_3S => draw_icon_btn(h, item, HudIcon::Timer3s, s.ui.countdown_enabled.get()),
-        ID_REC_BOARD => draw_icon_btn(
-            h,
-            item,
+        ID_REC_BOARD => (
             HudIcon::BoardPen,
             s.ui.board_session
                 .borrow()
                 .as_ref()
                 .is_some_and(|b| !b.is_closed()),
         ),
-        12 if !active_rec => draw_record_cta(h, s, item, s.ui.countdown_overlay.borrow().is_some()),
-        12 => {
-            let paused = s.flags.pause.load(Ordering::Acquire);
-            let icon = if paused {
-                HudIcon::Play
-            } else {
-                HudIcon::Pause
-            };
-            draw_icon_btn(h, item, icon, paused);
-        }
-        13 => draw_stop_cta(h, s, item),
-        2 => draw_close_btn(h, item, active_rec),
+        ID_MORE => (HudIcon::More, false),
+        12 => (
+            match phase {
+                Phase::Ready => HudIcon::Record,
+                Phase::Countdown => HudIcon::Close,
+                Phase::Recording => HudIcon::Pause,
+                Phase::Paused => HudIcon::Play,
+            },
+            false,
+        ),
+        13 => (HudIcon::Stop, false),
+        2 => (HudIcon::Close, false),
         _ => return false,
-    }
+    };
+    hud_buttons::icon_button(h, s, item, icon, on || s.ui.popup.matches(id));
     true
 }
 
-unsafe fn draw_active_readout(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT) {
+pub(super) fn dimensions(s: &Hud) -> String {
+    let r = s.active_rect();
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if s.fullscreen() {
+        format!("{} {w}×{h}", ui_text::text("record-hud-full-short"))
+    } else {
+        format!("{w} × {h}")
+    }
+}
+
+pub(super) fn summary(s: &Hud) -> String {
+    match s.phase() {
+        Phase::Ready => {
+            let key = if s.flags.direct_mp4.load(Ordering::Acquire) {
+                "record-mode-direct-short"
+            } else {
+                "record-mode-trim-short"
+            };
+            format!("{} · {}", ui_text::text(key), s.fps.get())
+        }
+        Phase::Countdown => format!(
+            "{:02}s",
+            s.ui.countdown_overlay
+                .borrow()
+                .as_ref()
+                .map_or(0, countdown::CountdownOverlay::seconds_left)
+        ),
+        phase => {
+            let ms = s.flags.elapsed.load(Ordering::Acquire);
+            let time = format!("{:02}:{:02}", ms / 60_000, ms / 1000 % 60);
+            if phase == Phase::Paused {
+                return time;
+            }
+            let mb = s.flags.staged.load(Ordering::Relaxed) as f64 / (1024.0 * 1024.0);
+            if mb >= 100.0 {
+                format!("{time} · {mb:.0}M")
+            } else {
+                format!("{time} · {mb:.1}M")
+            }
+        }
+    }
+}
+
+unsafe fn readout(h: HWND, s: &Hud, item: &DRAWITEMSTRUCT, dimensions_slot: bool) {
     let _ = neuro_mini_ui::paint_batch::control(item.hDC, item.rcItem, |dc| {
-        aa::fill(dc, item.rcItem, appearance::current().colors().panel);
-        let rc = item.rcItem;
-        let ms = s.flags.elapsed.load(Ordering::Acquire);
-        let d = draw_rec_dot(
-            h,
-            dc,
-            rc.left + 2,
-            (rc.top + rc.bottom) / 2,
-            ms,
-            s.flags.pause.load(Ordering::Acquire),
-        );
-        let mb = (s.flags.staged.load(Ordering::Relaxed) as f64) / (1024.0 * 1024.0);
-        let label = format!("{:02}:{:02} · {mb:.1} MB", ms / 60_000, (ms / 1000) % 60);
-        let old = s.ui.theme.select_mono(dc, h);
-        draw_label(
-            dc,
-            RECT {
-                left: rc.left + d + modal_shell::px(h, 6),
-                ..rc
-            },
-            &label,
-            appearance::current().colors().text,
-            DT_LEFT,
-        );
+        let t = appearance::current();
+        let c = t.colors();
+        let px = |d| modal_shell::px(h, d);
+        let phase = s.phase();
+        let interactive =
+            appearance::interaction(item) != Interaction::Disabled && phase == Phase::Ready;
+        let highlight = interactive
+            && (s.ui.popup.matches(item.CtlID as i32)
+                || matches!(
+                    appearance::interaction(item),
+                    Interaction::Hover | Interaction::Pressed
+                ));
+        let face = aa::inset(item.rcItem, px(1));
+        let mut rc = aa::inset(face, px(3));
+        let cy = (rc.top + rc.bottom) / 2;
+        let edge = if highlight {
+            c.accent
+        } else if phase == Phase::Paused && !dimensions_slot {
+            appearance::paused()
+        } else {
+            c.line
+        };
+        aa::fill(dc, item.rcItem, c.panel);
+        aa::rounded(dc, face, px(5), c.low, edge);
+        if interactive {
+            arrow(dc, rc.right - px(5), cy, px(3), c.muted);
+            rc.right -= px(11);
+        }
+        let mut fg = c.text;
+        let text = if dimensions_slot {
+            if !interactive {
+                fg = c.muted;
+            }
+            dimensions(s)
+        } else {
+            match phase {
+                Phase::Countdown => fg = Feedback::Danger.ink(t),
+                Phase::Recording => {
+                    let pulse = s.flags.elapsed.load(Ordering::Acquire) / 500 % 2 == 0;
+                    let dot = if pulse {
+                        Feedback::Danger.mark()
+                    } else {
+                        aa::mix(c.panel, Feedback::Danger.ink(t), 3, 5)
+                    };
+                    let r = px(3);
+                    aa::rounded(
+                        dc,
+                        RECT {
+                            left: rc.left + px(1),
+                            right: rc.left + px(1) + 2 * r,
+                            top: cy - r,
+                            bottom: cy + r,
+                        },
+                        r,
+                        dot,
+                        dot,
+                    );
+                    rc.left += px(9);
+                }
+                Phase::Paused => {
+                    fg = appearance::paused();
+                    let icon = RECT {
+                        left: rc.left + px(15),
+                        right: rc.left + px(29),
+                        top: cy - px(7),
+                        bottom: cy + px(7),
+                    };
+                    draw_icon(dc, icon, HudIcon::Pause, fg, c.low);
+                    rc.left += px(17);
+                }
+                _ => {}
+            }
+            summary(s)
+        };
+        let old = if dimensions_slot && s.fullscreen() {
+            s.ui.theme.select_compact(dc, h)
+        } else if phase.live() {
+            s.ui.theme.select_mono(dc, h)
+        } else {
+            s.ui.theme.select_bold(dc, h)
+        };
+        let wide: Vec<_> = text.encode_utf16().collect();
+        let mut extent = SIZE::default();
+        let _ = GetTextExtentPoint32W(dc, &wide, &mut extent);
+        if extent.cx > rc.right - rc.left {
+            s.ui.theme.select_compact(dc, h);
+        }
+        label(dc, rc, &text, fg, DT_CENTER);
         let _ = SelectObject(dc, old);
         Ok(())
     });

@@ -1,4 +1,4 @@
-//! Borderless dark-glass dialog template for the streamlined Export & Collapsible Beautify modal.
+//! Export dialog creation order doubles as native Tab order; placement is in `layout`.
 use super::{beautify, layout::*};
 use crate::desktop::modal_shell;
 use crate::ui_text::text as tr;
@@ -121,6 +121,20 @@ fn items_spec(long: bool, footer_y: u16) -> Vec<(u16, u16, u32, u16, u16, u16, u
             ACTION_H as u16,
             tr("beautify-remember-default"),
         ),
+    ]);
+    for i in 0..6 {
+        out.push((
+            (beautify::PRESET_BASE + i) as u16,
+            0x80,
+            btn,
+            0,
+            0,
+            0,
+            0,
+            "",
+        ));
+    }
+    out.extend([
         ((beautify::BG_BASE) as u16, 0x80, btn, 16, 123, 19, 15, ""),
         (
             (beautify::BG_BASE + 1) as u16,
@@ -306,66 +320,15 @@ fn items_spec(long: bool, footer_y: u16) -> Vec<(u16, u16, u32, u16, u16, u16, u
             13,
             tr("beautify-header-windows"),
         ),
-        (beautify::PRESET_BASE as u16, 0x80, btn, 17, 215, 45, 13, ""),
-        (
-            (beautify::PRESET_BASE + 1) as u16,
-            0x80,
-            btn,
-            64,
-            215,
-            45,
-            13,
-            "",
-        ),
-        (
-            (beautify::PRESET_BASE + 2) as u16,
-            0x80,
-            btn,
-            111,
-            215,
-            45,
-            13,
-            "",
-        ),
-        (
-            (beautify::PRESET_BASE + 3) as u16,
-            0x80,
-            btn,
-            158,
-            215,
-            45,
-            13,
-            "",
-        ),
-        (
-            (beautify::PRESET_BASE + 4) as u16,
-            0x80,
-            btn,
-            0,
-            0,
-            0,
-            0,
-            "",
-        ),
-        (
-            (beautify::PRESET_BASE + 5) as u16,
-            0x80,
-            btn,
-            0,
-            0,
-            0,
-            0,
-            "",
-        ),
         (
             beautify::AUTO_BALANCE as u16,
             0x80,
             btn,
-            16,
-            231,
-            130,
+            148,
+            199,
+            56,
             14,
-            tr("beautify-auto-balance"),
+            tr("beautify-auto-balance-short"),
         ),
         // Card 3: Dual Watermark row
         (
@@ -424,7 +387,6 @@ fn items_spec(long: bool, footer_y: u16) -> Vec<(u16, u16, u32, u16, u16, u16, u
             tr("export-browse-folder"),
         ),
     ]);
-    out.extend(preview_items::items(footer_y, preview_h));
     if long {
         out.push((
             SPLIT_LABEL_ID as u16,
@@ -447,9 +409,10 @@ fn items_spec(long: bool, footer_y: u16) -> Vec<(u16, u16, u32, u16, u16, u16, u
             "",
         ));
     }
-    out.shrink_to_fit();
+    out.extend(preview_items::items(footer_y, preview_h));
     out
 }
 
 #[path = "export_panel_preview_items.rs"]
 mod preview_items;
+pub(super) use preview_items::install_checkbox;

@@ -181,6 +181,84 @@ fn alt_e_alone_commits_every_drag_frame_then_follows_normal_moves_and_hide() {
 }
 
 #[test]
+fn alt_e_toggle_commits_only_on_matching_release_and_drag_out_cancels() {
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = Apartment::new().unwrap();
+        let doc = fixture();
+        let session = &doc.state.pin_ai_spatial;
+        let ai = session.borrow().panel.as_ref().unwrap().hwnd();
+        let dpi = GetDpiForWindow(ai).max(96);
+        let pos = |x: i32| {
+            let px = |n: i32| (n * dpi as i32 + 48) / 96;
+            LPARAM(((px(19) << 16) | px(x)) as isize)
+        };
+        let enabled = || session.borrow().polish_enabled;
+        let before = enabled();
+        for cancel in [true, false] {
+            SendMessageW(ai, WM_LBUTTONDOWN, None, Some(pos(76)));
+            assert_eq!(enabled(), before, "press must not change the task policy");
+            if cancel {
+                SendMessageW(ai, WM_MOUSEMOVE, None, Some(pos(48)));
+                SendMessageW(ai, WM_MOUSEMOVE, None, Some(pos(76)));
+            }
+            SendMessageW(ai, WM_LBUTTONUP, None, Some(pos(76)));
+            assert_eq!(enabled(), if cancel { before } else { !before });
+        }
+        SendMessageW(ai, WM_LBUTTONUP, None, Some(pos(76)));
+        assert_eq!(enabled(), !before, "a second release cannot click again");
+    });
+}
+
+#[test]
+fn composer_multiline_placeholder_paints_without_entering_the_draft() {
+    use crate::software_dib::Bitmap;
+    use neuro_mini_ui::theme::Preference;
+    use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+
+    workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apt = Apartment::new().unwrap();
+        let doc = fixture();
+        let host = doc.window.0;
+        let popup = pin_ai_spatial::composer::ComposerPopup::new(host).unwrap();
+        popup
+            .open_at(host, POINT { x: 100, y: 100 }, "", PresetFlow::None, vec![])
+            .unwrap();
+        let edit = FindWindowExW(Some(popup.hwnd()), None, w!("EDIT"), None).unwrap();
+        let mut rc = RECT::default();
+        GetClientRect(edit, &mut rc).unwrap();
+        let dib = Bitmap::new(D2D_SIZE_U {
+            width: rc.right as u32,
+            height: rc.bottom as u32,
+        })
+        .unwrap();
+        for mode in [Preference::Light, Preference::Dark] {
+            crate::desktop::chrome_skin::test_mode(mode);
+            let paint = || {
+                SendMessageW(
+                    edit,
+                    WM_PRINTCLIENT,
+                    Some(WPARAM(dib.dc().0 as usize)),
+                    Some(LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize)),
+                );
+                GdiFlush().ok().unwrap();
+                dib.pixels()
+            };
+            let empty = paint();
+            SendMessageW(edit, WM_IME_STARTCOMPOSITION, None, None);
+            let composing = paint();
+            SendMessageW(edit, WM_IME_ENDCOMPOSITION, None, None);
+            let changed = empty
+                .iter()
+                .zip(&composing)
+                .filter(|(a, b)| a[..3] != b[..3])
+                .count();
+            assert!(changed > 24, "{mode:?}: placeholder must hide during IME");
+            assert!(popup.read_text().is_empty());
+        }
+    });
+}
+
+#[test]
 fn alt_e_and_ctrl_e_commit_the_same_frame_flush_on_opposite_edges() {
     workspace_window_fixture::with_private_input_desktop(|| unsafe { drag(true) });
 }
@@ -236,6 +314,7 @@ fn moving_an_inline_draft_preserves_focus_font_and_cached_region() {
                 preset: PresetFlow::None,
                 references: vec![],
                 status: TaskStatus::Editing,
+                failure: None,
             });
             s.editing_task_id = Some(1);
             s.panel.clone().unwrap()

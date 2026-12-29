@@ -6,6 +6,41 @@ fn source() -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({"documentRevision":7,"stickers":[],"links":[],"recycleBin":entries,"referenceLibrary":entries})).unwrap()
 }
 #[test]
+fn batch_removal_is_atomic_and_never_crosses_libraries() {
+    let original = source();
+    let stop = AtomicBool::new(false);
+    for (kind, other) in [
+        (Kind::RecycleBin, Kind::ReferenceLibrary),
+        (Kind::ReferenceLibrary, Kind::RecycleBin),
+    ] {
+        for invalid in [
+            &[][..],
+            &["entry-1", "entry-1"],
+            &["entry-1", "missing"],
+            &["entry-1", ""],
+        ] {
+            assert!(
+                prepare_many(&original, kind, invalid, &stop).is_err(),
+                "{kind:?}: {invalid:?}"
+            );
+        }
+        let ids = ["entry-2", "entry-0"];
+        assert!(prepare_many(&original, kind, &ids, &AtomicBool::new(true)).is_err());
+        let candidate = prepare_many(&original, kind, &ids, &stop).unwrap();
+        assert_eq!((candidate.expected_revision, candidate.revision), (7, 7));
+        let selected = super::super::decode(&candidate.bytes, kind).unwrap();
+        assert_eq!(selected.entries().len(), 1);
+        assert_eq!(selected.entries()[0].entry_id, "entry-1");
+        assert_eq!(
+            super::super::decode(&candidate.bytes, other)
+                .unwrap()
+                .entries()
+                .len(),
+            3
+        );
+    }
+}
+#[test]
 fn removes_exact_identity_in_selected_library_without_advancing_revision() {
     for kind in [Kind::RecycleBin, Kind::ReferenceLibrary] {
         let original = source();

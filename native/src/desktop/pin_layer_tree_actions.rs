@@ -1,5 +1,5 @@
 //! SceneTree action dispatch: bridges immediate Editor subtree/selection actions and worker-composed raster layer actions.
-use super::State;
+use super::{pin_layer_tree_paint::layout::Action, State};
 use crate::{
     editor::{
         scene_tree::{DropZone, FlatSceneRow, SceneNodeId, SceneRowKind},
@@ -49,7 +49,7 @@ pub(super) fn capture_tree(state: &State) -> Vec<FlatSceneRow> {
     };
     let mut rows = c
         .editor
-        .flatten_scene_rows(tr("pin-scene-root"), tr("pin-layer-base"));
+        .flatten_scene_rows(tr("pin-layer-tree-root"), tr("pin-layer-base"));
     for row in &mut rows {
         match row.id {
             SceneNodeId::Root => row.link_color = state.source_link_color.get(),
@@ -333,23 +333,85 @@ pub(in crate::desktop) struct ContextMenuAvailability {
     pub can_unlink: bool,
 }
 pub(in crate::desktop) fn menu_availability(state: &State) -> ContextMenuAvailability {
+    capabilities(state).0
+}
+
+fn capabilities(state: &State) -> (ContextMenuAvailability, Option<u64>) {
     if !super::pin_egress_shortcuts::eligible(state) {
         return Default::default();
     }
     let can_unlink = has_any_source_links(state);
     let mut c = state.canvas.borrow_mut();
     let nodes = c.editor.selected_scene_nodes();
-    let clean_scene = c.editor.scene_stack(tr("pin-layer-base")).is_ok()
-        && super::translation_layer::visible(&c, None).is_none();
+    let stack = c.editor.scene_stack(tr("pin-layer-base")).ok();
+    let clean_scene = stack.is_some() && super::translation_layer::visible(&c, None).is_none();
+    // A locked original is the default and is a valid insertion point for an
+    // independent transparent layer. A locked document isn't editable.
+    let insert_above = stack
+        .filter(|s| {
+            clean_scene
+                && s.layers.len() < otter_runtime::pin_layers::MAX_LAYERS
+                && !c.editor.node_own_locked(&SceneNodeId::Root)
+        })
+        .map(|s| s.selected);
     let can_extract = clean_scene && c.editor.can_extract_scene(&nodes);
-    ContextMenuAvailability {
-        can_copy_to_pin: clean_scene && !nodes.is_empty(),
-        can_detach_to_pin: can_extract,
-        can_merge_layers: clean_scene && c.editor.can_merge_scene(&nodes, tr("pin-layer-base")),
-        can_merge_all: clean_scene && c.editor.can_merge_all_scene(tr("pin-layer-base")),
-        can_delete_layers: can_extract,
-        can_unlink,
+    (
+        ContextMenuAvailability {
+            can_copy_to_pin: clean_scene && !nodes.is_empty(),
+            can_detach_to_pin: can_extract,
+            can_merge_layers: clean_scene && c.editor.can_merge_scene(&nodes, tr("pin-layer-base")),
+            can_merge_all: clean_scene && c.editor.can_merge_all_scene(tr("pin-layer-base")),
+            can_delete_layers: can_extract,
+            can_unlink,
+        },
+        insert_above,
+    )
+}
+
+pub(super) fn footer_enabled(state: &State) -> [bool; 3] {
+    let (menu, insertion) = capabilities(state);
+    [
+        insertion.is_some(),
+        menu.can_merge_layers,
+        menu.can_delete_layers,
+    ]
+}
+
+fn accepts_command(state: &State) -> bool {
+    state
+        .pin_settings
+        .try_borrow()
+        .is_ok_and(|s| s.is_layers_open() && s.pending_layer_cmd.is_none())
+}
+
+pub(super) unsafe fn activate(owner: HWND, state: &State, action: Action) {
+    if !accepts_command(state) {
+        return;
     }
+    // Never trust the last painted availability after a drag, lock or undo.
+    let (menu, insertion) = capabilities(state);
+    match action {
+        Action::New => {
+            if let Some(id) = insertion {
+                enqueue_layer_edit(owner, state, id, LayerEdit::Blank);
+            }
+        }
+        Action::Merge if menu.can_merge_layers => enqueue_merge_selected(owner, state),
+        Action::Delete if menu.can_delete_layers => enqueue_delete_selected(owner, state),
+        _ => {}
+    }
+}
+
+pub(super) fn can_rename(state: &State, id: u64) -> bool {
+    if !accepts_command(state) || !super::pin_egress_shortcuts::eligible(state) {
+        return false;
+    }
+    let c = state.canvas.borrow();
+    let node = SceneNodeId::Layer(id);
+    c.editor.active_scene_node() == node
+        && !c.editor.node_effective_locked(&node)
+        && c.editor.scene_stack(tr("pin-layer-base")).is_ok()
+        && super::translation_layer::visible(&c, None).is_none()
 }
 
 fn localized_tool_name(tool: Tool) -> Option<&'static str> {

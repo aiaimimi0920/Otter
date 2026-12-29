@@ -2,8 +2,8 @@
 use super::{
     preferences_ai_vision,
     preferences_geometry::compute_layout,
+    preferences_layout::StorageStats,
     preferences_layout::{Draft, GeneralDraft, Hit, InteractionsDraft, Page, PrefsState},
-    preferences_layout::{StorageClears, StorageStats},
     preferences_vault,
     preferences_window::create_window,
 };
@@ -28,7 +28,6 @@ fn sample_draft() -> Draft {
         shortcuts: shortcut_policy::Policy::default(),
         runtime_prefs: LocalRuntimePrefs::default(),
         storage_stats: StorageStats::default(),
-        storage_clears: StorageClears::default(),
         restart_for_update: None,
     }
 }
@@ -42,6 +41,8 @@ fn naming_vault_rows_and_general_ai_vision_row_fit_and_toggle_cleanly() {
         bottom: 580,
     };
     let mut state = PrefsState::new(Page::Naming, sample_draft());
+    state.scroll = compute_layout(&state, client, 96).scroll_thumb.unwrap().2;
+    assert!(state.scroll > 0);
     let nlay = compute_layout(&state, client, 96);
     assert_eq!(nlay.rows.len(), 9);
     for hit in [
@@ -52,7 +53,11 @@ fn naming_vault_rows_and_general_ai_vision_row_fit_and_toggle_cleanly() {
         Hit::VaultFmtWebp,
     ] {
         let rc = nlay.rect_of(hit).expect("missing vault hit");
-        assert!(rc.right <= client.right && rc.bottom <= client.bottom);
+        assert!(rc.right <= nlay.sheet.right && rc.bottom <= nlay.sheet.bottom);
+        assert_eq!(
+            nlay.hit_test((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2),
+            Some(hit)
+        );
     }
     assert_eq!(
         preferences_vault::handle_hit(&mut state, Hit::VaultPresetMarkdown),
@@ -77,16 +82,25 @@ fn naming_vault_rows_and_general_ai_vision_row_fit_and_toggle_cleanly() {
     );
 
     state.page = Page::General;
-    state.scroll = 320;
+    state.scroll = 0;
     let glay = compute_layout(&state, client, 96);
-    assert_eq!(glay.rows.len(), 15);
+    assert_eq!(glay.rows.len(), 8);
+    assert!(glay.scroll_thumb.is_none());
     for hit in [
         Hit::AiEdgeOriginal,
         Hit::AiEdgeOptimal1568,
         Hit::AiEdgeCompact1092,
         Hit::AiTrimMarginsToggle,
     ] {
-        assert!(glay.rect_of(hit).is_some(), "missing {hit:?}");
+        let rc = glay.rect_of(hit).expect("missing AI control");
+        assert!(
+            rc.top >= glay.sheet.top && rc.bottom <= glay.sheet.bottom,
+            "{hit:?}"
+        );
+        assert_eq!(
+            glay.hit_test((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2),
+            Some(hit)
+        );
     }
     assert_eq!(
         state.draft.runtime_prefs.ai_vision.max_long_edge,

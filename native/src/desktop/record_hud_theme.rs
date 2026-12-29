@@ -4,9 +4,10 @@ use crate::desktop::modal_shell::{self, aa};
 use std::cell::{Cell, RefCell};
 use windows::Win32::UI::{
     Controls::{
-        InitCommonControlsEx, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, TOOLTIPS_CLASSW,
-        TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH, TTM_SETTIPBKCOLOR,
-        TTM_SETTIPTEXTCOLOR, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
+        InitCommonControlsEx, SetWindowTheme, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX,
+        TOOLTIPS_CLASSW, TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_NEWTOOLRECTW,
+        TTM_SETMAXTIPWIDTH, TTM_SETTIPBKCOLOR, TTM_SETTIPTEXTCOLOR, TTM_UPDATETIPTEXTW,
+        TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
     },
     HiDpi::GetDpiForWindow,
 };
@@ -19,6 +20,8 @@ pub(super) struct FontPool {
     regular: Cell<HFONT>,
     bold: Cell<HFONT>,
     mono: Cell<HFONT>,
+    compact: Cell<HFONT>,
+    badge: Cell<HFONT>,
     tooltip: Cell<HWND>,
     tooltip_theme: Cell<Option<Graphite>>,
     tips: RefCell<Vec<(HWND, HSTRING)>>,
@@ -63,6 +66,10 @@ unsafe fn tool_info(owner: HWND, child: HWND, text: &HSTRING) -> TTTOOLINFOW {
 }
 
 impl FontPool {
+    pub(super) fn tooltip(&self) -> HWND {
+        self.tooltip.get()
+    }
+
     pub(super) unsafe fn sync_tooltip(&self) {
         let tip = self.tooltip.get();
         let t = appearance::current();
@@ -90,7 +97,19 @@ impl FontPool {
         self.regular
             .set(make_font(dpi, 12, 400, "Microsoft YaHei UI"));
         self.bold.set(make_font(dpi, 12, 600, "Microsoft YaHei UI"));
-        self.mono.set(make_font(dpi, 12, 600, "Consolas"));
+        self.mono.set(make_font(dpi, 11, 600, "Consolas"));
+        self.compact
+            .set(make_font(dpi, 10, 500, "Microsoft YaHei UI"));
+        self.badge.set(make_font(dpi, 9, 700, "Segoe UI"));
+        let tip = self.tooltip.get();
+        if !tip.is_invalid() {
+            SendMessageW(
+                tip,
+                TTM_SETMAXTIPWIDTH,
+                None,
+                Some(LPARAM(modal_shell::px(hwnd, 360) as isize)),
+            );
+        }
     }
 
     pub(super) unsafe fn bind_tooltips(&self, owner: HWND, pairs: &[(i32, &str)]) {
@@ -128,7 +147,14 @@ impl FontPool {
                     let _ = DestroyWindow(tip);
                     return;
                 }
-                SendMessageW(tip, TTM_SETMAXTIPWIDTH, None, Some(LPARAM(360)));
+                // ComCtl32 v6 otherwise ignores TTM_SETTIP(BK|TEXT)COLOR.
+                let _ = SetWindowTheme(tip, w!(""), w!(""));
+                SendMessageW(
+                    tip,
+                    TTM_SETMAXTIPWIDTH,
+                    None,
+                    Some(LPARAM(modal_shell::px(owner, 360) as isize)),
+                );
                 self.tooltip.set(tip);
                 self.sync_tooltip();
             }
@@ -143,6 +169,7 @@ impl FontPool {
                 continue;
             };
             let hs = HSTRING::from(label);
+            let update = store.iter().any(|(h, _)| *h == child);
             if let Some(slot) = store.iter_mut().find(|(h, _)| *h == child) {
                 slot.1 = hs;
                 let info = tool_info(owner, child, &slot.1);
@@ -162,6 +189,39 @@ impl FontPool {
                     None,
                     Some(LPARAM((&info as *const TTTOOLINFOW) as isize)),
                 );
+            }
+            // Disabled buttons do not receive mouse messages. Register the same
+            // rectangle on their parent for those slots, including after DPI changes.
+            if let Some((_, held)) = store.iter().find(|(h, _)| *h == child) {
+                let mut info = tool_info(owner, child, held);
+                info.uFlags = TTF_SUBCLASS;
+                info.uId = id as usize;
+                if GetWindowRect(child, &mut info.rect).is_ok() {
+                    let mut corners = [
+                        POINT {
+                            x: info.rect.left,
+                            y: info.rect.top,
+                        },
+                        POINT {
+                            x: info.rect.right,
+                            y: info.rect.bottom,
+                        },
+                    ];
+                    MapWindowPoints(None, Some(owner), &mut corners);
+                    info.rect = RECT {
+                        left: corners[0].x,
+                        top: corners[0].y,
+                        right: corners[1].x,
+                        bottom: corners[1].y,
+                    };
+                    let data = Some(LPARAM((&info as *const TTTOOLINFOW) as isize));
+                    if update {
+                        SendMessageW(tip, TTM_NEWTOOLRECTW, None, data);
+                        SendMessageW(tip, TTM_UPDATETIPTEXTW, None, data);
+                    } else {
+                        SendMessageW(tip, TTM_ADDTOOLW, None, data);
+                    }
+                }
             }
         }
     }
@@ -189,9 +249,23 @@ impl FontPool {
         self.select(dc, hwnd, &self.mono)
     }
 
+    pub(super) unsafe fn select_compact(&self, dc: HDC, hwnd: HWND) -> HGDIOBJ {
+        self.select(dc, hwnd, &self.compact)
+    }
+
+    pub(super) unsafe fn select_badge(&self, dc: HDC, hwnd: HWND) -> HGDIOBJ {
+        self.select(dc, hwnd, &self.badge)
+    }
+
     unsafe fn clear_fonts(&self) {
         self.dpi.set(0);
-        for cell in [&self.regular, &self.bold, &self.mono] {
+        for cell in [
+            &self.regular,
+            &self.bold,
+            &self.mono,
+            &self.compact,
+            &self.badge,
+        ] {
             let hf = cell.replace(HFONT::default());
             if !hf.is_invalid() {
                 let _ = DeleteObject(HGDIOBJ(hf.0));
@@ -263,11 +337,6 @@ impl Drop for FontPool {
             self.clear();
         }
     }
-}
-
-pub(super) unsafe fn apply_strip_region(hwnd: HWND, w: i32, h: i32) {
-    let _ = (w, h);
-    modal_shell::apply_dark_frame(hwnd);
 }
 
 pub(super) unsafe fn draw_vu_bars(

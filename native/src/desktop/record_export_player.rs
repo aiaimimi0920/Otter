@@ -6,7 +6,6 @@ mod export_timeline;
 pub(super) use export_timeline::{paint_timeline, preview_tag, set_scrub_ms};
 
 use super::*;
-use otter_core::record_timecode::format_timecode;
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
     Shell::DefSubclassProc,
@@ -68,7 +67,7 @@ pub(super) unsafe fn toggle_play(h: HWND, s: &State) {
 }
 
 pub(in crate::desktop::record_entry) unsafe fn on_play_tick(h: HWND, s: &State) {
-    if !s.playing.get() || s.seeking.get() {
+    if !s.playing.get() || s.seeking.get().is_some() {
         return;
     }
     let Some([a, b]) = range(h, s) else {
@@ -93,7 +92,6 @@ pub(in crate::desktop::record_entry) unsafe fn on_play_tick(h: HWND, s: &State) 
 pub(super) unsafe fn invalidate_player_views(h: HWND) {
     for id in [
         30,
-        i32::from(layout::ID_SEEK),
         i32::from(TIMELINE_ID),
         i32::from(zoom_ui::ID_ZOOM_TRACK),
     ] {
@@ -115,6 +113,9 @@ pub(super) unsafe extern "system" fn timeline_proc(
     let Ok(dialog) = GetParent(bar) else {
         return DefSubclassProc(bar, msg, wp, lp);
     };
+    if seek::message(bar, dialog, s, msg, lp) {
+        return LRESULT(0);
+    }
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
@@ -130,25 +131,15 @@ pub(super) unsafe extern "system" fn timeline_proc(
             paint_timeline(bar, HDC(wp.0 as _), dialog, s);
             LRESULT(0)
         }
-        WM_LBUTTONDOWN => {
-            if !GetCapture().is_invalid() {
-                return LRESULT(0);
-            }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             stop_play(dialog, s);
             let x = lp.0 as i16 as i32;
-            let drag = segments_ui::begin_timeline_drag(bar, dialog, s, x);
-            s.drag_end.set(Some(drag));
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(bar));
             SetCapture(bar);
-            if GetCapture() == bar && s.drag_end.get().is_some() {
-                match drag {
-                    segments_ui::TimelineDrag::Trim(end) => set_scrub_ms(bar, dialog, s, x, end),
-                    segments_ui::TimelineDrag::NewSeg(..) => {
-                        let _ = InvalidateRect(Some(bar), None, false);
-                    }
-                    _ => update(dialog, s),
-                }
-            } else {
-                s.drag_end.set(None);
+            if GetCapture() == bar {
+                let drag = segments_ui::begin_timeline_drag(bar, dialog, s, x);
+                s.drag_end.set(Some(drag));
+                update(dialog, s);
             }
             LRESULT(0)
         }
@@ -185,6 +176,7 @@ pub(super) unsafe extern "system" fn timeline_proc(
             LRESULT(0)
         }
         WM_NCDESTROY => {
+            s.drag_end.set(None);
             let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(bar, Some(timeline_proc), id);
             DefSubclassProc(bar, msg, wp, lp)
         }

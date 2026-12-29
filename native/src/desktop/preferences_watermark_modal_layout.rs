@@ -1,5 +1,5 @@
-//! Single-sheet Loom-obsidian layout geometry and hit targets for `Otter.PrefsWatermarkModal`
-//! (`620 × 524` DIP, matching `Otter.PreferencesWindow` & `Otter.PrefsBeautifyModal` chrome 1:1).
+//! Shared Graphite watermark sheet. Only a real export has a diagnostic lens
+//! and an explicit action to change the default outside the Preferences draft.
 use super::preferences_theme::px;
 use crate::desktop::export::watermark::Settings as Mark;
 use windows::Win32::Foundation::RECT;
@@ -28,12 +28,15 @@ pub(super) const STR_KEYS: [&str; 3] = [
     "watermark-str-robust",
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WHit {
     Tab(usize),
     Close,
     Cancel,
     Confirm,
+    SaveDefault,
+    LensEye,
+    LensXray,
     VisToggle,
     VisChip(usize),
     VisPos(usize),
@@ -59,10 +62,11 @@ pub(super) enum WSlot {
     InvPayload = 6,
     InvKey = 7,
     DetKey = 8,
+    DetOut = 9,
 }
 
 impl WSlot {
-    pub(super) const COUNT: usize = 9;
+    pub(super) const COUNT: usize = 10;
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::VisPattern,
         Self::VisSize,
@@ -73,6 +77,7 @@ impl WSlot {
         Self::InvPayload,
         Self::InvKey,
         Self::DetKey,
+        Self::DetOut,
     ];
     pub(super) fn id(self) -> i32 {
         640 + self as i32
@@ -90,6 +95,7 @@ impl WSlot {
         match self {
             Self::VisPattern | Self::InvPayload => 256,
             Self::InvKey | Self::DetKey => 128,
+            Self::DetOut => otter_core::invisible_watermark::MAX_PAYLOAD_BYTES,
             Self::VisSize | Self::VisOpacity => 3,
             Self::VisAngle => 4,
             Self::VisStepX | Self::VisStepY => 7,
@@ -107,11 +113,12 @@ pub(super) struct WEditBox {
 pub(super) struct WLayout {
     pub(super) header: RECT,
     pub(super) footer: RECT,
+    pub(super) error: RECT,
     pub(super) sheet: RECT,
     pub(super) preview: Option<RECT>,
     pub(super) detect_card: Option<RECT>,
     pub(super) rows: Vec<RECT>,
-    hits: Vec<(WHit, RECT)>,
+    pub(super) hits: Vec<(WHit, RECT)>,
     pub(super) edits: Vec<WEditBox>,
 }
 
@@ -137,6 +144,10 @@ fn add_edit(edits: &mut Vec<WEditBox>, slot: WSlot, box_rc: RECT, dpi: u32) {
 
 impl WLayout {
     pub(super) fn compute(tab: u8, mark: &Mark, client: RECT, dpi: u32) -> Self {
+        Self::for_context(tab, mark, client, dpi, false)
+    }
+
+    pub(super) fn for_context(tab: u8, mark: &Mark, client: RECT, dpi: u32, export: bool) -> Self {
         let w = (client.right - client.left).max(1);
         let h = (client.bottom - client.top).max(1);
         let pad_x = px(dpi, 20);
@@ -163,10 +174,18 @@ impl WLayout {
 
         let ctl_h = px(dpi, 30);
         let by = footer.top + (ftr_h - ctl_h) / 2;
-        let ok_rc = r(w - pad_x - px(dpi, 96), by, w - pad_x, by + ctl_h);
-        let ca_r = ok_rc.left - px(dpi, 8);
-        hits.push((WHit::Cancel, r(ca_r - px(dpi, 72), by, ca_r, by + ctl_h)));
-        hits.push((WHit::Confirm, ok_rc));
+        let mut right = w - pad_x;
+        let mut button = |hit, width| {
+            let left = right - px(dpi, width);
+            hits.push((hit, r(left, by, right, by + ctl_h)));
+            right = left - px(dpi, 8);
+        };
+        button(WHit::Confirm, if export { 126 } else { 96 });
+        if export {
+            button(WHit::SaveDefault, 116);
+        }
+        button(WHit::Cancel, 72);
+        let error = r(pad_x, footer.top, right, footer.bottom);
 
         let sh_l = pad_x;
         let sh_r = w - pad_x;
@@ -271,6 +290,16 @@ impl WLayout {
                 }
             }
             1 => {
+                if export {
+                    let bottom = y + px(dpi, 158);
+                    preview = Some(r(sh_l, y, sh_r, bottom));
+                    let left = sh_l + px(dpi, 276);
+                    let top = y + px(dpi, 25);
+                    let mid = (left + in_r) / 2;
+                    hits.push((WHit::LensEye, r(left, top, mid - px(dpi, 3), top + seg_h)));
+                    hits.push((WHit::LensXray, r(mid + px(dpi, 3), top, in_r, top + seg_h)));
+                    y = bottom;
+                }
                 let r0 = push_row(&mut y, rh);
                 hits.push((
                     WHit::InvToggle,
@@ -347,6 +376,23 @@ impl WLayout {
                 let rc = r(sh_l, y, sh_r, y + card_h);
                 rows.push(rc);
                 detect_card = Some(rc);
+                let box_rc = r(
+                    sh_l + px(dpi, 18),
+                    rc.top + px(dpi, 42),
+                    in_r,
+                    rc.bottom - px(dpi, 16),
+                );
+                let p = px(dpi, 8);
+                edits.push(WEditBox {
+                    slot: WSlot::DetOut,
+                    box_rc,
+                    edit_rc: r(
+                        box_rc.left + p,
+                        box_rc.top + p,
+                        box_rc.right - p,
+                        box_rc.bottom - p,
+                    ),
+                });
                 y += card_h;
             }
         }
@@ -354,6 +400,7 @@ impl WLayout {
         Self {
             header,
             footer,
+            error,
             sheet: r(sh_l, sh_t, sh_r, y),
             preview,
             detect_card,
@@ -386,6 +433,42 @@ impl WLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_sheet_reserves_error_footer_and_lens_without_covering_fields() {
+        let mark = Mark {
+            position: 0,
+            ..Mark::default()
+        };
+        for dpi in [48, 96, 120, 144, 192] {
+            let client = r(0, 0, px(dpi, WM_W), px(dpi, WM_H));
+            for tab in 0..3 {
+                let prefs = WLayout::compute(tab, &mark, client, dpi);
+                assert!(prefs.rect_of(WHit::SaveDefault).is_none());
+                assert!(prefs.rect_of(WHit::LensXray).is_none());
+                let lay = WLayout::for_context(tab, &mark, client, dpi, true);
+                let cancel = lay.rect_of(WHit::Cancel).unwrap();
+                let save = lay.rect_of(WHit::SaveDefault).unwrap();
+                let confirm = lay.rect_of(WHit::Confirm).unwrap();
+                assert!(lay.sheet.bottom <= lay.footer.top, "tab {tab} @ {dpi}");
+                assert!(lay.error.left < lay.error.right && lay.error.right < cancel.left);
+                assert!(cancel.right < save.left && save.right < confirm.left);
+                assert_eq!(lay.rect_of(WHit::LensEye).is_some(), tab == 1);
+                assert_eq!(lay.rect_of(WHit::LensXray).is_some(), tab == 1);
+                if tab == 1 {
+                    let eye = lay.rect_of(WHit::LensEye).unwrap();
+                    let xray = lay.rect_of(WHit::LensXray).unwrap();
+                    let preview = lay.preview.unwrap();
+                    assert!(eye.right < xray.left && eye.top >= preview.top);
+                    assert!(xray.bottom <= preview.bottom && preview.bottom <= lay.rows[0].top);
+                } else if tab == 2 {
+                    let card = lay.detect_card.unwrap();
+                    let output = lay.edit_of(WSlot::DetOut).unwrap();
+                    assert!(card.top < output.top && output.bottom < card.bottom);
+                }
+            }
+        }
+    }
 
     #[test]
     fn preferences_watermark_modal_layout_fits_all_three_tabs_without_overlap() {
@@ -423,7 +506,8 @@ mod tests {
             // Tab 2 (Detect): key row + source buttons row + result card.
             let t2 = WLayout::compute(2, &mark, client, dpi);
             assert!(t2.detect_card.is_some());
-            assert_eq!(t2.edits.len(), 1);
+            assert_eq!(t2.edits.len(), 2);
+            assert!(t2.edit_of(WSlot::DetOut).is_some());
             assert!(t2.sheet.bottom <= t2.footer.top);
             assert!(t2.rect_of(WHit::DetFile).is_some());
             assert!(t2.rect_of(WHit::DetClip).is_some());

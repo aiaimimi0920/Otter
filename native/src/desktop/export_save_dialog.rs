@@ -1,5 +1,4 @@
-//! Streamlined dark-glass image export dialog: conditional quality slider,
-//! collapsible beautify frame, dual visible + invisible watermark switches, and live preview.
+//! Modeless export draft with a scrolling parameter column and fixed live preview.
 use crate::desktop::{
     dialog_controls,
     export::codec::{Format, Source},
@@ -33,6 +32,8 @@ mod footer;
 mod layout;
 #[path = "beautify_remember_button.rs"]
 mod remember;
+#[path = "export_panel_scroll.rs"]
+mod scroll;
 #[path = "export_panel_template.rs"]
 mod template;
 #[path = "export_zoom_controls.rs"]
@@ -61,6 +62,7 @@ thread_local! {
 
 pub(super) struct Choice {
     split: Option<crate::image_smart_split::Page>,
+    replace: Option<destination::Overwrite>,
     pub format: Format,
     draft: crate::desktop::export::preview_surface::Draft,
     pub path: PathBuf,
@@ -71,6 +73,8 @@ struct Panel<'a> {
     zoom: zoom::Controls,
     long: bool,
     before: bool,
+    overwrite: bool,
+    watermark_editor: watermark::Editor,
     mark: Mark,
     resolve: Box<dyn Fn() -> Option<String> + 'a>,
     beautify: beautify::Controls,
@@ -84,8 +88,7 @@ struct Panel<'a> {
     settled_size_text: Option<String>,
     pending_since: Option<std::time::Instant>,
     applied_flags: Option<layout::LayoutFlags>,
-    cards: [[i32; 4]; 5],
-    footer_y: i32,
+    viewport: scroll::Viewport,
     shown_format: Option<Format>,
     shown_ok_enabled: Option<bool>,
     shown_quality_label: String,
@@ -154,10 +157,6 @@ unsafe fn prepare<'a>(
     let long = dimensions.0.max(dimensions.1) > crate::image_smart_split::THRESHOLD;
     let app = std::cell::OnceCell::new();
     let resolve = move || app.get_or_init(&resolve).clone();
-    let init_geom = layout::compute(layout::LayoutFlags {
-        long,
-        ..Default::default()
-    });
     let mut panel = Panel {
         footer: footer::Footer::new(
             hwnd,
@@ -168,6 +167,8 @@ unsafe fn prepare<'a>(
         zoom: zoom::Controls::new(snapshot),
         long,
         before: false,
+        overwrite: false,
+        watermark_editor: watermark::Editor::new(&preference.mark),
         mark: preference.mark.clone(),
         resolve: Box::new(resolve),
         beautify: remember::initial(
@@ -186,8 +187,7 @@ unsafe fn prepare<'a>(
         settled_size_text: None,
         pending_since: Some(std::time::Instant::now()),
         applied_flags: None,
-        cards: init_geom.cards,
-        footer_y: init_geom.footer_y,
+        viewport: scroll::Viewport::default(),
         shown_format: None,
         shown_ok_enabled: None,
         shown_quality_label: String::new(),
@@ -223,33 +223,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return result;
         }
     }
-    let (cards_ref, fy): (&[[i32; 4]], Option<i32>) = if p.is_null() {
-        (&[], Some(268))
-    } else {
-        (&(*p).cards, Some((*p).footer_y))
-    };
-    if msg == WM_ERASEBKGND && wp.0 != 0 {
-        let dc = windows::Win32::Graphics::Gdi::HDC(wp.0 as *mut _);
-        let divs = if p.is_null() {
-            [[0, 0, 0]; 2]
-        } else {
-            layout::compute((*p).layout_flags()).dividers
-        };
-        if p.is_null() {
-            modal_shell::paint_surface_with_dividers(hwnd, dc, cards_ref, &divs, fy);
-        } else {
-            modal_shell::paint_surface_with_footer(
-                hwnd,
-                dc,
-                cards_ref,
-                &divs,
-                fy,
-                (*p).footer.colors(),
-            );
-        }
+    let viewport = p.as_ref().map(|p| &p.viewport);
+    if msg == WM_ERASEBKGND && wp.0 != 0 && !p.is_null() {
+        (*p).viewport.paint(hwnd, wp, (*p).footer.colors());
         return 1;
     }
-    if let Some(res) = modal_shell::handle_chrome(hwnd, msg, wp, lp, cards_ref, fy) {
+    let cards = viewport.map_or(&[][..], |v| &v.cards[..]);
+    if let Some(res) =
+        modal_shell::handle_chrome(hwnd, msg, wp, lp, cards, viewport.map(|v| v.footer_y))
+    {
         return res;
     }
     if msg == WM_INITDIALOG {
@@ -293,6 +275,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
     let result = (|| -> Result<bool> {
         let mut atomic = false;
+        if scroll::message(hwnd, panel, msg, wp, lp)? {
+            return Ok(true);
+        }
         match msg {
             WM_COMMAND if notify == BN_CLICKED as u16 && panel.zoom.event(id) => {
                 panel.preview.zoom(panel.zoom.request());
@@ -330,13 +315,30 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 atomic = true;
             }
             WM_COMMAND if id == layout::WM_CONFIG_BTN => {
-                if let Some(mark) =
-                    watermark::choose(hwnd, &panel.mark, panel.preview.fork(), &panel.resolve)?
-                {
-                    panel.mark = mark;
-                    refresh_mark(hwnd, panel)?;
+                if watermark::open(hwnd, panel).is_ok() {
+                    return Ok(true);
+                }
+                panel.custom_status = Some(crate::ui_text::text("watermark-open-failed").into());
+            }
+            WM_TIMER if wp.0 == watermark::POLL => {
+                if !watermark::poll(hwnd, panel)? {
+                    return Ok(true);
                 }
                 atomic = true;
+            }
+            WM_COMMAND if id == layout::OVERWRITE_ID && notify == BN_CLICKED as u16 => {
+                status::sync_overwrite(hwnd, panel, true)?;
+                panel.custom_status = None;
+            }
+            WM_COMMAND
+                if id == layout::SPLIT_COMBO_ID
+                    && matches!(
+                        u32::from(notify),
+                        CBN_SELCHANGE | CBN_EDITCHANGE | CBN_CLOSEUP
+                    ) =>
+            {
+                status::sync_overwrite(hwnd, panel, false)?;
+                panel.custom_status = None;
             }
             WM_COMMAND if panel.beautify.event(hwnd, id, notify) => {
                 panel.beautify.request(&mut panel.preview)?;
@@ -394,14 +396,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     panel.custom_status = None;
                     let picked_str = picked.to_string_lossy().into_owned();
                     label(hwnd, layout::DIR_EDIT_ID, &picked_str)?;
-                    let cur_file = read_field(hwnd, layout::FILE_EDIT_ID);
-                    let updated = swap_extension(
-                        &cur_file,
-                        panel.preview.desired.ext(),
-                        &picked,
-                        &panel.stem,
-                    );
-                    label(hwnd, layout::FILE_EDIT_ID, &updated)?;
                     LAST_DIR.with_borrow_mut(|slot| *slot = Some(picked));
                 }
             }
@@ -415,7 +409,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return Ok(true);
             }
             WM_TIMER if wp.0 == TIMER => {}
-            WM_COMMAND if id == IDOK.0 => return destination::confirm(hwnd, panel),
+            WM_COMMAND if id == IDOK.0 => {
+                if panel.watermark_editor.is_open()
+                    || !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(hwnd).as_bool()
+                {
+                    return Ok(true);
+                }
+                status::sync_overwrite(hwnd, panel, false)?;
+                return destination::confirm(hwnd, panel);
+            }
             _ => return Ok(false),
         }
         if msg != WM_TIMER {

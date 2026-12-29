@@ -391,10 +391,9 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn pa
         input.recording.nav.zoom.paint(dc, font_obj, colors);
         paint_minimap(dc, preview_rect, input, theme, dpi);
         let strip = RECT {
-            left: 0,
             top: bottom + edge,
-            right: width,
             bottom: height,
+            ..input.recording.nav.zoom.strip()
         };
         let mut status = [0u16; 256];
         let length = GetDlgItemTextW(hwnd, 103, &mut status) as usize;
@@ -410,8 +409,8 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn pa
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, bgr(colors.accent));
             let mut rc = RECT {
-                left: px(6, dpi),
-                right: width - px(6, dpi),
+                left: strip.left + px(6, dpi),
+                right: strip.right - px(6, dpi),
                 ..strip
             };
             DrawTextW(

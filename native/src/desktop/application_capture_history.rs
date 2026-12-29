@@ -1,6 +1,6 @@
 //! Capture-history application wiring; window/file/reuse operations complete only in the main message loop, without holding RefCell borrows across modal intervals.
 use super::*;
-use crate::desktop::capture_history_ui::{Action, Origin};
+use crate::desktop::capture_history_ui::{Action, Origin, Page};
 use crate::desktop::open_job;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 #[path = "capture_history_restore.rs"]
@@ -49,7 +49,7 @@ impl Application {
         self.documents.iter().find(|document| document.is_alive())
     }
     #[inline(never)]
-    unsafe fn open_history_window(&mut self, origin: Origin, visible: bool) {
+    unsafe fn open_history_window(&mut self, origin: Origin, page: Page, visible: bool) {
         if self.session_end.paused() {
             return;
         }
@@ -59,7 +59,15 @@ impl Application {
         if document.state.modals.blocked() {
             return;
         }
-        match window::Window::new(document.window.0, origin, self.capture_history.view.clone()) {
+        let view = self.capture_history.view.clone();
+        let source = document.window.0;
+        let window = match page {
+            Page::History => window::Window::new(source, origin, view),
+            _ => {
+                window::Window::new_library(source, origin, view, page, self.frozen_library.clone())
+            }
+        };
+        match window {
             Ok(window) => {
                 if visible {
                     window.show();
@@ -86,19 +94,31 @@ impl Application {
             self.close_history_window();
         }
         let open = self.capture_history.view.borrow_mut().open.take();
-        if let Some(origin) = open {
+        if let Some((origin, page)) = open {
+            if self
+                .history_window
+                .as_ref()
+                .is_some_and(|w| w.page() != page)
+            {
+                self.close_history_window();
+            }
             if let Some(window) = &self.history_window {
                 if visible {
                     window.focus();
                 }
             } else {
-                self.open_history_window(origin, visible);
+                self.open_history_window(origin, page, visible);
             }
         }
         let toggle = self.capture_history.view.borrow_mut().toggle.take();
         if let Some(origin) = toggle {
-            if !self.close_history_window() {
-                self.open_history_window(origin, visible);
+            let history = self
+                .history_window
+                .as_ref()
+                .is_some_and(|w| w.page() == Page::History);
+            self.close_history_window();
+            if !history {
+                self.open_history_window(origin, Page::History, visible);
             }
         }
         let action = self.capture_history.view.borrow_mut().action.take();
@@ -142,6 +162,23 @@ impl Application {
         }
         let hwnd = document.window.0;
         match action {
+            Action::Frozen(rows) => {
+                if rows.first().is_some_and(|row| row.remove) {
+                    self.request_frozen_remove_many(rows)?;
+                } else {
+                    let mut point = POINT::default();
+                    if GetCursorPos(&mut point).is_err() {
+                        // Keyboard activation can outlive the input desktop.
+                        windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut point).ok()?;
+                    }
+                    crate::desktop::frozen_library_ui::enqueue_batch(
+                        hwnd,
+                        &document.state,
+                        rows,
+                        point,
+                    )?;
+                }
+            }
             Action::Color(color, hex) => {
                 if document.state.group_locked.get() {
                     return Ok(());
