@@ -317,16 +317,22 @@ impl Engine {
         Err(wire::invalid())
     }
     fn drain_jobs(&self) -> io::Result<()> {
-        // Leave no detached Promise jobs; self-renewing microtasks and all same-frame callbacks share the original total deadline.
-        while self.runtime.is_job_pending() {
-            if self.origin.elapsed().as_micros()
-                >= u128::from(self.deadline.load(Ordering::Relaxed))
-            {
-                return Err(wire::invalid());
-            }
-            self.runtime
-                .execute_pending_job()
-                .map_err(|_| wire::invalid())?;
+        if !self.runtime.is_job_pending() {
+            return Ok(());
+        }
+        // QuickJS polls the runtime interrupt handler during the drain. Reject late
+        // completion too, even when a Promise caught the interrupt as a rejection.
+        let expired = || {
+            self.origin.elapsed().as_micros() >= u128::from(self.deadline.load(Ordering::Relaxed))
+        };
+        if expired() {
+            return Err(wire::invalid());
+        }
+        self.context
+            .with(|ctx| ctx.drain_jobs())
+            .map_err(|_| wire::invalid())?;
+        if expired() {
+            return Err(wire::invalid());
         }
         Ok(())
     }
