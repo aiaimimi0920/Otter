@@ -251,8 +251,11 @@ unsafe fn dispatch_with(
     {
         return Some(LRESULT(0));
     }
-    let export = state.modals.export_hotkey(hwnd, command);
-    let popup_open = state.modals.has_active_popup();
+    let exporting = state.modals.export_open();
+    if exporting && !state.modals.export_allows_capture(command) {
+        return Some(LRESULT(0));
+    }
+    let popup_open = state.modals.has_active_popup() || exporting;
     let ready = || {
         IsWindow(Some(hwnd)).as_bool()
             && super::capture_input::hotkey_available(state)
@@ -273,18 +276,27 @@ unsafe fn dispatch_with(
                     super::shortcut_registry::registered(state)[13]
                 }
                 super::capture_input::TUTORIAL => super::shortcut_registry::registered(state)[14],
+                // route() already verified the live slot and its exact WM_HOTKEY payload.
+                c if super::capture_input::instant::is(c) => true,
                 _ => state.global_capture.get(),
             }
-            && (IsWindowEnabled(hwnd).as_bool() || export.is_some())
+            && IsWindowEnabled(hwnd).as_bool()
             && if command == super::capture_input::live::COMMAND {
                 super::capture_input::live::hotkey_available(state)
             } else {
-                super::tool_panel_availability::Availability::hotkey_capture(state)
-                    .is_some_and(|availability| availability.allows(command))
+                super::tool_panel_availability::Availability::hotkey_capture(state).is_some_and(
+                    |availability| {
+                        availability.allows(super::capture_input::instant::normalize(command))
+                    },
+                )
             }
     };
     // Restoring a hidden host would dismiss an active tray/context popup we want to capture or freeze.
-    if command == super::capture_input::FROZEN || popup_open || state.long_recorder.occupied() {
+    if command == super::capture_input::FROZEN
+        || super::capture_input::instant::is(command)
+        || popup_open
+        || state.long_recorder.occupied()
+    {
         if ready() {
             start(command);
         }

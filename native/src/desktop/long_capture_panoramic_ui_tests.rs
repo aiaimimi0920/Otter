@@ -1,5 +1,5 @@
 //! UI & overlay integration tests for W3-3 panoramic sidecar HUD:
-//! default/remembered `1D`/`2D` prefs, 3-state crop cycle, `WS_EX_NOACTIVATE` +
+//! Automatic axes, momentary crop presets, WS_EX_NOACTIVATE,
 //! `WDA_EXCLUDEFROMCAPTURE` + center click-through, and toolbar button hit-testing.
 use super::*;
 use crate::long_capture::{CaptureMode, CaptureSource, Frame, OutputTarget, SessionJob};
@@ -20,7 +20,7 @@ impl CaptureSource for DummySource {
     }
 }
 
-fn panoramic_input(prefs: LongCapturePrefs) -> Input {
+pub(super) fn panoramic_input(prefs: LongCapturePrefs) -> Input {
     let first = Frame::new(64, 48, [40u8, 60, 90, 255].repeat(64 * 48).into()).unwrap();
     let job =
         SessionJob::start_panoramic_for(first, DummySource(64, 48), prefs, OutputTarget::Capture)
@@ -74,10 +74,10 @@ fn panoramic_crop_dashes_and_hole_matte_follow_requested_mode_before_worker_repl
     }));
     unsafe {
         let stage = RECT {
-            left: 0,
-            top: 0,
-            right: 110,
-            bottom: 90,
+            left: 5,
+            top: 5,
+            right: 105,
+            bottom: 85,
         };
         let dib = crate::software_dib::Bitmap::new(
             windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
@@ -252,7 +252,7 @@ fn long_capture_allows_ctrl_1_cancel_and_delivery_then_finishes_once() {
 }
 
 #[test]
-fn long_capture_panoramic_prefs_default_remember_and_cycle_crop_mode() {
+fn long_capture_panoramic_presets_coalesce_and_reset_manual_edges() {
     use super::super::super::tests::settle;
     unsafe {
         let fresh = LongCapturePrefs::default();
@@ -271,52 +271,33 @@ fn long_capture_panoramic_prefs_default_remember_and_cycle_crop_mode() {
             )
             .unwrap(),
         );
-        // Crop cycle is ignored while in 1D mode.
-        assert!(handle_command(dlg.0, &input, ID_SC_CROP as usize));
-        assert_eq!(
-            input.recording.panoramic_prefs().crop_mode,
-            PanoramicCropMode::MaxCompleteRect
-        );
-        // Switch to 2D mode -> remembered in panoramic_prefs.
-        assert!(handle_command(dlg.0, &input, ID_SC_2D as usize));
-        assert_eq!(
-            input.recording.panoramic_prefs().last_mode,
-            LongCaptureMode::Panoramic2D
-        );
-        // An in-flight preview may delay a click, but it must not discard it.
+        assert!(!handle_command(dlg.0, &input, 123));
+        assert!(handle_command(dlg.0, &input, TRIM as usize));
+        assert!(handle_command(dlg.0, &input, 124));
         assert!(input.job.borrow().is_pending());
-        assert!(handle_command(dlg.0, &input, ID_SC_CROP as usize));
-        assert_eq!(
-            input.recording.panoramic_prefs().crop_mode,
-            PanoramicCropMode::FullEnvelopeTransparent
-        );
-        settle(dlg.0, &input);
-        assert_eq!(
-            input.job.borrow().snapshot().panoramic.unwrap().crop_mode,
-            PanoramicCropMode::FullEnvelopeTransparent
-        );
-        assert!(handle_command(dlg.0, &input, ID_SC_CROP as usize));
-        settle(dlg.0, &input);
-        assert_eq!(
-            input.recording.panoramic_prefs().crop_mode,
-            PanoramicCropMode::FullEnvelopeBackgroundFill
-        );
-        assert!(handle_command(dlg.0, &input, ID_SC_CROP as usize));
-        settle(dlg.0, &input);
-        assert_eq!(
-            input.recording.panoramic_prefs().crop_mode,
-            PanoramicCropMode::MaxCompleteRect
-        );
-        // Switch back to 1D and toggle sticky filter.
-        assert!(handle_command(dlg.0, &input, ID_SC_1D as usize));
-        settle(dlg.0, &input);
-        assert_eq!(
-            input.recording.panoramic_prefs().last_mode,
-            LongCaptureMode::Auto1D
-        );
-        assert!(handle_command(dlg.0, &input, ID_SC_STICKY as usize));
-        settle(dlg.0, &input);
-        assert!(!input.recording.panoramic_prefs().sticky_filter);
+        // A second preset behind an in-flight reply must win.
+        for id in [123, 124, 122, 122] {
+            input
+                .recording
+                .trim
+                .manual
+                .set(crate::long_capture::ManualTrim {
+                    left: Some(8),
+                    ..Default::default()
+                });
+            assert!(handle_command(dlg.0, &input, id));
+            assert!(input.recording.trim.manual.get().is_empty());
+            assert_eq!(input.recording.trim.flash.get(), Some(id as i32));
+            settle(dlg.0, &input);
+            let s = input.job.borrow().snapshot().panoramic.unwrap();
+            assert_eq!(s.crop_mode, PRESETS[id - 122]);
+            assert!(s.sticky_enabled);
+            assert_eq!(s.mode, LongCaptureMode::Auto1D);
+        }
+        assert!(handle_command(dlg.0, &input, SNAP as usize));
+        assert!(!input.recording.panoramic_prefs().trim_auto_snap);
+        assert!(handle_command(dlg.0, &input, VIEW as usize));
+        assert_eq!(input.recording.trim.flash.get(), None);
     }
 }
 
@@ -368,7 +349,8 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
             assert_eq!(center, owner.0, "center minimap must remain click-through");
 
             // Lock via a toolbar click before the taller minimap reply arrives.
-            handle_command(hwnd, &input, ID_SC_STICKY as usize);
+            handle_command(hwnd, &input, TRIM as usize);
+            handle_command(hwnd, &input, VIEW as usize);
             input
                 .recording
                 .minimap
@@ -411,10 +393,10 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
             assert!(hit.bottom - hit.top >= 20);
             let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96);
             let rc = RECT {
-                left: px(24, dpi),
-                top: px(48, dpi) + px(28, dpi) + px(24, dpi),
-                right: outer.right - outer.left - px(24, dpi),
-                bottom: outer.bottom - outer.top - px(28, dpi) - px(24, dpi),
+                left: px(8, dpi),
+                top: px(96, dpi) + px(8, dpi),
+                right: outer.right - outer.left - px(8, dpi),
+                bottom: outer.bottom - outer.top - px(26, dpi) - px(8, dpi),
             };
             let (_, active, _) = geometry(rc, &input).unwrap();
             for x in [active.left - 3, active.right + 2] {
@@ -434,7 +416,31 @@ fn long_capture_panoramic_sidecar_is_non_activating_excluded_and_click_through()
                 owner.0
             );
 
-            for id in [ID_SC_1D, ID_SC_2D, ID_SC_STICKY, ID_SC_CROP] {
+            let before = geometry(rc, &input);
+            handle_command(hwnd, &input, TRIM as usize);
+            assert_eq!(input.recording.trim.stage.get(), rc);
+            assert_eq!(geometry(rc, &input), before);
+            GetWindowRect(hwnd, &mut after)?;
+            assert_eq!(outer, after);
+            assert_eq!(
+                WindowFromPoint(POINT {
+                    x: outer.left + rc.left + 1,
+                    y: outer.top + rc.top + 1
+                }),
+                hwnd
+            );
+            for (profile, theme) in [
+                (neuro_mini_ui::theme::Preference::Dark, Graphite::Dark),
+                (neuro_mini_ui::theme::Preference::Light, Graphite::Light),
+            ] {
+                crate::desktop::modal_shell::bind_profile(hwnd, profile)?;
+                super::super::refresh(hwnd);
+                for on in [true, false] {
+                    samples::check(hwnd, &input, theme, &format!("trim-{theme:?}-{on}"));
+                    handle_command(hwnd, &input, SNAP as usize);
+                }
+            }
+            for id in VIEW..=SNAP {
                 super::super::super::controls(hwnd, &input, true);
                 let ctl = GetDlgItem(Some(hwnd), id)?;
                 assert!(

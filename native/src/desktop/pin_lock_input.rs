@@ -144,7 +144,9 @@ pub(in crate::desktop) unsafe fn dispatch(
         WM_NCHITTEST if !state.click.active() => return Some(LRESULT(HTCLIENT as isize)),
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_NCLBUTTONDOWN
         | WM_NCLBUTTONDBLCLK | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Intent::Manipulate,
-        WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize => Intent::Escape,
+        WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize || wp.0 == VK_DELETE.0 as usize => {
+            Intent::Escape
+        }
         WM_KEYDOWN if wp.0 == b'E' as usize && GetKeyState(VK_CONTROL.0 as i32) < 0 => {
             Intent::ToggleEditor
         }

@@ -131,7 +131,7 @@ fn bordered_preview_matches_two_dib_pixels_after_dpi_resize_and_opacity_changes(
                     None,
                     None,
                     false,
-                    inset,
+                    (inset, crate::desktop::pin_border_style::Accent::Editing),
                 )
                 .unwrap();
             canvas
@@ -145,6 +145,14 @@ fn bordered_preview_matches_two_dib_pixels_after_dpi_resize_and_opacity_changes(
         assert!(!baseline.directly_framed());
         assert_eq!(frame.directly_framed(), direct);
         let pixels = frame.fixture_pixels();
+        if border {
+            use crate::desktop::pin_border_style::{alpha, Accent};
+            let inner = Accent::Editing.rings(alpha(opacity), padding).2;
+            assert_eq!(
+                pixels[((height / 2 + padding) * (width + 2 * padding) + padding - 1) as usize],
+                inner
+            );
+        }
         assert_eq!(
             pixels,
             baseline.fixture_pixels(),

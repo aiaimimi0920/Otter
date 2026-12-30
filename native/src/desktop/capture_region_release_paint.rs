@@ -106,7 +106,6 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
             }
         }
     }
-    delay::paint(state, frame.dc);
     frame.commit()
 }
 

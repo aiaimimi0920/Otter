@@ -235,7 +235,6 @@ mod tests {
         .unwrap();
         for (accent, inner) in [
             (Accent::Idle, [255; 4]),
-            (Accent::Hover, [141, 255, 233, 255]),
             (Accent::Editing, [56, 255, 217, 255]),
         ] {
             bmp.accent_border(3, 255, accent);

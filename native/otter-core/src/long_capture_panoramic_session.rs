@@ -36,6 +36,7 @@ pub struct PanoramicSession {
     mode: LongCaptureMode,
     sticky_enabled: bool,
     crop_mode: PanoramicCropMode,
+    trim: super::ManualTrim,
     frames: Vec<SpatialFrame>,
     snapshots: Snapshots,
     retry_strip: Option<(Axis, super::carousel::Rect)>,
@@ -49,6 +50,8 @@ pub struct PanoramicSession {
     cursor: (i64, i64),
     velocity: (i64, i64),
     detected_1d_axis: Option<Axis>,
+    // Physical navigation can turn without ever locking page registration.
+    navigation_axis: Option<Axis>,
     pub(super) direction: Option<super::Direction>,
     loop_closed_last: bool,
     last_coverage_pct: u8,
@@ -68,6 +71,7 @@ impl PanoramicSession {
             mode: prefs.last_mode,
             sticky_enabled: prefs.sticky_filter,
             crop_mode: prefs.crop_mode,
+            trim: Default::default(),
             snapshots: Snapshots::default(),
             retry_strip: None,
             frames: vec![SpatialFrame {
@@ -83,6 +87,7 @@ impl PanoramicSession {
             cursor: (0, 0),
             velocity: (0, 0),
             detected_1d_axis: None,
+            navigation_axis: None,
             direction: None,
             loop_closed_last: false,
             last_coverage_pct: 100,
@@ -101,6 +106,7 @@ impl PanoramicSession {
         self.mode = mode;
         if mode == LongCaptureMode::Panoramic2D {
             self.detected_1d_axis = None;
+            self.navigation_axis = None;
             self.direction = None;
         }
     }
@@ -109,12 +115,6 @@ impl PanoramicSession {
     }
     pub fn set_sticky_enabled(&mut self, enabled: bool) {
         self.sticky_enabled = enabled;
-    }
-    pub fn crop_mode(&self) -> PanoramicCropMode {
-        self.crop_mode
-    }
-    pub fn set_crop_mode(&mut self, crop_mode: PanoramicCropMode) {
-        self.crop_mode = crop_mode;
     }
     pub fn frame_count(&self) -> usize {
         self.accepted
@@ -238,16 +238,43 @@ impl PanoramicSession {
                 return Ok(SpatialAppend::Duplicate);
             }
             PanoramicMatch::Rejected(reason) if movement == (0, 0) && axis_lock.is_some() => {
-                let Some((delta, area)) =
+                if let Some((delta, area)) =
                     self.retry_alignment(&frame, axis_lock.unwrap(), reason, cancel)?
-                else {
+                {
+                    if delta == (0, 0) {
+                        return Ok(SpatialAppend::Duplicate);
+                    }
+                    recovered_area = area;
+                    delta
+                } else if requested.is_none() && reason == super::ApproximateMatch::NoOverlap {
+                    // Only retry a passive miss. Never relax ambiguous matches or directed wheel steps.
+                    let axis = if axis_lock == Some(Axis::Vertical) {
+                        Axis::Horizontal
+                    } else {
+                        Axis::Vertical
+                    };
+                    let turn = Search {
+                        axis: Some(axis),
+                        velocity: (0, 0),
+                        prior: None,
+                        animation: None,
+                        auto: true,
+                        movement,
+                    };
+                    match register(
+                        &self.frames.last().unwrap().frame,
+                        &frame,
+                        None,
+                        turn,
+                        self.alignment_mask(),
+                        cancel,
+                    )? {
+                        PanoramicMatch::Offset { dx, dy, .. } if (dx, dy) != (0, 0) => (dx, dy),
+                        _ => return Ok(SpatialAppend::Rejected(reason)),
+                    }
+                } else {
                     return Ok(SpatialAppend::Rejected(reason));
-                };
-                if delta == (0, 0) {
-                    return Ok(SpatialAppend::Duplicate);
                 }
-                recovered_area = area;
-                delta
             }
             PanoramicMatch::Rejected(reason) => return Ok(SpatialAppend::Rejected(reason)),
             PanoramicMatch::Offset { dx, dy, .. } => (dx, dy),
@@ -471,7 +498,17 @@ impl PanoramicSession {
         self.direction = direction;
         self.cursor = final_xy;
         self.retry_strip = None;
-        self.detected_1d_axis = next_axis;
+        let turned = self
+            .detected_1d_axis
+            .or(self.navigation_axis)
+            .zip(requested.or(next_axis))
+            .is_some_and(|(a, b)| a != b);
+        if turned {
+            self.set_mode(LongCaptureMode::Panoramic2D);
+        } else if self.mode == LongCaptureMode::Auto1D {
+            self.navigation_axis = requested.or(self.navigation_axis);
+            self.detected_1d_axis = next_axis;
+        }
         self.loop_closed_last = loop_closed;
         self.envelope_size = (bounds.2, bounds.3);
         self.input_total = total;
@@ -487,45 +524,6 @@ impl PanoramicSession {
             x: final_xy.0,
             y: final_xy.1,
         })
-    }
-
-    pub fn raster(
-        &self,
-        cancel: &AtomicBool,
-    ) -> Result<super::panoramic_compose::Raster<'_>, Error> {
-        let mut plan = super::panoramic_compose::Raster::new(
-            &self.frames,
-            self.sticky_mask(),
-            self.crop_mode,
-            cancel,
-        )?;
-        plan.snapshots = self.sticky_enabled.then_some(&self.snapshots);
-        let (w, h) = plan.dimensions();
-        self.output.check(w, h)?;
-        Ok(plan)
-    }
-
-    pub fn compose(&self, cancel: &AtomicBool) -> Result<SpatialComposite, Error> {
-        self.raster(cancel)?
-            .compose_with_missing(cancel)
-            .map(|r| r.0)
-    }
-
-    pub fn preview_minimap(&mut self, cancel: &AtomicBool) -> Result<PanoramicMinimap, Error> {
-        let (w, h) = self.frames[0].frame.dimensions();
-        let active_vp = (self.cursor.0, self.cursor.1, w, h);
-        let mut mm = render_preview(
-            &self.frames,
-            self.sticky_mask(),
-            active_vp,
-            self.loop_closed_last,
-            self.sticky_enabled.then_some(&self.snapshots),
-            cancel,
-        )?;
-        mm.frame_count = self.accepted;
-        self.last_coverage_pct = mm.coverage_pct;
-        self.envelope_size = mm.envelope_size;
-        Ok(mm)
     }
 }
 

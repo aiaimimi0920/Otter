@@ -329,6 +329,14 @@ fn editing_escape_cancels_a_transform_without_clearing_selection_or_closing_the_
         assert!(!f.state.canvas.borrow().blocks_wheel());
         assert!(IsWindow(Some(f.owner.0)).as_bool() && IsWindowVisible(f.panel.0).as_bool());
         assert!(stamp.matches(&f.state.canvas.borrow().editor));
+        SendMessageW(
+            f.owner.0,
+            WM_KEYDOWN,
+            Some(WPARAM(VK_DELETE.0 as usize)),
+            None,
+        );
+        assert!(f.state.canvas.borrow().editor.elements().is_empty());
+        assert!(IsWindow(Some(f.owner.0)).as_bool());
     }
 }
 

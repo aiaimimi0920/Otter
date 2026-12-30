@@ -65,22 +65,24 @@ pub enum DockCorner {
     BottomLeft,
     TopRight,
     TopLeft,
+    TopCenter,
 }
 crate::impl_json_enum! {
-    for DockCorner { "bottomRight" => BottomRight, "bottomLeft" => BottomLeft, "topRight" => TopRight, "topLeft" => TopLeft }
+    for DockCorner { "bottomRight" => BottomRight, "bottomLeft" => BottomLeft, "topRight" => TopRight, "topLeft" => TopLeft, "topCenter" => TopCenter }
 }
 impl DockCorner {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::BottomRight,
         Self::BottomLeft,
         Self::TopRight,
         Self::TopLeft,
+        Self::TopCenter,
     ];
     pub fn left(self) -> bool {
         matches!(self, Self::BottomLeft | Self::TopLeft)
     }
     pub fn top(self) -> bool {
-        matches!(self, Self::TopRight | Self::TopLeft)
+        matches!(self, Self::TopRight | Self::TopLeft | Self::TopCenter)
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -90,6 +92,9 @@ pub struct QuickAccessPrefs {
     pub after_capture: AfterCaptureAction,
     pub max_count: u8,
     pub auto_fold: AutoFoldTimeout,
+    pub hover_expand: bool,
+    pub mirror_captures: bool,
+    pub collect_clipboard: bool,
 }
 
 impl Default for QuickAccessPrefs {
@@ -99,6 +104,9 @@ impl Default for QuickAccessPrefs {
             corner: DockCorner::default(),
             max_count: DEFAULT_MAX_COUNT,
             auto_fold: AutoFoldTimeout::Seconds8,
+            hover_expand: true,
+            mirror_captures: false,
+            collect_clipboard: false,
         }
     }
 }
@@ -118,6 +126,9 @@ crate::impl_json_object! {
         def "afterCapture" => after_capture: AfterCaptureAction,
         def "maxCount" => max_count: u8 [default DEFAULT_MAX_COUNT],
         def "autoFold" => auto_fold: AutoFoldTimeout,
+        def "hoverExpand" => hover_expand: bool [default true],
+        def "mirrorCaptures" => mirror_captures: bool,
+        def "collectClipboard" => collect_clipboard: bool,
     }
 }
 
@@ -325,6 +336,45 @@ pub struct LongCapturePrefs {
     pub last_mode: LongCaptureMode,
     pub sticky_filter: bool,
     pub crop_mode: PanoramicCropMode,
+    pub trim_auto_snap: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DelayCaptureMode {
+    #[default]
+    DelayThenFreeze,
+    RegionFirst,
+}
+crate::impl_json_enum! {
+    for DelayCaptureMode { "delay-then-freeze" => DelayThenFreeze, "region-first" => RegionFirst }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct DelayCapturePrefs {
+    pub mode: DelayCaptureMode,
+    pub seconds: u32,
+}
+impl Default for DelayCapturePrefs {
+    fn default() -> Self {
+        Self {
+            mode: Default::default(),
+            seconds: 3,
+        }
+    }
+}
+impl DelayCapturePrefs {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        (1..=99)
+            .contains(&self.seconds)
+            .then_some(())
+            .ok_or("invalid_delay_seconds")
+    }
+}
+crate::impl_json_object! {
+    for DelayCapturePrefs (deny_unknown) {
+        def "mode" => mode: DelayCaptureMode,
+        def "seconds" => seconds: u32 [default 3],
+    }
 }
 
 impl Default for LongCapturePrefs {
@@ -333,6 +383,7 @@ impl Default for LongCapturePrefs {
             last_mode: LongCaptureMode::Auto1D,
             sticky_filter: true,
             crop_mode: PanoramicCropMode::MaxCompleteRect,
+            trim_auto_snap: true,
         }
     }
 }
@@ -348,6 +399,7 @@ crate::impl_json_object! {
         def "lastMode" => last_mode: LongCaptureMode,
         def "stickyFilter" => sticky_filter: bool [default true],
         def "cropMode" => crop_mode: PanoramicCropMode,
+        def "trimAutoSnap" => trim_auto_snap: bool [default true],
     }
 }
 

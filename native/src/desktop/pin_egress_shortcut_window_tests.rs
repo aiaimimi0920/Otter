@@ -136,12 +136,16 @@ fn pin_dialog(key: VIRTUAL_KEY, shift: bool, field: u16, from_button: bool) {
         }
         let menu = super::super::context_menu::build(&doc.state).unwrap();
         let tree = crate::native_menu::snapshot(menu.0).unwrap();
-        let (index, command, hint) = if shift {
-            (1, PUSH, "\tCtrl+Shift+L")
+        let (menu_label, command, hint) = if shift {
+            ("pin-context-more-copy", PUSH, "\tCtrl+Shift+L")
         } else {
-            (3, PRINT, "\tCtrl+P")
+            ("pin-context-more-save", PRINT, "\tCtrl+P")
         };
-        let sub = tree[index].children.as_ref().unwrap();
+        let sub = tree
+            .iter()
+            .find(|item| item.label == crate::ui_text::text(menu_label))
+            .and_then(|item| item.children.as_ref())
+            .expect("shortcut submenu");
         assert!(sub
             .iter()
             .any(|i| i.command == command && i.label.ends_with(hint)));

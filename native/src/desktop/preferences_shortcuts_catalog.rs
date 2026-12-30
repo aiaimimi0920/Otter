@@ -167,6 +167,21 @@ pub(in crate::desktop::preferences_dialog) const CATALOG: &[Entry] = &[
     },
     Entry {
         category: Category::Capture,
+        label_key: "shortcut-action-capture-screen",
+        kind: BindingKind::Global("capture.screen"),
+    },
+    Entry {
+        category: Category::Capture,
+        label_key: "shortcut-action-capture-window",
+        kind: BindingKind::Global("capture.window"),
+    },
+    Entry {
+        category: Category::Capture,
+        label_key: "shortcut-action-capture-last",
+        kind: BindingKind::Global("capture.last"),
+    },
+    Entry {
+        category: Category::Capture,
         label_key: "shortcut-action-open-image",
         kind: BindingKind::Fixed(&["Ctrl+O"]),
     },

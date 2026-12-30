@@ -187,6 +187,8 @@ impl Draft {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum UpdateUi {
+    ManagedByLoom,
+    NotConfigured,
     #[default]
     Idle,
     Checking,
@@ -279,6 +281,9 @@ pub(super) enum Hit {
     QaAfterQuickAccess,
     QaMaxCountSelect,
     QaCornerSelect,
+    QaHoverExpand,
+    QaMirrorCaptures,
+    QaCollectClipboard,
     QaAutoFoldSelect,
     AiEdgeOriginal,
     AiEdgeOptimal1568,

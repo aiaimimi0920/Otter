@@ -104,39 +104,53 @@ unsafe fn immediate_toggle(origin_hwnd: HWND, origin_state: &State) {
     }
 }
 
+pub(super) unsafe fn begin(hwnd: HWND, s: &State, xy: [i32; 2], ms: u32, dpi: u32) {
+    let eligible = !s.group_locked.get()
+        && !s.pin_locked.get()
+        && !s.is_art()
+        && s.canvas.try_borrow().is_ok_and(|c| c.pinned)
+        && !super::application::chrome::multi_selected(&s.chrome, hwnd);
+    s.shake.armed.set(eligible);
+    if eligible {
+        s.shake.gesture.borrow_mut().begin_at(xy, ms, dpi);
+    }
+}
+
+pub(super) unsafe fn sample(hwnd: HWND, s: &State, xy: [i32; 2], ms: u32) {
+    if !s.shake.armed.get() || !s.shake.gesture.borrow_mut().sample_at(xy, ms) {
+        return;
+    }
+    // Showing peer windows can synchronously dispatch more messages.
+    if !s.shake.signals.peers.borrow().is_empty() {
+        immediate_toggle(hwnd, s);
+    } else {
+        s.shake.pending.set(!s.shake.pending.get());
+    }
+    let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+}
+
 pub(super) unsafe fn observe(hwnd: HWND, s: &State, msg: u32, wp: WPARAM) {
     match msg {
-        WM_NCLBUTTONDOWN
+        WM_NCLBUTTONDOWN => {
+            s.shake.armed.set(false);
+            let mut p = POINT::default();
             if wp.0 as u32 == HTCAPTION
                 && GetKeyState(VK_LBUTTON.0 as i32) < 0
-                && s.canvas.try_borrow().is_ok_and(|c| c.pinned)
-                && !s.group_locked.get()
-                && !s.is_art() =>
-        {
-            let mut p = POINT::default();
-            if GetCursorPos(&mut p).is_ok() {
-                s.shake.gesture.borrow_mut().begin(
-                    p.x,
+                && GetCursorPos(&mut p).is_ok()
+            {
+                begin(
+                    hwnd,
+                    s,
+                    [p.x, p.y],
                     GetMessageTime() as u32,
                     GetDpiForWindow(hwnd),
                 );
-                s.shake.armed.set(true);
             }
         }
         WM_MOVING if s.shake.armed.get() && GetKeyState(VK_LBUTTON.0 as i32) < 0 => {
             let mut p = POINT::default();
-            if GetCursorPos(&mut p).is_ok()
-                && s.shake
-                    .gesture
-                    .borrow_mut()
-                    .sample(p.x, GetMessageTime() as u32)
-            {
-                if !s.shake.signals.peers.borrow().is_empty() {
-                    immediate_toggle(hwnd, s);
-                } else {
-                    s.shake.pending.set(!s.shake.pending.get());
-                }
-                let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            if GetCursorPos(&mut p).is_ok() {
+                sample(hwnd, s, [p.x, p.y], GetMessageTime() as u32);
             }
         }
         WM_EXITSIZEMOVE | WM_CANCELMODE | WM_NCDESTROY | WM_LBUTTONUP | WM_NCLBUTTONUP => {

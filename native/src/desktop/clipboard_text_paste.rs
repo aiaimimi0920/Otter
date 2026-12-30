@@ -7,11 +7,11 @@ use windows::{
         System::{DataExchange::GetClipboardData, Memory::*},
     },
 };
-pub(super) const FORMAT: u32 = 13; // CF_UNICODETEXT
+pub(in crate::desktop) const FORMAT: u32 = 13; // CF_UNICODETEXT
 fn invalid() -> Error {
     Error::new(E_INVALIDARG, crate::ui_text::text("paste-card-invalid"))
 }
-pub(super) unsafe fn snapshot() -> Result<Vec<u16>> {
+pub(in crate::desktop) unsafe fn snapshot() -> Result<Vec<u16>> {
     read_block(HGLOBAL(GetClipboardData(FORMAT)?.0))
 }
 /// Borrow a live movable memory block; neither success nor error transfers ownership.

@@ -11,8 +11,7 @@ use windows::Win32::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::desktop::capture_input::long_capture_dialog) enum SidecarIcon {
-    Mode1D,
-    Mode2D,
+    Magnet,
     Sticky,
     CropMaxRect,
     CropTransparent,
@@ -109,26 +108,23 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn draw_icon(
                 line(x, y, 8. + dx + sign * dy * 4., 8. + dy + sign * dx * 4.);
             }
         }
-        SidecarIcon::Mode1D => {
-            // Vertical scroll rail with top/bottom chevrons.
-            line(8.0, 2.5, 8.0, 13.5);
-            line(5.2, 5.2, 8.0, 2.4);
-            line(10.8, 5.2, 8.0, 2.4);
-            line(5.2, 10.8, 8.0, 13.6);
-            line(10.8, 10.8, 8.0, 13.6);
-        }
-        SidecarIcon::Mode2D => {
-            // 4-way panoramic cross arrows.
-            line(8.0, 2.4, 8.0, 13.6);
-            line(2.4, 8.0, 13.6, 8.0);
-            line(6.2, 4.2, 8.0, 2.2);
-            line(9.8, 4.2, 8.0, 2.2);
-            line(6.2, 11.8, 8.0, 13.8);
-            line(9.8, 11.8, 8.0, 13.8);
-            line(4.2, 6.2, 2.2, 8.0);
-            line(4.2, 9.8, 2.2, 8.0);
-            line(11.8, 6.2, 13.8, 8.0);
-            line(11.8, 9.8, 13.8, 8.0);
+        SidecarIcon::Magnet => {
+            for (x, y) in [(2., 9.), (5., 9.), (11., 9.), (14., 9.)] {
+                line(x, 2., x, y);
+            }
+            for x in [2., 11.] {
+                line(x, 2., x + 3., 2.);
+                line(x, 5., x + 3., 5.);
+            }
+            for (x, y, r) in [(2., 9., 6.), (5., 9., 3.)] {
+                let mut a = (x, y);
+                for i in 1..=12 {
+                    let t = i as f32 * std::f32::consts::PI / 12.;
+                    let b = (8. - r * t.cos(), y + r * t.sin());
+                    line(a.0, a.1, b.0, b.1);
+                    a = b;
+                }
+            }
         }
         SidecarIcon::Sticky => {
             // Window frame with highlighted sticky header bar and slash-filter diagonal.

@@ -85,6 +85,12 @@ impl Loaded {
                 .long_capture_prefs()
                 .map_err(|error| Error::new(E_INVALIDARG, error))?;
             state.long_capture_prefs.set(lc);
+            state.delay_capture_prefs.set(
+                source
+                    .document()
+                    .delay_capture_prefs()
+                    .map_err(|error| Error::new(E_INVALIDARG, error))?,
+            );
             state
                 .appearance
                 .install_startup_tool_profiles(source.document());

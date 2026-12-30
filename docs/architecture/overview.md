@@ -1,5 +1,9 @@
 # Otter architecture
 
+Windows 独立版在「关于」页检查 AssetLibrary 的公开 Otter 清单。`LOOM_ASSET_LIBRARY_OTTER_APP_ID` 绑定完整应用标识，`LOOM_ASSET_LIBRARY_OTTER_APP_SOURCE` 可为 `r2`（默认）或 `external`；无标识时不请求网络，不退回 GitHub latest。外部 ZIP 仅接受对应版本的官方 GitHub Release 或 `LOOM_ASSET_LIBRARY_OTTER_SOURCE_HOST` 固定的 HTTPS 直链。使用现有代理设置，下载前重查候选，确认后只切换经过摘要与标准应用清单校验的两个运行文件。
+
+Loom 有安装记录或位于标准安装目录时，即使离线也由 Loom 更新。非标准目录且从未启动的便携版可由 `LOOM_DESKTOP_EXE` 指定。双方只共享当前用户 `%LOCALAPPDATA%\Neuro\updates` 下的路径记录与 `otter.lock` 独占文件句柄，不共享账号凭据；独立助手退出等待结束后重新获锁、复查管理权，不能确认时不替换。删除已登记的 Loom 后，在「关于」页重新检查即可再次判断。
+
 The pin menu's AI handoff exports a single flattened PNG to the managed cache. It does not grant an AI client access to the desktop or to a Loom context slot. The local command-line interface below is a separate entry point.
 
 - **Wave 3 (W3-6) offline integrations**:
@@ -9,19 +13,23 @@ The pin menu's AI handoff exports a single flattened PNG to the managed cache. I
   - Under `force_redaction`, Quick Access composites the selected card as a static pin without opening a window or adding a history entry. Vault output is staged off-thread; the UI checks policy, destination and owner again before publishing. A failed clipboard copy does not remove a saved file.
   - AI Coding visual token optimization (`otter-core::ai_vision_optimize`, `preferences_ai_vision`, `ai_clipboard_handoff`, `ai_context_bundle`) defaults to `Optimal1568` + solid-margin auto-trim solely for AI handoff (leaving ordinary Save/Copy untouched), adding `physicalSize`, `outputSize`, `dpiScalePct`, `logicalDipSize`, `solidMarginTrimmed`, and `normalizedTarget1000` inside non-private bundle metadata.
 
-The Quick Access dock uses the same corner for its ear, cards and reserved toast space. OCR and quick-save progress and results follow the source card across corner changes. Copy, quick save and drag-out leave locked and unlocked cards in place; only feedback expires. Hover never registers a global Escape hotkey. Recording notifications reserve the visible dock footprint. A card requires history admission before eviction. The history FIFO reserves separate capacity for up to 20 shared dock images and four ordinary shots; saturation rejects the new card without displacing existing ones.
+The Quick Access dock uses one anchor for its ear, cards and reserved toast space. OCR and quick-save progress and results follow the source card across position changes. Copy, quick save and drag-out leave locked and unlocked cards in place; only feedback expires. Clicking the handle opens the shelf until explicitly folded; hovering opens it on the configurable idle timer. Hover never registers a global Escape hotkey. The opt-in clipboard listener processes new external images and Unicode text in memory, not existing clipboard contents or files. It ignores Otter writes and monitoring exclusions, and stops during forced redaction. Text cards preview an excerpt but copy the original text. Recording notifications reserve the visible dock footprint. Direct Quick Access captures require history admission before eviction. The history FIFO reserves separate capacity for up to 20 shared dock images and four ordinary shots; saturation rejects the new direct capture without displacing existing ones.
 
 Only pinned documents create an edit strip. Non-pinned documents retain host commands without an auxiliary tool window. Alt+E shares the strip layout and palette; queue failures retain the original draft and references for explicit retry. Tray library searches use native text input, and a pending group deletion can be undone before leaving the flyout.
 
 The application owns one recording workflow independently of the initiating pin. The HUD follows the top or bottom edge of the recording frame, with the dimensions in its leading slot and menus anchored to their control. Selection and preparation are exclusive; once recording starts the modeless, capture-excluded HUD shares the host pump with ordinary screenshots and their new pins. Completion waits for any nested picker to unwind before staging or publishing. The editor is normal capturable desktop content. Preview painting commits the letterbox, video and badges together before updating hit testing.
 
-Recording export maps cursor samples, camera frames and zoom edits through the trimmed timeline; the camera decoder retains the current frame, not a decoded recording. Editable captures keep a private camera track independent of pointer recording consent; direct MP4 still burns in the camera. Dragging the camera in the preview and adjusting its size override placement for the whole recording. Dragging an empty zoom track span creates a clip; clicking the picture adjusts its focus. Padding, radius and shadow sliders update the same settings used by the encoder. Large aspect-ratio changes fit both the canvas and its inner viewport within the 4K pixel budget. Panoramic capture remembers a manual mode change independently of whether the result is saved.
+Recording export maps cursor samples, camera frames and zoom edits through the trimmed timeline; the camera decoder retains the current frame, not a decoded recording. Editable captures keep a private camera track independent of pointer recording consent; direct MP4 still burns in the camera. Dragging the camera in the preview and adjusting its size override placement for the whole recording. Dragging an empty zoom track span creates a clip; clicking the picture adjusts its focus. Padding, radius and shadow sliders update the same settings used by the encoder. Large aspect-ratio changes fit both the canvas and its inner viewport within the 4K pixel budget. Panoramic capture remembers the crop preset and snapping preference, not manual edges.
 
 Local OCR corrections are editable overlays in the workspace and Capture History vector sidecar, not evidence for a privacy decision. Only corrected rows and their geometry are retained, bound to the source revision and size. History opens a new document at revision zero. SOP capture checks the target before and after sampling and drains accepted steps before review. The review exports the current order, headings and notes. AI path and bundle copies use the saved resolution and trim preferences without a per-copy dialog.
 
 Opening an OCR row preserves its source raster. The inline draft, committed pin and export use one replacement interval: unchanged full-width characters can stay in the image, and added text can use adjacent empty paper. If the line must reflow or the character boundaries are uncertain, the replacement covers the row rather than splitting a glyph. Selection and caret are editor-only.
 
 AI context excludes labels intersecting a privacy mask and labels whose corners or targets fall outside the final crop. `omittedLabels` counts these exclusions. Unknown mask geometry or more than 256 masks suppresses all labels rather than guessing which are visible.
+
+### One-shot desktop capture
+
+The tray and delay shortcut use one protected launcher. Only the mode and seconds are persisted. The launcher retains the chosen duration across activation changes without taking focus back. The modeless countdown updates only its progress strip between buffered whole-second paints and owns its timer and excluded windows until cancellation or expiry. After their destruction and the compositor fence, freeze mode selects from a single desktop snapshot; region-first mode samples the locked rectangle. Both deliver one delayed pin, never a shelf preset. Direct hotkeys instead use ordinary pin/shelf delivery. Repeating a region without preview requires an exact monitor layout; otherwise ordinary selection takes over.
 
 ### Local command-line interface
 
@@ -96,9 +104,20 @@ The desktop keeps pin activation, inline key cues, crop dimensions and capture l
   between pin and card without committing; release commits the current action. Unlocked cards
   share an idle countdown paused by hover, drag or OCR. Folding keeps locked cards visible and
   preserves all items. Copy/save receipts belong to the source card. Capture overlays suspend and hide
-  all Quick Access HWNDs via `CaptureSuspendGuard`. Every enqueue records into `Ctrl+H` Capture
-  History immediately; explicit deletion (`×`) and `maxCount` FIFO eviction archive the item into
-  the Recycle Bin via the workspace library worker while preserving Capture History permanently.
+  all Quick Access HWNDs via `CaptureSuspendGuard`. The four corner stacks are joined by an optional
+  top-centered horizontal row (one to five slots). A 140 ms ear dwell expands the shelf without
+  activation unless disabled or suppressed by fullscreen policy. Clicking the folded or hovered
+  handle locks the shelf open and shows a padlock; clicking the padlock unlocks and folds it.
+  This is separate from locking an individual card. Capture-only expansion retains one-click dismissal.
+  Direct captures enter `Ctrl+H` immediately; deletion and FIFO eviction archive them in the Recycle Bin.
+  Optional `mirrorCaptures` (off by default) adds a session-only reference after ordinary pin display
+  or successful copy, outside forced redaction. This neither records history nor recycles the source.
+  Locked cards survive mirror admission; folded previews defer thumbnails and QR until shown.
+- Desktop icons are left alone by default. Capture-time hiding is independent of the manual tray toggle.
+  The selected static pin uses the same accent with its tools open or closed, including move/zoom frames.
+  Inactive tool strips remain opaque. Delete closes an idle pin like Esc without taking priority over
+  annotation deletion. Closing the last pin via the recycle menu keeps its replacement host hidden.
+  Rapid local reversals on either axis of a single-pin drag toggle the temporary hiding of other pins.
 - Static pin layers are local documents. A bounded ordered stack owns raster planes in source coordinates;
   Canvas and export paint visible raster planes and annotations in the same tree preorder, with
   each parent behind its children and the last sibling on top. Flat pins keep the composite fast path.
@@ -223,6 +242,11 @@ The desktop keeps pin activation, inline key cues, crop dimensions and capture l
   `long_capture_sidecar_zoom` expands the preview from fit to 1:1 without changing the selection.
   `long_capture_preview_zoom` maps the visible slice of a large document; `long_capture_detail`
   samples that slice from accepted frames, separate from the full coverage grid and export.
+  The sidecar starts on one axis with sticky filtering on. Only a verified turn enables
+  free motion. Frame and Crop share the top-anchored zoom strip and canvas. The front
+  HWND covers the header plus the viewport or the crop grab area (long_capture_sidecar_region).
+  Manual edges stay in mosaic coordinates. The trim input uses a bounded pixel index per
+  preview; matching is optional. Preview, telemetry and raster apply the same four anchors.
   `long_capture_navigation` shares the minimap projection for hit testing and painting. Only
   explicit viewport drags and arrow clicks queue navigation steps. Each step tries one wheel,
   including turns in Auto. A delayed read verifies an unchanged view or uncertain delivery
@@ -289,9 +313,8 @@ The desktop keeps pin activation, inline key cues, crop dimensions and capture l
   `long_capture_raster` shares layout, crop, masks and seams between ordinary composition
   and PNG scanlines. Bitmap composition counts missing source pixels before fallback.
   Streaming uses up to 128 body rows (4 MiB target) plus four lookahead rows per side;
-  background fill samples the global perimeter. For Shift-click Finish, the existing worker
-  stages a new PNG. Only the live recorder can commit its reply, with cancellation checked
-  again at rename. This path skips the ordinary Pin / Quick Access route.
+  background fill samples the global perimeter. All finish gestures send the current trim in the
+  compose command after draining pending observations. No file picker interrupts capture.
   `long_capture_sticky_chrome` checks fixed edges against document motion, including sparse
   toolbar outlines. Preview and export keep the outer bars intact and prefer exposed body
   rows over internal bars and shadows when filling gaps. Across physical crop steps,
@@ -367,8 +390,9 @@ The desktop keeps pin activation, inline key cues, crop dimensions and capture l
   expands the remote sender's grant. Layer footer and keyboard actions use the
   existing deferred command owner, outside the clipped tree.
 
-- The document owns its export panel; only the source window is disabled. The main
-  message pump publishes screenshot pins without closing the panel, and validates
+- Each document owns a modeless export panel. The keyboard router tracks each
+  panel separately without disabling pins or registering a global modal flag. The
+  main pump publishes screenshot pins without closing other drafts, and validates
   a committed pin export against the original display stamp after the callback returns.
   Manual export applies optional DirectWrite glyph outlines to the flattened,
   decorated WIC bitmap. A draft shares one clock sample across watermark preview

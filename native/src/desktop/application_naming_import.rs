@@ -81,6 +81,7 @@ impl Application {
         crate::desktop::sop_capture_session::apply_prefs(prefs.step_capture);
         self.auto_zoom_prefs.set(prefs.auto_zoom);
         self.long_capture_prefs.set(prefs.long_capture);
+        self.delay_capture_prefs.set(prefs.delay_capture);
         *self.vault_export_prefs.borrow_mut() = prefs.vault_export.clone();
         self.ai_vision_prefs.set(prefs.ai_vision);
         crate::desktop::quick_access_dock::apply_prefs(prefs.quick_access);
@@ -327,6 +328,7 @@ impl Application {
             crate::desktop::sop_capture_session::apply_prefs(prefs.step_capture);
             self.auto_zoom_prefs.set(prefs.auto_zoom);
             self.long_capture_prefs.set(prefs.long_capture);
+            self.delay_capture_prefs.set(prefs.delay_capture);
             *self.vault_export_prefs.borrow_mut() = prefs.vault_export.clone();
             self.ai_vision_prefs.set(prefs.ai_vision);
             crate::desktop::quick_access_dock::apply_prefs(prefs.quick_access);

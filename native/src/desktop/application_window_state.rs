@@ -92,6 +92,7 @@ impl Application {
         crate::desktop::sop_capture_session::apply_prefs(prefs.step_capture);
         self.auto_zoom_prefs.set(prefs.auto_zoom);
         self.long_capture_prefs.set(prefs.long_capture);
+        self.delay_capture_prefs.set(prefs.delay_capture);
         *self.vault_export_prefs.borrow_mut() = prefs.vault_export.clone();
         self.ai_vision_prefs.set(prefs.ai_vision);
         crate::desktop::quick_access_dock::apply_prefs(prefs.quick_access);
@@ -148,6 +149,7 @@ impl Application {
         state.record_studio = self.record_studio.clone();
         state.long_recorder = self.long_recorder.clone();
         state.long_capture_prefs = self.long_capture_prefs.clone();
+        state.delay_capture_prefs = self.delay_capture_prefs.clone();
         state.vault_export_prefs = self.vault_export_prefs.clone();
         state.ai_vision_prefs = self.ai_vision_prefs.clone();
         state.wave3_prefs_update_requested = self.wave3_prefs_update_requested.clone();
@@ -179,10 +181,18 @@ impl Application {
         state: State,
         observe: bool,
     ) -> Result<DocumentWindow> {
+        self.prepare_import_window(state, observe, true)
+    }
+    pub(super) unsafe fn prepare_import_window(
+        &self,
+        state: State,
+        observe: bool,
+        prepare_strip: bool,
+    ) -> Result<DocumentWindow> {
         let state = self.bind_window_state(state);
         let document = DocumentWindow::create(self.instance, state, false)?;
         if observe {
-            if !document.panel.0.is_invalid() {
+            if prepare_strip && !document.panel.0.is_invalid() {
                 crate::desktop::tool_panel::prepare(document.panel.0, &document.state)?;
             }
             document.observe_priority()?;

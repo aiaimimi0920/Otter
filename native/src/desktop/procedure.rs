@@ -61,6 +61,13 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
     let state = &*pointer;
+    if msg == WM_CLIPBOARDUPDATE {
+        super::quick_access_dock::clipboard_watch::changed(hwnd);
+        return LRESULT(0);
+    }
+    if msg == WM_NCDESTROY {
+        super::quick_access_dock::clipboard_watch::detached(hwnd);
+    }
     *animated = state.anim_active.get();
     super::pin_image_wipe::observe(hwnd, state, msg, wp);
     if let Some(result) = super::pin_click_through::input_result(state, msg, wp) {
@@ -92,7 +99,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
         return result;
     }
     super::extension_shortcuts::observe(state, msg, wp);
-    super::tool_panel::strip::focus::observe(hwnd, state, msg, wp);
+    super::tool_panel::strip::focus::observe(hwnd, msg, wp);
     super::pixel_ruler_hud::observe(hwnd, state, msg, lp);
     super::pin_pixel_hover::observe(hwnd, state, msg, lp);
     if msg != WM_LBUTTONUP {

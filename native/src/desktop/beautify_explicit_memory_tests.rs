@@ -83,6 +83,24 @@ unsafe fn open(
             assert!(swatches());
             assert_eq!(Some(labels()), stored_labels);
             if pass == 2 {
+                // The real layered window must not leave scrolled-out controls
+                // sitting over the destination or footer on template restore.
+                let bounds = |id| {
+                    let mut r = RECT::default();
+                    GetWindowRect(GetDlgItem(Some(h), id).unwrap(), &mut r).unwrap();
+                    r
+                };
+                let file = bounds(layout::FILE_EDIT_ID);
+                let save = bounds(IDOK.0);
+                for id in [
+                    beautify::HEADER_BASE,
+                    layout::WM_VIS_SWITCH,
+                    layout::WM_CONFIG_BTN,
+                ] {
+                    let r = bounds(id);
+                    assert!(r.bottom <= file.top || r.top >= save.bottom, "{id}: {r:?}");
+                }
+                crate::desktop::modal_bitmap_fixture::print(h, "export-restored-template");
                 click(beautify::AUTO_BALANCE);
                 badge("beautify-update-default");
                 click(beautify::AUTO_BALANCE);

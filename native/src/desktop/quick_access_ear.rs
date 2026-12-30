@@ -1,11 +1,11 @@
 //! Same-spot bidirectional ear handle (`Otter.Native.QuickAccessEar`) and dark hover tooltip (`Otter.Native.QuickAccessTip`).
 //! Owns the single shared 33ms stack timer for all Quick Access cards.
+use super::layered_popup_surface::{make_rt, submit};
 use super::{
     quick_access_icons as icons,
     quick_access_paint::{color, rc_f},
 };
-use crate::software_dib::Bitmap;
-use otter_core::quick_access_model::{scale_dip, WorkArea};
+use otter_core::quick_access_model::{scale_dip, Expansion, WorkArea};
 use std::sync::Once;
 use windows::{
     core::{w, Error, Result, PCWSTR},
@@ -14,8 +14,7 @@ use windows::{
         Graphics::{
             Direct2D::{Common::*, *},
             DirectWrite::*,
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::{GdiFlush, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
+            Gdi::GdiFlush,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -85,56 +84,6 @@ unsafe fn create_excluded(class: PCWSTR, extra: WINDOW_EX_STYLE) -> Result<HWND>
     Ok(hwnd)
 }
 
-unsafe fn make_rt(
-    size: SIZE,
-) -> Result<(Bitmap, ID2D1Factory, IDWriteFactory, ID2D1DCRenderTarget)> {
-    let bitmap = Bitmap::new(D2D_SIZE_U {
-        width: size.cx.max(1) as u32,
-        height: size.cy.max(1) as u32,
-    })?;
-    let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-    let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-    let rt = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-        pixelFormat: D2D1_PIXEL_FORMAT {
-            format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-        },
-        dpiX: 96.0,
-        dpiY: 96.0,
-        ..Default::default()
-    })?;
-    rt.BindDC(
-        bitmap.dc(),
-        &RECT {
-            right: size.cx.max(1),
-            bottom: size.cy.max(1),
-            ..Default::default()
-        },
-    )?;
-    Ok((bitmap, factory, dw, rt))
-}
-
-unsafe fn submit(hwnd: HWND, pos: POINT, size: SIZE, bitmap: &Bitmap) -> Result<()> {
-    let blend = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        BlendFlags: 0,
-        SourceConstantAlpha: 255,
-        AlphaFormat: AC_SRC_ALPHA as u8,
-    };
-    UpdateLayeredWindow(
-        hwnd,
-        None,
-        Some(&pos),
-        Some(&size),
-        Some(bitmap.dc()),
-        Some(&POINT::default()),
-        COLORREF(0),
-        Some(&blend),
-        ULW_ALPHA,
-    )
-}
-
 #[derive(Default)]
 pub(super) struct EarWindow {
     pub hwnd: HWND,
@@ -168,10 +117,10 @@ impl EarWindow {
         &mut self,
         rect: WorkArea,
         dpi: u32,
-        expanded: bool,
+        expansion: Expansion,
         count: usize,
         hovered: bool,
-        left_edge: bool,
+        corner: otter_core::wave3_prefs::DockCorner,
     ) -> Result<()> {
         let hwnd = self.ensure()?;
         let size = SIZE {
@@ -181,12 +130,19 @@ impl EarWindow {
         let s = dpi.clamp(96, 768) as f32 / 96.0;
         let (bitmap, factory, dw, rt) = make_rt(size)?;
         let rad = 6.0 * s;
+        let left_edge = corner.left();
+        let horizontal = corner == otter_core::wave3_prefs::DockCorner::TopCenter;
         // Round only the inward edge. Mirror the vectors but not the count glyphs.
         let body = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
                 left: if left_edge { -rad - 1. } else { 0.5 },
-                top: 0.5,
-                right: size.cx as f32 + if left_edge { -0.5 } else { rad + 1.0 },
+                top: if horizontal { -rad - 1. } else { 0.5 },
+                right: size.cx as f32
+                    + if left_edge || horizontal {
+                        -0.5
+                    } else {
+                        rad + 1.0
+                    },
                 bottom: size.cy as f32 - 0.5,
             },
             radiusX: rad,
@@ -203,7 +159,19 @@ impl EarWindow {
         rt.Clear(Some(&D2D1_COLOR_F::default()));
         rt.FillRoundedRectangle(&body, &bg);
         rt.DrawRoundedRectangle(&body, &br, 1.0, None);
-        if !expanded {
+        if horizontal {
+            top::draw(&rt, &factory, &dw, &accent, size, s, expansion, count);
+        } else if expansion == Expansion::Locked {
+            icons::draw_lock(
+                &rt,
+                &factory,
+                size.cx as f32 * 0.5,
+                size.cy as f32 * 0.5,
+                1.25 * s,
+                true,
+                &accent,
+            );
+        } else if expansion == Expansion::Folded {
             let accent_x = if left_edge {
                 size.cx as f32 - 1.5 - 2. * s
             } else {
@@ -439,6 +407,9 @@ impl TipWindow {
         self.hwnd = HWND::default();
     }
 }
+
+#[path = "quick_access_ear_top.rs"]
+mod top;
 
 unsafe extern "system" fn ear_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {

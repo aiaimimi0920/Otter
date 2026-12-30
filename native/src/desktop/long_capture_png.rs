@@ -1,50 +1,13 @@
-//! Direct, new-file-only PNG export. The recording worker stages pixels; only
-//! the live dialog receiving its own completion can publish the staged file.
+//! Streaming encoder contract fixture, independent of the recording UI.
 use crate::{
     long_capture::{job::Publish, PanoramicSession},
     session_file_write::Staged,
 };
 use std::{
-    ffi::OsString,
     io::{self, Write},
-    os::windows::ffi::OsStringExt,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{atomic::AtomicBool, Arc},
 };
-use windows::{
-    core::{w, PWSTR},
-    Win32::{Foundation::HWND, UI::Controls::Dialogs::*},
-};
-
-pub(super) unsafe fn choose(owner: HWND) -> io::Result<Option<PathBuf>> {
-    let mut name = vec![0u16; 32768];
-    for (dst, c) in name.iter_mut().zip("Otter.png".encode_utf16()) {
-        *dst = c;
-    }
-    let mut options = OPENFILENAMEW {
-        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: owner,
-        lpstrFile: PWSTR(name.as_mut_ptr()),
-        nMaxFile: name.len() as u32,
-        lpstrFilter: w!("PNG\0*.png\0\0"),
-        lpstrDefExt: w!("png"),
-        Flags: OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
-        ..Default::default()
-    };
-    if !GetSaveFileNameW(&mut options).as_bool() {
-        let code = CommDlgExtendedError();
-        if code != COMMON_DLG_ERRORS(0) {
-            return Err(io::Error::other(format!("GetSaveFileNameW: {}", code.0)));
-        }
-        return Ok(None);
-    }
-    let end = name
-        .iter()
-        .position(|&c| c == 0)
-        .ok_or_else(|| io::Error::other("Invalid PNG path"))?;
-    Ok(Some(PathBuf::from(OsString::from_wide(&name[..end]))))
-}
-
 pub(super) fn prepare(
     path: &Path,
     session: &PanoramicSession,

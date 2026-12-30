@@ -19,7 +19,9 @@ pub(in crate::desktop) unsafe fn dispatch(
     }
 }
 fn blocks_key(key: usize, control: bool) -> bool {
-    key != VK_ESCAPE.0 as usize && !(control && matches!(key, 0x43 | 0x53 | 0x4F | 0x56))
+    key != VK_ESCAPE.0 as usize
+        && (control || key != VK_DELETE.0 as usize)
+        && !(control && matches!(key, 0x43 | 0x53 | 0x4F | 0x56))
 }
 
 #[cfg(test)]
@@ -30,7 +32,9 @@ mod tests {
         for key in [0x5A, 0x59, 0x44, 0x0D] {
             assert!(blocks_key(key, true));
         }
-        for key in [0x2E, 0x41, 0x54, 0xBB, 0xBD, VK_F2.0 as usize] {
+        assert!(!blocks_key(VK_DELETE.0 as usize, false));
+        assert!(blocks_key(VK_DELETE.0 as usize, true));
+        for key in [0x41, 0x54, 0xBB, 0xBD, VK_F2.0 as usize] {
             assert!(blocks_key(key, false));
         }
         assert!(!blocks_key(0x43, true));

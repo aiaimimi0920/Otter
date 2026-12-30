@@ -1,4 +1,6 @@
-//! Region-first delayed capture on the workspace UI thread. Select bounds first, keep click-through frame + countdown visible during the delay, then lock pixels on expiry.
+//! Shared one-shot countdown. A missing rectangle means freeze the desktop at expiry.
+#[path = "capture_delay_launch.rs"]
+mod launch;
 use super::{
     capture_input, tool_panel::font, tool_panel_availability::Availability, State, Window,
 };
@@ -18,7 +20,6 @@ use windows::{
 };
 
 pub(super) const START: usize = 0x1ef1;
-thread_local! {pub(super) static SECONDS:Cell<u32>=const{Cell::new(3)};}
 const BADGE_SUBCLASS: usize = 0x434442;
 const BORDER_SUBCLASS: usize = 0x434446;
 const SIGNAL: COLORREF = COLORREF(0x38ffd9);
@@ -28,10 +29,11 @@ struct Pending {
     timer: usize,
     deadline: Instant,
     retried: bool,
-    region: RECT,
+    region: Option<RECT>,
+    duration: Duration,
     close: close::Button,
     hud: Window,
-    _frame: [Window; 4],
+    _frame: Option<[Window; 4]>,
     shown: u32,
 }
 impl Drop for Pending {
@@ -40,6 +42,76 @@ impl Drop for Pending {
             let _ = KillTimer(Some(self.host), self.timer);
         }
     }
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[test]
+fn capture_delay_freeze_has_no_frame_and_retires_before_one_callback() {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let owner = Window(
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        let state = State::new(None, false).unwrap();
+        for abort in [true, false] {
+            start_at(owner.0, &state, 3, None, POINT::default()).unwrap();
+            let (id, badge, button) = ACTIVE.with_borrow_mut(|p| {
+                let p = p.as_mut().unwrap();
+                assert!(p._frame.is_none());
+                p.deadline = Instant::now();
+                (p.timer, p.hud.0, p.close.window.0)
+            });
+            let mut affinity = 0;
+            GetWindowDisplayAffinity(badge, &mut affinity).unwrap();
+            assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
+            let styles = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+            assert_eq!(
+                GetWindowLongPtrW(badge, GWL_EXSTYLE) as u32 & styles.0,
+                styles.0
+            );
+            overlay::verify_refresh(badge, None);
+            if abort {
+                close::verify_click();
+            } else {
+                let mut fired = 0;
+                assert!(dispatch_with(
+                    owner.0,
+                    &state,
+                    WM_TIMER,
+                    WPARAM(id),
+                    |area| {
+                        assert!(area.is_none() && !active());
+                        assert!(
+                            !IsWindow(Some(badge)).as_bool() && !IsWindow(Some(button)).as_bool()
+                        );
+                        fired += 1;
+                        Ok(())
+                    }
+                ));
+                assert_eq!(fired, 1);
+            }
+            assert!(!dispatch_with(
+                owner.0,
+                &state,
+                WM_TIMER,
+                WPARAM(id),
+                |_| panic!("duplicate")
+            ));
+        }
+    });
 }
 thread_local! {
     static ACTIVE: RefCell<Option<Pending>> = const { RefCell::new(None) };
@@ -57,13 +129,20 @@ pub(super) fn ready(state: &State) -> bool {
         && !state.session_end.paused()
         && Availability::capture(state).is_some_and(|a| a.allows(capture_input::NEW_PIN))
 }
-fn label(seconds: u32, r: RECT) -> HSTRING {
+fn label(seconds: u32, r: Option<RECT>) -> HSTRING {
+    let Some(r) = r else {
+        return HSTRING::from(crate::ui_text::format1(
+            "capture-countdown-freeze",
+            "seconds",
+            seconds.to_string(),
+        ));
+    };
     HSTRING::from(crate::ui_text::format2(
         "capture-countdown-badge",
         "seconds",
         seconds.to_string(),
         "size",
-        format!("{} × {}", r.right - r.left, r.bottom - r.top),
+        format!("{}×{}", r.right - r.left, r.bottom - r.top),
     ))
 }
 
@@ -86,13 +165,52 @@ unsafe fn try_start(hwnd: HWND, state: &State, command: usize) -> Result<()> {
     if active() || !ready(state) || !capture_input::exclusive_available(state) {
         return Ok(());
     }
-    let Some(region) = capture_input::select_delay_region(hwnd, state)? else {
+    let Some(prefs) = launch::show(hwnd, state)? else {
         return Ok(());
     };
-    start_region(hwnd, state, SECONDS.get(), region)
+    if !IsWindow(Some(hwnd)).as_bool() || !ready(state) {
+        return Ok(());
+    }
+    if state.delay_capture_prefs.replace(prefs) != prefs {
+        state.wave3_prefs_update_requested.set(true);
+    }
+    let region = match prefs.mode {
+        otter_core::wave3_prefs::DelayCaptureMode::DelayThenFreeze => None,
+        otter_core::wave3_prefs::DelayCaptureMode::RegionFirst => {
+            let Some(r) = capture_input::select_delay_region(hwnd, state)? else {
+                return Ok(());
+            };
+            Some(r)
+        }
+    };
+    start_region(hwnd, state, prefs.seconds, region)
 }
 
-unsafe fn start_region(hwnd: HWND, state: &State, seconds: u32, region: RECT) -> Result<()> {
+unsafe fn start_region(
+    hwnd: HWND,
+    state: &State,
+    seconds: u32,
+    region: Option<RECT>,
+) -> Result<()> {
+    let mut corner = POINT::default();
+    if let Some(r) = region {
+        corner = POINT {
+            x: r.left,
+            y: r.top,
+        };
+    } else {
+        GetCursorPos(&mut corner)?;
+    }
+    start_at(hwnd, state, seconds, region, corner)
+}
+
+unsafe fn start_at(
+    hwnd: HWND,
+    state: &State,
+    seconds: u32,
+    region: Option<RECT>,
+    corner: POINT,
+) -> Result<()> {
     if active() || !ready(state) || !IsWindow(Some(hwnd)).as_bool() {
         return Ok(());
     }
@@ -103,10 +221,12 @@ unsafe fn start_region(hwnd: HWND, state: &State, seconds: u32, region: RECT) ->
             Some(v)
         })
         .ok_or_else(|| Error::new(E_OUTOFMEMORY, "Capture timer identity exhausted"))?;
-    let (hud, close, frame) = build_overlay(region, seconds)?;
+    let (hud, close, frame) = build_overlay(region, seconds, corner)?;
     if !IsWindow(Some(hwnd)).as_bool() || !ready(state) || active() {
         return Ok(());
     }
+    let duration = Duration::from_secs(seconds.into());
+    let deadline = Instant::now() + duration;
     if SetTimer(Some(hwnd), timer, 200, None) == 0 {
         return Err(Error::from_win32());
     }
@@ -114,7 +234,8 @@ unsafe fn start_region(hwnd: HWND, state: &State, seconds: u32, region: RECT) ->
         *slot = Some(Pending {
             host: hwnd,
             timer,
-            deadline: Instant::now() + Duration::from_secs(seconds.into()),
+            deadline,
+            duration,
             retried: false,
             region,
             close,
@@ -136,7 +257,7 @@ unsafe fn dispatch_with(
     state: &State,
     msg: u32,
     wp: WPARAM,
-    capture: impl FnOnce(RECT) -> Result<()>,
+    capture: impl FnOnce(Option<RECT>) -> Result<()>,
 ) -> bool {
     if !matches!(
         msg,
@@ -156,8 +277,8 @@ unsafe fn dispatch_with(
         return msg == WM_TIMER;
     }
     enum Step {
-        Tick(Option<(HWND, u32, RECT)>),
-        Fire(RECT),
+        Tick(Option<(HWND, Option<u32>, Option<RECT>)>),
+        Fire(Option<RECT>),
         Busy,
     }
     let now = Instant::now();
@@ -184,16 +305,14 @@ unsafe fn dispatch_with(
         }
         let changed = p.shown != remaining;
         p.shown = remaining;
-        Some(Step::Tick(
-            changed.then_some((p.hud.0, remaining, p.region)),
-        ))
+        Some(Step::Tick(Some((
+            p.hud.0,
+            changed.then_some(remaining),
+            p.region,
+        ))))
     });
     let result = match step {
-        Some(Step::Tick(Some((badge, n, r)))) => {
-            let res = SetWindowTextW(badge, &label(n, r));
-            let _ = InvalidateRect(Some(badge), None, false);
-            res
-        }
+        Some(Step::Tick(Some((badge, n, r)))) => overlay::refresh(badge, n, r),
         Some(Step::Tick(None)) | None => Ok(()),
         Some(Step::Busy) => Err(Error::new(
             E_ABORT,
@@ -201,8 +320,7 @@ unsafe fn dispatch_with(
         )),
         Some(Step::Fire(region)) => {
             cancel(); // Destroy frame and badge before compositor fence so neither appears in captured pixels.
-            let _ = DwmFlush();
-            capture(region)
+            DwmFlush().and_then(|_| capture(region))
         }
     };
     if let Err(error) = result {
@@ -215,7 +333,7 @@ unsafe fn dispatch_with(
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[test]
 fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let owner = Window(
             CreateWindowExW(
                 WS_EX_TOOLWINDOW,
@@ -242,13 +360,20 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
         };
         let read = || {
             ACTIVE.with_borrow(|slot| {
-                slot.as_ref()
-                    .map(|p| (p.timer, p.hud.0, p._frame[0].0, p.region))
+                slot.as_ref().map(|p| {
+                    (
+                        p.timer,
+                        p.hud.0,
+                        p._frame.as_ref().unwrap()[0].0,
+                        p.region.unwrap(),
+                    )
+                })
             })
         };
-        start_region(owner.0, &state, 3, target).unwrap();
+        start_region(owner.0, &state, 3, Some(target)).unwrap();
         let (old, hud, border, saved_rect) = read().unwrap();
         assert_eq!(saved_rect, target);
+        overlay::verify_refresh(hud, Some(target));
         assert!(!state.capture_active.get());
         for w in [hud, border] {
             let style = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32;
@@ -260,7 +385,7 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
             GetWindowDisplayAffinity(w, &mut affinity).unwrap();
             assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
         }
-        start_region(owner.0, &state, 5, target).unwrap();
+        start_region(owner.0, &state, 5, Some(target)).unwrap();
         assert_eq!(read(), Some((old, hud, border, target)));
         assert!(dispatch_with(
             owner.0,
@@ -271,7 +396,7 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
         ));
         close::verify_click();
         assert!(!IsWindow(Some(hud)).as_bool() && !IsWindow(Some(border)).as_bool());
-        start_region(owner.0, &state, 5, target).unwrap();
+        start_region(owner.0, &state, 5, Some(target)).unwrap();
         assert!(!dispatch_with(
             owner.0,
             &state,
@@ -283,7 +408,7 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
             panic!("invalidated")
         });
         assert!(!active());
-        start_region(owner.0, &state, 3, target).unwrap();
+        start_region(owner.0, &state, 3, Some(target)).unwrap();
         let (id, hud, border, _) = read().unwrap();
         let button = ACTIVE.with_borrow(|p| p.as_ref().unwrap().close.window.0);
         ACTIVE.with_borrow_mut(|slot| slot.as_mut().unwrap().deadline = Instant::now());
@@ -316,14 +441,15 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
                         && !IsWindow(Some(hud)).as_bool()
                         && !IsWindow(Some(border)).as_bool()
                 );
-                called.set(Some(rect));
+                called.set(rect);
                 Ok(())
             }
         ));
         assert_eq!(called.get(), Some(target));
-        start_region(owner.0, &state, 3, target).unwrap();
+        start_region(owner.0, &state, 3, Some(target)).unwrap();
         let (id, _, _, _) = read().unwrap();
         state.capture_active.set(true);
+
         for retry in [true, false] {
             ACTIVE.with_borrow_mut(|slot| slot.as_mut().unwrap().deadline = Instant::now());
             assert!(dispatch_with(
@@ -335,5 +461,5 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
             ));
             assert_eq!(active(), retry);
         }
-    }
+    });
 }

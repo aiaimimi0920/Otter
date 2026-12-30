@@ -175,6 +175,14 @@ impl SoftwareSurface {
     /// Transfer only an immutable pixel lease without HWND API calls; window owners submit after releasing model borrows.
     /// Do not draw into the same DIB until submission/discard; newly resized DIBs remain subject to the shared budget.
     pub fn prepare_present(&mut self, pinned: bool, opacity: f32) -> Result<Submission> {
+        self.prepare_accented(pinned, opacity, Default::default())
+    }
+    pub(super) fn prepare_accented(
+        &mut self,
+        pinned: bool,
+        opacity: f32,
+        accent: super::pin_border_style::Accent,
+    ) -> Result<Submission> {
         submission::validate(pinned, opacity)?;
         if self.padding != 0 && (!pinned || (opacity * 255.0).round() != 255.0) {
             return Err(Error::new(
@@ -192,14 +200,16 @@ impl SoftwareSurface {
             // EndDraw and GdiFlush succeeded; seal the ring before sharing the DIB.
             Rc::get_mut(&mut self.bitmap)
                 .ok_or_else(|| Error::new(E_FAIL, "Preview DIB is still shared"))?
-                .fill_border(self.padding, super::pin_border_style::alpha(opacity));
+                .accent_border(
+                    self.padding,
+                    super::pin_border_style::alpha(opacity),
+                    accent,
+                );
         }
-        Ok(Submission::new(
-            Rc::clone(&self.bitmap),
-            pinned,
-            opacity,
-            self.padding,
-        ))
+        let mut submission =
+            Submission::new(Rc::clone(&self.bitmap), pinned, opacity, self.padding);
+        submission.accent = accent;
+        Ok(submission)
     }
 }
 fn rect(size: D2D_SIZE_U, padding: u32) -> RECT {

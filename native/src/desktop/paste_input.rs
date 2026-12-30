@@ -15,7 +15,7 @@ use windows::{
 };
 pub(super) const COMMAND: usize = 0x1041;
 pub(super) const REPLACE: usize = 0x1050;
-struct Clipboard;
+pub(super) struct Clipboard;
 impl Drop for Clipboard {
     fn drop(&mut self) {
         unsafe {
@@ -30,6 +30,28 @@ impl Drop for Lock {
             let _ = GlobalUnlock(self.0);
         }
     }
+}
+
+/// Snapshot a borrowed HGLOBAL under an existing clipboard guard, charged to the pixel budget.
+pub(super) unsafe fn copy_hglobal(format: u32, max_bytes: usize) -> Option<Pixels> {
+    let g = HGLOBAL(GetClipboardData(format).ok()?.0);
+    let size = GlobalSize(g);
+    if size == 0 || size > max_bytes {
+        return None;
+    }
+    let mut lease = crate::pixels::reserve(size)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(size).ok()?;
+    if !lease.grow_to(out.capacity()) {
+        return None;
+    }
+    let ptr = GlobalLock(g);
+    if ptr.is_null() {
+        return None;
+    }
+    let _lock = Lock(g);
+    out.extend_from_slice(std::slice::from_raw_parts(ptr.cast::<u8>(), size));
+    Some(Pixels::from_reserved(out, lease))
 }
 
 pub(super) enum Snapshot {

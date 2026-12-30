@@ -11,6 +11,11 @@ use super::{
     State,
 };
 use crate::workspace_id::UnitId;
+#[path = "quick_access_admission.rs"]
+mod admission;
+pub(super) use admission::{mirror_copy, mirror_pin, Payload};
+#[path = "quick_access_clipboard.rs"]
+pub(super) mod clipboard_watch;
 use otter_core::{
     quick_access_model::{DockModel, WorkArea},
     wave3_prefs::QuickAccessPrefs,
@@ -24,9 +29,11 @@ use windows::Win32::{
 };
 
 pub(super) struct QuickAccessItem {
+    mirrored: bool,
+    preview_pending: bool,
     pub id: u64,
     pub unit: UnitId,
-    pub image: Image,
+    pub payload: Payload,
     pub thumb: Option<ThumbData>,
     pub origin: POINT,
     pub meta: Option<super::capture_window_meta::Meta>,
@@ -45,6 +52,8 @@ struct PressState {
 }
 
 struct DockState {
+    policy: std::rc::Weak<RefCell<crate::shortcut_policy::Policy>>,
+    pulse_until: Option<Instant>,
     protected: bool,
     epoch: Instant,
     next_id: u64,
@@ -72,6 +81,8 @@ struct DockState {
 impl Default for DockState {
     fn default() -> Self {
         Self {
+            policy: Default::default(),
+            pulse_until: None,
             epoch: Instant::now(),
             next_id: 1,
             model: DockModel::default(),
@@ -99,6 +110,12 @@ impl Default for DockState {
 }
 
 impl DockState {
+    fn is_text(&self, id: u64) -> bool {
+        self.items
+            .iter()
+            .any(|it| it.id == id && matches!(it.payload, Payload::Text(_)))
+    }
+
     fn has_progress(&self) -> bool {
         self.items
             .iter()
@@ -129,6 +146,10 @@ impl DockState {
 
     fn recycle_id(&mut self, id: u64) {
         if let Some(mut item) = self.take_item(id) {
+            // A mirror is a reference, not a new document to put in the bin.
+            if item.mirrored {
+                return;
+            }
             // Keep identity and source metadata until hand-off, not the rendered surfaces.
             item.thumb = None;
             item.qr_text = None;
@@ -262,43 +283,14 @@ pub(super) unsafe fn enqueue_with_source(
             hist.record_region(last);
         }
     }
-    let thumb = build_thumbnail(&image);
-    let qr_img = image.clone();
-    DOCK.with_borrow_mut(|d| {
-        let now = d.now_ms();
-        let id = d.next_id;
-        d.protected = state.force_redaction();
-        d.next_id = d.next_id.saturating_add(1);
-        d.clear_card_hover();
-        d.anchor = origin;
-        d.items.insert(
-            0,
-            QuickAccessItem {
-                id,
-                unit,
-                image,
-                thumb,
-                origin,
-                meta,
-                session_meta,
-                qr_text: None,
-                promoting: false,
-                delivery: None,
-                notice: None,
-            },
-        );
-        let evicted = d.model.push(id, now);
-        for old_id in evicted {
-            d.recycle_id(old_id);
-        }
-        d.qr.enqueue(id, qr_img);
-    });
-    sync_windows();
-    wake_app();
+    admission::insert(state, unit, image, origin, meta, session_meta, false);
     Ok(())
 }
 
 pub(super) fn apply_prefs(prefs: QuickAccessPrefs) {
+    if !prefs.collect_clipboard {
+        clipboard_watch::stop();
+    }
     let had_evictions = DOCK.with_borrow_mut(|d| {
         let now = d.now_ms();
         if d.model.corner() != prefs.corner {
@@ -390,6 +382,7 @@ pub(super) fn push_front_recycle(item: QuickAccessItem) {
 }
 
 pub(super) unsafe fn shutdown() {
+    clipboard_watch::stop();
     let (mut cards, mut ear, mut tip, mut qr, mut copy, mut drag) = DOCK.with_borrow_mut(|d| {
         let taken = std::mem::take(d);
         (

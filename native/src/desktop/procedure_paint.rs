@@ -81,7 +81,7 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
         wipe,
         hud.as_ref(),
         translation_interactive,
-        0,
+        Default::default(),
     );
     canvas.palette_spotlight = None;
     result?;
@@ -93,6 +93,8 @@ unsafe fn draw(hwnd: HWND, state: &State) -> Result<Option<super::super::canvas:
 }
 unsafe fn frame(hwnd: HWND, state: &State) -> Result<bool> {
     crate::desktop::pin_click_through::before_paint(hwnd, state)?;
+    // Keep the weakly advertised device alive through surface admission.
+    let _capture_device = state.canvas.borrow_mut().begin_capture_frame();
     let owns = || state.lifetime.owns(hwnd);
     let allow_restore = || !state.group_hidden.get() && !super::super::tray::is_hidden(state);
     let mut removed_layered = false;
@@ -225,6 +227,9 @@ unsafe fn execute(hwnd: HWND, state: &State, validate: bool) -> LRESULT {
     match result {
         Ok(false) => {}
         Ok(true) => {
+            if let Some(warmup) = &state.canvas.borrow().capture_warmup {
+                warmup.submitted();
+            }
             super::super::pixel_ruler_hud::submitted(hwnd, state);
             super::super::pin_pixel_hover::submitted(hwnd, state);
             if state.pin_resize.rect.get().is_some() {

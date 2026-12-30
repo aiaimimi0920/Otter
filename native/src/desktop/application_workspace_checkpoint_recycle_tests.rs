@@ -67,6 +67,8 @@ unsafe fn recycle_active(app: &mut Application) {
     .unwrap();
     app.process_reference(false).unwrap();
     ready(app);
+    // The interactive menu used to show the empty replacement after the last close.
+    app.process_reference(true).unwrap();
     app.pending_windows(false).unwrap();
 }
 
@@ -113,8 +115,12 @@ fn closing_last_sticker_and_restoring_from_recycle_bin_keep_single_resident_sour
             assert_single_resident_source(&app);
 
             // Close the final active sticker via RECYCLE -> empty standby host.
+            let closed = app.documents[0].window.0;
             recycle_active(&mut app);
             assert_eq!(app.documents.len(), 1);
+            assert!(!IsWindow(Some(closed)).as_bool());
+            assert!(app.documents[0].is_alive());
+            assert!(!IsWindowVisible(app.documents[0].window.0).as_bool());
             assert!(app
                 .restored_session
                 .as_ref()

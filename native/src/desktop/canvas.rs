@@ -86,6 +86,7 @@ pub struct Canvas {
     pub(super) display_waiting: bool,
     pub(super) live_pin: bool,
     target: Option<Target>,
+    pub(super) capture_warmup: Option<super::composition::CaptureWarmup>,
     creation_admission: creation_admission::Admission,
     recovery: render_recovery::Recovery,
     // Stay on the compatibility path after creation/runtime fallback; ordinary redraw/minimize must not reprobe the failed primary backend.
@@ -205,7 +206,8 @@ impl Canvas {
         dpi: u32,
         frame: Option<&super::display_frame::Frame>,
     ) -> Result<()> {
-        self.paint_presentation(hwnd, width, height, dpi, frame, None, None, false, 0)
+        let plain = Default::default();
+        self.paint_presentation(hwnd, width, height, dpi, frame, None, None, false, plain)
     }
 
     pub(super) fn paint_presentation(
@@ -218,7 +220,7 @@ impl Canvas {
         wipe: Option<(&[Image; 2], super::pin_image_wipe::Divider)>,
         animation: Option<&super::pin_anim_hud_paint::Hud>,
         translation_interactive: bool,
-        preview_padding: u32,
+        preview: (u32, super::pin_border_style::Accent),
     ) -> Result<()> {
         self.ensure_render_admitted()?;
         if frame.is_none() {
@@ -241,7 +243,7 @@ impl Canvas {
         // COM objects stay on the message thread; the pixel Vec outlives the synchronous CreateBitmap call.
         unsafe {
             let size = D2D_SIZE_U { width, height };
-            self.ensure_target(hwnd, size, dpi, preview_padding)?;
+            self.ensure_target(hwnd, size, dpi, preview.0)?;
             let translation = if animation.is_none() {
                 super::translation_layer::visible(self, None)
             } else {
@@ -251,6 +253,9 @@ impl Canvas {
                 animation.is_none() && !self.crop_mode && layer.current(self, None)
             });
             let resources = self.target.as_mut().unwrap();
+            if let RenderSurface::Software(surface) = &mut resources.surface {
+                surface.preview_accent = preview.1;
+            }
             resources.raster.pixel_view = if self.pinned {
                 self.pixel_view
             } else {

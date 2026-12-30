@@ -78,17 +78,28 @@ pub fn scale_dip(dip: i32, dpi: u32) -> i32 {
     (dip * clamped + 48) / 96
 }
 
+/// Capture opens automatically like hover, but retains its one-click dismiss action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expansion {
+    Folded,
+    Hover,
+    Locked,
+    Capture,
+}
+
 #[derive(Clone, Debug)]
 pub struct DockModel {
     corner: crate::wave3_prefs::DockCorner,
     items: Vec<ItemMeta>,
     max_count: usize,
     timeout_ms: Option<u64>,
-    expanded: bool,
+    expansion: Expansion,
     scroll_offset: usize,
     suspend_depth: u32,
     hovered_card: bool,
     hovered_ear: bool,
+    hover_expand: bool,
+    hover_due: Option<u64>,
     dragging: bool,
     ocr_busy: bool,
     idle_started_ms: Option<u64>,
@@ -108,11 +119,13 @@ impl DockModel {
             corner: prefs.corner,
             max_count: prefs.max_count.clamp(MIN_MAX_COUNT, MAX_MAX_COUNT) as usize,
             timeout_ms: prefs.auto_fold.duration_ms(),
-            expanded: false,
+            expansion: Expansion::Folded,
             scroll_offset: 0,
             suspend_depth: 0,
             hovered_card: false,
             hovered_ear: false,
+            hover_expand: prefs.hover_expand,
+            hover_due: None,
             dragging: false,
             ocr_busy: false,
             idle_started_ms: None,
@@ -133,7 +146,11 @@ impl DockModel {
     }
 
     pub fn is_expanded(&self) -> bool {
-        self.expanded
+        self.expansion != Expansion::Folded
+    }
+
+    pub fn expansion(&self) -> Expansion {
+        self.expansion
     }
 
     pub fn is_empty(&self) -> bool {
@@ -160,7 +177,7 @@ impl DockModel {
     fn stack_items(&self) -> impl Iterator<Item = &ItemMeta> {
         self.items
             .iter()
-            .filter(|item| self.expanded || item.locked)
+            .filter(|item| self.is_expanded() || item.locked)
     }
 
     pub fn selected_ids(&self) -> Vec<u64> {
@@ -172,7 +189,8 @@ impl DockModel {
     }
 
     pub fn countdown_paused(&self) -> bool {
-        self.timeout_ms.is_none()
+        self.expansion == Expansion::Locked
+            || self.timeout_ms.is_none()
             || self.is_suspended()
             || self.hovered_card
             || self.hovered_ear
@@ -182,7 +200,7 @@ impl DockModel {
     }
 
     pub fn reset_and_sync_timer(&mut self, now_ms: u64) {
-        if !self.expanded || self.items.is_empty() {
+        if !self.is_expanded() || self.items.is_empty() {
             self.idle_started_ms = None;
             self.frozen_elapsed_ms = None;
         } else if self.countdown_paused() {
@@ -196,6 +214,30 @@ impl DockModel {
 
     /// Push newest item at index 0; returns oldest evicted IDs (FIFO order).
     pub fn push(&mut self, id: u64, now_ms: u64) -> Vec<u64> {
+        if !self.is_expanded() {
+            self.expansion = Expansion::Capture;
+        }
+        self.hover_due = None;
+        self.insert_newest(id, now_ms);
+        self.trim_excess()
+    }
+
+    /// A background mirror must not open a folded shelf or displace locked items.
+    /// Returning the incoming ID means the entire shelf is locked.
+    pub fn push_folded(&mut self, id: u64, now_ms: u64) -> Option<u64> {
+        let removed = if self.items.len() == self.max_count {
+            let Some(index) = self.items.iter().rposition(|i| !i.locked) else {
+                return Some(id);
+            };
+            Some(self.items.remove(index).id)
+        } else {
+            None
+        };
+        self.insert_newest(id, now_ms);
+        removed
+    }
+
+    fn insert_newest(&mut self, id: u64, now_ms: u64) {
         self.items.insert(
             0,
             ItemMeta {
@@ -205,14 +247,14 @@ impl DockModel {
             },
         );
         self.scroll_offset = 0;
-        // Suspension hides the dock, not the new item's post-resume viewport.
-        self.expanded = true;
-        let evicted = self.trim_excess();
         self.reset_and_sync_timer(now_ms);
-        evicted
     }
 
     pub fn apply_prefs(&mut self, prefs: QuickAccessPrefs, now_ms: u64) -> Vec<u64> {
+        if !prefs.hover_expand || self.corner != prefs.corner {
+            self.hover_due = None;
+        }
+        self.hover_expand = prefs.hover_expand;
         self.corner = prefs.corner;
         self.max_count = prefs
             .max_count
@@ -224,7 +266,7 @@ impl DockModel {
         // its actual capacity; preserve the current page when changing sides.
         self.clamp_scroll(1);
         if self.items.is_empty() {
-            self.expanded = false;
+            self.expansion = Expansion::Folded;
         }
         self.reset_and_sync_timer(now_ms);
         evicted
@@ -246,7 +288,8 @@ impl DockModel {
         };
         self.items.remove(pos);
         if self.items.is_empty() {
-            self.expanded = false;
+            self.hover_due = None;
+            self.expansion = Expansion::Folded;
             self.scroll_offset = 0;
             self.idle_started_ms = None;
             self.frozen_elapsed_ms = None;
@@ -256,20 +299,31 @@ impl DockModel {
         true
     }
 
+    /// A dwell can only open a folded shelf, never dismiss a user's click.
+    pub fn expand_hover(&mut self, now_ms: u64) {
+        if !self.is_expanded() && !self.is_empty() && !self.is_suspended() && self.hover_expand {
+            self.expansion = Expansion::Hover;
+            self.scroll_offset = 0;
+            self.reset_and_sync_timer(now_ms);
+        }
+    }
+
     pub fn toggle_ear(&mut self, now_ms: u64) -> bool {
+        self.hover_due = None;
         if self.items.is_empty() {
-            self.expanded = false;
+            self.expansion = Expansion::Folded;
             self.idle_started_ms = None;
             return false;
         }
-        self.expanded = !self.expanded;
-        self.scroll_offset = 0;
-        if self.expanded {
-            self.reset_and_sync_timer(now_ms);
-        } else {
-            self.idle_started_ms = None;
-            self.frozen_elapsed_ms = None;
+        // Pin the preview in place without jumping back to the first card.
+        if self.expansion != Expansion::Hover {
+            self.scroll_offset = 0;
         }
+        self.expansion = match self.expansion {
+            Expansion::Hover | Expansion::Folded => Expansion::Locked,
+            Expansion::Locked | Expansion::Capture => Expansion::Folded,
+        };
+        self.reset_and_sync_timer(now_ms);
         true
     }
 
@@ -283,8 +337,24 @@ impl DockModel {
     pub fn set_hover_ear(&mut self, hovered: bool, now_ms: u64) {
         if self.hovered_ear != hovered {
             self.hovered_ear = hovered;
+            self.hover_due = (hovered
+                && self.hover_expand
+                && !self.is_expanded()
+                && !self.is_empty()
+                && !self.is_suspended())
+            .then(|| now_ms.saturating_add(140));
             self.sync_pause_flag(hovered, now_ms);
         }
+    }
+
+    pub fn hover_pending(&self) -> bool {
+        self.hover_due.is_some()
+    }
+
+    /// Consumed once even when a fullscreen policy vetoes expansion. A click
+    /// or a new pointer entry, not repeated polling, is required afterwards.
+    pub fn consume_hover(&mut self, now_ms: u64) -> bool {
+        self.hover_due.take_if(|due| now_ms >= *due).is_some()
     }
 
     pub fn set_dragging(&mut self, dragging: bool, now_ms: u64) {
@@ -305,7 +375,7 @@ impl DockModel {
         if entering {
             self.idle_started_ms = None;
             self.frozen_elapsed_ms = None;
-        } else if self.expanded && !self.items.is_empty() && !self.countdown_paused() {
+        } else if self.is_expanded() && !self.items.is_empty() && !self.countdown_paused() {
             self.idle_started_ms = Some(now_ms);
             self.frozen_elapsed_ms = None;
         }
@@ -315,7 +385,7 @@ impl DockModel {
         let item = self.items.iter_mut().find(|item| item.id == id)?;
         item.locked = !item.locked;
         let locked = item.locked;
-        if !self.expanded {
+        if !self.is_expanded() {
             self.clamp_scroll(1);
         }
         self.reset_and_sync_timer(now_ms);
@@ -335,9 +405,10 @@ impl DockModel {
     }
 
     pub fn suspend(&mut self, now_ms: u64) {
+        self.hover_due = None;
         let prev = self.suspend_depth;
         self.suspend_depth = self.suspend_depth.saturating_add(1);
-        if prev == 0 && self.expanded {
+        if prev == 0 && self.is_expanded() {
             if let Some(start) = self.idle_started_ms.take() {
                 self.frozen_elapsed_ms = Some(now_ms.saturating_sub(start));
             }
@@ -351,14 +422,14 @@ impl DockModel {
         self.suspend_depth -= 1;
         if self.suspend_depth == 0 {
             let frozen = self.frozen_elapsed_ms.take().unwrap_or(0);
-            if self.expanded && !self.items.is_empty() && !self.countdown_paused() {
+            if self.is_expanded() && !self.items.is_empty() && !self.countdown_paused() {
                 self.idle_started_ms = Some(now_ms.saturating_sub(frozen));
             }
         }
     }
 
     pub fn remaining_fraction(&self, now_ms: u64) -> f32 {
-        if !self.expanded || self.items.is_empty() || self.countdown_paused() {
+        if !self.is_expanded() || self.items.is_empty() || self.countdown_paused() {
             return 1.0;
         }
         let Some(timeout) = self.timeout_ms else {
@@ -372,7 +443,7 @@ impl DockModel {
     }
 
     pub fn tick(&mut self, now_ms: u64) -> TickOutcome {
-        if !self.expanded || self.items.is_empty() {
+        if !self.is_expanded() || self.items.is_empty() {
             return TickOutcome::Idle;
         }
         if self.countdown_paused() {
@@ -384,7 +455,7 @@ impl DockModel {
         let start = *self.idle_started_ms.get_or_insert(now_ms);
         let elapsed = now_ms.saturating_sub(start);
         if elapsed >= timeout {
-            self.expanded = false;
+            self.expansion = Expansion::Folded;
             self.scroll_offset = 0;
             self.idle_started_ms = None;
             self.frozen_elapsed_ms = None;
@@ -395,6 +466,9 @@ impl DockModel {
     }
 
     pub fn visible_slots_for(&self, work: WorkArea, dpi: u32) -> usize {
+        if self.corner == crate::wave3_prefs::DockCorner::TopCenter {
+            return top::slots(work, dpi);
+        }
         let card_h = scale_dip(CARD_H_DIP, dpi);
         let gap = scale_dip(CARD_GAP_DIP, dpi);
         let margin_t = scale_dip(MARGIN_TOP_DIP, dpi);
@@ -433,6 +507,8 @@ impl DockModel {
 }
 #[path = "quick_access_layout.rs"]
 mod layout;
+#[path = "quick_access_layout_top.rs"]
+mod top;
 
 #[cfg(test)]
 #[path = "quick_access_model_tests.rs"]

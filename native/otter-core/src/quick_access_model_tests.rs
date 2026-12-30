@@ -15,6 +15,7 @@ fn fifo_eviction_on_push_and_max_count_shrink() {
         max_count: 3,
         corner: Default::default(),
         auto_fold: AutoFoldTimeout::Seconds8,
+        ..Default::default()
     });
     assert!(model.push(1, 0).is_empty());
     assert!(model.push(2, 10).is_empty());
@@ -30,6 +31,7 @@ fn fifo_eviction_on_push_and_max_count_shrink() {
             max_count: 1,
             corner: Default::default(),
             auto_fold: AutoFoldTimeout::Seconds8,
+            ..Default::default()
         },
         40,
     );
@@ -139,6 +141,41 @@ fn mixed_stack_folds_only_unlocked_items_and_scrolls_locked_overflow() {
 }
 
 #[test]
+fn click_stays_open_but_hover_folds_after_leaving() {
+    let mut m = DockModel::default();
+    m.push_folded(1, 0);
+    assert!(m.toggle_ear(1));
+    m.set_hover_ear(true, 2);
+    m.set_hover_ear(false, 3);
+    m.push_folded(2, 4);
+    m.tick(60_000);
+    assert!(m.is_expanded());
+    assert!(m.toggle_ear(60_001));
+    m.set_hover_ear(true, 60_002);
+    assert!(m.consume_hover(60_200));
+    m.expand_hover(60_200);
+    assert!(m.is_expanded());
+    m.set_hover_ear(false, 60_300);
+    m.tick(80_300);
+    assert!(!m.is_expanded());
+    assert_eq!(m.len(), 2);
+    m.set_hover_ear(true, 81_000);
+    assert!(m.consume_hover(81_150));
+    m.expand_hover(81_150);
+    assert_eq!(m.expansion(), Expansion::Hover);
+    assert!(m.toggle_ear(81_160));
+    m.set_hover_ear(false, 81_180);
+    m.push_folded(3, 81_200);
+    m.tick(120_000);
+    assert_eq!(m.expansion(), Expansion::Locked);
+    assert!(m.items().iter().all(|item| !item.locked));
+    m.set_hover_ear(true, 120_005);
+    assert!(m.toggle_ear(120_010));
+    assert_eq!(m.expansion(), Expansion::Folded);
+    assert!(!m.consume_hover(130_000));
+}
+
+#[test]
 fn same_spot_ear_containment_across_dpis() {
     for dpi in [96, 120, 144, 192] {
         let mut model = DockModel::default();
@@ -206,7 +243,10 @@ fn four_dock_corners_keep_the_ear_aligned_and_stack_inwards() {
     model.toggle_lock(2, 6);
     model.toggle_select(1);
     assert!(model.scroll_by(3, slots));
-    for corner in crate::wave3_prefs::DockCorner::ALL {
+    for corner in crate::wave3_prefs::DockCorner::ALL
+        .into_iter()
+        .filter(|c| *c != crate::wave3_prefs::DockCorner::TopCenter)
+    {
         model.apply_prefs(
             QuickAccessPrefs {
                 corner,
@@ -233,6 +273,53 @@ fn four_dock_corners_keep_the_ear_aligned_and_stack_inwards() {
         assert_eq!(folded.layout(work, 144).ear_rect.top, lay.ear_rect.top);
     }
 }
+#[test]
+fn silent_push_respects_locks_and_hover_is_one_shot() {
+    let mut m = DockModel::new(QuickAccessPrefs {
+        max_count: 2,
+        ..Default::default()
+    });
+    assert_eq!(m.push_folded(1, 0), None);
+    assert!(!m.is_expanded());
+    assert_eq!(m.layout(FHD, 96).cards.len(), 0);
+    m.toggle_lock(1, 1);
+    m.push_folded(2, 2);
+    assert_eq!(m.push_folded(3, 3), Some(2));
+    assert_eq!(m.layout(FHD, 96).cards[0].id, 1);
+    m.toggle_lock(3, 4);
+    assert_eq!(m.push_folded(4, 5), Some(4));
+    assert_eq!(m.items().iter().map(|it| it.id).collect::<Vec<_>>(), [3, 1]);
+    m.set_hover_ear(true, 10);
+    assert!(!m.consume_hover(149));
+    m.set_hover_ear(false, 149);
+    assert!(!m.consume_hover(150));
+    m.set_hover_ear(true, 200);
+    assert!(m.consume_hover(340));
+    assert!(!m.consume_hover(341));
+    m.toggle_ear(342);
+    m.toggle_lock(3, 343);
+    m.push_folded(5, 344);
+    assert!(m.is_expanded());
+    m.toggle_ear(345);
+    m.set_hover_ear(true, 346);
+    assert!(!m.hover_pending());
+    m.set_hover_ear(false, 347);
+    m.set_hover_ear(true, 348);
+    m.suspend(349);
+    assert!(!m.hover_pending());
+    m.resume(350);
+    m.apply_prefs(
+        QuickAccessPrefs {
+            hover_expand: false,
+            ..Default::default()
+        },
+        351,
+    );
+    m.set_hover_ear(false, 352);
+    m.set_hover_ear(true, 353);
+    assert!(!m.hover_pending());
+}
+
 #[test]
 fn toast_position_never_overlaps_cards_or_ear() {
     let narrow = WorkArea {

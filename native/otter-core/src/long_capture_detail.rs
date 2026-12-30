@@ -58,3 +58,54 @@ impl PanoramicSession {
         })
     }
 }
+
+impl PanoramicSession {
+    pub fn crop_mode(&self) -> PanoramicCropMode {
+        self.crop_mode
+    }
+    pub fn set_crop_mode(&mut self, crop_mode: PanoramicCropMode) {
+        self.crop_mode = crop_mode;
+    }
+    pub fn set_manual_trim(&mut self, trim: crate::long_capture::ManualTrim) {
+        self.trim = trim;
+    }
+    pub fn raster(
+        &self,
+        cancel: &AtomicBool,
+    ) -> Result<crate::long_capture::panoramic_compose::Raster<'_>, Error> {
+        let mut plan = crate::long_capture::panoramic_compose::Raster::trimmed(
+            &self.frames,
+            self.sticky_mask(),
+            self.crop_mode,
+            self.trim,
+            cancel,
+        )?;
+        plan.snapshots = self.sticky_enabled.then_some(&self.snapshots);
+        let (w, h) = plan.dimensions();
+        self.output.check(w, h)?;
+        Ok(plan)
+    }
+
+    pub fn compose(&self, cancel: &AtomicBool) -> Result<SpatialComposite, Error> {
+        self.raster(cancel)?
+            .compose_with_missing(cancel)
+            .map(|r| r.0)
+    }
+
+    pub fn preview_minimap(&mut self, cancel: &AtomicBool) -> Result<PanoramicMinimap, Error> {
+        let (w, h) = self.frames[0].frame.dimensions();
+        let active_vp = (self.cursor.0, self.cursor.1, w, h);
+        let mut mm = render_preview(
+            &self.frames,
+            self.sticky_mask(),
+            active_vp,
+            self.loop_closed_last,
+            self.sticky_enabled.then_some(&self.snapshots),
+            cancel,
+        )?;
+        mm.frame_count = self.accepted;
+        self.last_coverage_pct = mm.coverage_pct;
+        self.envelope_size = mm.envelope_size;
+        Ok(mm)
+    }
+}

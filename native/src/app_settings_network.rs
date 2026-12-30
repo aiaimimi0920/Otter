@@ -11,6 +11,7 @@ const INTERACTION_EXTRAS_KEY: &str = "interactionExtras";
 const QUICK_ACCESS_KEY: &str = "quickAccess";
 const AUTO_ZOOM_KEY: &str = "autoZoom";
 const LONG_CAPTURE_KEY: &str = "longCapture";
+const DELAY_CAPTURE_KEY: &str = "delayCapture";
 const STEP_CAPTURE_KEY: &str = "stepCapture";
 const VAULT_EXPORT_KEY: &str = "vaultExport";
 const AI_VISION_KEY: &str = "aiVision";
@@ -122,6 +123,7 @@ pub struct LocalRuntimePrefs {
     pub quick_access: otter_core::wave3_prefs::QuickAccessPrefs,
     pub auto_zoom: otter_core::wave3_prefs::AutoZoomPrefs,
     pub long_capture: otter_core::wave3_prefs::LongCapturePrefs,
+    pub delay_capture: otter_core::wave3_prefs::DelayCapturePrefs,
     pub step_capture: otter_core::wave3_prefs::StepCapturePrefs,
     pub vault_export: otter_core::wave3_prefs::VaultExportPrefs,
     pub ai_vision: otter_core::wave3_prefs::AiVisionPrefs,
@@ -138,6 +140,7 @@ impl Default for LocalRuntimePrefs {
             quick_access: Default::default(),
             auto_zoom: Default::default(),
             long_capture: Default::default(),
+            delay_capture: Default::default(),
             step_capture: Default::default(),
             vault_export: Default::default(),
             ai_vision: Default::default(),
@@ -151,6 +154,7 @@ impl LocalRuntimePrefs {
         self.quick_access.validate().map_err(str::to_owned)?;
         self.auto_zoom.validate().map_err(str::to_owned)?;
         self.long_capture.validate().map_err(str::to_owned)?;
+        self.delay_capture.validate().map_err(str::to_owned)?;
         self.step_capture.validate().map_err(str::to_owned)?;
         self.vault_export.validate().map_err(str::to_owned)?;
         self.ai_vision.validate().map_err(str::to_owned)
@@ -261,6 +265,27 @@ impl Document {
         Ok(())
     }
 
+    pub fn delay_capture_prefs(
+        &self,
+    ) -> Result<otter_core::wave3_prefs::DelayCapturePrefs, String> {
+        let prefs: otter_core::wave3_prefs::DelayCapturePrefs =
+            match self.root.get(DELAY_CAPTURE_KEY) {
+                None => Default::default(),
+                Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string())?,
+            };
+        prefs.validate().map_err(str::to_owned)?;
+        Ok(prefs)
+    }
+
+    pub fn set_delay_capture_prefs(
+        &mut self,
+        prefs: otter_core::wave3_prefs::DelayCapturePrefs,
+    ) -> Result<(), String> {
+        prefs.validate().map_err(str::to_owned)?;
+        otter_core::btree::raw_put(&mut self.root, DELAY_CAPTURE_KEY, raw_value(&prefs)?);
+        Ok(())
+    }
+
     pub fn long_capture_prefs(&self) -> Result<otter_core::wave3_prefs::LongCapturePrefs, String> {
         let prefs: otter_core::wave3_prefs::LongCapturePrefs = match self.root.get(LONG_CAPTURE_KEY)
         {
@@ -346,6 +371,7 @@ impl Document {
             quick_access: self.quick_access_prefs()?,
             auto_zoom: self.auto_zoom_prefs()?,
             long_capture: self.long_capture_prefs()?,
+            delay_capture: self.delay_capture_prefs()?,
             step_capture: self.step_capture_prefs()?,
             vault_export: self.vault_export_prefs()?,
             ai_vision: self.ai_vision_prefs()?,
@@ -363,6 +389,7 @@ impl Document {
         self.set_quick_access_prefs(prefs.quick_access)?;
         self.set_auto_zoom_prefs(prefs.auto_zoom)?;
         self.set_long_capture_prefs(prefs.long_capture)?;
+        self.set_delay_capture_prefs(prefs.delay_capture)?;
         self.set_step_capture_prefs(prefs.step_capture)?;
         self.set_vault_export_prefs(prefs.vault_export)?;
         self.set_ai_vision_prefs(prefs.ai_vision)?;

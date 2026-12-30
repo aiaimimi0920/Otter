@@ -20,6 +20,7 @@ pub(super) struct Host {
 type Slots = [Option<(i32, Chord)>; GLOBAL.len()];
 pub(super) type Chords = [Option<Chord>; GLOBAL.len()];
 pub(super) type Registered = [bool; GLOBAL.len()];
+pub(super) type DisplayState = std::rc::Rc<std::cell::Cell<Option<(bool, Registered)>>>;
 pub(super) fn held(state: &State) -> Chords {
     state.shortcut_host.actual.get().map(|b| b.map(|(_, c)| c))
 }
@@ -101,6 +102,9 @@ fn command(i: usize) -> usize {
         super::application::group_switch::COMMAND_SHOW_ALL,
         super::capture_input::QUICK_ACCESS,
         super::capture_input::TUTORIAL,
+        super::capture_input::instant::SCREEN,
+        super::capture_input::instant::WINDOW,
+        super::capture_input::instant::LAST,
     ][i]
 }
 pub(super) fn route(state: &State, wp: WPARAM, lp: LPARAM) -> Option<usize> {

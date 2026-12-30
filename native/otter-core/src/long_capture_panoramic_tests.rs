@@ -6,6 +6,8 @@ use crate::long_capture::panoramic_compose::{compose_panoramic, render_minimap};
 mod carousel;
 #[path = "long_capture_pipeline_tests.rs"]
 mod pipeline;
+#[path = "long_capture_turn_tests.rs"]
+mod turns;
 
 #[path = "long_capture_chrome_tests.rs"]
 mod chrome;
@@ -238,52 +240,6 @@ fn long_capture_viewfinder_does_not_override_lock_or_commit_a_bad_step() {
 }
 
 #[test]
-fn long_capture_turns_and_retraces_odd_pixel_offsets_with_default_sticky() {
-    let cancel = AtomicBool::new(false);
-    let frame = |x, y| crop_world(500 + x, 500 + y, 212, 164);
-    let mut session = PanoramicSession::new(
-        frame(0, 0),
-        LongCapturePrefs::default(),
-        OutputTarget::Document,
-    )
-    .unwrap();
-    assert!(matches!(
-        session.append(frame(7, 39), &cancel).unwrap(),
-        SpatialAppend::Rejected(_)
-    ));
-    assert_eq!(session.position(), (0, 0));
-    assert_eq!(
-        session.append(frame(0, 53), &cancel).unwrap(),
-        SpatialAppend::Added { x: 0, y: 53 }
-    );
-    session.set_mode(LongCaptureMode::Panoramic2D);
-    for (x, y) in [(99, 53), (112, -10), (31, -51), (-15, 17), (0, 0)] {
-        assert_eq!(
-            session.append(frame(x, y), &cancel).unwrap(),
-            SpatialAppend::Added {
-                x: x.into(),
-                y: y.into()
-            }
-        );
-    }
-    let map = session.preview_minimap(&cancel).unwrap();
-    assert!(map.loop_closed && map.has_holes);
-    assert_eq!(map.envelope_size, (339, 268));
-    assert_eq!(map.active_viewport, (0, 0, 212, 164));
-    let out = session.compose(&cancel).unwrap();
-    assert_eq!(
-        &out.pixels[..],
-        crop_world(
-            500 + out.x as i32,
-            500 + out.y as i32,
-            out.width,
-            out.height
-        )
-        .bytes()
-    );
-}
-
-#[test]
 fn long_capture_ambiguous_loop_never_snaps_to_first_equal_candidate() {
     let flat = Frame::new(80, 80, [125, 125, 125, 255].repeat(80 * 80).into()).unwrap();
     let item = || SpatialFrame {
@@ -331,6 +287,7 @@ fn snake_loop_2x3_registers_zero_drift_and_rejects_uniform_strip() {
     let prefs = LongCapturePrefs {
         last_mode: LongCaptureMode::Panoramic2D,
         sticky_filter: false,
+        trim_auto_snap: true,
         crop_mode: PanoramicCropMode::MaxCompleteRect,
     };
     let cancel = AtomicBool::new(false);

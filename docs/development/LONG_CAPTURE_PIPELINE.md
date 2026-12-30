@@ -284,9 +284,10 @@ used for coverage, navigation recovery and export bounds.
    at the original hit point, not a jump of the crop or the sidecar. Retrace
    in 2D and inspect the three crops. Confirm the panel stays in place and the
    last few ranks do not appear again below the list after either lateral turn.
-3. Compare normal Finish with Shift-click Finish on the same static content.
-   Cancel the picker, retry with an existing name, then choose a new PNG. Only
-   the new path should be published. Test closing during a long encode.
+3. Toggle Frame / Crop with `C` on a zoomed page. Confirm the viewport stays still,
+   drag the four edges, bypass snap with `Alt`, and double-click one edge. Scroll
+   again and verify only free edges grow. Compare Finish and Shift-click Finish:
+   both should use the same blue outline and destination, without a file dialog.
 4. Verify ordinary `Enter` and `Ctrl+3` still use the preferred output route.
    For a short crop, pause above, inside and immediately below a rolling
    feed. Let several items rotate, then advance one notch and reverse it.
@@ -302,7 +303,7 @@ used for coverage, navigation recovery and export bounds.
    rotation, scroll until the last comment and the next link are visible,
    then pause again. Check the chart time axis and buttons occur once, the
    heading is intact, and the vote bar does not overlap the first comment.
-7. In 1D and 2D, drag the preview slider to 100% and back to fit. Check small
+7. Before and after a turn, drag the preview slider to 100% and back to fit. Check small
    text at native size, including on a scaled monitor near its lower right corner.
    Check that zoom alone does not scroll the source or move the desktop outline.
    Drag the orange frame after zooming, then compare export dimensions and content.

@@ -1,7 +1,11 @@
-//! GitHub Releases check, SHA-256 verification, ZIP staging, and detached self-replace updater
+//! AssetLibrary check, SHA-256 verification, ZIP staging, and detached self-replace updater
 //! for standalone Windows Otter. Network transport lives in `app_updater_http`.
+#[path = "app_updater_catalog.rs"]
+mod catalog;
 #[path = "app_updater_http.rs"]
 mod http;
+#[path = "app_updater_owner.rs"]
+mod owner;
 
 use crate::app_settings_document::ProxySettings;
 pub(crate) use http::body::{DownloadBytes, DownloadProgress};
@@ -27,10 +31,13 @@ pub struct ReleaseInfo {
     pub asset_url: Option<String>,
     pub sha256_url: Option<String>,
     pub asset_size: u64,
+    pub(crate) catalog: Option<catalog::Candidate>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
+    ManagedByLoom,
+    NotConfigured,
     UpToDate { current: String, latest: String },
     Available(ReleaseInfo),
 }
@@ -118,6 +125,7 @@ pub fn parse_latest_release(
         asset_url: None,
         sha256_url: None,
         asset_size: 0,
+        catalog: None,
     };
     for asset in assets {
         let Some(name) = asset["name"].as_str() else {
@@ -175,8 +183,18 @@ pub(crate) fn check_latest(
     proxy: &ProxySettings,
     alive: &AtomicBool,
 ) -> Result<CheckOutcome, String> {
-    let body = http::https_get(LATEST_API_URL, proxy, MAX_META_BYTES, true, alive, None)?;
-    parse_latest_release(current_version, &body)
+    if !alive.load(Ordering::Acquire) {
+        return Err("Update cancelled".into());
+    }
+    let owner = owner::Owner::local()?;
+    if owner.managed()? {
+        return Ok(CheckOutcome::ManagedByLoom);
+    }
+    let outcome = catalog::check(current_version, proxy, alive)?;
+    if owner.managed()? {
+        return Ok(CheckOutcome::ManagedByLoom);
+    }
+    Ok(outcome)
 }
 
 pub(crate) fn download_and_stage_update(
@@ -185,9 +203,26 @@ pub(crate) fn download_and_stage_update(
     alive: &AtomicBool,
     progress: &DownloadProgress,
 ) -> Result<Staged, String> {
-    stage_release(info, proxy, alive, env!("CARGO_PKG_VERSION"), progress)
+    let owner = owner::Owner::local()?;
+    let guard = owner.lock()?;
+    let staged = catalog::stage(
+        info,
+        alive,
+        || catalog::check(env!("CARGO_PKG_VERSION"), proxy, alive),
+        |url, size| {
+            owner.standalone()?;
+            if is_allowed_release_url(url) {
+                http::https_get(url, proxy, size, false, alive, Some(progress))
+            } else {
+                http::direct(url, proxy, size, None, alive, Some(progress))
+            }
+        },
+    )?;
+    owner.standalone()?;
+    Ok(staged.retain_lock(guard))
 }
 
+#[cfg(test)]
 fn stage_release(
     info: &ReleaseInfo,
     proxy: &ProxySettings,
@@ -232,7 +267,9 @@ mod tests {
             return;
         }
         let alive = AtomicBool::new(true);
-        let CheckOutcome::Available(info) = check_latest("0.0.0", &proxy, &alive).unwrap() else {
+        let bytes =
+            http::https_get(LATEST_API_URL, &proxy, MAX_META_BYTES, true, &alive, None).unwrap();
+        let CheckOutcome::Available(info) = parse_latest_release("0.0.0", &bytes).unwrap() else {
             panic!("no stable release")
         };
         let staged =

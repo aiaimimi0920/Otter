@@ -257,11 +257,8 @@ fn delayed_selector_draws_no_ordinary_shortcut_hint_and_returns_only_the_region(
                     .count();
                 SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(12)), at(140, 190));
                 if purpose == Purpose::Delayed {
-                    assert!(!state.done.get() && state.adjusting.get());
-                    for k in [0x31, 0x30, 0x0d] {
-                        SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(k)), None);
-                    }
-                    assert_eq!(crate::desktop::capture_countdown::SECONDS.get(), 10);
+                    assert!(state.done.get() && state.accepted.get());
+                    assert!(!state.adjusting.get());
                 }
                 if !state.done.get() {
                     cancel(hwnd);

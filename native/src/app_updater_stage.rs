@@ -56,12 +56,21 @@ pub(super) fn wait_child(
     Err(error.into())
 }
 
-#[derive(PartialEq, Eq)]
 pub(crate) struct Staged {
     dir: PathBuf,
     handed_off: bool,
     hashes: Option<(String, String)>,
+    // Keep the lock while the UI saves edits or waits for the user to confirm exit.
+    guard: Option<fs::File>,
 }
+
+// Preferences compare the identity of the unique stage, not OS handles.
+impl PartialEq for Staged {
+    fn eq(&self, other: &Self) -> bool {
+        self.dir == other.dir
+    }
+}
+impl Eq for Staged {}
 
 impl Drop for Staged {
     fn drop(&mut self) {
@@ -80,7 +89,13 @@ impl Staged {
             dir,
             handed_off: false,
             hashes: None,
+            guard: None,
         })
+    }
+
+    pub(super) fn retain_lock(mut self, guard: fs::File) -> Self {
+        self.guard = Some(guard);
+        self
     }
 
     #[cfg(test)]
@@ -90,23 +105,44 @@ impl Staged {
         (stage, path)
     }
 
+    #[cfg(test)]
     pub(super) fn prepare(
         bytes: &[u8],
         expected: &str,
         alive: &AtomicBool,
     ) -> Result<Self, String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut stage = Self::create(exe.parent().ok_or("Invalid installation path")?)?;
+        Self::prepare_catalog(bytes, expected, alive, "")
+    }
+
+    pub(super) fn prepare_catalog(
+        bytes: &[u8],
+        expected: &str,
+        alive: &AtomicBool,
+        version: &str,
+    ) -> Result<Self, String> {
+        #[cfg(not(test))]
+        let mut stage = {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            Self::create(exe.parent().ok_or("Invalid installation path")?)?
+        };
+        #[cfg(test)]
+        let mut stage = Self::create(&std::env::temp_dir())?;
         fs::File::create_new(stage.dir.join("release.zip"))
             .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
             .map_err(|e| e.to_string())?;
-        stage.hashes = Some(stage.extract(expected, alive)?);
+        stage.hashes = Some(stage.extract(expected, alive, version)?);
         Ok(stage)
     }
 
-    fn extract(&self, expected: &str, alive: &AtomicBool) -> Result<(String, String), String> {
+    fn extract(
+        &self,
+        expected: &str,
+        alive: &AtomicBool,
+        version: &str,
+    ) -> Result<(String, String), String> {
         let mut child = powershell(EXTRACT)?
             .stdout(Stdio::piped())
+            .env("OTTER_CATALOG_VERSION", version)
             .env("OTTER_ARCHIVE_SHA", expected)
             .env("OTTER_STAGE", &self.dir)
             .spawn()
@@ -128,9 +164,19 @@ impl Staged {
     }
 
     pub(crate) fn launch(mut self) -> Result<(), String> {
+        if self.guard.is_none() {
+            return Err("Missing Otter update lock".into());
+        }
+        let owner = super::owner::Owner::local()?;
+        owner.standalone()?;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let (exe_hash, dll_hash) = self.hashes.as_ref().ok_or("Missing payload hashes")?;
         powershell(APPLY)?
+            .env("OTTER_OWNER_ROOT", &owner.root)
+            .env(
+                "OTTER_OWNER_PATHS",
+                serde_json::to_string(&owner.paths).map_err(|_| "Invalid Loom path")?,
+            )
             .env("OTTER_EXE_SHA", exe_hash)
             .env("OTTER_DLL_SHA", dll_hash)
             .env("OTTER_STAGE", &self.dir)
@@ -143,7 +189,9 @@ impl Staged {
     }
 }
 
-const EXTRACT: &str = r#"
+const EXTRACT: &str = concat!(
+    include_str!("app_updater_catalog.ps1"),
+    r#"
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $dir = $env:OTTER_STAGE
@@ -161,13 +209,14 @@ try {
     foreach ($entry in $archive.Entries) {
         $name = $entry.FullName
         if ($name -match '[\\:\x00-\x1f]|(^|/)(\.{1,2}|[^/]*[ .]|)(/|$)' -or $seen.ContainsKey($name)) { throw 'unsafe name' }
-        if ($name -cnotin $required -and $name -cnotin @('README.txt','build-provenance.json','package-manifest.json') -and !$name.StartsWith('licenses/')) { throw 'unknown entry' }
+        if (!$env:OTTER_CATALOG_VERSION -and $name -cnotin $required -and $name -cnotin @('README.txt','build-provenance.json','package-manifest.json') -and !$name.StartsWith('licenses/')) { throw 'unknown entry' }
         $seen[$name] = $entry
         if ($entry.Length -gt 64MB) { throw 'entry size' }
         $total += $entry.Length
         if ($total -gt 128MB) { throw 'expanded size' }
     }
     $buffer = New-Object byte[] 65536
+    if ($env:OTTER_CATALOG_VERSION) { Verify-Catalog }
     foreach ($name in $required) {
         $entry = $seen[$name]
         if (!$entry -or $entry.Length -le 0) { throw 'missing payload' }
@@ -186,10 +235,13 @@ try {
         } finally { $source.Dispose() }
     }
 } finally { if ($archive) { $archive.Dispose() }; $zip.Dispose(); $sha.Dispose() }
-"#;
+"#
+);
 
 // Keep each rename on the installation volume. If the EXE cannot be replaced, restore the DLL.
-const APPLY: &str = r#"
+const APPLY: &str = concat!(
+    include_str!("app_updater_owner.ps1"),
+    r#"
 $ErrorActionPreference = 'Stop'
 $dir = $env:OTTER_STAGE
 $exe = $env:OTTER_EXE
@@ -219,6 +271,13 @@ try {
     if ($parent -and !$parent.WaitForExit(60000)) { throw 'shutdown timeout' }
     if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) { $cleanup = $false; throw 'unsafe stage' }
     $cleanup = $true
+    try {
+        $guard = [IO.File]::Open([IO.Path]::Combine($env:OTTER_OWNER_ROOT,'otter.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        Check-Owner
+    } catch {
+        Start-Otter
+        throw
+    }
     $dll = 'otter_live_hover_hook.dll'
     $target = [IO.Path]::Combine([IO.Path]::GetDirectoryName($exe),$dll)
     $source = [IO.Path]::Combine($dir,$dll)
@@ -262,12 +321,14 @@ try {
         throw
     }
 } finally {
+    if ($guard) { $guard.Dispose() }
     if ($cleanup) {
         try { [IO.Directory]::Delete($dir,$true) }
         catch { [Console]::Error.WriteLine('Update stage cleanup deferred') }
     }
 }
-"#;
+"#
+);
 
 #[cfg(test)]
 mod tests {
@@ -322,6 +383,8 @@ mod tests {
             }
             let status = powershell(APPLY)
                 .unwrap()
+                .env("OTTER_OWNER_ROOT", &parent.dir)
+                .env("OTTER_OWNER_PATHS", "[]")
                 .env("OTTER_EXE_SHA", exe_sha)
                 .env("OTTER_DLL_SHA", dll_sha)
                 .env("OTTER_STAGE", &stage.dir)
@@ -383,11 +446,11 @@ mod tests {
             let hash = digest(&fs::read(path.join("release.zip")).unwrap());
             if ok {
                 assert!(stage
-                    .extract(&digest(b"wrong"), &AtomicBool::new(true))
+                    .extract(&digest(b"wrong"), &AtomicBool::new(true), "")
                     .is_err());
                 assert!(!path.join(entry).exists());
             }
-            let result = stage.extract(&hash, &AtomicBool::new(true));
+            let result = stage.extract(&hash, &AtomicBool::new(true), "");
             assert_eq!(result.is_ok(), ok, "{entry}");
             if ok {
                 let (exe, dll) = result.unwrap();

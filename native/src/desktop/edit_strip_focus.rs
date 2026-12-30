@@ -5,10 +5,7 @@ use std::cell::Cell;
 use windows::Win32::{
     Graphics::Gdi::*,
     UI::{
-        Controls::WM_MOUSELEAVE,
-        Input::KeyboardAndMouse::{
-            SetFocus, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
-        },
+        Input::KeyboardAndMouse::SetFocus,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
     },
 };
@@ -17,8 +14,6 @@ use windows::Win32::{
 // crosses a native window call or persists on an owned window.
 thread_local! {
     static ACTIVE:Cell<HWND>=Cell::default();
-    static HOVER:Cell<HWND>=Cell::default();
-    static STRIP_HOVER:Cell<HWND>=Cell::default();
 }
 
 pub(in crate::desktop::tool_panel) unsafe fn close(owner: HWND, state: &State) {
@@ -66,10 +61,10 @@ pub(in crate::desktop) unsafe fn accent(host: HWND) -> Accent {
         if state.pin_locked.get() || state.group_locked.get() || state.click.active() {
             return Accent::Idle;
         }
-        if ACTIVE.get() == host && IsWindowVisible(state.tool_panel.get()).as_bool() {
+        // Selection belongs to the pin. Ctrl+E only changes tool visibility.
+        if ACTIVE.get() == host || desktop::application::chrome::multi_selected(&state.chrome, host)
+        {
             Accent::Editing
-        } else if HOVER.get() == host {
-            Accent::Hover
         } else {
             Accent::Idle
         }
@@ -77,14 +72,18 @@ pub(in crate::desktop) unsafe fn accent(host: HWND) -> Accent {
     .unwrap_or(Accent::Live)
 }
 
-unsafe fn sync(host: HWND) {
+pub(in crate::desktop) unsafe fn sync(host: HWND) {
     if let Some(panel) = with_document(host, |s| {
         let panel = s.tool_panel.get();
         desktop::application::chrome::refresh_accent(&s.chrome, host);
+        // Parked pins own the ring inside the composite. The masked host has an
+        // empty region, so simple invalidation may never deliver a paint.
+        if desktop::pin_window::stationary::active(s) {
+            let _ = PostMessageW(Some(host), WM_PAINT, WPARAM(0), LPARAM(0));
+        }
         panel
     }) {
         if neuro_mini_ui::owner(panel) == Some(host) && IsWindowVisible(panel).as_bool() {
-            opacity(panel, host);
             let _ = InvalidateRect(Some(panel), None, false);
         }
     }
@@ -118,44 +117,15 @@ pub(super) unsafe fn activate(host: HWND) {
     }
 }
 
-unsafe fn track(hwnd: HWND, nc: bool) -> bool {
-    TrackMouseEvent(&mut TRACKMOUSEEVENT {
-        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-        dwFlags: if nc {
-            TME_LEAVE | TME_NONCLIENT
-        } else {
-            TME_LEAVE
-        },
-        hwndTrack: hwnd,
-        ..Default::default()
-    })
-    .is_ok()
-}
-
-pub(in crate::desktop) unsafe fn observe(host: HWND, state: &State, msg: u32, wp: WPARAM) {
-    if msg != WM_NCDESTROY && state.tool_panel.get().is_invalid() {
-        return;
-    }
+pub(in crate::desktop) unsafe fn observe(host: HWND, msg: u32, wp: WPARAM) {
     match msg {
         WM_ACTIVATE if wp.0 as u16 != WA_INACTIVE as u16 => select(host),
+        WM_ACTIVATE if ACTIVE.get() == host => select(HWND::default()),
+        WM_ACTIVATEAPP if wp.0 == 0 && ACTIVE.get() == host => select(HWND::default()),
         WM_LBUTTONDOWN | WM_NCLBUTTONDOWN | WM_SETFOCUS => select(host),
-        WM_MOUSEMOVE | WM_NCMOUSEMOVE
-            if HOVER.get() != host && track(host, msg == WM_NCMOUSEMOVE) =>
-        {
-            let old = HOVER.replace(host);
-            sync(old);
-            sync(host);
-        }
-        WM_MOUSELEAVE | WM_NCMOUSELEAVE if HOVER.get() == host => {
-            HOVER.set(HWND::default());
-            sync(host);
-        }
         WM_NCDESTROY => {
             if ACTIVE.get() == host {
                 ACTIVE.set(HWND::default());
-            }
-            if HOVER.get() == host {
-                HOVER.set(HWND::default());
             }
         }
         _ => {}
@@ -167,31 +137,6 @@ pub(super) unsafe fn attach(panel: HWND, host: HWND) -> Result<()> {
     Ok(())
 }
 
-pub(in crate::desktop) unsafe fn attach_buttons(panel: HWND) -> Result<()> {
-    let mut next = GetWindow(panel, GW_CHILD);
-    while let Ok(child) = next {
-        SetWindowSubclass(child, Some(procedure), 2, panel.0 as usize).ok()?;
-        next = GetWindow(child, GW_HWNDNEXT);
-    }
-    Ok(())
-}
-
-unsafe fn opacity(panel: HWND, host: HWND) {
-    let alpha = if ACTIVE.get() == host || STRIP_HOVER.get() == panel {
-        255
-    } else {
-        115
-    };
-    let ex = GetWindowLongPtrW(panel, GWL_EXSTYLE);
-    if ex & WS_EX_LAYERED.0 as isize == 0 {
-        SetWindowLongPtrW(panel, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
-    }
-    if let Err(e) = SetLayeredWindowAttributes(panel, COLORREF(0), alpha, LWA_ALPHA) {
-        SetWindowLongPtrW(panel, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
-        eprintln!("native-strip-opacity: {e}");
-    }
-}
-
 unsafe extern "system" fn procedure(
     h: HWND,
     msg: u32,
@@ -200,58 +145,28 @@ unsafe extern "system" fn procedure(
     id: usize,
     data: usize,
 ) -> LRESULT {
-    let panel = if id == 1 { h } else { HWND(data as *mut _) };
-    let host = if id == 1 {
-        HWND(data as *mut _)
-    } else {
-        GetWindow(panel, GW_OWNER).unwrap_or_default()
-    };
+    let host = HWND(data as *mut _);
     match msg {
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(h, Some(procedure), id);
-            if h == panel && STRIP_HOVER.get() == panel {
-                STRIP_HOVER.set(HWND::default());
-            }
         }
-        WM_MOUSEMOVE if track(h, false) && STRIP_HOVER.get() != panel => {
-            STRIP_HOVER.set(panel);
-            opacity(panel, host);
-        }
-        WM_MOUSELEAVE if STRIP_HOVER.get() == panel => {
-            let mut rect = RECT::default();
-            let mut point = POINT::default();
-            if GetWindowRect(panel, &mut rect).is_err()
-                || GetCursorPos(&mut point).is_err()
-                || !PtInRect(&rect, point).as_bool()
-            {
-                STRIP_HOVER.set(HWND::default());
-                opacity(panel, host);
-            }
-        }
-        WM_SHOWWINDOW if h == panel => {
-            if wp.0 != 0 {
-                if ACTIVE.get().is_invalid() || GetForegroundWindow() == host {
-                    select(host);
-                }
-                opacity(panel, host);
-            } else if STRIP_HOVER.get() == panel {
-                STRIP_HOVER.set(HWND::default());
-            }
+        WM_SHOWWINDOW
+            if wp.0 != 0 && (ACTIVE.get().is_invalid() || GetForegroundWindow() == host) =>
+        {
+            select(host)
         }
         _ => {}
     }
     let result = DefSubclassProc(h, msg, wp, lp);
-    if h == panel {
-        match msg {
-            WM_PAINT if host != ACTIVE.get() => anchor(panel, host),
-            WM_WINDOWPOSCHANGED if lp.0 != 0 => {
-                let flags = (*(lp.0 as *const WINDOWPOS)).flags;
-                if flags.contains(SWP_SHOWWINDOW) || flags.contains(SWP_HIDEWINDOW) {
-                    sync(host);
-                }
+    match msg {
+        WM_PAINT if host != ACTIVE.get() => anchor(h, host),
+        WM_WINDOWPOSCHANGED if lp.0 != 0 => {
+            let flags = (*(lp.0 as *const WINDOWPOS)).flags;
+            if flags.contains(SWP_SHOWWINDOW) || flags.contains(SWP_HIDEWINDOW) {
+                sync(host);
             }
-            _ => {}
         }
+        _ => {}
     }
     result
 }

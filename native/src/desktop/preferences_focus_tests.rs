@@ -33,6 +33,64 @@ fn draft() -> Draft {
     draft
 }
 
+#[test]
+fn shortcut_recorder_accepts_snapshot_release_and_extended_keys_but_rejects_conflicts() {
+    use super::super::{preferences_shortcuts_catalog::CATALOG, preferences_window::create_window};
+    use crate::shortcut_policy::Chord;
+    use windows::Win32::UI::{Input::KeyboardAndMouse::SetKeyboardState, WindowsAndMessaging::*};
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        SetKeyboardState(&[0; 256]).unwrap();
+        let (hwnd, shared) =
+            create_window(HWND::default(), Page::Shortcuts, None, draft()).unwrap();
+        let _window = crate::desktop::Window(hwnd);
+        let slot = |action| {
+            CATALOG
+                .iter()
+                .position(|e| e.policy_action() == Some((action, true)))
+                .unwrap()
+        };
+        for (msg, key) in [
+            (WM_KEYUP, 0x2c),
+            (WM_SYSKEYUP, 0x2c),
+            (WM_KEYDOWN, 0x7c),
+            (WM_KEYDOWN, 0x87),
+        ] {
+            let chord = Chord { key, modifiers: 0 };
+            {
+                let mut host = shared.borrow_mut();
+                // Simulate an already-held slot so this test never registers a real system key.
+                host.state
+                    .initial
+                    .shortcuts
+                    .set_chord("capture.screen", Some(chord));
+                host.state.draft.shortcuts.set_chord("capture.screen", None);
+                host.state.armed_slot = Some(slot("capture.screen"));
+            }
+            SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(0x7c)), None);
+            assert!(shared.borrow().state.armed_slot.is_some());
+            SendMessageW(hwnd, msg, Some(WPARAM(key as usize)), None);
+            assert_eq!(
+                shared
+                    .borrow()
+                    .state
+                    .draft
+                    .shortcuts
+                    .chord("capture.screen"),
+                Some(chord)
+            );
+            shared.borrow_mut().state.armed_slot = Some(slot("capture.window"));
+            SendMessageW(hwnd, msg, Some(WPARAM(key as usize)), None);
+            let host = shared.borrow();
+            assert!(host.state.status_is_error && host.state.armed_slot.is_some());
+            assert_eq!(host.state.draft.shortcuts.chord("capture.window"), None);
+            assert_eq!(
+                host.state.draft.shortcuts.chord("capture.screen"),
+                Some(chord)
+            );
+        }
+    });
+}
+
 fn client(dpi: u32, w: i32, h: i32) -> RECT {
     RECT {
         right: px(dpi, w),

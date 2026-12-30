@@ -180,6 +180,17 @@ fn parked_frame_reuse_requires_unchanged_pixels_geometry_and_presentation() {
         };
         paint();
         assert_eq!(paint(), (0, 0));
+        SendMessageW(host, WM_ACTIVATE, Some(WPARAM(WA_INACTIVE as usize)), None);
+        paint();
+        for activation in [WA_CLICKACTIVE, WA_INACTIVE] {
+            SendMessageW(host, WM_ACTIVATE, Some(WPARAM(activation as usize)), None);
+            assert_eq!(
+                paint(),
+                (1, 1),
+                "changed accent must replace the parked frame"
+            );
+            assert_eq!(paint(), (0, 0));
+        }
         for change in 0..8 {
             if change >= 6 {
                 let message = [WM_DISPLAYCHANGE, WM_THEMECHANGED][change - 6];

@@ -91,15 +91,61 @@ pub(super) unsafe fn capture(hwnd: HWND) -> Result<Vec<Row>> {
         .collect()
 }
 
+/// Apply regions before opening an HDWP, so a failed region cannot leak a batch.
+/// SWP_NOREDRAW leaves the old frame intact until the viewport publishes all rows.
+pub(super) unsafe fn place(rows: &mut [Row], body: RECT, dy: i32) -> Result<()> {
+    let mut moves = Vec::new();
+    for row in rows {
+        if let Some(y) = row.position(body, dy)? {
+            moves.push((row.hwnd, row.bounds.left, y));
+        }
+    }
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let mut batch = BeginDeferWindowPos(moves.len() as i32)?;
+    for (h, x, y) in moves {
+        batch = DeferWindowPos(
+            batch,
+            h,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS,
+        )?;
+    }
+    EndDeferWindowPos(batch)
+}
+
 impl Row {
-    pub(super) unsafe fn place(&mut self, body: RECT, dy: i32) -> Result<()> {
+    unsafe fn position(&mut self, body: RECT, dy: i32) -> Result<Option<i32>> {
         let rc = self.bounds;
         let top = rc.top - dy;
         let h = (rc.bottom - rc.top).max(0);
         let first = (body.top - top).clamp(0, h);
         let last = (body.bottom - top).clamp(0, h);
-        // An empty region, not SW_HIDE: Tab can still focus a row and reveal it.
-        let clip = if first == last { (0, 0) } else { (first, last) };
+        // An empty HRGN alone can still leave child pixels over the fixed file fields
+        // on a layered redraw. Park the HWND above the client, keeping WS_VISIBLE
+        // for Tab and the logical bounds for reveal. Partial rows stay in place.
+        let (top, clip) = if first == last {
+            if self.clip == Some((0, 0)) {
+                return Ok(None);
+            }
+            (-h, (0, 0))
+        } else {
+            (top, (first, last))
+        };
+        let already_placed = self.clip.is_none() && top == rc.top;
+        // capture() follows the unscrolled layout. Most controls have neither a
+        // custom region nor a translation; leave those HWNDs alone on first show.
+        if self.clip.is_none()
+            && clip == (0, h)
+            && GetWindowRgnBox(self.hwnd, &mut RECT::default()) == RGN_ERROR
+        {
+            self.clip = Some(clip);
+        }
         if self.clip != Some(clip) {
             let region = if clip == (0, h) {
                 None
@@ -118,15 +164,7 @@ impl Row {
             }
             self.clip = Some(clip);
         }
-        SetWindowPos(
-            self.hwnd,
-            None,
-            rc.left,
-            top,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS,
-        )
+        Ok((!already_placed).then_some(top))
     }
 }
 
@@ -141,7 +179,7 @@ unsafe extern "system" fn child(
     let parent = HWND(data as _);
     let combo = GetDlgCtrlID(h) == layout::SPLIT_COMBO_ID;
     match msg {
-        WM_PRINT if wp.0 != 0 => {
+        WM_PRINT | WM_PRINTCLIENT if wp.0 != 0 => {
             let mut rc = RECT::default();
             match GetWindowRgnBox(h, &mut rc) {
                 NULLREGION => return LRESULT(0),
@@ -167,7 +205,7 @@ unsafe extern "system" fn child(
             SendMessageW(parent, input::PAGE, Some(wp), None);
             return LRESULT(0);
         }
-        WM_SETFOCUS | WM_KEYDOWN if GetKeyState(VK_LBUTTON.0.into()) >= 0 => {
+        WM_SETFOCUS | WM_KEYDOWN => {
             SendMessageW(parent, input::REVEAL, Some(WPARAM(h.0 as usize)), None);
         }
         CB_SETCURSEL if combo => {

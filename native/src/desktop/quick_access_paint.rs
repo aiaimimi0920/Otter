@@ -76,6 +76,7 @@ pub(super) fn build_thumbnail(image: &Image) -> Option<ThumbData> {
 }
 
 pub(super) struct CardSpec {
+    pub text: Option<std::sync::Arc<str>>,
     pub thumb: Option<ThumbData>,
     pub src_width: u32,
     pub src_height: u32,
@@ -189,7 +190,41 @@ pub(super) unsafe fn paint_card(
         radiusX: 5.0 * s,
         radiusY: 5.0 * s,
     };
-    if let Ok(clip_geo) = factory.CreateRoundedRectangleGeometry(&thumb_rr) {
+    if let Some(text) = &spec.text {
+        let paper = rt.CreateSolidColorBrush(&color(c.low, 1.0), None)?;
+        rt.FillRoundedRectangle(&thumb_rr, &paper);
+        if let Some(fmt) = create_dwrite_format(
+            dw,
+            windows::core::w!("Segoe UI"),
+            12.0 * s,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+        ) {
+            fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            let ink = rt.CreateSolidColorBrush(&color(c.text, 1.0), None)?;
+            let mut body = thumb_rr.rect;
+            body.top += 28.0 * s;
+            body.left += 8.0 * s;
+            body.right -= 8.0 * s;
+            body.bottom -= 5.0 * s;
+            let excerpt: Vec<_> = text
+                .trim_start()
+                .chars()
+                .take(256)
+                .collect::<String>()
+                .encode_utf16()
+                .collect();
+            rt.DrawText(
+                &excerpt,
+                &fmt,
+                &body,
+                &ink,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    } else if let Ok(clip_geo) = factory.CreateRoundedRectangleGeometry(&thumb_rr) {
         let layer = rt.CreateLayer(None)?;
         let mut mask_transform = D2D1_LAYER_PARAMETERS::default().maskTransform;
         mask_transform.M11 = 1.0;
@@ -320,7 +355,10 @@ pub(super) unsafe fn paint_card(
         DWRITE_TEXT_ALIGNMENT_CENTER,
     ) {
         if !spec.showing_notice {
-            let txt = format!("{}×{}", spec.src_width, spec.src_height);
+            let txt = match &spec.text {
+                Some(text) => format!("Aa · {}", text.chars().count()),
+                None => format!("{}×{}", spec.src_width, spec.src_height),
+            };
             let wide: Vec<u16> = txt.encode_utf16().collect();
             let pw = (wide.len() as f32 * 6.0 * s + 10.0 * s).max(40.0 * s);
             let ph = 18.0 * s;
@@ -404,8 +442,8 @@ pub(super) unsafe fn paint_card(
         None,
     );
     let hover_bg = rt.CreateSolidColorBrush(&color(c.hot, 1.0), None)?;
-    for btn in CardButton::ALL {
-        let br = input::button_rect(w, h, dpi, btn);
+    for &btn in CardButton::buttons(spec.text.is_some()) {
+        let br = input::action_rect(w, h, dpi, btn, spec.text.is_some());
         let hot = spec.hot_hit == Some(CardHit::Button(btn));
         if hot {
             rt.FillRoundedRectangle(

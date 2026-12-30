@@ -58,9 +58,10 @@ impl Chord {
 
     fn valid(self, global: bool) -> bool {
         let Self { key, modifiers } = self;
-        // Only US virtual letters, digits, F1..F11, and global backtick (`VK_OEM_3 = 0xC0`).
+        let extended = global && matches!(key, 0x2c | 0x7c..=0x87);
         // Never admit Windows-key bindings, F12 (debugger), shell navigation, IME or modal keys.
-        let allowed_key = key.is_ascii_uppercase()
+        let allowed_key = extended
+            || key.is_ascii_uppercase()
             || key.is_ascii_digit()
             || (0x70..=0x7a).contains(&key)
             || (global && key == 0xc0);
@@ -71,7 +72,7 @@ impl Chord {
             return false;
         }
         if global {
-            return modifiers & (CTRL | ALT) != 0 || (0x70..=0x7a).contains(&key);
+            return extended || modifiers & (CTRL | ALT) != 0 || (0x70..=0x7a).contains(&key);
         }
         // Fixed editing commands, clipboard, colors and style shortcuts remain
         // outside the tool/pin namespace even when the corresponding action is unbound.
@@ -96,7 +97,9 @@ impl Chord {
                 s.push_str(label);
             }
         }
-        if (0x70..=0x7a).contains(&self.key) {
+        if self.key == 0x2c {
+            s.push_str("PrintScreen");
+        } else if matches!(self.key, 0x70..=0x7a | 0x7c..=0x87) {
             s.push_str(&format!("F{}", self.key - 0x6f));
         } else if self.key == 0xc0 {
             s.push('`');
@@ -123,6 +126,9 @@ pub const GLOBAL: &[(&str, u8)] = &[
     ("group.show-all", 0),
     ("capture.quick-access", 0),
     ("capture.tutorial", 0),
+    ("capture.screen", 0),
+    ("capture.window", 0),
+    ("capture.last", 0),
 ];
 pub const PIN: &[(&str, u8)] = &[
     ("pin.group-new", b'G'),

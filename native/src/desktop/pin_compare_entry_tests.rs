@@ -220,6 +220,12 @@ fn two_pin_menu_dispatches_bundled_node_and_presentation_releases_flat_frames() 
         app.chrome.select_for_test(app.documents[1].window.0);
         click(&mut app, &id, PINS, false);
         app.chrome.select_for_test(app.documents[2].window.0);
+        for pin in &app.documents[1..=2] {
+            assert_eq!(
+                crate::desktop::tool_panel::strip::focus::accent(pin.window.0),
+                crate::desktop::pin_border_style::Accent::Editing
+            );
+        }
         click(&mut app, &id, PINS, true);
         {
             let win = app.pin_layout.comparison.as_ref().unwrap();

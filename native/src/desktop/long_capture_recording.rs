@@ -16,7 +16,8 @@ pub(super) struct State {
     refinements: Cell<u64>,
     covered: Cell<bool>,
     recovering: Cell<bool>,
-    pub(super) overlay_layout: Cell<Option<(i32, i32, u32, Option<RECT>)>>,
+    pub(super) overlay_layout: Cell<Option<overlay::LayoutKey>>,
+    pub(super) trim: overlay::trim::State,
     pub(super) nav: overlay::navigation::State,
     panoramic_prefs: Cell<Option<otter_core::wave3_prefs::LongCapturePrefs>>,
     pub(super) minimap: RefCell<Option<crate::long_capture::PanoramicMinimap>>,
@@ -34,6 +35,7 @@ impl State {
             recovering: Cell::new(false),
             overlay_layout: Cell::new(None),
             nav: Default::default(),
+            trim: Default::default(),
             panoramic_prefs: Cell::new(None),
             minimap: RefCell::new(None),
         }
@@ -49,9 +51,10 @@ impl State {
         self.panoramic_prefs.get().unwrap_or_default()
     }
     pub fn set_panoramic_prefs(&self, prefs: otter_core::wave3_prefs::LongCapturePrefs) {
-        self.nav.clear();
-        if let Some(map) = self.minimap.borrow_mut().as_mut() {
-            map.detail = None;
+        if self.panoramic_prefs().crop_mode != prefs.crop_mode {
+            if let Some(map) = self.minimap.borrow_mut().as_mut() {
+                map.detail = None;
+            }
         }
         self.panoramic_prefs.set(Some(prefs));
     }
@@ -96,6 +99,7 @@ impl State {
         self.schedule.borrow().phase() == Phase::Finished
     }
     pub fn cancel(&self) {
+        self.trim.end(false);
         self.nav.clear();
         self.nav.surface.borrow_mut().take();
         self.covered.set(false);
@@ -106,6 +110,7 @@ impl State {
         self.preview_due.set(false);
     }
     pub fn stop(&self) {
+        self.trim.end(false);
         self.nav.clear();
         self.covered.set(false);
         self.recovering.set(false);
@@ -357,11 +362,10 @@ unsafe fn drive_with_timer(hwnd: HWND, input: &Input, arm: impl FnOnce(u32) -> b
             if input.recording.refinements.replace(s.refinements) != s.refinements {
                 input.recording.preview_due.set(true);
             }
-            (s.mode, s.sticky_enabled, s.crop_mode)
-                != (prefs.last_mode, prefs.sticky_filter, prefs.crop_mode)
+            s.crop_mode != prefs.crop_mode
         });
         if changed {
-            let result = input.job.borrow_mut().set_panoramic_prefs(prefs);
+            let result = input.job.borrow_mut().set_crop_mode(prefs.crop_mode);
             if result.is_err() {
                 ui::abort_error(
                     hwnd,

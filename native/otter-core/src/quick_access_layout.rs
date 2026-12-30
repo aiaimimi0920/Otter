@@ -1,7 +1,10 @@
-//! Work-area-relative stack geometry and collision-free toast placement for all four corners.
+//! Work-area-relative stack geometry and collision-free toast placement.
 use super::*;
 impl DockModel {
     pub fn layout(&self, work: WorkArea, dpi: u32) -> DockLayout {
+        if self.corner == crate::wave3_prefs::DockCorner::TopCenter {
+            return top::layout(self, work, dpi);
+        }
         let card_w = scale_dip(CARD_W_DIP, dpi);
         let card_h = scale_dip(CARD_H_DIP, dpi);
         let gap = scale_dip(CARD_GAP_DIP, dpi);
@@ -9,7 +12,7 @@ impl DockModel {
         let margin_b = scale_dip(MARGIN_BOTTOM_DIP, dpi);
         let ear_h = scale_dip(EAR_H_DIP, dpi);
         let ear_w = scale_dip(
-            if self.expanded {
+            if self.is_expanded() {
                 EAR_EXPANDED_W_DIP
             } else {
                 EAR_COLLAPSED_W_DIP

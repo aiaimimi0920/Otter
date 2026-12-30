@@ -1,4 +1,4 @@
-//! Live 2D coverage minimap renderer and bottom `28 DIP` pure numeric telemetry strip
+//! Live 2D coverage minimap renderer and bottom `26 DIP` pure numeric telemetry strip
 //! for the `Ctrl+3` panoramic sidecar HUD.
 use super::icons::{draw_icon, SidecarIcon};
 use super::*;
@@ -35,7 +35,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) fn geometry(
 ) -> Option<(RECT, RECT, RECT)> {
     let guard = input.recording.minimap.borrow();
     let mm = guard.as_ref()?;
-    let stage = aa::inset(rc, 5);
+    let stage = rc;
     let (ew, eh) = mm.envelope_size;
     let center = |w: i32, h: i32| {
         let left = stage.left + (stage.right - stage.left - w) / 2;
@@ -74,13 +74,17 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) fn geometry(
     active.top = active.top.max(stage.top);
     active.right = active.right.min(stage.right);
     active.bottom = active.bottom.min(stage.bottom);
+    let (x, y, w, h) = mm.effective_output_rect(
+        input.recording.panoramic_prefs().crop_mode,
+        input.recording.trim.manual.get(),
+    );
     Some((
         image,
         active,
         project(
             image,
             mm,
-            mm.output_rect(input.recording.panoramic_prefs().crop_mode),
+            ((x - mm.image.x) as u32, (y - mm.image.y) as u32, w, h),
         ),
     ))
 }
@@ -248,9 +252,14 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
         }
         preview::paint_stretched(dc, dst_rc, &img);
     }
-    viewfinder(dc, active, input.recording.nav.dragging());
+    let trim = &input.recording.trim;
+    if trim.active.get() {
+        trim::paint::mask(dc, rc, crop, active);
+    } else {
+        viewfinder(dc, active, input.recording.nav.dragging());
+    }
 
-    if mm.sticky_detected {
+    if mm.sticky_detected && !trim.active.get() {
         let badge = RECT {
             left: rc.right - px(20, dpi),
             top: rc.top + px(4, dpi),
@@ -269,9 +278,12 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_minim
     }
     dashed(dc, crop, rc);
     let _ = RestoreDC(dc, saved);
+    if trim.active.get() {
+        trim::paint::handles(dc, rc, crop, trim, dpi, theme.colors().accent);
+    }
 }
 
-/// Paint bottom `28 DIP` pure numeric telemetry strip: `{W}×{H}   {cov}%   [stack] {frames}`.
+/// Paint bottom `26 DIP` pure numeric telemetry strip: `{W}×{H}   {cov}%   [stack] {frames}`.
 pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telemetry_strip(
     dc: HDC,
     rc: RECT,
@@ -291,14 +303,11 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telem
     );
     let snap = input.job.borrow().snapshot();
     let (w, h, cov, frames) = if let Some(mm) = input.recording.minimap.borrow().as_ref() {
-        (
-            mm.output_rect(input.recording.panoramic_prefs().crop_mode)
-                .2,
-            mm.output_rect(input.recording.panoramic_prefs().crop_mode)
-                .3,
-            mm.coverage_pct,
-            mm.frame_count,
-        )
+        let (_, _, w, h) = mm.effective_output_rect(
+            input.recording.panoramic_prefs().crop_mode,
+            input.recording.trim.manual.get(),
+        );
+        (w, h, mm.coverage_pct, mm.frame_count)
     } else if let Some(p) = snap.panoramic {
         (
             p.envelope_size.0,
@@ -320,7 +329,8 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telem
         .as_ref()
         .is_some_and(|m| m.exposure.pending > 0);
     let flag = if pending { " !" } else { "" };
-    let mut left_txt: Vec<u16> = format!("{w}×{h}  {cov}%{flag}").encode_utf16().collect();
+    let mut left_txt: Vec<u16> = format!("{w}×{h}").encode_utf16().collect();
+    let mut coverage: Vec<u16> = format!("  {cov}%{flag}").encode_utf16().collect();
     // The count grows with both the actual dialog font and the number of frames.
     let mut count_txt: Vec<u16> = format!("{frames}").encode_utf16().collect();
     let mut size = SIZE::default();
@@ -348,12 +358,28 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn paint_telem
         right: icon_rc.left - px(4, dpi),
         ..rc
     };
+    if !input.recording.trim.manual.get().is_empty() {
+        SetTextColor(dc, bgr(colors.accent));
+    }
     DrawTextW(
         dc,
         &mut left_txt,
         &mut lrc,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
     );
+    if GetTextExtentPoint32W(dc, &left_txt, &mut size).as_bool() {
+        lrc.left += size.cx;
+        SetTextColor(dc, bgr(colors.muted));
+        if lrc.left < lrc.right {
+            DrawTextW(
+                dc,
+                &mut coverage,
+                &mut lrc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+        }
+    }
+    SetTextColor(dc, bgr(colors.text));
     draw_icon(
         dc,
         icon_rc,
@@ -388,6 +414,31 @@ pub(in crate::desktop::capture_input::long_capture_dialog::overlay) unsafe fn pa
     let colors = theme.colors();
     let font_obj = HGDIOBJ(SendMessageW(hwnd, WM_GETFONT, None, None).0 as *mut _);
     if input.recording.has_panoramic() {
+        let x = input.recording.nav.zoom.strip().left;
+        let rail = theme.style(Face::SegmentRail, Interaction::Idle, false);
+        aa::rounded(
+            dc,
+            RECT {
+                left: x + px(8, dpi),
+                right: x + px(120, dpi),
+                top: px(5, dpi),
+                bottom: px(35, dpi),
+            },
+            px(6, dpi),
+            rail.fill,
+            rail.edge,
+        );
+        let y = px(66, dpi);
+        aa::fill(
+            dc,
+            RECT {
+                left: 0,
+                right: width,
+                top: y,
+                bottom: y + 1,
+            },
+            colors.line,
+        );
         input.recording.nav.zoom.paint(dc, font_obj, colors);
         paint_minimap(dc, preview_rect, input, theme, dpi);
         let strip = RECT {

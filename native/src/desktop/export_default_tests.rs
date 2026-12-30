@@ -21,6 +21,12 @@ impl Drop for Directory {
         } else if saved.is_file() {
             fs::remove_file(saved).unwrap();
         }
+        for name in ["app-settings.json", "static-export-policy.json"] {
+            let path = self.0.join(name);
+            if path.is_file() {
+                fs::remove_file(path).unwrap();
+            }
+        }
         if self.0.exists() {
             fs::remove_dir(&self.0).unwrap();
         }
@@ -52,7 +58,7 @@ fn default_save_creates_png_on_worker_increments_and_keeps_frozen_settings() {
         .unwrap()
         .unwrap();
     assert_eq!(path, directory.0.join("saved/固定_2x2.png"));
-    assert_eq!(extent,(2,2));
+    assert_eq!(extent, (2, 2));
     let original = fs::read(&path).unwrap();
     let image = export::decode_png(original.clone());
     assert_eq!((image.width, image.height), (2, 2));
@@ -66,6 +72,65 @@ fn default_save_creates_png_on_worker_increments_and_keeps_frozen_settings() {
     assert_eq!(next.file_name().unwrap(), "固定_2x2_2.png");
     assert_eq!(fs::read(path).unwrap(), original);
 }
+#[test]
+fn quick_save_applies_beautify_and_watermark_independently() {
+    use crate::app_settings_document::{BeautifyPresets, Document};
+    use crate::desktop::{application::appearance::Shared, image::Image, Apartment};
+    let _apt = Apartment::new().unwrap();
+    let directory = Directory::new();
+    fs::create_dir(&directory.0).unwrap();
+    let settings = directory.0.join("app-settings.json");
+    let policy = directory.0.join("static-export-policy.json");
+    let original = [37, 51, 79, 255].repeat(192 * 96);
+    for beautify in [false, true] {
+        let mut document = Document::decode(br#"{"schemaVersion":2}"#).unwrap();
+        let mut template = BeautifyPresets::default().active_slot().template.clone();
+        template.enabled = beautify;
+        template.padding = 24;
+        document
+            .set_export_beautify_memory(Some((template, false)))
+            .unwrap();
+        // A separately stored preset slot must not override the remembered export default.
+        document
+            .set_export_beautify_presets(BeautifyPresets::default())
+            .unwrap();
+        fs::write(&settings, document.encode().unwrap()).unwrap();
+        let mut state = State::new(
+            Some(Image {
+                width: 192,
+                height: 96,
+                pixels: original.clone().into(),
+            }),
+            false,
+        )
+        .unwrap();
+        state.appearance = Shared::fixture(settings.clone());
+        let save = |enabled: bool| {
+            fs::write(&policy, format!(r#"{{"watermark":{enabled}}}"#)).unwrap();
+            let request = prepare(&state, directory.0.clone()).unwrap().unwrap();
+            let (path, extent) = std::thread::spawn(move || request.save())
+                .join()
+                .unwrap()
+                .unwrap();
+            let decoded = export::decode_png(fs::read(path).unwrap());
+            assert_eq!(extent, (decoded.width, decoded.height));
+            decoded
+        };
+        let clean = save(false);
+        let marked = save(true);
+        if beautify {
+            assert_eq!((clean.width, clean.height), (240, 144));
+        } else {
+            assert_eq!(&*clean.pixels, &original[..]);
+        }
+        assert_eq!((clean.width, clean.height), (marked.width, marked.height));
+        assert!(
+            *clean.pixels != *marked.pixels,
+            "watermark missing: beautify={beautify}"
+        );
+    }
+}
+
 #[test]
 fn long_pin_annotation_save_reopens_at_source_dimensions() {
     use crate::{desktop::image::Image, editor::Tool, viewport::Point};
@@ -106,7 +171,7 @@ fn long_pin_annotation_save_reopens_at_source_dimensions() {
             format!("{width}x{height}.png")
         );
         let reopened = crate::desktop::open_image::PreparedDocument::open(&path, true).unwrap();
-        assert_eq!(extent,(width,height));
+        assert_eq!(extent, (width, height));
         assert_eq!(
             (reopened.image.width, reopened.image.height),
             (width, height)

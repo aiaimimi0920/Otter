@@ -142,6 +142,22 @@ pub(super) unsafe fn paint_about(c: &TabTextCtx<'_>, state: &PrefsState) {
         DT_LEFT,
     );
     let latest_inline = match &state.update {
+        UpdateUi::ManagedByLoom | UpdateUi::NotConfigured => {
+            let key = if matches!(state.update, UpdateUi::ManagedByLoom) {
+                "preferences-about-loom-owner"
+            } else {
+                "preferences-about-no-feed"
+            };
+            draw_text(
+                c.dc,
+                c.fonts.small,
+                rect(xs.lat_lbl_x, row0.top, xs.pill.right, row0.bottom),
+                text(key),
+                MUTED,
+                DT_LEFT,
+            );
+            None
+        }
         UpdateUi::Checking => Some(("…".to_owned(), MUTED)),
         UpdateUi::UpToDate(v) => Some((format!("v{v}"), TEXT)),
         UpdateUi::Available(info) => Some((format!("v{}", info.version), SIGNAL)),
@@ -204,9 +220,12 @@ pub(super) unsafe fn paint_about(c: &TabTextCtx<'_>, state: &PrefsState) {
         UpdateUi::Downloading(_) | UpdateUi::ReadyToRestart(_) => {
             ("preferences-about-check-update", DISABLED)
         }
-        UpdateUi::Idle | UpdateUi::UpToDate(_) | UpdateUi::Available(_) | UpdateUi::Failed(_) => {
-            ("preferences-about-check-update", TEXT)
-        }
+        UpdateUi::ManagedByLoom
+        | UpdateUi::NotConfigured
+        | UpdateUi::Idle
+        | UpdateUi::UpToDate(_)
+        | UpdateUi::Available(_)
+        | UpdateUi::Failed(_) => ("preferences-about-check-update", TEXT),
     };
     c.btn(Hit::AboutCheckUpdate, text(chk_key), chk_col);
 

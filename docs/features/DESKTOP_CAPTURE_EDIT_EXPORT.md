@@ -3,6 +3,9 @@
 These controls are in the internal development tree; this is not a public release or
 a hardware acceptance record.
 
+* **Delayed capture:** From More captures or the delay shortcut, choose whether to freeze before selection (default) or select a region before the timer. Click the seconds to select and replace the value (1–99), or use the wheel or arrows. Clicking another window leaves the launcher open. Tab changes mode, Enter starts, and Esc dismisses the launcher. The last started mode and seconds are remembered (initially 3 seconds). Use × to stop the countdown. Release the selection to finish the frozen shot or start the region timer. Either path creates one pin without another confirmation.
+* **Direct shortcuts:** Assign the initially unbound screen, foreground window and last region actions under global capture. Screen includes the taskbar on the pointer's monitor. An unavailable window produces a notice; a missing region or changed display layout falls back to selection. Direct shots respect the normal pin / Quick Access preference. PrintScreen and F13–F24 are global-only and subject to Windows hotkey availability.
+
 * **Local path for a CLI:** Right-click a settled static pin and choose **Copy flattened PNG path for AI**. Only the absolute path is published as text. The PNG contains the committed composite, not editable layers or OCR metadata. The latest path from each pin has a deny-write/delete lease until that pin closes or replaces it. After release, normal receipt-verified cache quota/retention applies; this is not a permanent read-only archive. No command is executed, and no network or Loom context slot is opened.
 
 * **Pixel ruler:** Toggle it on a local static pin's editing toolbar or press `Alt+R` on the focused pin. Drag a line to measure in source-image pixels; `Esc` leaves measurement. Hover guides measure only the visible presentation and, like unfinished rulers, never enter output. Completed manual lines and angles are excluded by default. **Display and export → Allow export** includes them in explicit image exports and downstream Art image inputs, not clipboard copies, AI handoff, automatic archives or the stored source. See [pin rulers](PIN_RULERS.md#output-boundary).
@@ -20,8 +23,12 @@ a hardware acceptance record.
   uncovered areas are transparent. Choose **Export file…**, then select a new
   PNG path to save without creating a pin or replacing an existing file.
 
-* **Capture while exporting:** Finish a `Ctrl+1` region capture to see the new pin
-  immediately. The export panel stays open with its current draft.
+* **Quick save:** Right-click a pin to save a PNG with committed annotations. The
+  beautification and watermark defaults apply independently, not the unsaved
+  settings of any open export panel. Existing files are never overwritten.
+* **Work while exporting:** Move or right-click the original pin or other pins,
+  open an independent export draft per pin, or press `Ctrl+1` to capture another pin.
+  Moving a pin does not discard its draft.
 * **Split a long pin:** If either dimension exceeds 2400 px, the export panel
   offers PNG pages. Select 16:9 (landscape), A4 (portrait), or enter the desired
   page length in pixels. Otter searches near the ideal cut (up to 64 px) for a
@@ -42,16 +49,15 @@ a hardware acceptance record.
   Drag the slider below the toolbar from fit (left) to original pixels (100%, right).
   The preview follows the active area if the entire image no longer fits on the monitor.
   Zoom only changes the preview, not the captured area or the exported image.
-  The first session uses 1D and locks passive capture to one scrolling axis. Choose 2D for free turns,
-  diagonal movement and retracing; the choice is remembered. Keep at least 35% overlap on
+  Start along one axis. A confirmed perpendicular step enables free turns, diagonal
+  movement and retracing. Sticky filtering is automatic. Keep at least 35% overlap on
   each axis. Drag the orange viewport or click an arrow for one wheel step. The panel stays
   in place after a drag or toolbar click, even as the preview changes shape. Thin orange
   frames can be grabbed just outside their outline. Drag vertically on a horizontal branch
   to extend it at the current horizontal position. Small sideways movements do not turn
   an established vertical drag. Turning discards queued steps in the old direction. Every step tries
   scrolling first at the original selection point, even after panning past that point or
-  turning across the current 1D axis. A successful turn
-  changes the lock. If the page stays still after a delayed check, the selection pans up to
+  turning across the initial axis. If the page stays still after a delayed check, the selection pans up to
   the original window or desktop edge. A continuous drag keeps the two most recent pending
   steps. Near the bottom, a large selection can take the last short section in one pan
   while retaining at least two thirds of the prior view. A timeout triggers a read, not another wheel. Failed
@@ -69,16 +75,16 @@ a hardware acceptance record.
   The percentage estimates how much of the full preview has real source samples, not how
   much looks opaque. `!` marks provisional areas. Scroll slowly back over the affected
   area to expose it. A suppressed duplicate panel can lower the percentage without `!`.
-  The dashed blue outline shows the output bounds. In 2D the crop control cycles between the
-  largest complete rectangle, transparent gaps (checkerboard) and background-filled gaps.
+  The blue dashes mark the output. Press `C` to switch between Frame and Crop. Drag a corner
+  or side to trim, or drag inside a trimmed rectangle to move it. A double-click on one
+  side lets it follow new content again. Hold `Alt` to bypass snapping. The magnet saves
+  the snap preference. Any preset resets all edges and applies the largest complete
+  rectangle, transparent gaps (checkerboard), or background-filled gaps immediately.
   `Ctrl+1` temporarily suspends sampling for an ordinary screenshot. Finish with `Ctrl+3`,
   `Enter` or the check mark once. An unmatched tail is excluded after bounded resampling.
-  **Shift-click the check mark** to stream the chosen crop directly to a **new** `.png`
-  instead of pinning it or sending it to Quick Access. Existing files are not replaced.
-  Cancel the file picker or retry after a save error to choose a different name or finish
-  normally. Direct save uses less output memory but does not raise recording limits.
+  Holding Shift does not change the Pin / Quick Access destination.
   When capture reaches capacity, finish to keep the accepted content or cancel to discard it.
-  `Esc` goes to a focused pin first; otherwise it cancels capture.
+  `Esc` goes to a focused pin first; otherwise it cancels a trim drag before cancelling capture.
   When slowly dragging the resulting pin off an edge, auto-hide also requires the visible
   width (left/right) or height (top/bottom) to be less than 10% of the monitor's matching dimension.
   A fast pointer impact still works as before. The reveal handle stays within the work
@@ -107,7 +113,7 @@ a hardware acceptance record.
   clicking assigns a colour instead of copying. Press `R` / `Shift+R` repeatedly
   to cycle through up to 12 deduplicated recent ordinary regions from this run
   (filtering or clipping automatically if monitor topology changed), adjust with
-  arrow keys or `Tab` boolean mode, and press `Enter` to capture. The tray offers 3 s / 5 s delay and cancellation.
+  arrow keys or `Tab` boolean mode, and press `Enter` to capture. The tray opens the same delay launcher as the shortcut and offers cancellation during countdown.
 * **Archive:** Copy and ordinary-capture archiving are separate, initially off.
   The tray no longer exposes archive options; opening the tray cannot grant file writes.
   Pending images keep their authorized directory even if you change the destination.

@@ -4,7 +4,7 @@ use crate::desktop::modal_shell;
 use crate::ui_text::text as tr;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub(super) fn template(long: bool) -> Vec<u32> {
+pub(super) fn template(long: bool, expanded: bool) -> Vec<u32> {
     let mut v = Vec::<u16>::new();
     let dw = |v: &mut Vec<u16>, n: u32| v.extend([n as u16, (n >> 16) as u16]);
     let s = |v: &mut Vec<u16>, t: &str| v.extend(t.encode_utf16().chain([0]));
@@ -32,7 +32,30 @@ pub(super) fn template(long: bool) -> Vec<u32> {
         } else {
             0
         };
-        dw(&mut v, WS_CHILD.0 | WS_VISIBLE.0 | style | combo);
+        // Hidden rows still participate in native Tab order once expanded. Avoid
+        // creating them visible only to hide and move them during WM_INITDIALOG.
+        let id32 = i32::from(id);
+        let body = matches!(
+            id32,
+            beautify::BACKGROUND_LABEL
+                | beautify::RATIO_LABEL
+                | beautify::PADDING_LABEL
+                | beautify::RADIUS_LABEL
+                | beautify::SHADOW_LABEL
+        ) || (id32 != beautify::TOGGLE
+            && beautify::Controls::button_ids().any(|n| n == id32));
+        let visible = !matches!(
+            id32,
+            QUALITY_VALUE
+                | QUALITY_LABEL_ID
+                | WM_LSB_HINT
+                | FILE_LABEL_ID
+                | DIR_LABEL_ID
+                | beautify::NOTE
+                | beautify::RATIO_LABEL
+        ) && (expanded || (!body && id32 != ORIGINAL_DRAFT));
+        let show = if visible { WS_VISIBLE.0 } else { 0 };
+        dw(&mut v, WS_CHILD.0 | show | style | combo);
         dw(&mut v, 0);
         v.extend([x, y, w, h, id, 0xFFFF, cls]);
         s(&mut v, label);

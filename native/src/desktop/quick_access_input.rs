@@ -17,6 +17,13 @@ pub(super) enum CardButton {
 }
 
 impl CardButton {
+    pub(super) fn buttons(text: bool) -> &'static [Self] {
+        if text {
+            &[Self::Pin, Self::Copy, Self::Delete]
+        } else {
+            &Self::ALL
+        }
+    }
     pub(super) const ALL: [Self; 6] = [
         Self::Pin,
         Self::PinEdit,
@@ -76,10 +83,16 @@ pub(super) fn toolbar_rect(w: i32, h: i32, dpi: u32) -> RECT {
     }
 }
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 pub(super) fn button_rect(w: i32, h: i32, dpi: u32, btn: CardButton) -> RECT {
+    action_rect(w, h, dpi, btn, false)
+}
+
+pub(super) fn action_rect(w: i32, h: i32, dpi: u32, btn: CardButton, text: bool) -> RECT {
     let bar = toolbar_rect(w, h, dpi);
-    let count = CardButton::ALL.len() as i32;
-    let idx = CardButton::ALL.iter().position(|&b| b == btn).unwrap_or(0) as i32;
+    let buttons = CardButton::buttons(text);
+    let count = buttons.len() as i32;
+    let idx = buttons.iter().position(|&b| b == btn).unwrap_or(0) as i32;
     let total_w = (bar.right - bar.left).max(count);
     let cell_w = total_w / count;
     let left = bar.left + idx * cell_w;
@@ -119,11 +132,11 @@ pub(super) fn qr_badge_rect(dpi: u32) -> RECT {
     }
 }
 
-pub(super) fn hit_rect(w: i32, h: i32, dpi: u32, hit: CardHit) -> RECT {
+pub(super) fn hit_rect(w: i32, h: i32, dpi: u32, hit: CardHit, text: bool) -> RECT {
     match hit {
         CardHit::LockBadge => lock_badge_rect(dpi),
         CardHit::QrBadge => qr_badge_rect(dpi),
-        CardHit::Button(btn) => button_rect(w, h, dpi, btn),
+        CardHit::Button(btn) => action_rect(w, h, dpi, btn, text),
         CardHit::Thumbnail => thumb_rect(w, h, dpi),
     }
 }
@@ -132,15 +145,22 @@ pub(super) fn contains(rc: RECT, pt: POINT) -> bool {
     pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom
 }
 
-pub(super) fn hit_test(w: i32, h: i32, dpi: u32, pt: POINT, has_qr: bool) -> Option<CardHit> {
+pub(super) fn hit_test(
+    w: i32,
+    h: i32,
+    dpi: u32,
+    pt: POINT,
+    has_qr: bool,
+    text: bool,
+) -> Option<CardHit> {
     if contains(lock_badge_rect(dpi), pt) {
         return Some(CardHit::LockBadge);
     }
     if has_qr && contains(qr_badge_rect(dpi), pt) {
         return Some(CardHit::QrBadge);
     }
-    for btn in CardButton::ALL {
-        if contains(button_rect(w, h, dpi, btn), pt) {
+    for &btn in CardButton::buttons(text) {
+        if contains(action_rect(w, h, dpi, btn, text), pt) {
             return Some(CardHit::Button(btn));
         }
     }

@@ -77,7 +77,6 @@ pub(in crate::desktop) fn select_capture_with_preset(
         intent: Cell::new(preset_intent.unwrap_or(Intent::Pin)),
         cycle: std::cell::RefCell::new(cycle::CycleState::new(regions, prefill)),
         adjusting: Cell::new(false),
-        delay: Cell::new(delay::Seconds::default()),
         hud: Default::default(),
         origin,
         model: Cell::new(crate::desktop::capture_selection::Selection::new(

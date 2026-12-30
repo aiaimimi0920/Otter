@@ -39,10 +39,7 @@ impl Purpose {
         })
     }
 }
-#[path = "capture_delay_hud.rs"]
-mod delay;
 struct Selection {
-    delay: Cell<delay::Seconds>,
     purpose: Purpose,
     whole: Cell<bool>,
     clicked_window: Cell<bool>,
@@ -113,10 +110,19 @@ pub(in crate::desktop) fn select(
     .map(|s| s.map(|(selected, _)| selected))
 }
 pub(in crate::desktop) fn delayed(
-    windows: Vec<RECT>,
+    targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
 ) -> Result<Option<RECT>> {
-    select_mode(windows, last, Purpose::Delayed).map(|s| s.map(|(r, _, _)| r))
+    select_with_targets(
+        virtual_screen()?,
+        targets.iter().map(|t| t.0).collect(),
+        targets,
+        last,
+        true,
+        Purpose::Delayed,
+        |_| {},
+    )
+    .map(|s| s.map(|(r, _, _)| r))
 }
 pub(in crate::desktop) fn record(windows: Vec<RECT>) -> Result<Option<(RECT, bool)>> {
     select_mode(windows, None, Purpose::Recording).map(|s| s.map(|(r, _, whole)| (r, whole)))
@@ -232,9 +238,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         x: lp.0 as i16 as i32,
         y: (lp.0 >> 16) as i16 as i32,
     };
-    if state.purpose == Purpose::Delayed && delay::handle(state, message, wp, point) {
-        return LRESULT(0);
-    }
     if element::dispatch(hwnd, state, message, wp) {
         return LRESULT(0);
     }
@@ -366,11 +369,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             let after = state.preview();
             state.hud.schedule(hwnd);
             if before != after {
-                if state.purpose == Purpose::Delayed && state.adjusting.get() {
-                    state.redraw()
-                } else {
-                    state.redraw_change(before, after);
-                }
+                state.redraw_change(before, after);
             }
         }
         WM_LBUTTONUP if GetCapture() == hwnd => {
@@ -398,12 +397,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 state.clicked_window.set(false);
             }
             state.model.set(model);
-            if state.purpose == Purpose::Delayed {
-                state.adjusting.set(model.rect.is_some());
-                if let Some(h) = state.hud.get() {
-                    h.hide()
-                }
-            } else if model.rect.is_some() && !state.adjusting.get() {
+            if model.rect.is_some() && (!state.adjusting.get() || state.purpose == Purpose::Delayed)
+            {
                 if state.purpose == Purpose::Ordinary {
                     let released = Intent::release(
                         wp.0 & 8 != 0,

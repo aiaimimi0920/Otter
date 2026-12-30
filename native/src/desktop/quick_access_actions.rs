@@ -18,6 +18,15 @@ use windows::{
 };
 
 pub(super) enum DockAction {
+    PinText {
+        id: u64,
+        text: Arc<str>,
+        origin: POINT,
+    },
+    CopyText {
+        id: u64,
+        text: Arc<str>,
+    },
     PromoteToPin {
         id: u64,
         image: Image,
@@ -63,6 +72,9 @@ pub(super) struct QrScanner {
 }
 
 impl QrScanner {
+    pub(super) fn pending(&self) -> bool {
+        self.active.is_some() || !self.queue.is_empty()
+    }
     pub(super) fn enqueue(&mut self, id: u64, image: Image) {
         if self.queue.len() >= 20 {
             self.queue.pop_front();
@@ -132,6 +144,9 @@ pub(super) struct CopyWorker {
 }
 
 impl CopyWorker {
+    pub(super) fn pending(&self) -> bool {
+        self.active.is_some()
+    }
     pub(super) fn start(
         &mut self,
         id: u64,

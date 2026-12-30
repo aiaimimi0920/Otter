@@ -105,6 +105,7 @@ mod document_window_smoke;
 mod drag_input;
 #[cfg(test)]
 mod inpaint_and_ocr_inline_tests;
+mod layered_popup_surface;
 mod loom_mcp_pointer_prompt;
 #[cfg(test)]
 mod loom_mcp_push_dialog;

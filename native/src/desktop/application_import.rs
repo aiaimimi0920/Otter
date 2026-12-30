@@ -27,11 +27,14 @@ impl Application {
         visible: bool,
         group: Option<String>,
     ) -> Result<()> {
+        // A free-drag capture needs its panel HWND and priority watcher, not
+        // dozens of hidden controls. Ctrl+E/F4 prepares them before showing.
+        let defer_strip = matches!(pins.as_slice(), [pin] if pin.ordinary_capture && pin.record_history && !pin.edit_on_open);
         self.stage_import(pins, visible, group, |app, state, observe, frame| {
             if let Some(frame) = frame {
                 app.prepare_window_at(state, observe, frame)
             } else {
-                app.prepare_window(state, observe)
+                app.prepare_import_window(state, observe, !defer_strip)
             }
         })
     }
@@ -230,13 +233,21 @@ impl Application {
         }
         self.sync_capture_windows();
         if visible {
-            for (document, (_, show_panel, _, edit)) in
+            for (document, (captured, show_panel, ordinary, edit)) in
                 self.documents[start..].iter().zip(presentation)
             {
                 let _ = ShowWindow(document.window.0, SW_SHOWNORMAL);
                 // Screenshots without explicit edit intent retain free dragging.
                 if show_panel || edit {
                     let _ = ShowWindow(document.panel.0, SW_SHOWNOACTIVATE);
+                } else if ordinary && document.is_alive() {
+                    // Consume only a pending invalidation. Do not wait for an
+                    // idle queue behind history, extension and pointer events.
+                    let _ = windows::Win32::Graphics::Gdi::UpdateWindow(document.window.0);
+                }
+                // A promoted card is also ordinary, but must not feed back into the shelf.
+                if ordinary && captured && document.is_alive() {
+                    crate::desktop::quick_access_dock::mirror_pin(&document.state);
                 }
             }
         }

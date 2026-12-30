@@ -196,7 +196,11 @@ fn owned_panorama_ignoring_horizontal_wheel_pans_clamps_and_reverses() {
         );
         click(111);
         expect(-8, 8);
-        assert_eq!(input.job.borrow().snapshot().axis, Some(Axis::Vertical));
+        assert_eq!(
+            input.job.borrow().snapshot().axis,
+            None,
+            "turn releases the 1D lock"
+        );
         click(110);
         expect(17, 8);
         drag_view(hwnd, &input, 1, 0);
@@ -334,12 +338,14 @@ fn owned_panorama_viewport_drag_and_arrows_scroll_original_window_and_stitch() {
         assert_eq!(input.job.borrow().snapshot().axis, Some(Axis::Vertical));
         click(110);
         await_position(8, 8);
-        assert_eq!(input.job.borrow().snapshot().axis, Some(Axis::Horizontal));
+        assert_eq!(
+            input.job.borrow().snapshot().panoramic.unwrap().mode,
+            LongCaptureMode::Panoramic2D
+        );
         drag_path(hwnd, &input, &[(0, -6), (5, -7), (2, -9), (0, -12)]);
         await_position(8, 0);
         drag(0, 1);
         await_position(8, 8);
-        click(overlay::sidecar_ui::ID_SC_2D);
         drag(-1, 0);
         await_position(0, 8);
         click(111);
@@ -426,10 +432,12 @@ fn owned_panorama_tracks_turns_retraces_and_delivers_transparent_envelope() {
             SendMessageW(button, BM_CLICK, None, None);
         };
         // Change mode and crop without waiting for the first preview to finish.
-        click(overlay::sidecar_ui::ID_SC_2D);
-        click(overlay::sidecar_ui::ID_SC_CROP);
+        click(overlay::sidecar_ui::TRIM);
+        click(123);
+        click(overlay::sidecar_ui::VIEW);
         let path = [
             (0, 0),
+            (0, -19),
             (29, -19),
             (60, 4),
             (60, 36),
@@ -445,10 +453,7 @@ fn owned_panorama_tracks_turns_retraces_and_delivers_transparent_envelope() {
             }
             pump_until(&format!("missing viewport {i}: {x},{y}"), || {
                 assert!(!recorder.finished());
-                for id in [
-                    overlay::sidecar_ui::ID_SC_1D,
-                    overlay::sidecar_ui::ID_SC_STICKY,
-                ] {
+                for id in [overlay::sidecar_ui::VIEW, overlay::sidecar_ui::TRIM] {
                     assert!(
                         IsWindowEnabled(GetDlgItem(Some(hwnd), id).unwrap()).as_bool(),
                         "button {id} flickered"
@@ -474,7 +479,7 @@ fn owned_panorama_tracks_turns_retraces_and_delivers_transparent_envelope() {
         recorder.settle(owner.0, &host);
         assert_eq!(
             host.long_capture_prefs.get().last_mode,
-            LongCaptureMode::Panoramic2D
+            LongCaptureMode::Auto1D
         );
         assert_eq!(
             host.long_capture_prefs.get().crop_mode,

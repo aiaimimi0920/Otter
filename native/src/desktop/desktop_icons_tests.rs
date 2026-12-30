@@ -4,6 +4,16 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 #[test]
+fn default_capture_leaves_desktop_icons_untouched() {
+    let state = crate::desktop::State::new(None, false).unwrap();
+    let hide = state.interaction_extras.get().hide_desktop_icons;
+    assert!(!hide);
+    let guard = unsafe { TempHideGuard::enter(hide) };
+    assert!(!guard.active);
+    assert_eq!(ICONS.with_borrow(|s| s.temp_depth), 0);
+}
+
+#[test]
 fn desktop_icon_marker_requires_ownership_and_records_the_restore_method() {
     let root = crate::capture_history::store::fixture::Root::new();
     let profile = Some(root.path());

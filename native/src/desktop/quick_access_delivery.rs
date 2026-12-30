@@ -18,7 +18,7 @@ mod tests;
 // Receipts own transient feedback only. Never replay a receipt on another slot.
 pub(in crate::desktop) fn finish_card(id: u64, receipt: Receipt) {
     let button = match &receipt {
-        Receipt::Copied => Some(CardButton::Copy),
+        Receipt::Copied | Receipt::TextCopied => Some(CardButton::Copy),
         Receipt::Saved(_) => Some(CardButton::QuickSave),
         _ => None,
     };
@@ -108,8 +108,11 @@ pub(in crate::desktop) fn recycle_failed(mut item: super::QuickAccessItem) -> bo
         if d.model.len() >= d.model.max_count() {
             return false;
         }
-        item.thumb = super::build_thumbnail(&item.image);
-        d.qr.enqueue(id, item.image.clone());
+        let Some(image) = item.payload.image() else {
+            return false;
+        };
+        item.thumb = super::build_thumbnail(image);
+        d.qr.enqueue(id, image.clone());
         d.clear_card_hover();
         let evicted = d.model.push(id, d.now_ms());
         debug_assert!(evicted.is_empty());
@@ -137,6 +140,7 @@ fn copy_receipt(result: windows::core::Result<clipboard::Attempt>) -> Receipt {
 pub(in crate::desktop) unsafe fn poll_workers(owner: HWND, protected: bool) {
     let mut changed = false;
     let ready = DOCK.with_borrow_mut(|d| {
+        let pending = d.qr.pending() || d.copy.pending();
         if let Some((id, text)) = d.qr.poll() {
             if let Some(item) = d.items.iter_mut().find(|it| it.id == id) {
                 item.qr_text = Some(text);
@@ -144,9 +148,14 @@ pub(in crate::desktop) unsafe fn poll_workers(owner: HWND, protected: bool) {
             }
         }
         d.protected = protected;
-        d.copy
+        let result = d
+            .copy
             .poll()
-            .filter(|(id, _, _)| d.items.iter().any(|it| it.id == *id))
+            .filter(|(id, _, _)| d.items.iter().any(|it| it.id == *id));
+        if pending && !d.qr.pending() && !d.copy.pending() {
+            d.sync_timer();
+        }
+        result
     });
     // EmptyClipboard may synchronously notify a previous owner. Never hold the dock
     // borrow across that call or report success after losing the clipboard race.
@@ -178,7 +187,11 @@ pub(in crate::desktop) fn start_copy_worker(
     image: Image,
     style: Option<export::style::Snapshot>,
 ) {
-    if let Err(reason) = DOCK.with_borrow_mut(|d| d.copy.start(id, sequence, image, style)) {
+    if let Err(reason) = DOCK.with_borrow_mut(|d| {
+        d.copy.start(id, sequence, image, style)?;
+        d.sync_timer();
+        Ok(())
+    }) {
         finish_card(id, Receipt::Failed(reason));
     }
 }
@@ -188,7 +201,30 @@ pub(in crate::desktop) unsafe fn on_timer() {
         return;
     }
     let ocr_busy = super::super::silent_ocr_job::is_busy();
-    let mut need_sync = false;
+    // Query the foreground only once per dwell, outside the dock borrow. Explicit
+    // clicks are independent of this gate and never require another click.
+    let hover = DOCK.with_borrow_mut(|d| {
+        let now = d.now_ms();
+        d.model.consume_hover(now).then(|| d.policy.upgrade())
+    });
+    let mut need_sync = hover.is_some();
+    if let Some(Some(policy)) = hover {
+        let fullscreen = policy.try_borrow().ok().map(|p| p.fullscreen);
+        if fullscreen
+            .is_some_and(|f| !f.enabled || !crate::desktop::fullscreen_watch::matches(f.scope))
+        {
+            DOCK.with_borrow_mut(|d| {
+                if d.hover_ear
+                    && !d.model.is_suspended()
+                    && !d.model.is_expanded()
+                    && !d.drag.is_busy()
+                    && !d.menu_open
+                {
+                    d.model.expand_hover(d.now_ms());
+                }
+            });
+        }
+    }
     let ready_drag = DOCK.with_borrow_mut(|d| {
         let now = d.now_ms();
         need_sync |= d.ocr_active != ocr_busy;
@@ -230,6 +266,7 @@ pub(in crate::desktop) unsafe fn on_timer() {
     DOCK.with_borrow_mut(|d| {
         let now = d.now_ms();
         let wall = Instant::now();
+        need_sync |= d.pulse_until.take_if(|end| *end <= wall).is_some();
         for item in &mut d.items {
             need_sync |= item
                 .notice

@@ -31,7 +31,8 @@ pub(super) unsafe fn create(x: i32, y: i32, size: i32) -> Result<Button> {
     )?);
     let hwnd = window.0;
     SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
-    SetLayeredWindowAttributes(hwnd, COLORREF(0), 242, LWA_ALPHA)?;
+    overlay::corners(hwnd, size, size, size / 4, false)?;
+    SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
     SetWindowSubclass(hwnd, Some(procedure), BADGE_SUBCLASS, 0).ok()?;
     SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
     let tip = Window(CreateWindowExW(
@@ -95,18 +96,14 @@ unsafe fn paint(hwnd: HWND) {
         let colors = strip_theme::current().colors();
         let mut r = RECT::default();
         let _ = GetClientRect(hwnd, &mut r);
-        let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-        SetDCBrushColor(
-            dc,
-            bgr(if GetCapture() == hwnd {
-                colors.down
-            } else {
-                colors.control
-            }),
-        );
-        FillRect(dc, &r, brush);
-        SetDCBrushColor(dc, bgr(colors.edge));
-        FrameRect(dc, &r, brush);
+        let fill = if GetCapture() == hwnd {
+            colors.down
+        } else {
+            colors.panel
+        };
+        let mut body = r;
+        body.left -= r.right / 4;
+        crate::desktop::modal_shell::aa::rounded(dc, body, r.right / 4, fill, colors.edge);
         let arm = (r.right / 6).max(1);
         let center = r.right / 2;
         let pen = CreatePen(PS_SOLID, (r.right / 15).max(1), bgr(colors.text));

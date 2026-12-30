@@ -35,6 +35,9 @@ impl State {
         let mut state = Self::new(None, true)?;
         state.capture_origin = prepared.capture_origin;
         state.canvas.borrow_mut().replace_image(prepared.image)?;
+        if prepared.ordinary_capture && !prepared.edit_on_open {
+            state.canvas.borrow_mut().capture_warmup = super::composition::CaptureWarmup::for_pin();
+        }
         state.anim_active.set(prepared.animation.is_some());
         *state.anim_pin.borrow_mut() = prepared.animation.map(super::pin_anim_player::Session::new);
         state.frame_name = prepared.frame_name;
@@ -199,6 +202,7 @@ impl State {
             record_studio: Default::default(),
             long_recorder: Default::default(),
             long_capture_prefs: Default::default(),
+            delay_capture_prefs: Default::default(),
             vault_export_prefs: Default::default(),
             ai_vision_prefs: Default::default(),
             wave3_prefs_update_requested: Default::default(),

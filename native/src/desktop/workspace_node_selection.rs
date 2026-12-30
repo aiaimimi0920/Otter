@@ -37,6 +37,28 @@ impl Owner {
             .collect()
     }
 }
+pub(in crate::desktop) unsafe fn multi_selected(binding: &Binding, host: HWND) -> bool {
+    let Some(ui) = binding.try_borrow().ok().and_then(|b| b.upgrade()) else {
+        return false;
+    };
+    let Ok(group) = ui.selected.try_borrow() else {
+        return false;
+    };
+    group.len() > 1 && group.contains(&(host.0 as isize, GetWindowLongPtrW(host, GWLP_USERDATA)))
+}
+
+// Release selection borrows before any HWND call can re-enter the renderer.
+fn refresh_group(group: &[(isize, isize)]) {
+    for &(raw, marker) in group {
+        let hwnd = HWND(raw as *mut _);
+        unsafe {
+            if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == marker {
+                crate::desktop::tool_panel::strip::focus::sync(hwnd);
+            }
+        }
+    }
+}
+
 pub(in crate::desktop) unsafe fn observe(binding: &Binding, hwnd: HWND, msg: u32) {
     if !matches!(
         msg,
@@ -62,15 +84,25 @@ pub(in crate::desktop) unsafe fn observe(binding: &Binding, hwnd: HWND, msg: u32
     };
     let key = (node.hwnd, node.marker);
     let mut selected = ui.selected.borrow_mut();
+    let mut refresh = Vec::new();
     if GetKeyState(VK_CONTROL.0 as i32) >= 0 && !selected.contains(&key) {
         ui.selection_epoch
             .set(ui.selection_epoch.get().wrapping_add(1));
+        if selected.len() > 1 {
+            refresh = std::mem::take(&mut *selected);
+        }
         selected.clear();
     }
     if !selected.contains(&key) {
         selected.push(key);
+        if selected.len() == 2 {
+            refresh.extend_from_slice(&selected);
+        } else if selected.len() > 2 {
+            refresh.push(key);
+        }
     }
     drop(selected);
+    refresh_group(&refresh);
     let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
 }
 pub(in crate::desktop) unsafe fn selected_hosts(
@@ -104,7 +136,13 @@ pub(in crate::desktop) unsafe fn selected_hosts(
 }
 pub(super) fn reconcile(ui: &Ui) {
     let nodes = ui.nodes.borrow();
-    ui.selected
-        .borrow_mut()
-        .retain(|&(hwnd, marker)| nodes.iter().any(|n| n.hwnd == hwnd && n.marker == marker));
+    let mut group = ui.selected.borrow_mut();
+    let was_multi = group.len() > 1;
+    group.retain(|&(hwnd, marker)| nodes.iter().any(|n| n.hwnd == hwnd && n.marker == marker));
+    if was_multi && group.len() == 1 {
+        let last = group[0];
+        drop(group);
+        drop(nodes);
+        refresh_group(&[last]);
+    }
 }

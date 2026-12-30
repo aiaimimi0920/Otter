@@ -281,7 +281,10 @@ fn drag_keeps_recent_notches_during_a_slow_preview() {
 }
 
 pub fn allowed(input: &Input, id: usize) -> bool {
-    input.recording.can_navigate() && !input.finish.pending() && (108..=111).contains(&id)
+    !input.recording.trim.active.get()
+        && input.recording.can_navigate()
+        && !input.finish.pending()
+        && (108..=111).contains(&id)
 }
 
 pub unsafe fn click(hwnd: HWND, input: &Input, id: usize) {
@@ -399,7 +402,10 @@ unsafe fn extend(hwnd: HWND, input: &Input, point: POINT) {
 }
 
 pub unsafe fn release(hwnd: HWND, input: &Input) {
-    if input.recording.nav.zoom.cancel() || input.recording.nav.end_drag() {
+    if input.recording.trim.end(false)
+        || input.recording.nav.zoom.cancel()
+        || input.recording.nav.end_drag()
+    {
         refresh(hwnd);
     }
 }
@@ -419,8 +425,12 @@ pub unsafe fn message(
     if nav.zoom.message(hwnd, msg, wp, client, input) {
         return Some(1);
     }
+    if trim::message(hwnd, msg, wp, client, input) {
+        return Some(1);
+    }
     let enabled = || {
-        input.recording.can_navigate()
+        !input.recording.trim.active.get()
+            && input.recording.can_navigate()
             && !input.finish.pending()
             && !crate::desktop::capture_input::finish_route::suspended(hwnd)
     };
@@ -447,6 +457,13 @@ pub unsafe fn message(
             let _ = EndPaint(hwnd, &ps);
         }
         WM_SETCURSOR if wp.0 == hwnd.0 as usize && enabled() => {
+            let mut p = POINT::default();
+            if GetCursorPos(&mut p).is_err()
+                || !ScreenToClient(hwnd, &mut p).as_bool()
+                || !trim::contains(nav.viewport.get()?, p)
+            {
+                return None;
+            }
             if let Ok(cursor) = LoadCursorW(None, IDC_SIZEALL) {
                 SetCursor(Some(cursor));
                 SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32), 1);
@@ -454,7 +471,7 @@ pub unsafe fn message(
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if enabled() && GetCapture().is_invalid() => {
             let r = nav.viewport.get()?;
-            if !(r.left..r.right).contains(&client.x) || !(r.top..r.bottom).contains(&client.y) {
+            if !trim::contains(r, client) {
                 return None;
             }
             let mut anchor = client;

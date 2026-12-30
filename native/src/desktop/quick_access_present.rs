@@ -34,12 +34,12 @@ pub(in crate::desktop) fn sync_windows() {
 
 fn present_stack() {
     unsafe {
-        let (empty, suspended, expanded, count, anchor, hover_ear, existing_cards) = DOCK
+        let (empty, suspended, expansion, count, anchor, hover_ear, existing_cards) = DOCK
             .with_borrow_mut(|d| {
                 (
                     d.model.is_empty(),
                     d.model.is_suspended(),
-                    d.model.is_expanded(),
+                    d.model.expansion(),
                     d.model.len(),
                     d.anchor,
                     d.hover_ear,
@@ -84,25 +84,25 @@ fn present_stack() {
                     d.hover_hit,
                 )
             });
-        let mut ear = DOCK.with_borrow_mut(|d| std::mem::take(&mut d.ear));
+        let (mut ear, corner, pulse) = DOCK.with_borrow_mut(|d| {
+            (
+                std::mem::take(&mut d.ear),
+                d.model.corner(),
+                d.pulse_until.is_some_and(|end| end > now),
+            )
+        });
         let _ = ear.present(
             lay.ear_rect,
             dpi,
-            expanded,
+            expansion,
             count,
-            hover_ear,
-            lay.ear_rect.left == work.left,
+            hover_ear || pulse,
+            corner,
         );
-        ear.set_timer(DOCK.with_borrow_mut(|d| {
+        DOCK.with_borrow_mut(|d| {
             d.ocr_active = ocr_active;
-            expanded
-                || ocr_active
-                || d.drag.is_busy()
-                || d.items
-                    .iter()
-                    .any(|it| it.delivery.is_some() || it.notice.is_some())
-        }));
-        DOCK.with_borrow_mut(|d| d.ear = ear);
+            d.ear = ear;
+        });
 
         let needed = lay.cards.len();
         while cards.len() < needed {
@@ -117,20 +117,27 @@ fn present_stack() {
                 cards.swap(idx, pos);
             }
         }
-        let top = lay.cards.iter().map(|s| s.rect.top).min();
-        let bottom = lay.cards.iter().map(|s| s.rect.bottom).max();
+        let horizontal = corner == otter_core::wave3_prefs::DockCorner::TopCenter;
+        let leading = |r: WorkArea| if horizontal { r.left } else { r.top };
+        let top = lay.cards.iter().map(|s| leading(s.rect)).min();
+        let bottom = lay.cards.iter().map(|s| leading(s.rect)).max();
         for (card, slot) in cards.iter_mut().zip(&lay.cards) {
             card.rebind(slot.id);
-            let is_top = Some(slot.rect.top) == top;
-            let is_bottom = Some(slot.rect.bottom) == bottom;
+            let is_top = Some(leading(slot.rect)) == top;
+            let is_bottom = Some(leading(slot.rect)) == bottom;
             let alpha = if dragged_ids.contains(&slot.id) {
                 90
             } else {
                 255
             };
             // Keep only an Arc to thumbnail pixels across reentrant HWND updates.
-            let spec = DOCK.with_borrow(|d| {
-                let item = d.items.iter().find(|it| it.id == slot.id)?;
+            let spec = DOCK.with_borrow_mut(|d| {
+                let item = d.items.iter_mut().find(|it| it.id == slot.id)?;
+                let image = item.payload.image();
+                if let Some(image) = image.filter(|_| std::mem::take(&mut item.preview_pending)) {
+                    item.thumb = build_thumbnail(image);
+                    d.qr.enqueue(item.id, image.clone());
+                }
                 let notice = item
                     .notice
                     .as_ref()
@@ -139,8 +146,12 @@ fn present_stack() {
                 Some((
                     CardSpec {
                         thumb: item.thumb.clone(),
-                        src_width: item.image.width,
-                        src_height: item.image.height,
+                        text: match &item.payload {
+                            super::Payload::Text(text) => Some(text.clone()),
+                            _ => None,
+                        },
+                        src_width: image.map_or(0, |i| i.width),
+                        src_height: image.map_or(0, |i| i.height),
                         locked: slot.locked,
                         selected: slot.selected,
                         has_qr: item.qr_text.is_some(),
@@ -172,7 +183,33 @@ fn present_stack() {
         for c in cards.iter_mut().skip(needed) {
             c.hide();
         }
-        DOCK.with_borrow_mut(|d| d.cards = cards);
+        DOCK.with_borrow_mut(|d| {
+            d.cards = cards;
+            d.sync_timer();
+        });
         events::sync_tip(&lay, work, dpi);
+    }
+}
+
+impl DockState {
+    // The main loop sleeps on native messages. Keep waking it for pending jobs,
+    // including QR jobs first enqueued while presenting a folded mirror.
+    pub(super) fn sync_timer(&mut self) {
+        let needed = !self.model.is_suspended()
+            && !self.model.is_empty()
+            && ((self.model.is_expanded() && !self.model.countdown_paused())
+                || self.model.hover_pending()
+                || self.pulse_until.is_some()
+                || self.ocr_active
+                || self.drag.is_busy()
+                || self.copy.pending()
+                || self.qr.pending()
+                || self
+                    .items
+                    .iter()
+                    .any(|it| it.delivery.is_some() || it.notice.is_some()));
+        unsafe {
+            self.ear.set_timer(needed);
+        }
     }
 }

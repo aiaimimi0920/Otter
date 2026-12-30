@@ -245,8 +245,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         SetWindowLongPtrW(hwnd, USER, 0);
         return 0;
     }
-    let panel = &mut *p;
     if msg == WM_DRAWITEM && lp.0 != 0 {
+        let panel = &*p;
         let item = &*(lp.0 as *const DRAWITEMSTRUCT);
         if item.CtlID as i32 == layout::WM_LSB_HINT {
             dialog_controls::skin::lossy_warning(item);
@@ -267,6 +267,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return 1;
         }
     }
+    let panel = &mut *p;
     let id = (wp.0 & 0xffff) as i32;
     let id = if msg == WM_COMMAND
         && (wp.0 >> 16) as u16 == BN_CLICKED as u16
@@ -456,6 +457,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     match result {
         Ok(used) => used as isize,
         Err(e) => {
+            #[cfg(test)]
+            eprintln!("export dialog failed during message {msg:#x}: {e}");
             panel.fatal = Some(e);
             window::close(hwnd);
             1

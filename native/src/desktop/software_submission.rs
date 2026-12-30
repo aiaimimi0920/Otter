@@ -11,6 +11,7 @@ use windows::{
 
 /// A single-consumption submission credential. Rc confines it to the UI thread and extends DC/DIB lifetime; no pixel copies or background queue.
 pub struct Submission {
+    pub(super) accent: crate::desktop::pin_border_style::Accent,
     bitmap: Rc<Bitmap>,
     pinned: bool,
     opacity: f32,
@@ -40,15 +41,19 @@ impl Submission {
         if padding == 0 && !border {
             return Ok(self);
         }
-        Ok(Self::new(
-            Rc::new(self.bitmap.framed(padding, self.opacity, border)?),
-            true,
-            1.0,
-            0,
-        ))
+        let mut bitmap = self.bitmap.framed(padding, self.opacity, border)?;
+        if border && self.accent != crate::desktop::pin_border_style::Accent::Idle {
+            bitmap.accent_border(
+                padding,
+                crate::desktop::pin_border_style::alpha(self.opacity),
+                self.accent,
+            );
+        }
+        Ok(Self::new(Rc::new(bitmap), true, 1.0, 0))
     }
     pub(super) fn new(bitmap: Rc<Bitmap>, pinned: bool, opacity: f32, direct_padding: u32) -> Self {
         Self {
+            accent: Default::default(),
             bitmap,
             pinned,
             opacity,

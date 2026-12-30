@@ -45,6 +45,7 @@ pub(in crate::desktop::capture_input::long_capture_dialog) fn accept(
             map.detail = None;
         }
     }
+    input.recording.trim.reindex(&map);
     input.recording.minimap.replace(Some(map));
 }
 
@@ -64,7 +65,10 @@ pub(super) fn placement(
     let max_height = (px(640, dpi) + extra)
         .min(screen.bottom - screen.top - gap * 2)
         .max(1);
-    let image_height = (u64::from(image.1) * width.saturating_sub(px(40, dpi)).max(1) as u64
+    let image_height = (u64::from(image.1)
+        * width
+            .saturating_sub(px(if panoramic { 16 } else { 40 }, dpi))
+            .max(1) as u64
         / u64::from(image.0.max(1))) as i64;
     let height = (image_height + i64::from(px(116, dpi) + extra))
         .max(i64::from(px(192, dpi) + extra))
@@ -164,8 +168,8 @@ impl State {
         self.dpi.set(dpi);
         let bw = base.right - base.left;
         let bh = base.bottom - base.top;
-        let border = 2 * px(24, dpi) + 10;
-        let chrome = border + px(48, dpi) + 2 * px(28, dpi);
+        let border = 2 * px(8, dpi);
+        let chrome = border + px(96, dpi) + px(26, dpi);
         let fit = |room: i32, n: u32| {
             ((i64::from(room.max(1)) * 100) / i64::from(n.max(1))).clamp(0, 100) as u32
         };
@@ -191,9 +195,9 @@ impl State {
         let x = (base.left - left).clamp(0, width - bw);
         self.strip.set(RECT {
             left: x,
-            top: px(48, dpi),
+            top: px(40, dpi),
             right: x + bw,
-            bottom: px(48, dpi) + px(28, dpi),
+            bottom: px(66, dpi),
         });
         self.stage.set([
             (width - border).max(1) as u32,
@@ -207,16 +211,6 @@ impl State {
         }
     }
 
-    pub(super) unsafe fn add_region(&self, combined: HRGN) -> Result<()> {
-        let r = self.strip();
-        let part = OwnedRegion(CreateRectRgn(r.left, r.top, r.right, r.bottom));
-        if part.0.is_invalid()
-            || CombineRgn(Some(combined), Some(combined), Some(part.0), RGN_OR) == RGN_ERROR
-        {
-            return Err(Error::from_win32());
-        }
-        Ok(())
-    }
     fn contains(&self, p: POINT) -> bool {
         let r = self.strip();
         (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)

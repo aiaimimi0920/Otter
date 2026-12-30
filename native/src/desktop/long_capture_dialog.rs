@@ -15,6 +15,7 @@ use windows::{
 };
 #[path = "long_capture_auto.rs"]
 mod automatic;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_png.rs"]
 mod direct_png;
 #[path = "long_capture_dialog_finish.rs"]
@@ -125,10 +126,6 @@ pub(super) unsafe fn show(
     run(owner, &input)
 }
 unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
-    if message == finish::CHOOSE_PNG {
-        finish::choose(hwnd);
-        return 1;
-    }
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(USER), lp.0);
     }
@@ -237,9 +234,9 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 return 1;
             }
             match wp.0 & 0xffff {
-                1 => finish::button(hwnd, input, lp),
+                1 => finish::request(hwnd, input),
                 112 => recording::command(hwnd, input),
-                cmd @ 120..=123 => {
+                cmd @ 120..=125 => {
                     overlay::sidecar_ui::handle_command(hwnd, input, cmd);
                 }
                 command @ 108..=111 => movement::dispatch(hwnd, input, command),
@@ -333,8 +330,9 @@ unsafe fn handle(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 }
                 controls(hwnd, input, false);
                 match reply.completion {
-                    Completion::Prepared(result) => {
-                        finish::publish(hwnd, input, result);
+                    Completion::Prepared(_) => {
+                        // This dialog never queues a file export; discard any unexpected staged write.
+                        ui::abort_error(hwnd, input, "long-capture-stitch-failed", E_UNEXPECTED);
                         return 1;
                     }
                     Completion::PanoramicPreview(Ok(mm)) => {

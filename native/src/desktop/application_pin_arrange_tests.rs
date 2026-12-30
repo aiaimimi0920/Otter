@@ -166,6 +166,27 @@ fn shake_only_removes_its_own_reason_when_initiator_closes() {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let mut app = pins();
         app.tray_recovery.set(true);
+        app.sync_workspace_chrome(true);
+        app.settle_pin_shake();
+        {
+            use crate::desktop::pin_shake_input as shake;
+            let d = &app.documents[1];
+            let drag = |start| {
+                shake::begin(d.window.0, &d.state, [0, 0], start, 96);
+                for (i, y) in [24, 0, 24, 0].into_iter().enumerate() {
+                    shake::sample(d.window.0, &d.state, [0, y], start + 55 * (i as u32 + 1));
+                }
+            };
+            drag(0);
+            assert!(IsWindowVisible(d.window.0).as_bool());
+            assert!(!IsWindowVisible(app.documents[2].window.0).as_bool());
+            drag(800);
+            assert!(IsWindowVisible(app.documents[2].window.0).as_bool());
+            app.chrome.select_for_test(d.window.0);
+            app.chrome.select_for_test(app.documents[2].window.0);
+            drag(1600);
+            assert!(IsWindowVisible(app.documents[3].window.0).as_bool());
+        }
         app.documents[1].state.shake.pending.set(true);
         app.settle_pin_shake();
         assert_eq!(app.pin_layout.signals.count.get(), 2);
@@ -211,7 +232,10 @@ fn pin_context_menu_keeps_stitch_in_image_section_and_layout_after_groups() {
             )
             .unwrap();
             let mut tree = crate::native_menu::snapshot(m.0).unwrap();
-            assert_eq!(tree.remove(3).command, crate::desktop::application::SAVE_PNG_DEFAULT);
+            assert_eq!(
+                tree.remove(3).command,
+                crate::desktop::application::SAVE_PNG_DEFAULT
+            );
             let n = usize::from(multi);
             assert_eq!(tree.len(), 15 + n);
             let copy = tree[1].children.as_ref().unwrap();

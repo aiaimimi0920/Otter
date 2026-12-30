@@ -24,7 +24,7 @@ pub(in super::super) fn layout(
     let gap = px(dpi, 12);
     let start = rows.len();
     let mut y = sheet_t;
-    for count in [3, 5, 2] {
+    for count in [4, 5, 2] {
         let top = y;
         for _ in 0..count {
             rows.push(rect(sheet_l, y, card_r, y + rh));
@@ -57,10 +57,10 @@ pub(in super::super) fn layout(
         114,
         &[Hit::QaAfterPin, Hit::QaAfterQuickAccess],
     );
-    preferences_quick_access::layout(dpi, rows[2], in_r, hits);
+    preferences_quick_access::layout(dpi, rows[2], rows[3], in_r, hits);
 
     let interactions = state.draft.runtime_prefs.interactions;
-    let edge = switch(3);
+    let edge = switch(4);
     if interactions.edge_hide.enabled {
         let right = edge.left - gap;
         for (i, hit) in [
@@ -74,24 +74,24 @@ pub(in super::super) fn layout(
         {
             hits.push((
                 hit,
-                control(3, right - (3 - i as i32) * px(dpi, 66), 60, 24),
+                control(4, right - (3 - i as i32) * px(dpi, 66), 60, 24),
             ));
         }
     }
     hits.push((Hit::EdgeHideToggle, edge));
-    hits.push((Hit::OpacityLockToggle, switch(4)));
+    hits.push((Hit::OpacityLockToggle, switch(5)));
 
-    let single = switch(5);
-    let visibility = control(5, single.left - px(dpi, 140), 176, 30);
+    let single = switch(6);
+    let visibility = control(6, single.left - px(dpi, 140), 176, 30);
     hits.push((
         Hit::RulerKindSelect,
-        control(5, visibility.left - px(dpi, 8), 98, 30),
+        control(6, visibility.left - px(dpi, 8), 98, 30),
     ));
     hits.push((Hit::RulerVisSelect, visibility));
     hits.push((Hit::RulerSingleToggle, single));
 
     let clean = interactions.window_capture.mode == WindowCaptureMode::Clean;
-    let shadow = switch(6);
+    let shadow = switch(7);
     let right = if clean {
         shadow.left - px(dpi, 110)
     } else {
@@ -99,7 +99,7 @@ pub(in super::super) fn layout(
     };
     segments(
         hits,
-        6,
+        7,
         right,
         114,
         &[Hit::WinCapModeClean, Hit::WinCapModeLegacy],
@@ -107,12 +107,12 @@ pub(in super::super) fn layout(
     if clean {
         hits.push((Hit::WinCapShadowToggle, shadow));
     }
-    hits.push((Hit::HideDesktopIconsToggle, switch(7)));
+    hits.push((Hit::HideDesktopIconsToggle, switch(8)));
 
-    hits.push((Hit::RedactToggle, switch(8)));
+    hits.push((Hit::RedactToggle, switch(9)));
     segments(
         hits,
-        9,
+        10,
         in_r,
         102,
         &[

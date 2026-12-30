@@ -1,4 +1,4 @@
-//! Delay is chosen after framing, never in a second submenu.
+//! Delay and mode are chosen in the shared launcher, never in a second submenu.
 use super::*;
 use crate::desktop::capture_countdown as delay;
 pub(super) unsafe fn append(menu: HMENU, state: &State) -> Result<()> {

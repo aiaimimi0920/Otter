@@ -24,6 +24,7 @@ impl Application {
         let record_studio = initial.state.record_studio.clone();
         let long_recorder = initial.state.long_recorder.clone();
         let long_capture_prefs = initial.state.long_capture_prefs.clone();
+        let delay_capture_prefs = initial.state.delay_capture_prefs.clone();
         let vault_export_prefs = initial.state.vault_export_prefs.clone();
         let ai_vision_prefs = initial.state.ai_vision_prefs.clone();
         let wave3_prefs_update_requested = initial.state.wave3_prefs_update_requested.clone();
@@ -159,6 +160,7 @@ impl Application {
             record_studio,
             long_recorder,
             long_capture_prefs,
+            delay_capture_prefs,
             vault_export_prefs,
             ai_vision_prefs,
             wave3_prefs_update_requested,

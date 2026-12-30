@@ -60,16 +60,13 @@ enum Command {
     MoveCapture((i32, i32)),
     AppendAt(Frame, (i64, i64)),
     Append(Frame),
-    Compose,
+    Compose(Option<ManualTrim>),
     ComposeFirst,
     Capture,
     Preview(Option<panoramic_compose::PreviewZoom>),
     ScrollCapture(bool),
     Navigate(Axis, Option<bool>),
-    SetPanoramicMode(crate::wave3_prefs::LongCaptureMode),
-    SetStickyFilter(bool),
     SetCropMode(crate::wave3_prefs::PanoramicCropMode),
-    SetPanoramicPrefs(crate::wave3_prefs::LongCapturePrefs),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureMode {
@@ -119,25 +116,16 @@ impl SessionJob {
         prefs: crate::wave3_prefs::LongCapturePrefs,
         output: OutputTarget,
     ) -> std::io::Result<Self> {
+        // Legacy settings cannot disable filtering or bypass initial stabilization.
+        let prefs = crate::wave3_prefs::LongCapturePrefs {
+            last_mode: Default::default(),
+            sticky_filter: true,
+            ..prefs
+        };
         let session = PanoramicSession::new(first, prefs, output).map_err(|error| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{error:?}"))
         })?;
         Self::start_active(active::Active::Panoramic(session), Some(Box::new(source)))
-    }
-    pub fn set_panoramic_mode(
-        &mut self,
-        mode: crate::wave3_prefs::LongCaptureMode,
-    ) -> Result<(), DispatchError> {
-        self.dispatch(Command::SetPanoramicMode(mode))
-    }
-    pub fn set_sticky_filter(&mut self, enabled: bool) -> Result<(), DispatchError> {
-        self.dispatch(Command::SetStickyFilter(enabled))
-    }
-    pub fn set_panoramic_prefs(
-        &mut self,
-        prefs: crate::wave3_prefs::LongCapturePrefs,
-    ) -> Result<(), DispatchError> {
-        self.dispatch(Command::SetPanoramicPrefs(prefs))
     }
     pub fn set_crop_mode(
         &mut self,
@@ -253,7 +241,10 @@ impl SessionJob {
         self.dispatch(Command::AppendAt(frame, movement))
     }
     pub fn compose(&mut self) -> Result<(), DispatchError> {
-        self.dispatch(Command::Compose)
+        self.dispatch(Command::Compose(None))
+    }
+    pub fn compose_trimmed(&mut self, trim: ManualTrim) -> Result<(), DispatchError> {
+        self.dispatch(Command::Compose(Some(trim)))
     }
     pub fn export_panorama(
         &mut self,
@@ -393,7 +384,12 @@ fn run(
             },
             Command::AppendAt(frame, movement) => session.append_at(frame, movement, &cancel),
             Command::Append(frame) => session.append(frame, &cancel),
-            Command::Compose => session.compose(&cancel),
+            Command::Compose(trim) => {
+                if let (Some(trim), active::Active::Panoramic(p)) = (trim, &mut session) {
+                    p.set_manual_trim(trim);
+                }
+                session.compose(&cancel)
+            }
             Command::Export(prepare) => match &session {
                 active::Active::Panoramic(p) => Completion::Prepared(prepare(p, &cancel)),
                 _ => Completion::Prepared(Err("Panoramic session unavailable".into())),
@@ -406,26 +402,6 @@ fn run(
             },
             Command::Preview(request) => {
                 zoom = request;
-                session.preview_zoom(zoom, &cancel)
-            }
-            Command::SetPanoramicPrefs(prefs) => {
-                if let active::Active::Panoramic(p) = &mut session {
-                    p.set_mode(prefs.last_mode);
-                    p.set_sticky_enabled(prefs.sticky_filter);
-                    p.set_crop_mode(prefs.crop_mode);
-                }
-                session.preview_zoom(zoom, &cancel)
-            }
-            Command::SetPanoramicMode(mode) => {
-                if let active::Active::Panoramic(p) = &mut session {
-                    p.set_mode(mode);
-                }
-                session.preview_zoom(zoom, &cancel)
-            }
-            Command::SetStickyFilter(enabled) => {
-                if let active::Active::Panoramic(p) = &mut session {
-                    p.set_sticky_enabled(enabled);
-                }
                 session.preview_zoom(zoom, &cancel)
             }
             Command::SetCropMode(mode) => {

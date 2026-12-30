@@ -142,20 +142,22 @@ fn idle_pinned_escape_closes_only_its_host_and_owned_panel() {
     let _apartment = Apartment::new().unwrap();
     unsafe {
         let _keys = Keys::held(&[]);
-        let selected = Fixture::new(true);
-        let other = Fixture::new(true);
-        assert_eq!(
-            SendMessageW(selected.owner.0, WM_NCHITTEST, None, None).0,
-            HTCAPTION as isize
-        );
-        selected.escape(false);
-        assert!(
-            !selected.alive(),
-            "idle pinned Esc must close the target host"
-        );
-        assert!(!IsWindow(Some(selected.panel.0)).as_bool());
-        assert!(!selected.state.exit_requested.get());
-        assert!(other.alive());
+        for key in [VK_ESCAPE, VK_DELETE] {
+            let selected = Fixture::new(true);
+            let other = Fixture::new(true);
+            assert_eq!(
+                SendMessageW(selected.owner.0, WM_NCHITTEST, None, None).0,
+                HTCAPTION as isize
+            );
+            let wp = Some(WPARAM(key.0 as usize));
+            SendMessageW(selected.owner.0, WM_KEYDOWN, wp, Some(LPARAM(1 << 30)));
+            assert!(selected.alive(), "repeat {:?}", key);
+            SendMessageW(selected.owner.0, WM_KEYDOWN, wp, None);
+            assert!(!selected.alive(), "idle key {:?}", key);
+            assert!(!IsWindow(Some(selected.panel.0)).as_bool());
+            assert!(!selected.state.exit_requested.get());
+            assert!(other.alive());
+        }
     }
 }
 

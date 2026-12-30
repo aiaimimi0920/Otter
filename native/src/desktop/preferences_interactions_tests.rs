@@ -32,15 +32,20 @@ fn sample_state() -> PrefsState {
 }
 
 #[test]
-fn interactions_three_cards_keep_all_ten_rows_reachable_while_scrolling() {
+fn interactions_three_cards_keep_all_rows_reachable_while_scrolling() {
     use super::preferences_theme::px;
-    let controls: [&[Hit]; 10] = [
+    let controls: [&[Hit]; 11] = [
         &[Hit::DblClickSelect],
         &[Hit::QaAfterPin, Hit::QaAfterQuickAccess],
         &[
             Hit::QaCornerSelect,
             Hit::QaMaxCountSelect,
             Hit::QaAutoFoldSelect,
+        ],
+        &[
+            Hit::QaHoverExpand,
+            Hit::QaMirrorCaptures,
+            Hit::QaCollectClipboard,
         ],
         &[
             Hit::EdgeHideLeft,
@@ -76,11 +81,18 @@ fn interactions_three_cards_keep_all_ten_rows_reachable_while_scrolling() {
             ..Default::default()
         };
         let first = compute_layout(&state, client, dpi);
-        assert_eq!(first.rows.len(), 10, "rows @ {dpi}");
+        assert_eq!(first.rows.len(), controls.len(), "rows @ {dpi}");
+        for (&select, &toggle) in controls[2].iter().zip(controls[3]) {
+            assert_eq!(
+                first.rect_of(select).unwrap().right,
+                first.rect_of(toggle).unwrap().right,
+                "shelf columns @ {dpi}"
+            );
+        }
         assert_eq!(first.cards.len(), 3, "cards @ {dpi}");
         assert!(first.scroll_thumb.is_some(), "missing scroll @ {dpi}");
         assert_eq!(first.cards[0].top, first.sheet.top);
-        for (card, (start, end)) in first.cards.iter().zip([(0, 2), (3, 7), (8, 9)]) {
+        for (card, (start, end)) in first.cards.iter().zip([(0, 3), (4, 8), (9, 10)]) {
             assert_eq!(card.top, first.rows[start].top, "card {start} @ {dpi}");
             assert_eq!(card.bottom, first.rows[end].bottom, "card {end} @ {dpi}");
             assert_eq!(
@@ -139,7 +151,7 @@ fn interactions_three_cards_keep_all_ten_rows_reachable_while_scrolling() {
             (Hit::DblClickSelect, first.rows[0], 30, true, client),
             (
                 Hit::RedactToggle,
-                first.rows[8],
+                first.rows[9],
                 22,
                 false,
                 RECT {
@@ -207,6 +219,18 @@ fn interaction_dependencies_hide_only_optional_controls() {
         bottom: 580,
     };
     let initial = compute_layout(&state, client, 96);
+    assert!(!state.draft.runtime_prefs.interactions.hide_desktop_icons);
+    assert!(!state.draft.runtime_prefs.quick_access.collect_clipboard);
+    for hit in [
+        Hit::QaHoverExpand,
+        Hit::QaMirrorCaptures,
+        Hit::QaCollectClipboard,
+    ] {
+        assert!(preferences_interactions_tab::handle_hit(&mut state, hit));
+    }
+    assert!(!state.draft.runtime_prefs.quick_access.hover_expand);
+    assert!(state.draft.runtime_prefs.quick_access.mirror_captures);
+    assert!(state.draft.runtime_prefs.quick_access.collect_clipboard);
 
     assert!(preferences_interactions_tab::handle_hit(
         &mut state,
@@ -320,7 +344,7 @@ fn quick_access_options_stay_together_for_both_capture_actions() {
         AfterCaptureAction::QuickAccess
     );
     for (hit, len) in [
-        (Hit::QaCornerSelect, 4),
+        (Hit::QaCornerSelect, 5),
         (Hit::QaMaxCountSelect, 10),
         (Hit::QaAutoFoldSelect, 4),
     ] {

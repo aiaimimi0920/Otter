@@ -131,7 +131,14 @@ impl Drop for Save {
     }
 }
 impl Shared {
-    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+    #[cfg(all(
+        test,
+        any(
+            not(feature = "scoped-tests"),
+            feature = "test-save",
+            feature = "test-capture"
+        )
+    ))]
     pub(in crate::desktop) fn fixture(path: PathBuf) -> Self {
         let source = Source::new(path.clone(), std::fs::read(&path).unwrap()).unwrap();
         let document = source.document().clone();

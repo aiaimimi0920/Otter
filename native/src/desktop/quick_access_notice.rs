@@ -12,6 +12,7 @@ pub(in crate::desktop) enum Receipt {
     Saved(PathBuf),
     VaultSaved(Option<&'static str>),
     QrCopied,
+    TextCopied,
     // Only local, bounded reason keys. Never paint a clipboard payload, path or raw OS error.
     Failed(&'static str),
     Saving(Ticket),
@@ -41,6 +42,7 @@ impl Receipt {
                 ("integration-saved", reason.unwrap_or("toast-vault-copied"))
             }
             Self::QrCopied => ("qa-toast-qr-copied", "qa-notice-qr-copied"),
+            Self::TextCopied => ("pin-text-copied", "qa-notice-text-copied"),
             Self::Failed(reason) => (*reason, "qa-notice-retry"),
             Self::Saved(path) => {
                 return (
@@ -275,6 +277,7 @@ unsafe fn paint(
             | Receipt::Saved(_)
             | Receipt::VaultSaved(None)
             | Receipt::QrCopied
+            | Receipt::TextCopied
             | Receipt::OcrCopied(_)
     ) {
         line(13.4, 16., 16.4, 19.);

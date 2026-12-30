@@ -242,6 +242,7 @@ impl Preview {
         let dpi = GetDpiForWindow(hwnd).clamp(96, 768);
         // The active preview's image and border share one HWND/bitmap; no other window may chase them.
         let border = crate::desktop::application::chrome::border_visible(&state.chrome, hwnd);
+        let accent = crate::desktop::tool_panel::strip::focus::accent(hwnd);
         let padding = if border {
             crate::desktop::pin_border_style::width(dpi)
         } else {
@@ -273,7 +274,7 @@ impl Preview {
                 None,
                 None,
                 crate::desktop::translation_gesture::can_interact(state),
-                padding,
+                (padding, accent),
             )?;
             canvas
                 .take_submission(false)

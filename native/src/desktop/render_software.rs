@@ -6,6 +6,7 @@ use windows::{
 };
 
 pub struct Software {
+    pub(in crate::desktop) preview_accent: crate::desktop::pin_border_style::Accent,
     surface: SoftwareSurface,
     pending: Option<Submission>,
     opacity: f32,
@@ -32,6 +33,7 @@ impl Software {
         padding: u32,
     ) -> Result<Self> {
         Ok(Self {
+            preview_accent: Default::default(),
             surface: if padding == 0 {
                 SoftwareSurface::new(factory, size)?
             } else {
@@ -63,7 +65,11 @@ impl Software {
     pub fn draw(&mut self, paint: impl FnOnce(&ID2D1RenderTarget) -> Result<()>) -> Result<bool> {
         self.pending = None; // Cancel any unclaimed old frame; never resubmit old pixels.
         self.surface.draw(paint)?;
-        self.pending = Some(self.surface.prepare_present(self.pinned, self.opacity)?);
+        self.pending = Some(self.surface.prepare_accented(
+            self.pinned,
+            self.opacity,
+            self.preview_accent,
+        )?);
         Ok(false) // Offscreen success does not mean the HWND has presented.
     }
     pub fn take_submission(&mut self) -> Option<Submission> {

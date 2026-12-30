@@ -73,8 +73,8 @@ pub(super) unsafe fn constrain_frame_order(frame: HWND, lp: LPARAM) {
     }
 }
 
-pub(super) unsafe fn close_on_escape(hwnd: HWND, state: &State, lp: LPARAM) -> bool {
-    let close = can_close_on_escape(state, lp);
+pub(super) unsafe fn close_on_key(hwnd: HWND, state: &State, lp: LPARAM) -> bool {
+    let close = can_close_on_key(state, lp);
     if close {
         // Release the model borrow first, then reclaim the host, panel, and application node through the existing WM_CLOSE path.
         SendMessageW(hwnd, WM_CLOSE, None, None);
@@ -82,7 +82,7 @@ pub(super) unsafe fn close_on_escape(hwnd: HWND, state: &State, lp: LPARAM) -> b
     close
 }
 
-pub(super) unsafe fn can_close_on_escape(state: &State, lp: LPARAM) -> bool {
+pub(super) unsafe fn can_close_on_key(state: &State, lp: LPARAM) -> bool {
     // Held/combined keys still only cancel operations; cancelling a draft must not continue deleting other pins.
     lp.0 & (1 << 30) == 0
         && ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]

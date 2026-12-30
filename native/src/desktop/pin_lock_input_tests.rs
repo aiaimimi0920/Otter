@@ -173,6 +173,7 @@ fn pin_lock_message_entry_keeps_window_and_bounds_until_unlocked() {
         wheel();
         assert_eq!(before, rect());
         SendMessageW(h, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
+        SendMessageW(h, WM_KEYDOWN, Some(WPARAM(VK_DELETE.0 as usize)), None);
         assert!(IsWindow(Some(h)).as_bool());
         assert_eq!(before, rect());
         for msg in [WM_CONTEXTMENU, WM_CLOSE, WM_SYSKEYDOWN] {

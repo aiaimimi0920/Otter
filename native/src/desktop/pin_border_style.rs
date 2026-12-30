@@ -1,8 +1,8 @@
 //! Physical padding and premultiplied BGRA for stationary and moving pins; document pixels remain unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Accent {
+    #[default]
     Idle,
-    Hover,
     Editing,
     Live,
 }
@@ -15,7 +15,6 @@ impl Accent {
         let dark = premul(27, 24, 24, ((u16::from(alpha) * 115 + 127) / 255) as u8);
         match self {
             Self::Idle => (width / 2, dark, [alpha; 4]),
-            Self::Hover => (width / 2, dark, premul(141, 255, 233, alpha)),
             Self::Editing => (
                 (width / 4).max(1).min(width),
                 dark,

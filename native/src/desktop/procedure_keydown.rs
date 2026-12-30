@@ -25,8 +25,20 @@ pub(super) unsafe fn dispatch(
     if key == VK_ESCAPE.0 as u32 && super::super::pin_layer_tree_view::escape(hwnd, state) {
         return LRESULT(0);
     }
-    if key == VK_ESCAPE.0 as u32 && super::super::pin_window::close_on_escape(hwnd, state, lp) {
-        return LRESULT(0);
+    // Delete still belongs to the editor when an annotation or drawing tool is active.
+    let delete_pin = key == VK_DELETE.0 as u32 && {
+        use crate::editor::Tool;
+        let c = state.canvas.borrow();
+        c.pinned
+            && (c.minified.is_some()
+                || c.tool == Tool::Pan
+                || (c.tool == Tool::Select && c.selected_indices_ref().is_empty()))
+    };
+    if key == VK_ESCAPE.0 as u32 || delete_pin {
+        let closed = super::super::pin_window::close_on_key(hwnd, state, lp);
+        if closed || delete_pin {
+            return LRESULT(0);
+        }
     }
     if control && key == 0x48 {
         if lp.0 & (1 << 30) == 0 {

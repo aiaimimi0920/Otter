@@ -7,6 +7,7 @@ fn defaults_fill_absent_fields_and_round_trip() {
     assert_eq!(empty, QuickAccessPrefs::default());
     assert_eq!(empty.after_capture, AfterCaptureAction::PinInPlace);
     assert_eq!(empty.max_count, 5);
+    assert!(empty.hover_expand && !empty.mirror_captures && !empty.collect_clipboard);
     assert_eq!(empty.auto_fold, AutoFoldTimeout::Seconds8);
     assert_eq!(empty.auto_fold.duration_ms(), Some(8_000));
     assert!(empty.validate().is_ok());
@@ -39,6 +40,9 @@ fn defaults_fill_absent_fields_and_round_trip() {
         after_capture: AfterCaptureAction::QuickAccess,
         max_count: 12,
         auto_fold: AutoFoldTimeout::Never,
+        hover_expand: false,
+        mirror_captures: true,
+        collect_clipboard: true,
     };
     let json = serde_json::to_string(&custom).unwrap();
     let decoded: QuickAccessPrefs = serde_json::from_str(&json).unwrap();
@@ -108,7 +112,10 @@ fn long_capture_prefs_defaults_crop_cycle_and_round_trip() {
     let empty: LongCapturePrefs = serde_json::from_str("{}").unwrap();
     assert_eq!(empty, LongCapturePrefs::default());
     assert_eq!(empty.last_mode, LongCaptureMode::Auto1D);
-    assert!(empty.sticky_filter);
+    assert!(empty.sticky_filter && empty.trim_auto_snap);
+    let legacy: LongCapturePrefs =
+        serde_json::from_str(r#"{"lastMode":"2d","stickyFilter":false}"#).unwrap();
+    assert!(legacy.trim_auto_snap && !legacy.sticky_filter);
     assert_eq!(empty.crop_mode, PanoramicCropMode::MaxCompleteRect);
 
     let c1 = PanoramicCropMode::MaxCompleteRect.next();
@@ -121,6 +128,7 @@ fn long_capture_prefs_defaults_crop_cycle_and_round_trip() {
     let custom = LongCapturePrefs {
         last_mode: LongCaptureMode::Panoramic2D,
         sticky_filter: false,
+        trim_auto_snap: false,
         crop_mode: PanoramicCropMode::FullEnvelopeBackgroundFill,
     };
     let json = serde_json::to_string(&custom).unwrap();
@@ -226,4 +234,31 @@ fn ai_vision_prefs_defaults_to_optimal_1568_and_round_trips() {
     assert_eq!(orig.max_long_edge.limit_px(), None);
     assert!(serde_json::from_str::<AiVisionPrefs>(r#"{"extra":1}"#).is_err());
     assert!(serde_json::from_str::<AiVisionPrefs>(r#"{"maxLongEdge":"2048"}"#).is_err());
+}
+
+#[test]
+fn delay_capture_legacy_and_bounds() {
+    use super::*;
+    let legacy: DelayCapturePrefs = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        legacy,
+        DelayCapturePrefs {
+            mode: DelayCaptureMode::DelayThenFreeze,
+            seconds: 3
+        }
+    );
+    for seconds in 0..=100 {
+        let p = DelayCapturePrefs {
+            mode: DelayCaptureMode::RegionFirst,
+            seconds,
+        };
+        assert_eq!(
+            p.validate().is_ok(),
+            (1..=99).contains(&seconds),
+            "{seconds}"
+        );
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains("region-first"));
+        assert_eq!(serde_json::from_str::<DelayCapturePrefs>(&json).unwrap(), p);
+    }
 }

@@ -211,12 +211,19 @@ impl Preview {
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
             match spawn_typed("otter-export-preview", move || {
+                #[cfg(test)]
+                let started = std::time::Instant::now();
                 let _slot = slot;
                 let _permit = permit;
                 let (image, diagnostic) = cache
                     .render(&draft, diagnostic, &flag)
                     .map_err(|e| e.to_string())?;
                 let estimate = draft.estimate(&image, &flag).map_err(|e| e.to_string())?;
+                #[cfg(test)]
+                if std::env::var_os("OTTER_NATIVE_SMOKE_TIMING").is_some() {
+                    eprintln!("preview {:?}", started.elapsed());
+                }
+
                 Ok((image, diagnostic, estimate))
             }) {
                 Ok(job) => self.job = Some((fmt, stop, job)),

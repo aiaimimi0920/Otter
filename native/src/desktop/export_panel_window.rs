@@ -22,7 +22,9 @@ impl<'a> Window<'a> {
         if !IsWindowEnabled(owner).as_bool() {
             return Err(Error::from(E_ABORT));
         }
-        let tpl = template::template(panel.long);
+        #[cfg(test)]
+        let started = std::time::Instant::now();
+        let tpl = template::template(panel.long, panel.beautify.enabled);
         let mut draft = Box::new(UnsafeCell::new(panel));
         let result = CreateDialogIndirectParamW(
             None,
@@ -52,8 +54,43 @@ impl<'a> Window<'a> {
             s.modals
                 .enter_export_with_keys(hwnd, window.draft.get_mut().watermark_editor.keys())
         });
-        let _ = EnableWindow(owner, false);
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        // Let DefDlgProc finish first-show focus, font and DPI changes without
+        // exposing template rectangles or partially painted child windows.
+        #[cfg(test)]
+        let created = started.elapsed();
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+        SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA)?;
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        // DefDlgProc normally keeps the hidden layout. Only refit if first show
+        // changed its DPI, font metrics or size; never print an extra transparent frame.
+        if window.bound() && (*window.draft.get()).viewport.needs_refit(hwnd)? {
+            SendMessageW(hwnd, scroll::REFIT, Some(WPARAM(1)), None);
+        }
+        if !window.bound() {
+            return Err(window
+                .draft
+                .get_mut()
+                .fatal
+                .take()
+                .unwrap_or_else(|| Error::from(E_ABORT)));
+        }
+        use windows::Win32::Graphics::Gdi::*;
+        RedrawWindow(
+            Some(hwnd),
+            None,
+            None,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME | RDW_UPDATENOW,
+        )
+        .ok()?;
+        SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
+        #[cfg(test)]
+        if std::env::var_os("OTTER_NATIVE_SMOKE_TIMING").is_some() {
+            eprintln!(
+                "export window: created {created:?}, visible {:?}",
+                started.elapsed()
+            );
+        }
         Ok(window)
     }
 
@@ -87,11 +124,7 @@ impl Drop for Window<'_> {
 }
 
 pub(super) unsafe fn close(hwnd: HWND) {
-    // Restore the owner before destroying its active popup, as DialogBox does.
     let owner = GetWindow(hwnd, GW_OWNER).ok();
-    if let Some(owner) = owner {
-        let _ = EnableWindow(owner, true);
-    }
     if let Err(e) = DestroyWindow(hwnd) {
         eprintln!("native-export-close: {e}");
     } else if let Some(owner) = owner {

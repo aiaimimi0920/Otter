@@ -7,7 +7,7 @@ use super::{
 };
 use crate::ui_text::{format1, text};
 use otter_core::wave3_prefs::{AfterCaptureAction, AutoFoldTimeout, DockCorner};
-use windows::Win32::{Foundation::RECT, Graphics::Gdi::DT_RIGHT};
+use windows::Win32::{Foundation::RECT, Graphics::Gdi::DT_LEFT};
 
 fn fold_label_key(fold: AutoFoldTimeout) -> &'static str {
     match fold {
@@ -18,40 +18,64 @@ fn fold_label_key(fold: AutoFoldTimeout) -> &'static str {
     }
 }
 
-// Label space (including a trailing gap) and select width in DIP, in reading order.
-const FIELDS: [(Hit, &str, i32, i32); 3] = [
-    (Hit::QaCornerSelect, "preferences-qa-position", 72, 148),
-    (Hit::QaMaxCountSelect, "preferences-qa-max-label", 48, 84),
-    (Hit::QaAutoFoldSelect, "preferences-qa-fold-label", 84, 108),
+// Both rows share column edges. The position label needs a wider select than a count.
+const FIELDS: [(Hit, &str, Hit, &str, i32, i32); 3] = [
+    (
+        Hit::QaCornerSelect,
+        "preferences-qa-position",
+        Hit::QaHoverExpand,
+        "preferences-qa-hover-expand",
+        200,
+        132,
+    ),
+    (
+        Hit::QaMaxCountSelect,
+        "preferences-qa-max-label",
+        Hit::QaMirrorCaptures,
+        "preferences-qa-mirror",
+        144,
+        86,
+    ),
+    (
+        Hit::QaAutoFoldSelect,
+        "preferences-qa-fold-label",
+        Hit::QaCollectClipboard,
+        "preferences-qa-clipboard",
+        184,
+        96,
+    ),
 ];
 
-pub(super) fn layout(dpi: u32, row: RECT, in_r: i32, hits: &mut Vec<(Hit, RECT)>) {
-    let h = px(dpi, 30);
-    let top = row.top + (row.bottom - row.top - h) / 2;
-    let gap = px(dpi, 16);
-    let width: i32 = FIELDS
-        .iter()
-        .map(|&(_, _, label, w)| px(dpi, label) + px(dpi, w))
-        .sum();
-    let mut x = in_r - width - (FIELDS.len() as i32 - 1) * gap;
-    for (hit, _, label, w) in FIELDS {
-        let left = x + px(dpi, label);
-        let right = left + px(dpi, w);
-        hits.push((hit, rect(left, top, right, top + h)));
-        x = right + gap;
+pub(super) fn layout(dpi: u32, row: RECT, behavior: RECT, in_r: i32, hits: &mut Vec<(Hit, RECT)>) {
+    let gap = px(dpi, 24);
+    let mut right = in_r - FIELDS.iter().map(|f| px(dpi, f.4)).sum::<i32>() - 2 * gap;
+    for (hit, _, toggle, _, width, w) in FIELDS {
+        right += px(dpi, width);
+        for (target, band, cw, ch) in [(hit, row, w, 30), (toggle, behavior, 38, 22)] {
+            let h = px(dpi, ch);
+            let top = band.top + (band.bottom - band.top - h) / 2;
+            hits.push((target, rect(right - px(dpi, cw), top, right, top + h)));
+        }
+        right += gap;
     }
 }
 
 pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState, row: RECT) {
     let (dpi, qa) = (c.dpi, state.draft.runtime_prefs.quick_access);
-    for (hit, key, label, _) in FIELDS {
-        if let Some(rc) = c.lay.rect_of(hit) {
-            let left = rc.left - px(dpi, label);
+    for (hit, key, toggle, label, width, _) in FIELDS {
+        for (target, caption, band, title) in [
+            (hit, key, row, "preferences-qa-config-title"),
+            (toggle, label, c.lay.rows[3], "preferences-qa-behavior"),
+        ] {
+            let Some(rc) = c.lay.rect_of(target) else {
+                continue;
+            };
+            let left = rc.right - px(dpi, width);
             if hit == Hit::QaCornerSelect {
-                c.title(row, text("preferences-qa-config-title"), left - px(dpi, 12));
+                c.title(band, text(title), left - px(dpi, 12));
             }
-            let caption = rect(left, row.top, rc.left - px(dpi, 8), row.bottom);
-            draw_text(c.dc, c.fonts.small, caption, text(key), MUTED, DT_RIGHT);
+            let bounds = rect(left, band.top, rc.left - px(dpi, 8), band.bottom);
+            draw_text(c.dc, c.fonts.small, bounds, text(caption), MUTED, DT_LEFT);
         }
     }
     c.sel(Hit::QaCornerSelect, text(corner_key(qa.corner)));
@@ -70,6 +94,9 @@ pub(super) fn handle_hit(state: &mut PrefsState, hit: Hit) -> bool {
     match hit {
         Hit::QaAfterPin => qa.after_capture = AfterCaptureAction::PinInPlace,
         Hit::QaAfterQuickAccess => qa.after_capture = AfterCaptureAction::QuickAccess,
+        Hit::QaHoverExpand => qa.hover_expand = !qa.hover_expand,
+        Hit::QaMirrorCaptures => qa.mirror_captures = !qa.mirror_captures,
+        Hit::QaCollectClipboard => qa.collect_clipboard = !qa.collect_clipboard,
         _ => return false,
     }
     true
@@ -81,6 +108,7 @@ fn corner_key(corner: DockCorner) -> &'static str {
         DockCorner::BottomLeft => "preferences-qa-bottom-left",
         DockCorner::TopRight => "preferences-qa-top-right",
         DockCorner::TopLeft => "preferences-qa-top-left",
+        DockCorner::TopCenter => "preferences-qa-top-center",
     }
 }
 pub(super) fn prepare_select(state: &PrefsState, hit: Hit) -> Option<Selection> {

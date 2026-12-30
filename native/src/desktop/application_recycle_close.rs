@@ -5,24 +5,16 @@ use super::*;
 pub(in crate::desktop::application) mod smoke;
 
 impl Application {
-    pub(in crate::desktop::application) unsafe fn poll_recycle(
-        &mut self,
-        visible: bool,
-    ) -> Result<()> {
-        self.poll_recycle_with(visible, |hwnd| DestroyWindow(hwnd))
+    pub(in crate::desktop::application) unsafe fn poll_recycle(&mut self) -> Result<()> {
+        self.poll_recycle_with(|hwnd| DestroyWindow(hwnd))
     }
-    unsafe fn poll_recycle_with(
-        &mut self,
-        visible: bool,
-        close: impl FnOnce(HWND) -> Result<()>,
-    ) -> Result<()> {
-        self.poll_recycle_using(visible, close, |doc, enabled| {
+    unsafe fn poll_recycle_with(&mut self, close: impl FnOnce(HWND) -> Result<()>) -> Result<()> {
+        self.poll_recycle_using(close, |doc, enabled| {
             crate::desktop::shortcut_registry::transfer(doc.window.0, &doc.state, enabled)
         })
     }
     unsafe fn poll_recycle_using(
         &mut self,
-        visible: bool,
         close: impl FnOnce(HWND) -> Result<()>,
         mut change: impl FnMut(&DocumentWindow, bool) -> Result<()>,
     ) -> Result<()> {
@@ -129,6 +121,7 @@ impl Application {
         record.edit_original(source);
         record.annotation_ids.retain(|(id, _)| id != &unit);
         if let Some(host) = host.take() {
+            // Like the Esc path, the replacement is a hidden tray/hotkey owner, not a canvas.
             record.transient_host = Some(host.state.unit_id.clone());
             let old = std::mem::replace(&mut self.documents[index], host);
             self.retired_edits.take_from(&old.state);
@@ -154,19 +147,6 @@ impl Application {
         self.saved_state = None;
         self.sync_groups();
         self.sync_frozen_menu();
-        if visible && self.documents.len() == 1 {
-            let doc = &self.documents[0];
-            if self
-                .restored_session
-                .as_ref()
-                .unwrap()
-                .transient_host
-                .as_ref()
-                == Some(&doc.state.unit_id)
-            {
-                let _ = ShowWindow(doc.window.0, SW_SHOWNOACTIVATE);
-            }
-        }
         Ok(())
     }
 }

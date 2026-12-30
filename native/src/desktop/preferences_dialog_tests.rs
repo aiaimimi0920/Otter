@@ -70,10 +70,10 @@ fn local_watermark_write_round_trips_both_visible_and_invisible_config() {
 
 #[test]
 fn preferences_shortcuts_catalog_matches_five_section_structure() {
-    assert_eq!(CATALOG.len(), 64);
-    assert_eq!(CATALOG.iter().filter(|e| e.editable()).count(), 37);
+    assert_eq!(CATALOG.len(), 67);
+    assert_eq!(CATALOG.iter().filter(|e| e.editable()).count(), 40);
     for (cat, count) in [
-        (Category::Capture, 16),
+        (Category::Capture, 19),
         (Category::Sticker, 14),
         (Category::Annotate, 19),
         (Category::Edit, 13),
@@ -257,7 +257,9 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         // Interactions tab: pin double-click and default capture action.
         (*host).switch_page(hwnd, Page::Interactions);
         let ilay = compute_layout(&(*host).state, client, host.dpi);
-        assert_eq!(ilay.rows.len(), 10);
+        assert_eq!(ilay.rows.len(), 11);
+        assert!(ilay.rect_of(Hit::QaHoverExpand).is_some());
+        assert!(ilay.rect_of(Hit::QaMirrorCaptures).is_some());
         assert!(ilay.rect_of(Hit::DblClickSelect).is_some());
         assert!(ilay.rect_of(Hit::EdgeHideToggle).is_some());
         (*host).handle_hit(hwnd, Hit::QaAfterQuickAccess, RECT::default());
@@ -459,6 +461,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
                 "https://github.com/aiaimimi0920/Otter/releases/download/v0.4.0/Otter-native-0.4.0-windows-x64.zip".into(),
             ),
             sha256_url: None,
+            catalog: None,
             asset_size: 1024,
         });
         let alay_avail = compute_layout(&(*host).state, client, host.dpi);

@@ -20,13 +20,19 @@ pub(super) unsafe fn sync_tip(
     dpi: u32,
 ) {
     let (mut tip, target) = DOCK.with_borrow_mut(|d| {
-        let target = if d.menu_open || d.drag.is_busy() {
+        // A tip below the top handle would cover the first row of cards.
+        let over_top = d.hover_ear
+            && d.model.is_expanded()
+            && d.model.corner() == otter_core::wave3_prefs::DockCorner::TopCenter;
+        let target = if d.menu_open || d.drag.is_busy() || over_top {
             None
         } else if d.hover_ear {
-            let key = if d.model.is_expanded() {
-                "qa-tip-ear-collapse"
-            } else {
-                "qa-tip-ear-expand"
+            use otter_core::quick_access_model::Expansion;
+            let key = match d.model.expansion() {
+                Expansion::Folded => "qa-tip-ear-expand",
+                Expansion::Hover => "qa-tip-ear-lock",
+                Expansion::Locked => "qa-tip-ear-unlock",
+                Expansion::Capture => "qa-tip-ear-collapse",
             };
             let r = lay.ear_rect;
             Some((
@@ -43,7 +49,7 @@ pub(super) unsafe fn sync_tip(
                 let slot = lay.cards.iter().find(|s| Some(s.id) == d.hover_card_id)?;
                 let key = input::tooltip_key(hit, slot.locked)?;
                 let r = slot.rect;
-                let local = input::hit_rect(r.width(), r.height(), dpi, hit);
+                let local = input::hit_rect(r.width(), r.height(), dpi, hit, d.is_text(slot.id));
                 Some((
                     key,
                     RECT {
@@ -108,7 +114,15 @@ pub(in crate::desktop) unsafe fn on_card_move(hwnd: HWND, item_id: u64, pt: POIN
             .iter()
             .find(|i| i.id == item_id)
             .is_some_and(|i| i.qr_text.is_some());
-        let hit = input::hit_test(rc.right - rc.left, rc.bottom - rc.top, dpi, pt, has_qr);
+        let text = d.is_text(item_id);
+        let hit = input::hit_test(
+            rc.right - rc.left,
+            rc.bottom - rc.top,
+            dpi,
+            pt,
+            has_qr,
+            text,
+        );
         let changed = d.hover_card_id != Some(item_id) || d.hover_hit != hit;
         d.hover_ear = false;
         d.model.set_hover_ear(false, now);
@@ -118,7 +132,11 @@ pub(in crate::desktop) unsafe fn on_card_move(hwnd: HWND, item_id: u64, pt: POIN
         d.model.set_hover_card(true, now);
         let mut drag_items = None;
         if let Some(press) = d.press.as_mut() {
-            if !press.drag_started && press.item_id == item_id && press.hit == CardHit::Thumbnail {
+            if !text
+                && !press.drag_started
+                && press.item_id == item_id
+                && press.hit == CardHit::Thumbnail
+            {
                 let dx = (pt.x - press.start.x).abs();
                 let dy = (pt.y - press.start.y).abs();
                 if dx >= 6 || dy >= 6 {
@@ -140,7 +158,7 @@ pub(in crate::desktop) unsafe fn on_card_move(hwnd: HWND, item_id: u64, pt: POIN
                             d.items
                                 .iter()
                                 .find(|it| it.id == id)
-                                .map(|it| (id, it.image.clone()))
+                                .and_then(|it| Some((id, it.payload.image()?.clone())))
                         })
                         .collect();
                     drag_items = Some(imgs);
@@ -201,8 +219,14 @@ pub(in crate::desktop) unsafe fn on_card_down(hwnd: HWND, item_id: u64, pt: POIN
             .iter()
             .find(|i| i.id == item_id)
             .is_some_and(|i| i.qr_text.is_some());
-        if let Some(hit) = input::hit_test(rc.right - rc.left, rc.bottom - rc.top, dpi, pt, has_qr)
-        {
+        if let Some(hit) = input::hit_test(
+            rc.right - rc.left,
+            rc.bottom - rc.top,
+            dpi,
+            pt,
+            has_qr,
+            d.is_text(item_id),
+        ) {
             d.press = Some(PressState {
                 item_id,
                 hit,
@@ -283,7 +307,11 @@ pub(in crate::desktop) unsafe fn track_card_menu(
     sync_windows();
     // The themed cascade pumps messages: resolve the stable item again after it returns.
     let previous = GetForegroundWindow();
-    let picked = track(hwnd, card_menu(), screen);
+    let mut menu = card_menu();
+    if DOCK.with_borrow(|d| d.is_text(item_id)) {
+        menu.retain(|item| item.command == CMD_DELETE);
+    }
+    let picked = track(hwnd, menu, screen);
     // The cascade can activate its owner. Do not undo a user-initiated focus change.
     if previous != hwnd && GetForegroundWindow() == hwnd && IsWindow(Some(previous)).as_bool() {
         let _ = SetForegroundWindow(previous);
@@ -294,21 +322,27 @@ pub(in crate::desktop) unsafe fn track_card_menu(
         let Some(item) = d.items.iter().find(|i| i.id == item_id) else {
             return false;
         };
-        match picked.as_ref().ok().copied().flatten().unwrap_or(0) {
+        let command = picked.as_ref().ok().copied().flatten().unwrap_or(0);
+        if command == CMD_DELETE {
+            return dispatch_button(d, item_id, CardButton::Delete, false);
+        }
+        let Some(image) = item.payload.image() else {
+            return false;
+        };
+        match command {
             CMD_BEAUTIFY => d.actions.push_back(DockAction::CopyImage {
                 sequence: windows::Win32::System::DataExchange::GetClipboardSequenceNumber(),
                 id: item.id,
-                image: item.image.clone(),
+                image: image.clone(),
                 beautify: true,
             }),
             CMD_VAULT => d.actions.push_back(DockAction::VaultExport {
                 id: item.id,
-                image: item.image.clone(),
+                image: image.clone(),
                 origin: item.origin,
                 unit: item.unit.clone(),
                 meta: item.meta.clone(),
             }),
-            CMD_DELETE => return dispatch_button(d, item_id, CardButton::Delete, false),
             _ => return false,
         }
         true
@@ -342,8 +376,14 @@ pub(in crate::desktop) unsafe fn on_card_up(hwnd: HWND, item_id: u64, pt: POINT,
             .iter()
             .find(|i| i.id == item_id)
             .is_some_and(|i| i.qr_text.is_some());
-        if input::hit_test(rc.right - rc.left, rc.bottom - rc.top, dpi, pt, has_qr)
-            != Some(press.hit)
+        if input::hit_test(
+            rc.right - rc.left,
+            rc.bottom - rc.top,
+            dpi,
+            pt,
+            has_qr,
+            d.is_text(item_id),
+        ) != Some(press.hit)
         {
             return false;
         }
@@ -365,7 +405,7 @@ pub(in crate::desktop) unsafe fn on_card_up(hwnd: HWND, item_id: u64, pt: POINT,
                 }
                 false
             }
-            CardHit::Thumbnail if ctrl => {
+            CardHit::Thumbnail if ctrl && !d.is_text(item_id) => {
                 d.model.toggle_select(item_id);
                 false
             }
@@ -388,67 +428,59 @@ pub(super) fn dispatch_button(
     btn: CardButton,
     shift: bool,
 ) -> bool {
-    match btn {
-        CardButton::Pin | CardButton::PinEdit => {
-            if let Some(item) = d.items.iter_mut().find(|i| i.id == item_id && !i.promoting) {
-                // Keep the live card and its metadata until the host has actually adopted it.
-                item.promoting = true;
-                let edit = btn == CardButton::PinEdit;
-                d.actions.push_back(DockAction::PromoteToPin {
-                    id: item.id,
-                    image: item.image.clone(),
-                    origin: item.origin,
-                    center: !edit && shift,
-                    edit,
-                    meta: item.meta.clone(),
-                    session_meta: item.session_meta.clone(),
-                });
-                return true;
-            }
-            false
-        }
-        CardButton::Ocr => {
-            if let Some(item) = d.items.iter().find(|i| i.id == item_id) {
-                d.actions.push_back(DockAction::RunOcr {
-                    id: item.id,
-                    image: item.image.clone(),
-                    origin: item.origin,
-                });
-                return true;
-            }
-            false
-        }
-        CardButton::Copy => {
-            if let Some(item) = d.items.iter().find(|i| i.id == item_id) {
-                d.actions.push_back(DockAction::CopyImage {
-                    sequence: unsafe {
-                        windows::Win32::System::DataExchange::GetClipboardSequenceNumber()
-                    },
-                    beautify: false,
-                    id: item.id,
-                    image: item.image.clone(),
-                });
-                return true;
-            }
-            false
-        }
-        CardButton::QuickSave => {
-            if let Some(item) = d.items.iter().find(|i| i.id == item_id) {
-                d.actions.push_back(DockAction::QuickSave {
-                    id: item.id,
-                    image: item.image.clone(),
-                    origin: item.origin,
-                });
-                return true;
-            }
-            false
-        }
-        CardButton::Delete => {
-            d.model.remove(item_id);
-            d.recycle_id(item_id);
-            true
-        }
+    use super::Payload;
+    if btn == CardButton::Delete {
+        d.model.remove(item_id);
+        d.recycle_id(item_id);
+        return true;
     }
+    let Some(item) = d.items.iter_mut().find(|i| i.id == item_id && !i.promoting) else {
+        return false;
+    };
+    let (id, origin) = (item.id, item.origin);
+    let action = match (&item.payload, btn) {
+        (Payload::Text(text), CardButton::Pin) => DockAction::PinText {
+            id,
+            text: text.clone(),
+            origin,
+        },
+        (Payload::Text(text), CardButton::Copy) => DockAction::CopyText {
+            id,
+            text: text.clone(),
+        },
+        (Payload::Image(image), CardButton::Pin | CardButton::PinEdit) => {
+            item.promoting = true;
+            let edit = btn == CardButton::PinEdit;
+            DockAction::PromoteToPin {
+                id,
+                image: image.clone(),
+                origin,
+                center: !edit && shift,
+                edit,
+                meta: item.meta.clone(),
+                session_meta: item.session_meta.clone(),
+            }
+        }
+        (Payload::Image(image), CardButton::Ocr) => DockAction::RunOcr {
+            id,
+            image: image.clone(),
+            origin,
+        },
+        (Payload::Image(image), CardButton::Copy) => DockAction::CopyImage {
+            sequence: unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() },
+            beautify: false,
+            id,
+            image: image.clone(),
+        },
+        (Payload::Image(image), CardButton::QuickSave) => DockAction::QuickSave {
+            id,
+            image: image.clone(),
+            origin,
+        },
+        _ => return false,
+    };
+    d.actions.push_back(action);
+    true
 }
 
 pub(in crate::desktop) unsafe fn on_stack_wheel(delta: i32) {

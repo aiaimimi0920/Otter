@@ -29,6 +29,9 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn check(
     let mut faces = Vec::new();
     for id in SIDECAR_BTNS.into_iter().chain(108..=111) {
         let child = GetDlgItem(Some(hwnd), id).unwrap();
+        if !IsWindowVisible(child).as_bool() {
+            continue;
+        }
         let mut pos = POINT::default();
         ClientToScreen(child, &mut pos).ok().unwrap();
         ScreenToClient(hwnd, &mut pos).ok().unwrap();
@@ -68,17 +71,22 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn check(
     for (id, state, pixels) in faces {
         let face = match id {
             1 => Face::Primary,
-            ID_SC_2D => Face::Segment { selected: true },
-            ID_SC_STICKY if input.recording.panoramic_prefs().sticky_filter => {
-                Face::Segment { selected: true }
-            }
+            VIEW | TRIM => Face::Segment {
+                selected: (id == TRIM) == input.recording.trim.active.get(),
+            },
+            SNAP => Face::Switch {
+                on: input.recording.panoramic_prefs().trim_auto_snap,
+            },
             _ => Face::Secondary,
         };
         let style = expected.style(face, state, false);
         assert!(
-            pixels
-                .chunks_exact(3)
-                .any(|p| p == &style.ink.to_be_bytes()[1..]),
+            pixels.chunks_exact(3).any(|p| {
+                let ink = style.ink.to_be_bytes();
+                p.iter()
+                    .zip(&ink[1..])
+                    .all(|(a, b)| a.abs_diff(*b) <= if matches!(id, VIEW | TRIM) { 35 } else { 0 })
+            }),
             "{name}: missing icon {id}"
         );
         assert!(

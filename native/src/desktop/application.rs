@@ -319,6 +319,7 @@ pub(super) struct Application {
     record_studio: super::record_entry::Studio,
     long_recorder: super::capture_input::long_capture_dialog::Recorder,
     long_capture_prefs: std::rc::Rc<std::cell::Cell<otter_core::wave3_prefs::LongCapturePrefs>>,
+    delay_capture_prefs: std::rc::Rc<std::cell::Cell<otter_core::wave3_prefs::DelayCapturePrefs>>,
     vault_export_prefs: std::rc::Rc<std::cell::RefCell<otter_core::wave3_prefs::VaultExportPrefs>>,
     ai_vision_prefs: std::rc::Rc<std::cell::Cell<otter_core::wave3_prefs::AiVisionPrefs>>,
     wave3_prefs_update_requested: std::rc::Rc<std::cell::Cell<bool>>,
@@ -331,8 +332,7 @@ pub(super) struct Application {
     instance: HINSTANCE,
     error: Option<Error>,
     hotkey_enabled: std::rc::Rc<std::cell::Cell<bool>>,
-    shortcut_display:
-        std::rc::Rc<std::cell::Cell<Option<(bool, super::shortcut_registry::Registered)>>>,
+    shortcut_display: super::shortcut_registry::DisplayState,
     tray_recovery: std::rc::Rc<std::cell::Cell<bool>>,
     clear_pins: std::rc::Rc<std::cell::Cell<bool>>,
     shortcut_policy: std::rc::Rc<std::cell::RefCell<crate::shortcut_policy::Policy>>,

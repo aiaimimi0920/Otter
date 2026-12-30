@@ -58,6 +58,7 @@ impl Canvas {
         Ok(Self {
             live_pin: false,
             target: None,
+            capture_warmup: None,
             creation_admission: Default::default(),
             recovery: Default::default(),
             primary: render_surface::Primary::SharedD3d11,
@@ -158,6 +159,7 @@ impl Canvas {
         let style = self.editor.style();
         self.cancel_gesture();
         self.clear_scale_display();
+        self.capture_warmup = None;
         self.discard_device();
         self.minified_source = None;
         self.capture_source = None;

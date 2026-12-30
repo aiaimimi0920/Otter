@@ -44,6 +44,38 @@ impl Canvas {
     pub(in crate::desktop) fn needs_gpu_style(&self) -> bool {
         self.target.is_none() && !self.software_renderer
     }
+    /// A cold pin need not wait for the driver. Draw the real document through
+    /// the normal layered software path, not a proxy or an unmasked snapshot.
+    /// Only an unattached CPU target may switch back on a natural repaint.
+    pub(in crate::desktop) fn begin_capture_frame(
+        &mut self,
+    ) -> Option<crate::desktop::composition::CaptureWarmup> {
+        let warmup = self.capture_warmup.as_ref()?;
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|t| !t.surface.is_software())
+        {
+            self.capture_warmup = None;
+            return None;
+        }
+        match warmup.ready() {
+            None => {
+                self.software_renderer = true;
+                return None;
+            }
+            Some(false) => {
+                // Keep the working CPU surface. A manual retry is still available.
+                self.software_renderer = true;
+                self.capture_warmup = None;
+                return None;
+            }
+            Some(true) => {}
+        }
+        self.discard_device();
+        self.select_render(Destination::Automatic);
+        self.capture_warmup.take()
+    }
     /// User choices cannot clear creation rejection or unconfirmed retirement; terminal state permits rebuilding only owners known to have no composition graph.
     pub(in crate::desktop) fn can_request_render(&self) -> bool {
         if self.creation_blocked() || self.recovery.status == Some(Status::Pending) {
@@ -66,6 +98,7 @@ impl Canvas {
                 "Render association has not authorized a manual retry",
             ));
         }
+        self.capture_warmup = None; // An explicit renderer choice always wins.
         if self.recovery.status.is_some() {
             self.recovery.target.take();
             self.recovery.status = None;

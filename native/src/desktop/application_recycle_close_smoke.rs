@@ -53,9 +53,9 @@ pub(in crate::desktop::application) unsafe fn run(instance: HINSTANCE) -> Result
                 }));
         }
         let result = if mode == 2 {
-            app.poll_recycle_with(false, |_| Err(Error::new(E_FAIL, "Injected close failure")))
+            app.poll_recycle_with(|_| Err(Error::new(E_FAIL, "Injected close failure")))
         } else {
-            app.poll_recycle(false)
+            app.poll_recycle()
         };
         app.documents[0].state.canvas.borrow_mut().normal_opacity = 1.0;
         app.documents[0].state.live_request.borrow_mut().take();
@@ -121,6 +121,7 @@ pub(in crate::desktop::application) unsafe fn run(instance: HINSTANCE) -> Result
     let record = app.restored_session.as_ref().unwrap();
     if record.transient_host.as_ref() != Some(&app.documents[0].state.unit_id)
         || !app.documents[0].is_alive()
+        || IsWindowVisible(app.documents[0].window.0).as_bool()
     {
         return Err(Error::new(E_FAIL, "Last recycle close lost empty host"));
     }
@@ -159,7 +160,6 @@ unsafe fn verify_last_failure(app: &mut Application) -> Result<()> {
         ready(app)?;
         let mut calls = Vec::new();
         let result = app.poll_recycle_using(
-            false,
             |_| Err(Error::new(E_FAIL, "Injected last close failure")),
             |doc, enabled| {
                 calls.push((doc.window.0, enabled));

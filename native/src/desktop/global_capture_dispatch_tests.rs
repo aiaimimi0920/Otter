@@ -199,7 +199,6 @@ fn popup_menu_scope_admits_capture_hotkey_without_host_restore_while_real_modal_
                 )
                 .unwrap(),
             );
-            let _ = EnableWindow(window.0, false);
             let _ = ShowWindow(export.0, SW_SHOWNOACTIVATE);
             let scope = state.modals.enter_export(export.0);
             let capture = || {
@@ -228,7 +227,7 @@ fn popup_menu_scope_admits_capture_hotkey_without_host_restore_while_real_modal_
             drop(scope);
             assert!(!state.capture_active.get());
             assert!(!state.modals.export_open());
-            let _ = EnableWindow(window.0, true);
+            assert!(!state.modals.blocked());
         }
         update(&state, false, |_, _| Ok(())).unwrap();
     }
@@ -311,5 +310,37 @@ fn menu_reports_each_independent_secondary_degradation_on_every_document() {
             assert_eq!(label(&owner), normal);
             assert_eq!(label(&other), normal);
         }
+    }
+}
+
+#[test]
+fn capture_instant_hotkeys_do_not_restore_a_hidden_host_or_require_ctrl_one() {
+    use crate::desktop::{capture_input::instant, shortcut_registry};
+    unsafe {
+        let owner = window();
+        let state = State::new(None, false).unwrap();
+        for (slot, key, command) in [
+            (15, 0x2c, instant::SCREEN),
+            (16, 0x7c, instant::WINDOW),
+            (17, 0x87, instant::LAST),
+        ] {
+            let mut slots = [None; crate::shortcut_policy::GLOBAL.len()];
+            slots[slot] = Some((999, crate::shortcut_policy::Chord { key, modifiers: 0 }));
+            shortcut_registry::fixture_attached(&state, slots);
+            let mut fired = Vec::new();
+            for id in [998, 999] {
+                dispatch_with(
+                    owner.0,
+                    &state,
+                    WM_HOTKEY,
+                    WPARAM(id),
+                    LPARAM((key as isize) << 16),
+                    |c| fired.push(c),
+                );
+            }
+            assert_eq!(fired, vec![command]);
+            assert!(!IsWindowVisible(owner.0).as_bool());
+        }
+        shortcut_registry::close(owner.0, &state);
     }
 }

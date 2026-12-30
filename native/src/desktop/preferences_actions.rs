@@ -271,6 +271,8 @@ impl super::preferences_window::WindowHost {
         self.download_progress = None;
         let _ = KillTimer(Some(hwnd), UPDATE_TIMER);
         self.state.update = match event {
+            UpdateEvent::Checked(Ok(CheckOutcome::ManagedByLoom)) => UpdateUi::ManagedByLoom,
+            UpdateEvent::Checked(Ok(CheckOutcome::NotConfigured)) => UpdateUi::NotConfigured,
             UpdateEvent::Checked(Ok(CheckOutcome::UpToDate { latest, .. })) => {
                 UpdateUi::UpToDate(latest)
             }

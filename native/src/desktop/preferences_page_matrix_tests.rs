@@ -54,7 +54,7 @@ fn shortcuts(layout: &Layout) {
             .map(|c| c.section_title_key())
             .collect::<Vec<_>>()
     );
-    assert_eq!(items.len(), 64);
+    assert_eq!(items.len(), 67);
     items.sort_unstable();
     assert_eq!(items, (0..CATALOG.len()).collect::<Vec<_>>());
     for hit in (0..6)
@@ -87,6 +87,7 @@ fn expected_rows(page: Page) -> Vec<Vec<Hit>> {
             vec![DblClickSelect],
             vec![QaAfterPin, QaAfterQuickAccess],
             vec![QaCornerSelect, QaMaxCountSelect, QaAutoFoldSelect],
+            vec![QaHoverExpand, QaMirrorCaptures, QaCollectClipboard],
             vec![
                 EdgeHideLeft,
                 EdgeHideRight,
@@ -256,7 +257,7 @@ fn check_page(page: Page, dpi: u32) {
                 .iter()
                 .all(|&r| contains(first.sheet, r) && r.bottom - r.top == px(dpi, 54)));
         }
-        Page::Interactions => cards(&first, &[3, 5, 2]),
+        Page::Interactions => cards(&first, &[4, 5, 2]),
         Page::Naming => {
             cards(&first, &[7, 2]);
             assert_eq!(first.cards[1].top - first.cards[0].bottom, px(dpi, 12));

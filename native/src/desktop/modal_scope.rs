@@ -5,29 +5,33 @@ use std::{
 };
 use windows::Win32::{
     Foundation::HWND,
-    UI::{
-        Input::KeyboardAndMouse::IsWindowEnabled,
-        WindowsAndMessaging::{GetWindow, IsWindowVisible, GW_OWNER},
-    },
+    UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::IsWindowVisible},
 };
 
 #[derive(Clone, Default)]
 pub(super) struct Scope {
     flags: Rc<RefCell<Vec<Weak<Cell<bool>>>>>,
     popup: Rc<Cell<Option<usize>>>,
-    export: Rc<Cell<Option<(HWND, usize)>>>,
-    watermark: Rc<RefCell<super::export_job::WatermarkKeys>>,
+    // Modeless export drafts route keys but never acquire a global modal flag.
+    exports: Rc<RefCell<Vec<Rc<ExportRoute>>>>,
+}
+
+struct ExportRoute {
+    dialog: HWND,
+    keys: super::export_job::WatermarkKeys,
 }
 
 pub(super) struct ExportGuard {
     scope: Scope,
-    _active: Rc<Cell<bool>>,
+    route: Rc<ExportRoute>,
 }
 
 impl Drop for ExportGuard {
     fn drop(&mut self) {
-        self.scope.export.set(None);
-        self.scope.watermark.take();
+        self.scope
+            .exports
+            .borrow_mut()
+            .retain(|r| !Rc::ptr_eq(r, &self.route));
     }
 }
 
@@ -44,7 +48,7 @@ impl Drop for PopupGuard {
 
 impl Scope {
     pub fn export_open(&self) -> bool {
-        self.export.get().is_some()
+        !self.exports.borrow().is_empty()
     }
 
     #[cfg(test)]
@@ -57,16 +61,11 @@ impl Scope {
         dialog: HWND,
         keys: super::export_job::WatermarkKeys,
     ) -> ExportGuard {
-        // The selector's guards unwind as soon as this window opens. Only the
-        // export's own gate can be exempted, never a subsequent file dialog.
-        let active = Rc::new(Cell::new(true));
-        self.register(&active);
-        self.watermark.replace(keys);
-        self.export
-            .set(Some((dialog, Rc::as_ptr(&active) as usize)));
+        let route = Rc::new(ExportRoute { dialog, keys });
+        self.exports.borrow_mut().push(route.clone());
         ExportGuard {
             scope: self.clone(),
-            _active: active,
+            route,
         }
     }
 
@@ -75,31 +74,28 @@ impl Scope {
         msg: &windows::Win32::UI::WindowsAndMessaging::MSG,
     ) -> bool {
         use windows::Win32::UI::WindowsAndMessaging::*;
-        self.export.get().is_some_and(|(h, _)| {
-            (WM_KEYFIRST..=WM_KEYLAST).contains(&msg.message)
-                && ({
-                    let keys = self.watermark.borrow().clone();
-                    keys.translate(msg)
-                } || ((msg.hwnd == h || IsChild(h, msg.hwnd).as_bool())
-                    && IsDialogMessageW(h, msg).as_bool()))
+        if !(WM_KEYFIRST..=WM_KEYLAST).contains(&msg.message) || !self.export_open() {
+            return false;
+        }
+        // IsDialogMessage can synchronously close a window. Release the list borrow first.
+        let routes = self.exports.borrow().clone();
+        routes.iter().any(|route| {
+            let h = route.dialog;
+            route.keys.translate(msg)
+                || ((msg.hwnd == h || IsChild(h, msg.hwnd).as_bool())
+                    && IsDialogMessageW(h, msg).as_bool())
         })
     }
 
-    pub unsafe fn export_hotkey(&self, hwnd: HWND, command: usize) -> Option<PopupGuard> {
-        let (dialog, flag) = self.export.get()?;
-        if !matches!(
+    pub unsafe fn export_allows_capture(&self, command: usize) -> bool {
+        matches!(
             command,
             super::capture_input::DEFAULT | super::capture_input::FROZEN
-        ) || !IsWindowVisible(dialog).as_bool()
-            || !IsWindowEnabled(dialog).as_bool()
-            || !(IsWindowEnabled(hwnd).as_bool() || GetWindow(dialog, GW_OWNER).ok() == Some(hwnd))
-        {
-            return None;
-        }
-        Some(PopupGuard {
-            popup: self.popup.clone(),
-            previous: self.popup.replace(Some(flag)),
-        })
+        ) && self
+            .exports
+            .borrow()
+            .iter()
+            .all(|r| IsWindowVisible(r.dialog).as_bool() && IsWindowEnabled(r.dialog).as_bool())
     }
 
     pub fn register(&self, flag: &Rc<Cell<bool>>) {

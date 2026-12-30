@@ -28,6 +28,7 @@ impl Recorder {
             unsafe {
                 overlay::navigation::release(active.panel.window.0, &active.input);
             }
+            active.input.recording.trim.end(true);
             active.input.recording.nav.clear();
             pause
         })

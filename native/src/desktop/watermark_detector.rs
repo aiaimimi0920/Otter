@@ -17,7 +17,7 @@ use windows::{
     core::{w, PCWSTR, PWSTR},
     Win32::{
         Foundation::*,
-        System::{DataExchange::*, Memory::*},
+        System::DataExchange::*,
         UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
     },
 };
@@ -264,7 +264,7 @@ unsafe fn read_clipboard_input(
     read_admitted(
         sequence,
         || GetClipboardSequenceNumber(),
-        || copy_hglobal(format, limit),
+        || crate::desktop::paste_input::copy_hglobal(format, limit),
     )
 }
 
@@ -283,28 +283,6 @@ fn read_admitted<T>(
     // Save that sequence before closing; a later writer must never count.
     *sequence = current();
     Ok(bytes)
-}
-
-unsafe fn copy_hglobal(format: u32, max_bytes: usize) -> Option<Pixels> {
-    let h = GetClipboardData(format).ok()?;
-    let g = HGLOBAL(h.0);
-    let size = GlobalSize(g);
-    if size == 0 || size > max_bytes {
-        return None;
-    }
-    let mut lease = crate::pixels::reserve(size)?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(size).ok()?;
-    if !lease.grow_to(out.capacity()) {
-        return None;
-    }
-    let ptr = GlobalLock(g);
-    if ptr.is_null() {
-        return None;
-    }
-    out.extend_from_slice(std::slice::from_raw_parts(ptr.cast::<u8>(), size));
-    let _ = GlobalUnlock(g);
-    Some(Pixels::from_reserved(out, lease))
 }
 
 pub(in crate::desktop) unsafe fn copy_text(owner: HWND, value: &str) {

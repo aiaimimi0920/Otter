@@ -228,9 +228,7 @@ impl Application {
         if self.modals.blocked() || self.clearing_preferences_library() {
             return Ok(());
         }
-        let result = self
-            .poll_recycle(visible)
-            .and_then(|()| self.poll_reference());
+        let result = self.poll_recycle().and_then(|()| self.poll_reference());
         self.sync_frozen_menu();
         self.reference_result(result, visible)?;
         let request = self.frozen_library.borrow_mut().reference.take();

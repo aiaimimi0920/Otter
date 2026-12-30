@@ -332,3 +332,67 @@ fn export_vault_shortcut_defaults_unbound_binds_and_detects_conflicts() {
         Some("pin.export-vault")
     );
 }
+
+#[test]
+fn extended_global_keys_and_direct_capture_slots() {
+    use super::*;
+    for key in std::iter::once(0x2c).chain(0x7c..=0x87) {
+        let name = if key == 0x2c {
+            "PrintScreen".to_owned()
+        } else {
+            format!("F{}", key - 0x6f)
+        };
+        for modifiers in 0..=7 {
+            let chord = Chord { key, modifiers };
+            assert!(chord.is_valid(true), "{chord:?}");
+            assert!(!chord.is_valid(false));
+            assert!(!Chord {
+                key,
+                modifiers: modifiers | 8
+            }
+            .is_valid(true));
+            assert!(!Chord {
+                key: 0x7b,
+                modifiers
+            }
+            .is_valid(true));
+            if modifiers == 0 || modifiers == ALT {
+                assert_eq!(
+                    chord.label(),
+                    format!("{}{name}", if modifiers == 0 { "" } else { "Alt+" })
+                );
+            }
+        }
+    }
+    assert_eq!(
+        &GLOBAL[..15],
+        &[
+            ("capture.region", b'1'),
+            ("capture.live", b'2'),
+            ("capture.scroll", b'3'),
+            ("capture.delay", 0),
+            ("pin.restore-input", b'4'),
+            ("shortcuts.toggle", 0),
+            ("capture.record", 0),
+            ("canvas.whiteboard", 0),
+            ("capture.ocr", 0),
+            ("capture.quick-save", 0),
+            ("capture.freeze", b'1'),
+            ("group.switch-next", 0xc0),
+            ("group.show-all", 0),
+            ("capture.quick-access", 0),
+            ("capture.tutorial", 0),
+        ]
+    );
+    assert_eq!(
+        &GLOBAL[15..],
+        &[
+            ("capture.screen", 0),
+            ("capture.window", 0),
+            ("capture.last", 0)
+        ]
+    );
+    for (id, _) in &GLOBAL[15..] {
+        assert_eq!(Policy::default().chord(id), None);
+    }
+}

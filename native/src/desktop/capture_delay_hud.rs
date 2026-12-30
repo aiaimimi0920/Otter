@@ -1,360 +1,276 @@
-//! Selector-owned seconds editing. No extra focus, capture or timer owner.
+//! Direct2D launcher. Keep the alpha shadow outside the 368 × 42 DIP interaction surface.
 use super::*;
 use crate::{
     desktop::{
-        capture_countdown::SECONDS,
-        modal_shell::{aa::rounded, bgr},
+        layered_popup_surface, quick_access_paint::color, silent_capture_toast::text_layout,
+        strip_theme,
     },
-    ui_text::text as tr,
+    software_dib::Bitmap,
+    ui_text::text,
 };
-use windows::Win32::UI::WindowsAndMessaging as wm;
-#[derive(Clone, Copy)]
-pub(super) struct Seconds {
-    n: u32,
-    selected: bool,
-}
-impl Default for Seconds {
-    fn default() -> Self {
-        Self {
-            n: SECONDS.get(),
-            selected: true,
-        }
-    }
-}
-impl Seconds {
-    fn edit(&mut self, key: usize) -> bool {
-        match key {
-            0x30..=0x39 | 0x60..=0x69 => {
-                let d = (key & 15) as u32;
-                if self.selected && d == 0 {
-                    return true;
-                }
-                if self.selected {
-                    self.n = d
-                } else if self.n < 10 {
-                    self.n = (self.n * 10 + d).max(1)
-                }
-                self.selected = false;
-            }
-            8 => {
-                self.selected = self.n < 10;
-                self.n = (self.n / 10).max(1);
-            }
-            0x26 | 0x28 => {
-                self.n = if key == 0x26 {
-                    (self.n + 1).min(99)
-                } else {
-                    self.n.saturating_sub(1).max(1)
-                };
-                self.selected = true;
-            }
-            _ => return false,
-        }
-        true
-    }
-}
-unsafe fn layout(s: &Selection) -> Option<[RECT; 4]> {
-    if s.purpose != Purpose::Delayed || !s.adjusting.get() {
-        return None;
-    }
-    let r = s.model.get().rect?;
-    let p = POINT {
-        x: r.left + s.origin.x,
-        y: r.top + s.origin.y,
-    };
-    let mut m = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as _,
-        ..Default::default()
-    };
-    GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut m)
-        .ok()
-        .ok()?;
-    let a = m.rcWork;
-    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(s.outline.get()).max(96);
-    let scale = |v| crate::capture_loupe_layout::scale(v, dpi);
-    let (w, h) = (scale(354), scale(34));
-    let x = p.x.clamp(a.left, (a.right - w).max(a.left)) - s.origin.x;
-    let y = if p.y - h - scale(6) >= a.top {
-        p.y - h - scale(6)
-    } else {
-        p.y + scale(6)
-    };
-    let y = y.clamp(a.top, (a.bottom - h).max(a.top)) - s.origin.y;
-    Some(zones(x, y, dpi))
-}
+use neuro_mini_ui::theme::{Face, Graphite, Interaction};
+use windows::Win32::Graphics::{
+    Direct2D::{Common::*, *},
+    DirectWrite::*,
+};
 
-fn zones(x: i32, y: i32, dpi: u32) -> [RECT; 4] {
-    let scale = |v| crate::capture_loupe_layout::scale(v, dpi);
-    let h = scale(34);
-    [(0, 354), (170, 216), (242, 319), (319, 354)].map(|(l, r)| RECT {
-        left: x + scale(l),
-        right: x + scale(r),
-        top: y,
-        bottom: y + h,
-    })
+pub(super) struct Surface {
+    target: ID2D1DCRenderTarget,
+    dw: IDWriteFactory,
+    bitmap: Bitmap,
+    size: SIZE,
+    pos: POINT,
+    scale: f32,
 }
-pub(super) unsafe fn handle(s: &Selection, msg: u32, wp: WPARAM, p: POINT) -> bool {
-    if !s.adjusting.get() || s.model.get().is_dragging() {
-        return false;
+impl Surface {
+    pub(super) unsafe fn new(dpi: u32, pos: POINT) -> Result<Self> {
+        let s = |v| crate::capture_loupe_layout::scale(v + 2 * PAD, dpi);
+        let size = SIZE {
+            cx: s(368),
+            cy: s(42),
+        };
+        let (bitmap, _, dw, target) = layered_popup_surface::make_rt(size)?;
+        target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        Ok(Self {
+            target,
+            dw,
+            bitmap,
+            size,
+            pos,
+            scale: dpi as f32 / 96.,
+        })
     }
-    let mut v = s.delay.get();
-    match msg {
-        WM_KEYDOWN if wp.0 == 13 => {}
-        wm::WM_KEYDOWN | wm::WM_MOUSEWHEEL => {
-            let key = if msg == WM_MOUSEWHEEL {
-                if (wp.0 >> 16) as i16 > 0 {
-                    38
+    pub(super) unsafe fn present(&self, hwnd: HWND, e: &Editor) -> Result<()> {
+        self.paint(e, strip_theme::current())?;
+        GdiFlush().ok()?;
+        layered_popup_surface::submit(hwnd, self.pos, self.size, &self.bitmap)
+    }
+    unsafe fn paint(&self, e: &Editor, theme: Graphite) -> Result<()> {
+        let rt = &self.target;
+        let s = self.scale;
+        let c = theme.colors();
+        let pt = |x: f32, y: f32| D2D_POINT_2F {
+            x: (x + PAD as f32) * s,
+            y: (y + PAD as f32) * s,
+        };
+        let brush = rt.CreateSolidColorBrush(&color(c.panel, 1.), None)?;
+        let tint = |rgb| brush.SetColor(&color(rgb, 1.));
+        let round = |x: f32, y: f32, w: f32, h: f32, r: f32| D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: pt(x, y).x,
+                top: pt(x, y).y,
+                right: pt(x + w, y + h).x,
+                bottom: pt(x + w, y + h).y,
+            },
+            radiusX: r * s,
+            radiusY: r * s,
+        };
+        let fill = |r: D2D1_ROUNDED_RECT, rgb| {
+            tint(rgb);
+            rt.FillRoundedRectangle(&r, &brush);
+        };
+        let line = |x, y, u, v| rt.DrawLine(pt(x, y), pt(u, v), &brush, 1.35 * s, None);
+        let dashed = |x: f32| {
+            for i in [-5., -1., 3.] {
+                for k in [-5., 5.] {
+                    line(x + i, 21. + k, x + i + 2., 21. + k);
+                    line(x + k, 21. + i, x + k, 23. + i);
+                }
+            }
+        };
+        let freeze = e.mode == Mode::DelayThenFreeze;
+        let label = |key, width| {
+            text_layout(
+                &self.dw,
+                text(key),
+                12. * s,
+                600,
+                (width * s, 42. * s),
+                true,
+            )
+            .map(|v| v.0)
+        };
+        let labels = [
+            label("delay-freeze", 56.)?,
+            label("delay-region", 56.)?,
+            label(
+                if freeze {
+                    "delay-start"
                 } else {
-                    40
+                    "delay-select"
+                },
+                40.,
+            )?,
+        ];
+        let (digits, _) = text_layout(
+            &self.dw,
+            &format!("{}s", e.seconds.text()),
+            14. * s,
+            700,
+            (36. * s, 42. * s),
+            true,
+        )?;
+        digits.SetFontFamilyName(
+            w!("Consolas"),
+            DWRITE_TEXT_RANGE {
+                startPosition: 0,
+                length: (e.seconds.text().len() + 1) as u32,
+            },
+        )?;
+        let style = |face, h| {
+            theme.style(
+                face,
+                if e.pressed == Some(h) {
+                    Interaction::Pressed
+                } else if e.hover == Some(h) {
+                    Interaction::Hover
+                } else {
+                    Interaction::Idle
+                },
+                false,
+            )
+        };
+        rt.BeginDraw();
+        rt.Clear(Some(&D2D1_COLOR_F::default()));
+        for n in (1..=6).rev() {
+            let v = n as f32;
+            brush.SetColor(&color(0, 0.036));
+            rt.FillRoundedRectangle(
+                &round(-v, 2. - v, 368. + v * 2., 42. + v * 2., 10. + v),
+                &brush,
+            );
+        }
+        let border = round(0.5 / s, 0.5 / s, 368. - 1. / s, 42. - 1. / s, 10.);
+        fill(border, c.panel);
+        tint(c.edge);
+        rt.DrawRoundedRectangle(&border, &brush, 1., None);
+        let rail = theme.style(Face::SegmentRail, Interaction::Idle, false);
+        fill(round(6., 6., 160., 30., 7.), rail.fill);
+        for (idx, h, selected) in [(0, Hit::Freeze, freeze), (1, Hit::Region, !freeze)] {
+            let x = 6. + idx as f32 * 80.;
+            let face = style(Face::Segment { selected }, h);
+            if selected || e.hover == Some(h) {
+                fill(round(x + 2., 8., 76., 26., 5.), face.fill);
+            }
+            tint(if selected && theme == Graphite::Dark {
+                0xf4f6f7
+            } else {
+                c.text
+            });
+            rt.DrawTextLayout(
+                pt(x + 19., 0.),
+                &labels[idx],
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+            tint(if selected { c.accent } else { face.ink });
+            let center = x + 12.;
+            if idx == 0 {
+                for n in 0..6 {
+                    let (dy, dx) = (n as f32 * std::f32::consts::PI / 3.).sin_cos();
+                    line(center, 21., center + 6.4 * dx, 21. + 6.4 * dy);
+                    for sign in [-1., 1.] {
+                        line(
+                            center + 3.5 * dx,
+                            21. + 3.5 * dy,
+                            center + 5. * dx + sign * 1.7 * dy,
+                            21. + 5. * dy - sign * 1.7 * dx,
+                        );
+                    }
                 }
             } else {
-                wp.0
-            };
-            if !v.edit(key) {
-                return false;
-            }
-            s.delay.set(v);
-            s.redraw();
-            return true;
-        }
-        WM_LBUTTONDOWN => {
-            let Some([bar, field, ok, cancel]) = layout(s) else {
-                return false;
-            };
-            let hit = |r: RECT| p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
-            if !hit(bar) {
-                return false;
-            }
-            if hit(cancel) {
-                s.done.set(true);
-                return true;
-            }
-            if hit(field) {
-                v.selected = true;
-                s.delay.set(v);
-                s.redraw()
-            }
-            if !hit(ok) {
-                return true;
+                dashed(center);
             }
         }
-        _ => return false,
-    }
-    if s.model
-        .get()
-        .rect
-        .is_some_and(|r| r.right > r.left && r.bottom > r.top)
-    {
-        SECONDS.set(v.n);
-        s.accepted.set(true);
-        s.done.set(true);
-    }
-    true
-}
-fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
-    RECT {
-        left,
-        top,
-        right,
-        bottom,
-    }
-}
-unsafe fn draw_label(dc: HDC, mut rc: RECT, text: &str, rgb: u32, align: DRAW_TEXT_FORMAT) {
-    SetTextColor(dc, bgr(rgb));
-    DrawTextW(
-        dc,
-        &mut text.encode_utf16().collect::<Vec<_>>(),
-        &mut rc,
-        align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-    );
-}
-unsafe fn text_width(dc: HDC, text: &str) -> i32 {
-    let mut rc = RECT::default();
-    DrawTextW(
-        dc,
-        &mut text.encode_utf16().collect::<Vec<_>>(),
-        &mut rc,
-        DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
-    );
-    rc.right - rc.left
-}
-pub(super) unsafe fn paint(s: &Selection, dc: HDC) {
-    let Some(bounds) = layout(s) else {
-        return;
-    };
-    let Some(r) = s.model.get().rect else { return };
-    let v = s.delay.get();
-    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(s.outline.get()).max(96);
-    let dims = format!("{} × {}", r.right - r.left, r.bottom - r.top);
-    paint_bar(dc, bounds, dpi, &dims, v);
-}
-
-unsafe fn paint_bar(
-    dc: HDC,
-    [bar, field, ok, cancel]: [RECT; 4],
-    dpi: u32,
-    dims: &str,
-    v: Seconds,
-) {
-    use neuro_mini_ui::theme::{Face, Interaction};
-    let theme = crate::desktop::strip_theme::current();
-    let c = theme.colors();
-    let scale = |n| crate::capture_loupe_layout::scale(n, dpi);
-    let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-    SetDCBrushColor(dc, bgr(c.panel));
-    FillRect(dc, &bar, brush);
-    SetDCBrushColor(dc, bgr(c.accent));
-    FrameRect(dc, &bar, brush);
-    let font = CreateFontW(
-        -scale(12).max(10),
-        0,
-        0,
-        0,
-        FW_SEMIBOLD.0 as i32,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
-        (VARIABLE_PITCH.0 | FF_SWISS.0) as u32,
-        w!("Microsoft YaHei UI"),
-    );
-    let font_obj = if font.is_invalid() {
-        GetStockObject(DEFAULT_GUI_FONT)
-    } else {
-        HGDIOBJ(font.0)
-    };
-    let old_font = SelectObject(dc, font_obj);
-    SetBkMode(dc, TRANSPARENT);
-    let (sep, prompt) = (" │ ", tr("delay-input"));
-    let (w0, w1, w2) = (
-        text_width(dc, dims),
-        text_width(dc, sep),
-        text_width(dc, prompt),
-    );
-    let mut x = bar.left + ((field.left - bar.left - (w0 + w1 + w2)) / 2).max(scale(6));
-    for (part, width, rgb) in [
-        (dims, w0, c.accent),
-        (sep, w1, c.edge),
-        (prompt, w2, c.text),
-    ] {
-        let rc = rect(
-            x,
-            bar.top,
-            (x + width).min(field.left - scale(3)),
-            bar.bottom,
+        tint(c.edge);
+        line(173., 11., 173., 31.);
+        fill(round(180., 7., 84., 28., 7.), rail.fill);
+        for (h, x) in [(Hit::Minus, 192.), (Hit::Plus, 252.)] {
+            if e.hover == Some(h) {
+                fill(round(x - 10., 10., 20., 22., 4.), c.control);
+            }
+            tint(c.text);
+            line(x - 4.5, 21., x + 4.5, 21.);
+            if h == Hit::Plus {
+                line(x, 16.5, x, 25.5);
+            }
+        }
+        if e.seconds.editing || e.hover == Some(Hit::Value) {
+            fill(round(205., 10., 34., 22., 4.), c.control);
+        }
+        if e.seconds.editing {
+            let range = e.seconds.selection();
+            let x = e.seconds.x(range.start);
+            if range.is_empty() {
+                tint(c.text);
+                line(x, 13., x, 29.);
+            } else {
+                brush.SetColor(&color(c.accent, 0.28));
+                rt.FillRoundedRectangle(
+                    &round(x, 12., e.seconds.x(range.end) - x, 18., 2.),
+                    &brush,
+                );
+            }
+        }
+        tint(c.text);
+        rt.DrawTextLayout(pt(204., 0.), &digits, &brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        let primary = style(Face::Primary, Hit::Start);
+        fill(round(272., 6., 62., 30., 7.), primary.fill);
+        tint(primary.ink);
+        rt.DrawTextLayout(
+            pt(290., 0.),
+            &labels[2],
+            &brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
         );
-        if rc.right > rc.left {
-            draw_label(dc, rc, part, rgb, DT_LEFT);
+        if freeze {
+            for i in 0..10 {
+                let v = i as f32;
+                line(282. + v, 15.5 + v * 0.58, 282. + v, 26.5 - v * 0.58);
+            }
+        } else {
+            dashed(286.);
         }
-        x += width;
-    }
-    let (vpad, hpad, rad) = (scale(5), scale(3), scale(4));
-    let inner = rect(
-        field.left,
-        field.top + vpad,
-        field.right,
-        field.bottom - vpad,
-    );
-    let face = if v.selected {
-        Face::Segment { selected: true }
-    } else {
-        Face::Field { invalid: false }
-    };
-    let field_style = theme.style(face, Interaction::Idle, false);
-    rounded(dc, inner, rad, field_style.fill, c.accent);
-    draw_label(dc, inner, &v.n.to_string(), field_style.ink, DT_CENTER);
-    draw_label(
-        dc,
-        rect(field.right, bar.top, ok.left, bar.bottom),
-        tr("delay-unit"),
-        c.text,
-        DT_CENTER,
-    );
-    let ok_rc = rect(
-        ok.left + hpad,
-        ok.top + vpad,
-        ok.right - hpad,
-        ok.bottom - vpad,
-    );
-    let primary = theme.style(Face::Primary, Interaction::Idle, false);
-    rounded(dc, ok_rc, rad, primary.fill, primary.edge);
-    draw_label(
-        dc,
-        ok_rc,
-        &format!("{} ↵", tr("delay-accept")),
-        primary.ink,
-        DT_CENTER,
-    );
-    let cancel_rc = rect(
-        cancel.left + vpad,
-        cancel.top + vpad,
-        cancel.right - vpad,
-        cancel.bottom - vpad,
-    );
-    rounded(dc, cancel_rc, rad, c.control, c.edge);
-    draw_label(dc, cancel_rc, "✕", c.text, DT_CENTER);
-    let _ = SelectObject(dc, old_font);
-    if !font.is_invalid() {
-        let _ = DeleteObject(HGDIOBJ(font.0));
+        let close = style(Face::Close, Hit::Close);
+        if e.hover == Some(Hit::Close) {
+            fill(round(338., 9., 24., 24., 6.), close.fill);
+        }
+        tint(close.ink);
+        line(345.5, 16.5, 354.5, 25.5);
+        line(345.5, 25.5, 354.5, 16.5);
+        rt.EndDraw(None, None).map_err(Error::from)
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn delay_edits_replace_append_bound_and_cancel() {
-        let mut d = Seconds::default();
-        for (k, v) in [
-            (49, 1),
-            (48, 10),
-            (8, 1),
-            (57, 19),
-            (38, 20),
-            (57, 9),
-            (57, 99),
-            (38, 99),
-            (40, 98),
-        ] {
-            assert!(d.edit(k));
-            assert_eq!(d.n, v);
-        }
-        assert!(!d.edit(27));
-        assert_eq!(SECONDS.get(), 3);
-        unsafe {
-            check_bar(d);
-        }
-    }
-
-    unsafe fn check_bar(v: Seconds) {
-        use crate::desktop::strip_theme::{current, publish, samples};
-        use neuro_mini_ui::theme::Preference;
-        use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
-        for (mode, dpi, name) in [
-            (Preference::Light, 144, "delay-light"),
-            (Preference::Dark, 144, "delay-dark"),
-            (Preference::Dark, 96, "delay-96"),
-        ] {
-            publish(mode);
-            let bounds = zones(0, 0, dpi);
-            let size = D2D_SIZE_U {
-                width: bounds[0].right as u32,
-                height: bounds[0].bottom as u32,
-            };
-            let bitmap = crate::software_dib::Bitmap::new(size).unwrap();
-            paint_bar(bitmap.dc(), bounds, dpi, "1920 × 1080", v);
-            GdiFlush().ok().unwrap();
-            let pixels = bitmap.pixels();
-            let check = |x: i32, y: i32, rgb: u32| {
-                let [b, g, r, _] = pixels[(y * size.width as i32 + x) as usize];
-                assert_eq!(u32::from_be_bytes([0, r, g, b]), rgb, "{name} at {x},{y}");
-            };
-            let colors = current().colors();
-            check(3, 3, colors.panel);
-            check(0, 0, colors.accent);
-            samples::save_pixels(name, size, &pixels);
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[test]
+fn capture_delay_launch_graphite_pixels() {
+    unsafe {
+        for dpi in [96, 144] {
+            let surface = Surface::new(dpi, POINT::default()).unwrap();
+            for theme in [Graphite::Dark, Graphite::Light] {
+                for mode in [Mode::DelayThenFreeze, Mode::RegionFirst] {
+                    surface
+                        .paint(&Editor::new(Prefs { mode, seconds: 99 }), theme)
+                        .unwrap();
+                    GdiFlush().ok().unwrap();
+                    let at = |x, y| {
+                        let s = |v| crate::capture_loupe_layout::scale(v + PAD, dpi) as usize;
+                        let p = surface.bitmap.pixels()[s(y) * surface.size.cx as usize + s(x)];
+                        u32::from_le_bytes(p) & 0xffffff
+                    };
+                    let primary = theme.style(Face::Primary, Interaction::Idle, false).fill;
+                    assert_eq!(at(278, 14), primary);
+                    assert_eq!(at(170, 20), theme.colors().panel);
+                    assert_ne!(at(190, 12), primary);
+                    assert_eq!(surface.bitmap.pixels()[0][3], 0);
+                    let idle = at(214, 13);
+                    let mut editor = Editor::new(Prefs { mode, seconds: 99 });
+                    editor.click(Hit::Value);
+                    surface.paint(&editor, theme).unwrap();
+                    GdiFlush().ok().unwrap();
+                    assert_ne!(at(214, 13), idle, "selected number must be visible");
+                }
+            }
         }
     }
 }

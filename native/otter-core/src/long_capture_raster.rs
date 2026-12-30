@@ -24,11 +24,22 @@ impl<'a> Raster<'a> {
         mode: PanoramicCropMode,
         cancel: &AtomicBool,
     ) -> Result<Self, Error> {
+        Self::trimmed(frames, sticky, mode, Default::default(), cancel)
+    }
+    pub(in crate::long_capture) fn trimmed(
+        frames: &'a [SpatialFrame],
+        sticky: &'a StickyMask,
+        mode: PanoramicCropMode,
+        trim: crate::long_capture::ManualTrim,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
         let (x, y, w, h) = spatial::bounds(frames, cancel)?;
         let (cx, cy, width, height) = match mode {
             PanoramicCropMode::MaxCompleteRect => coverage::largest(frames, x, y, cancel)?,
             _ => (0, 0, w, h),
         };
+        let (left, top, width, height) =
+            trim.apply((x + i64::from(cx), y + i64::from(cy), width, height));
         if u64::from(width) * u64::from(height) > MAX_PANORAMIC_PIXELS {
             return Err(Error::OutputLimit);
         }
@@ -51,8 +62,8 @@ impl<'a> Raster<'a> {
             chrome: PanChrome::new(frames, sticky),
             cuts,
             edges: (x, y, x + i64::from(w), y + i64::from(h)),
-            left: x + i64::from(cx),
-            top: y + i64::from(cy),
+            left,
+            top,
             width,
             height,
             fill,

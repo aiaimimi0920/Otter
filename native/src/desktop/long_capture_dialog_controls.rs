@@ -229,15 +229,9 @@ pub(super) unsafe fn controls(hwnd: HWND, input: &Input, busy: bool) {
     let running = input.automatic.borrow().running() || input.recording.running();
     let finishing = input.finish.pending();
     if input.recording.has_panoramic() {
-        use overlay::sidecar_ui::{ID_SC_1D, ID_SC_CROP};
-        let two_d = input.recording.panoramic_prefs().last_mode
-            == otter_core::wave3_prefs::LongCaptureMode::Panoramic2D;
-        for id in ID_SC_1D..=ID_SC_CROP {
+        for id in 120..=125 {
             if let Ok(ctl) = GetDlgItem(Some(hwnd), id) {
-                let _ = EnableWindow(
-                    ctl,
-                    !finishing && !input.recording.finalized() && (id != ID_SC_CROP || two_d),
-                );
+                let _ = EnableWindow(ctl, !finishing && !input.recording.finalized());
             }
         }
     }

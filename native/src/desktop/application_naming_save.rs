@@ -208,6 +208,7 @@ impl Application {
                 rt.auto_zoom = self.auto_zoom_prefs.get();
                 rt.step_capture = crate::desktop::sop_capture_session::prefs();
                 rt.long_capture = self.long_capture_prefs.get();
+                rt.delay_capture = self.delay_capture_prefs.get();
             }
             // One attempt per request: a source or filesystem failure must not spin.
             if !self.ruler_update_requested.replace(false) && !wave3 {

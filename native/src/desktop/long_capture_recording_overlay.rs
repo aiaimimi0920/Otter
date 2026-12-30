@@ -1,4 +1,4 @@
-//! Only the controls and the live panoramic viewport accept input. The rest of the preview passes clicks through.
+//! One shared preview. Only the header and current interaction target own mouse input.
 use super::*;
 use windows::{core::w, Win32::Graphics::Gdi::*};
 #[path = "long_capture_sidecar_icons.rs"]
@@ -7,9 +7,14 @@ mod icons;
 mod keyboard;
 #[path = "long_capture_navigation.rs"]
 pub(super) mod navigation;
+#[path = "long_capture_sidecar_region.rs"]
+mod sidecar_region;
 pub(super) use keyboard::{dispatch as dispatch_key, MESSAGE as KEY_MESSAGE};
 #[path = "long_capture_sidecar_ui.rs"]
 pub(super) mod sidecar_ui;
+#[path = "long_capture_trim_input.rs"]
+pub(super) mod trim;
+pub(super) type LayoutKey = (i32, i32, u32, Option<RECT>, bool, i32);
 #[path = "long_capture_sidecar_zoom.rs"]
 pub(super) mod zoom;
 const BACKING: windows::core::PCWSTR = w!("Otter.LongCapture.Preview");
@@ -107,7 +112,7 @@ pub(super) unsafe fn open(owner: HWND, input: &Input) -> Result<Panel> {
     long_capture_source::scroll::mark_overlay(backing.0)?;
     SetPropW(hwnd, BACKING, Some(HANDLE(backing.0 .0)))?;
     let _tip = sidecar_ui::create_toolbar_buttons(hwnd, input)?;
-    let _keys = keyboard::Hook::install(hwnd)?;
+    let _keys = keyboard::Hook::install(hwnd, input.recording.has_panoramic())?;
     present(hwnd, input)?;
     recording::start(hwnd, input);
     if let Some(reason) = input.error.take() {
@@ -236,95 +241,50 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
         .zoom
         .layout(base, monitor.rcWork, dpi, dimensions, panoramic);
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-    let edge = px(if panoramic { 24 } else { 20 }, dpi);
-    let header = px(48, dpi) + if panoramic { px(28, dpi) } else { 0 };
-    let bottom = (height - px(28, dpi) - edge).max(header + edge);
+    let edge = px(if panoramic { 8 } else { 20 }, dpi);
+    let header = px(if panoramic { 96 } else { 48 }, dpi);
+    let bottom = (height - px(if panoramic { 26 } else { 28 }, dpi) - edge).max(header + edge);
     let preview_rect = RECT {
         left: edge,
         top: header + edge,
-        right: width - edge,
+        right: (width - edge).max(edge),
         bottom,
     };
-    let viewport = sidecar_ui::geometry(preview_rect, input)
-        .map(|(_, active, _)| sidecar_ui::hit_rect(preview_rect, active, dpi));
-    let key = (width, height, dpi, viewport);
+    let trim = &input.recording.trim;
+    trim.stage.set(preview_rect);
+    let trimming = panoramic && trim.active.get();
+    let viewport = if trimming {
+        let mut r = crate::desktop::modal_shell::aa::inset(preview_rect, -px(6, dpi));
+        r.right = r.right.min(width);
+        r.bottom = r.bottom.min(height);
+        Some(r)
+    } else {
+        sidecar_ui::geometry(preview_rect, input)
+            .map(|(_, active, _)| sidecar_ui::hit_rect(preview_rect, active, dpi))
+    };
+    let strip = input.recording.nav.zoom.strip();
+    let key = (width, height, dpi, viewport, trimming, strip.left);
     let previous = input.recording.overlay_layout.get();
-    let resized = previous.is_none_or(|(w, h, d, _)| (w, h, d) != (width, height, dpi));
+    let resized = previous.is_none_or(|(w, h, d, ..)| (w, h, d) != (width, height, dpi));
+    let relayout =
+        resized || previous.is_none_or(|(_, _, _, _, t, x)| (t, x) != (trimming, strip.left));
     if previous != Some(key) {
-        let button = |x, y, w, h| RECT {
-            left: x,
-            top: y,
-            right: x + w,
-            bottom: y + h,
-        };
-        let (x, y) = ((width - edge) / 2, (header + bottom) / 2);
-        let buttons = if panoramic {
-            [
-                (108, button(x, header, edge, edge)),
-                (109, button(0, y, edge, edge)),
-                (110, button(width - edge, y, edge, edge)),
-                (111, button(x, bottom, edge, edge)),
-            ]
-        } else {
-            [
-                (108, button(edge, header, width - 2 * edge, edge)),
-                (109, button(0, header + edge, edge, bottom - header - edge)),
-                (
-                    110,
-                    button(width - edge, header + edge, edge, bottom - header - edge),
-                ),
-                (111, button(edge, bottom, width - 2 * edge, edge)),
-            ]
-        };
-        let r = viewport.unwrap_or_default();
-        let combined = OwnedRegion(CreateRectRgn(r.left, r.top, r.right, r.bottom));
-        if combined.0.is_invalid() {
-            return Err(Error::from_win32());
-        }
-        if panoramic {
-            let move_toolbar = previous.is_none_or(|(w, _, d, _)| (w, d) != (width, dpi));
-            sidecar_ui::add_toolbar_region(
-                hwnd,
-                combined.0,
-                input.recording.nav.zoom.strip(),
-                dpi,
-                move_toolbar,
-            )?;
-            input.recording.nav.zoom.add_region(combined.0)?;
-        }
-        for (id, r) in buttons {
-            let part = OwnedRegion(CreateRectRgn(r.left, r.top, r.right, r.bottom));
-            if part.0.is_invalid()
-                || CombineRgn(Some(combined.0), Some(combined.0), Some(part.0), RGN_OR) == RGN_ERROR
-            {
-                return Err(Error::from_win32());
-            }
-            if !resized {
-                continue;
-            }
-            let control = GetDlgItem(Some(hwnd), id)?;
-            SetWindowPos(
-                control,
-                None,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW,
-            )?;
-        }
-        if SetWindowRgn(hwnd, Some(combined.0), false) == 0 {
-            return Err(Error::from_win32());
-        }
-        std::mem::forget(combined); // The window owns the region on success; RAII still releases error paths.
-        input.recording.overlay_layout.set(Some(key));
-        input.recording.nav.viewport.set(viewport);
+        sidecar_region::install(hwnd, input, key, resized, relayout)?;
     }
-    let bitmap =
-        crate::software_dib::Bitmap::new(windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
-            width: width as u32,
-            height: height as u32,
-        })?;
+    let reuse = if panoramic && !resized {
+        input.recording.nav.surface.take()
+    } else {
+        None
+    };
+    let bitmap = match reuse {
+        Some(bitmap) => bitmap,
+        None => crate::software_dib::Bitmap::new(
+            windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
+                width: width as u32,
+                height: height as u32,
+            },
+        )?,
+    };
     let dc = bitmap.dc();
     let theme = sidecar_ui::theme(hwnd);
     let palette = theme.colors();
@@ -422,7 +382,7 @@ unsafe fn present(hwnd: HWND, input: &Input) -> Result<()> {
     if panoramic {
         let _ = InvalidateRect(Some(hwnd), Some(&input.recording.nav.zoom.strip()), false);
     }
-    if resized {
+    if relayout {
         // The old window region clips the new arrow positions during a resize.
         // Repaint once after both the clip and the final size are installed.
         let _ = RedrawWindow(

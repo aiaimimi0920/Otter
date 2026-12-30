@@ -44,7 +44,7 @@ unsafe extern "system" fn observe(
 unsafe fn exercise(h: HWND) {
     let action = ACTION.get();
     let host = HOST.with_borrow(|host| host.clone().unwrap());
-    assert!(host.modals.blocked());
+    assert!(host.modals.export_open() && !host.modals.blocked());
     let mut selected = None;
     crate::desktop::global_capture::dispatch_primary_for_test(OWNER.get(), &host, |cmd| {
         selected = Some(cmd);

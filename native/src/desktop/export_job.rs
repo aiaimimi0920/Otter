@@ -106,9 +106,19 @@ impl Drop for ExportJob {
     }
 }
 
+fn source_app(state: &State) -> Option<String> {
+    match state.resolved_display.borrow().as_ref() {
+        Some(frame) => frame.naming.as_ref().map(|n| n.app.clone()),
+        None => state.canvas.borrow().source_naming().map(|n| n.app.clone()),
+    }
+}
+
 pub(super) unsafe fn start(hwnd: HWND, state: &State) {
+    #[cfg(test)]
+    let started = std::time::Instant::now();
+
     if state.export.borrow().is_some()
-        || state.modals.export_open()
+        || state.export_panel.borrow().is_some()
         || (state.resolved_display.borrow().is_none() && state.canvas.borrow().image.is_none())
     {
         return;
@@ -150,13 +160,15 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
             return;
         }
     };
-    let app = match state.resolved_display.borrow().as_ref() {
-        Some(frame) => frame.naming.as_ref().map(|n| n.app.clone()),
-        None => state.canvas.borrow().source_naming().map(|n| n.app.clone()),
-    };
+    let app = source_app(state);
     let zoom = super::pin_export_zoom::snapshot(state);
     match options_panel::window::open(hwnd, state, source, stem, &preference, app, zoom) {
         Ok(window) => {
+            #[cfg(test)]
+            if std::env::var_os("OTTER_NATIVE_SMOKE_TIMING").is_some() {
+                eprintln!("export opened {:?}", started.elapsed());
+            }
+
             state.export_panel.replace(Some(ExportPanel {
                 window,
                 stamp: Some(stamp),
@@ -171,11 +183,14 @@ pub(super) unsafe fn start(hwnd: HWND, state: &State) {
 }
 
 pub(super) unsafe fn settle_panel(hwnd: HWND, state: &State) {
-    if !state
-        .export_panel
-        .borrow()
-        .as_ref()
-        .is_some_and(|p| !p.window.bound())
+    // A quick save may still own the worker. Its completion timer will wake the
+    // outer pump again; never replace the job or join it on the UI thread.
+    if state.export.borrow().is_some()
+        || !state
+            .export_panel
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| !p.window.bound())
     {
         return;
     }
@@ -239,7 +254,7 @@ pub(super) unsafe fn capture_dialog(
     image: super::image::Image,
 ) -> windows::core::Result<()> {
     use windows::{core::Error, Win32::Foundation::E_FAIL};
-    if state.export.borrow().is_some() || state.modals.export_open() {
+    if state.export.borrow().is_some() || state.export_panel.borrow().is_some() {
         return Err(Error::new(
             E_FAIL,
             crate::ui_text::text("export-start-busy"),

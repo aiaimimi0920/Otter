@@ -127,6 +127,11 @@ pub(super) unsafe fn place_hwnd_dlu(
     h: i32,
     vis: bool,
 ) {
+    if !vis {
+        // Inactive accordion rows are positioned when they become visible.
+        crate::desktop::modal_shell::set_child_visible_quiet(ctl, false);
+        return;
+    }
     let mut rc = RECT {
         left: x,
         top: y,
@@ -134,14 +139,10 @@ pub(super) unsafe fn place_hwnd_dlu(
         bottom: y + h,
     };
     let cur_vis = (GetWindowLongPtrW(ctl, GWL_STYLE) & WS_VISIBLE.0 as isize) != 0;
-    let vis_flag = if vis != cur_vis {
-        if vis {
-            SWP_SHOWWINDOW
-        } else {
-            SWP_HIDEWINDOW
-        }
-    } else {
+    let vis_flag = if cur_vis {
         SET_WINDOW_POS_FLAGS(0)
+    } else {
+        SWP_SHOWWINDOW
     };
     let mut client = RECT::default();
     if MapDialogRect(modal, &mut rc).is_ok() && GetClientRect(modal, &mut client).is_ok() {

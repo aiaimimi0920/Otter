@@ -2,6 +2,29 @@
 use super::*;
 
 #[test]
+fn legacy_screenshot_preferences_keep_icons_and_do_not_start_mirroring() {
+    for raw in [
+        r#"{}"#,
+        r#"{"interactionExtras":{},"quickAccess":{"corner":"topLeft"}}"#,
+    ] {
+        let mut doc = Document::decode(raw.as_bytes()).unwrap();
+        let prefs = doc.local_runtime_prefs().unwrap();
+        assert!(!prefs.interactions.hide_desktop_icons);
+        assert!(!prefs.quick_access.mirror_captures && prefs.quick_access.hover_expand);
+        doc.set_local_runtime_prefs(prefs).unwrap();
+        assert!(
+            !Document::decode(&doc.encode().unwrap())
+                .unwrap()
+                .interaction_extras()
+                .unwrap()
+                .hide_desktop_icons
+        );
+    }
+    let explicit = Document::decode(br#"{"interactionExtras":{"hideDesktopIcons":true}}"#).unwrap();
+    assert!(explicit.interaction_extras().unwrap().hide_desktop_icons);
+}
+
+#[test]
 fn rejects_proxy_credentials_and_invalid_authorities_even_when_inactive() {
     for mode in [ProxyMode::Custom, ProxyMode::System, ProxyMode::Disabled] {
         for address in [
@@ -76,6 +99,9 @@ fn network_proxy_and_runtime_prefs_round_trip_and_validate() {
             max_count: 9,
             corner: Default::default(),
             auto_fold: otter_core::wave3_prefs::AutoFoldTimeout::Seconds15,
+            hover_expand: false,
+            mirror_captures: true,
+            collect_clipboard: true,
         },
         auto_zoom: otter_core::wave3_prefs::AutoZoomPrefs {
             enabled: true,
@@ -85,9 +111,14 @@ fn network_proxy_and_runtime_prefs_round_trip_and_validate() {
             beautify_preset: 3,
             aspect_ratio: otter_core::wave3_prefs::VideoAspectRatio::Ratio16x9,
         },
+        delay_capture: otter_core::wave3_prefs::DelayCapturePrefs {
+            mode: otter_core::wave3_prefs::DelayCaptureMode::RegionFirst,
+            seconds: 99,
+        },
         long_capture: otter_core::wave3_prefs::LongCapturePrefs {
             last_mode: otter_core::wave3_prefs::LongCaptureMode::Panoramic2D,
             sticky_filter: true,
+            trim_auto_snap: false,
             crop_mode: otter_core::wave3_prefs::PanoramicCropMode::FullEnvelopeBackgroundFill,
         },
         step_capture: otter_core::wave3_prefs::StepCapturePrefs {
@@ -100,6 +131,11 @@ fn network_proxy_and_runtime_prefs_round_trip_and_validate() {
     .unwrap();
     let reloaded = Document::decode(&doc.encode().unwrap()).unwrap();
     assert_eq!(reloaded.network_proxy().unwrap(), custom);
+    assert_eq!(reloaded.delay_capture_prefs().unwrap().seconds, 99);
+    assert_eq!(
+        reloaded.delay_capture_prefs().unwrap().mode,
+        otter_core::wave3_prefs::DelayCaptureMode::RegionFirst
+    );
     assert_eq!(reloaded.log_level().unwrap(), LogLevel::Debug);
     assert!(!reloaded.close_to_tray().unwrap());
     assert!(reloaded.auto_update().unwrap());
@@ -112,6 +148,9 @@ fn network_proxy_and_runtime_prefs_round_trip_and_validate() {
             max_count: 9,
             corner: Default::default(),
             auto_fold: otter_core::wave3_prefs::AutoFoldTimeout::Seconds15,
+            hover_expand: false,
+            mirror_captures: true,
+            collect_clipboard: true,
         }
     );
 

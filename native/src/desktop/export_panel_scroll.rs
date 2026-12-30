@@ -15,7 +15,7 @@ mod children;
 pub(super) use children::install;
 #[path = "export_panel_scroll_input.rs"]
 mod input;
-pub(super) use input::message;
+pub(super) use input::{message, REFIT};
 
 #[derive(Default)]
 pub(super) struct Viewport {
@@ -29,9 +29,11 @@ pub(super) struct Viewport {
     line: i32,
     offset: i32,
     limit: i32,
-    target: i32,
+    metrics: (u32, RECT, RECT),
     residual: i32,
     drag: Option<i32>,
+    #[cfg(test)]
+    presented: usize,
 }
 
 fn frame(anchor: RECT, work: RECT, dpi: u32, center: bool) -> RECT {
@@ -57,6 +59,22 @@ fn frame(anchor: RECT, work: RECT, dpi: u32, center: bool) -> RECT {
 }
 
 impl Viewport {
+    unsafe fn measure(hwnd: HWND) -> Result<(u32, RECT, RECT)> {
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client)?;
+        let mut base = RECT {
+            right: 4,
+            bottom: 8,
+            ..Default::default()
+        };
+        MapDialogRect(hwnd, &mut base)?;
+        Ok((GetDpiForWindow(hwnd), client, base))
+    }
+
+    pub(super) unsafe fn needs_refit(&self, hwnd: HWND) -> Result<bool> {
+        Ok(self.metrics != Self::measure(hwnd)?)
+    }
+
     /// Only opening the dialog or moving it to a different DPI may resize the frame.
     pub(super) unsafe fn resize(&mut self, hwnd: HWND, moved: Option<RECT>) -> Result<()> {
         let owner = GetWindow(hwnd, GW_OWNER)?;
@@ -79,16 +97,8 @@ impl Viewport {
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
         )?;
 
-        let mut client = RECT::default();
-        GetClientRect(hwnd, &mut client)?;
-        // Recover the actual font-dependent dialog base units rather than assuming
-        // that a DLU always equals two DIPs, especially at fractional scale factors.
-        let mut base = RECT {
-            right: 4,
-            bottom: 8,
-            ..Default::default()
-        };
-        MapDialogRect(hwnd, &mut base)?;
+        self.metrics = Self::measure(hwnd)?;
+        let (_, client, base) = self.metrics;
         self.line = base.bottom.max(1);
         self.native_width = (client.right * 4 + base.right / 2) / base.right.max(1);
         self.footer_y = (client.bottom * 8 / self.line - 28).max(78);
@@ -127,11 +137,11 @@ impl Viewport {
             r[0] = x;
         }
         self.limit = geom.max_scroll;
-        self.target = self.offset.min(self.limit);
+        let target = self.offset.min(self.limit);
         self.offset = 0;
         self.residual = 0;
         self.rows = children::capture(hwnd)?;
-        self.place(self.target)
+        self.place(target)
     }
 
     unsafe fn place(&mut self, next: i32) -> Result<()> {
@@ -144,10 +154,95 @@ impl Viewport {
         }
         self.offset = next;
         let dy = self.px(next);
-        for row in &mut self.rows {
-            row.place(self.body, dy)?;
+        children::place(&mut self.rows, self.body, dy)
+    }
+
+    /// WM_PRINT of the whole dialog includes the (potentially large) preview.
+    /// Instead paint the background and only intersecting rows, in sibling order,
+    /// into a DIB clipped by construction to the scrolling column.
+    unsafe fn compose(&self, hwnd: HWND) -> Result<crate::software_dib::Bitmap> {
+        use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+        let b = self.body;
+        let frame = crate::software_dib::Bitmap::new(D2D_SIZE_U {
+            width: (b.right - b.left) as u32,
+            height: (b.bottom - b.top) as u32,
+        })?;
+        let dc = frame.dc();
+        let saved = SaveDC(dc);
+        if saved == 0 {
+            return Err(E_FAIL.into());
         }
-        Ok(())
+        SetViewportOrgEx(dc, -b.left, -b.top, None).ok()?;
+        let wp = WPARAM(dc.0 as usize);
+        modal_shell::paint_surface_with_footer(
+            hwnd,
+            dc,
+            &self.cards[..3],
+            &self.dividers,
+            None,
+            (modal_shell::BG_FOOTER, modal_shell::BORDER_CARD),
+            Some(b),
+        );
+        self.paint_thumb(hwnd, dc);
+        RestoreDC(dc, saved).ok()?;
+        let dy = self.px(self.offset);
+        for row in self.rows.iter().rev() {
+            let r = row.bounds;
+            if r.bottom - dy <= b.top || r.top - dy >= b.bottom {
+                continue;
+            }
+            let saved = SaveDC(dc);
+            if saved == 0 {
+                return Err(E_FAIL.into());
+            }
+            SetViewportOrgEx(dc, r.left - b.left, r.top - dy - b.top, None).ok()?;
+            if IntersectClipRect(dc, 0, 0, r.right - r.left, r.bottom - r.top) == RGN_ERROR {
+                return Err(E_FAIL.into());
+            }
+            let flags = PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND | PRF_CHILDREN;
+            SendMessageW(row.hwnd, WM_PRINT, Some(wp), Some(LPARAM(flags as isize)));
+            RestoreDC(dc, saved).ok()?;
+        }
+        Ok(frame)
+    }
+
+    unsafe fn present(&mut self, hwnd: HWND) -> bool {
+        let Ok(frame) = self.compose(hwnd) else {
+            return false;
+        };
+        // Use a client DC without WS_CLIPCHILDREN: the offscreen image already
+        // contains the child pixels. Leave any pending preview/footer paint alone.
+        let dc = GetDCEx(Some(hwnd), None, DCX_CACHE | DCX_CLIPSIBLINGS);
+        if dc.is_invalid() {
+            return false;
+        }
+        let b = self.body;
+        let result = BitBlt(
+            dc,
+            b.left,
+            b.top,
+            b.right - b.left,
+            b.bottom - b.top,
+            Some(frame.dc()),
+            0,
+            0,
+            SRCCOPY,
+        );
+        ReleaseDC(Some(hwnd), dc);
+        if result.is_err() {
+            return false;
+        }
+        #[cfg(test)]
+        {
+            self.presented += 1;
+        }
+        RedrawWindow(
+            Some(hwnd),
+            Some(&b),
+            None,
+            RDW_VALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_NOFRAME,
+        )
+        .as_bool()
     }
 
     fn thumb(&self) -> RECT {
@@ -201,6 +296,10 @@ impl Viewport {
                 );
             }
         }
+        self.paint_thumb(hwnd, dc);
+    }
+
+    unsafe fn paint_thumb(&self, hwnd: HWND, dc: HDC) {
         if self.limit > 0 {
             let color =
                 modal_shell::theme(hwnd).map_or_else(modal_shell::text_muted, |t| t.colors().muted);

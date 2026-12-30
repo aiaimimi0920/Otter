@@ -21,17 +21,21 @@ pub(in crate::desktop) unsafe fn poll_application(
         crate::desktop::sop_review_window::pin_result(result.is_ok());
     }
     let Some(host) = app.documents.iter().find(|d| d.is_alive()) else {
+        quick_access_dock::clipboard_watch::stop();
         return Ok(());
     };
     let host_hwnd = host.window.0;
     let host_unit = host.state.unit_id.clone();
     let protected = host.state.force_redaction();
+    quick_access_dock::clipboard_watch::poll(host_hwnd, &host.state);
     quick_access_dock::poll_workers(host_hwnd, protected);
 
     let actions = quick_access_dock::take_actions();
     for action in actions {
         let id = match &action {
             DockAction::RunOcr { id, .. }
+            | DockAction::PinText { id, .. }
+            | DockAction::CopyText { id, .. }
             | DockAction::QuickSave { id, .. }
             | DockAction::CopyImage { id, .. }
             | DockAction::CopyQr { id, .. }
@@ -55,6 +59,35 @@ pub(in crate::desktop) unsafe fn poll_application(
             continue;
         }
         match action {
+            DockAction::PinText { id, text, origin } => {
+                use crate::desktop::paste_input::{deliver_at, Snapshot};
+                // The existing paste job owns completion. Keep the source card available on failure.
+                if deliver_at(
+                    doc.window.0,
+                    &doc.state,
+                    Snapshot::Text(text.encode_utf16().collect()),
+                    true,
+                    origin,
+                )
+                .is_err()
+                {
+                    finish_card(id, Receipt::Failed("qa-notice-pin"));
+                }
+            }
+            DockAction::CopyText { id, text } => {
+                let result =
+                    crate::desktop::clipboard::copy_full_text_checked(host_hwnd, &text, || {
+                        IsWindow(Some(host_hwnd)).as_bool()
+                    });
+                finish_card(
+                    id,
+                    if result.is_ok() {
+                        Receipt::TextCopied
+                    } else {
+                        Receipt::Failed("qa-notice-clipboard-write")
+                    },
+                );
+            }
             DockAction::PromoteToPin {
                 id,
                 image,
@@ -154,7 +187,11 @@ pub(in crate::desktop) unsafe fn poll_application(
     }
 
     if let Some(item) = quick_access_dock::pop_recycle() {
-        match app.start_quick_access_recycle(item.unit.clone(), item.image.clone(), item.origin) {
+        let image = item
+            .payload
+            .image()
+            .expect("only direct captures are recycled");
+        match app.start_quick_access_recycle(item.unit.clone(), image.clone(), item.origin) {
             Ok(true) => {}
             Ok(false) => quick_access_dock::push_front_recycle(item),
             Err(err) => {
@@ -189,6 +226,15 @@ fn quick_access_protected_card_allows_only_editor_promotion() {
         pixels: vec![255; 4].into(),
     };
     let actions = [
+        DockAction::CopyText {
+            id,
+            text: "sample".into(),
+        },
+        DockAction::PinText {
+            id,
+            text: "sample".into(),
+            origin,
+        },
         DockAction::RunOcr {
             id,
             origin,

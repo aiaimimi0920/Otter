@@ -1,4 +1,4 @@
-//! Recording-only Enter/Esc routing; consume unmodified key edges only, without recording text or changing source-window focus.
+//! Recording-only Enter/Esc/C routing; consume unmodified key edges only, without recording text or changing source-window focus.
 use super::*;
 use windows::Win32::{System::LibraryLoader::GetModuleHandleW, UI::Input::KeyboardAndMouse::*};
 pub(in crate::desktop::capture_input::long_capture_dialog) const MESSAGE: u32 = WM_APP + 0x5c2;
@@ -6,6 +6,7 @@ thread_local! {
     static DESTINATION: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static HELD: Cell<u8> = const { Cell::new(0) };
     static CONSUMED: Cell<u8> = const { Cell::new(0) };
+    static PANORAMA: Cell<bool> = const {Cell::new(false)};
     static TOKEN: Cell<usize> = const { Cell::new(0) };
 }
 pub(super) struct Hook {
@@ -13,7 +14,7 @@ pub(super) struct Hook {
     token: usize,
 }
 impl Hook {
-    pub unsafe fn install(hwnd: HWND) -> Result<Self> {
+    pub unsafe fn install(hwnd: HWND, panoramic: bool) -> Result<Self> {
         if DESTINATION.with(|value| !value.get().is_invalid()) {
             return Err(Error::from(E_UNEXPECTED));
         }
@@ -28,8 +29,13 @@ impl Hook {
             0,
         )?;
         TOKEN.with(|v| v.set(token));
+        PANORAMA.with(|v| v.set(panoramic));
         HELD.with(|v| {
-            v.set(u8::from(GetAsyncKeyState(13) < 0) | (u8::from(GetAsyncKeyState(27) < 0) << 1))
+            v.set(
+                u8::from(GetAsyncKeyState(13) < 0)
+                    | (u8::from(GetAsyncKeyState(27) < 0) << 1)
+                    | (u8::from(GetAsyncKeyState(67) < 0) << 2),
+            )
         });
         CONSUMED.with(|v| v.set(0));
         DESTINATION.with(|v| v.set(hwnd));
@@ -54,7 +60,7 @@ unsafe extern "system" fn callback(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
             return false;
         }
         let key = &*(lp.0 as *const KBDLLHOOKSTRUCT);
-        if key.flags.contains(LLKHF_INJECTED) || !matches!(key.vkCode, 13 | 27) {
+        if key.flags.contains(LLKHF_INJECTED) || !matches!(key.vkCode, 13 | 27 | 67) {
             return false;
         }
         let modifiers = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)
@@ -89,6 +95,7 @@ unsafe fn route_for(key: u32, message: u32, modifiers: bool, foreground: HWND) -
     let bit = match key {
         13 => 1,
         27 => 2,
+        67 if PANORAMA.with(Cell::get) => 4,
         _ => return false,
     };
     let hwnd = DESTINATION.with(Cell::get);
@@ -111,7 +118,7 @@ unsafe fn route_for(key: u32, message: u32, modifiers: bool, foreground: HWND) -
     }
     if modifiers
         || crate::desktop::capture_input::finish_route::suspended(hwnd)
-        || (key == 27 && document_foreground(foreground))
+        || (matches!(key, 27 | 67) && document_foreground(foreground))
     {
         return false;
     }
@@ -142,11 +149,44 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn dispatch(
     {
         match message.lParam.0 {
             13 => finish::request(hwnd, input),
-            27 if !document_foreground(GetForegroundWindow()) => close(hwnd, input),
+            27 if !document_foreground(GetForegroundWindow()) => {
+                if input.recording.trim.end(true) {
+                    refresh(hwnd);
+                } else {
+                    close(hwnd, input);
+                }
+            }
+            67 if input.recording.has_panoramic()
+                && !document_foreground(GetForegroundWindow()) =>
+            {
+                sidecar_ui::handle_command(
+                    hwnd,
+                    input,
+                    if input.recording.trim.active.get() {
+                        sidecar_ui::VIEW as usize
+                    } else {
+                        sidecar_ui::TRIM as usize
+                    },
+                );
+            }
             _ => {}
         }
     }
     true
+}
+#[cfg(test)]
+pub(super) unsafe fn dispatch_fixture(hwnd: HWND, input: &Input, key: isize) {
+    DESTINATION.with(|v| v.set(hwnd));
+    let msg = MSG {
+        hwnd,
+        message: MESSAGE,
+        wParam: WPARAM(TOKEN.with(Cell::get)),
+        lParam: LPARAM(key),
+        ..Default::default()
+    };
+    let handled = dispatch(hwnd, input, &msg);
+    DESTINATION.with(|v| v.set(HWND::default()));
+    assert!(handled);
 }
 #[cfg(test)]
 mod tests {
@@ -173,7 +213,7 @@ mod tests {
                 )
                 .unwrap(),
             );
-            let _hook = Hook::install(dialog.0).unwrap();
+            let _hook = Hook::install(dialog.0, false).unwrap();
             let instance = fixture::register();
             let state = Box::new(
                 desktop::State::new(
@@ -252,7 +292,7 @@ mod tests {
                 )
                 .unwrap(),
             );
-            let hook = Hook::install(window.0).unwrap();
+            let hook = Hook::install(window.0, true).unwrap();
             let picker = std::rc::Rc::new(Cell::new(true));
             let registration = crate::desktop::capture_input::finish_route::Registration::new(
                 window.0,
@@ -260,7 +300,7 @@ mod tests {
             )
             .unwrap();
             registration.detach();
-            for key in [13, 27] {
+            for key in [13, 27, 67] {
                 assert!(!route(key, WM_KEYDOWN, false));
                 assert!(!route(key, WM_KEYUP, false));
             }
@@ -269,7 +309,9 @@ mod tests {
             assert!(!route(13, WM_KEYDOWN, false));
             assert!(!route(13, WM_KEYUP, false));
             assert!(!route(65, WM_KEYDOWN, false));
-            for key in [13, 27] {
+            assert!(!route(67, WM_KEYDOWN, true));
+            assert!(!route(67, WM_KEYUP, false));
+            for key in [13, 27, 67] {
                 assert!(route(key, WM_KEYDOWN, false));
                 assert!(route(key, WM_KEYDOWN, false));
                 assert!(route(key, WM_KEYDOWN, true));

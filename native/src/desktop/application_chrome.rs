@@ -50,7 +50,7 @@ pub(in crate::desktop) mod ports;
 mod scene;
 #[path = "workspace_node_selection.rs"]
 mod selection;
-pub(in crate::desktop) use selection::{observe as select_node, selected_hosts};
+pub(in crate::desktop) use selection::{multi_selected, observe as select_node, selected_hosts};
 #[cfg(test)]
 #[path = "workspace_chrome_tests.rs"]
 pub(in crate::desktop) mod tests;

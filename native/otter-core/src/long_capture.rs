@@ -43,8 +43,13 @@ pub mod panoramic_compose;
 pub mod panoramic_session;
 #[path = "long_capture_sticky.rs"]
 pub mod sticky;
+#[path = "long_capture_trim.rs"]
+pub mod trim;
+#[path = "long_capture_trim_snap.rs"]
+pub mod trim_snap;
 pub use panoramic_compose::PanoramicMinimap;
 pub use panoramic_session::{PanoramicSession, PanoramicStatus};
+pub use trim::ManualTrim;
 pub const MAX_FRAMES: usize = 512;
 const MAX_FRAME_AXIS: u32 = 32_768;
 const MAX_FRAME_PIXELS: u64 = 64 * 1024 * 1024;

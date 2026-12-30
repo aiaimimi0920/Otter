@@ -76,6 +76,7 @@ pub(super) unsafe fn paint_d2d(
     let dpi = lay.dpi;
     let extras = state.draft.runtime_prefs.interactions;
     let prefs = &state.draft.interactions;
+    let qa = state.draft.runtime_prefs.quick_access;
     for hit in [
         Hit::DblClickSelect,
         Hit::QaCornerSelect,
@@ -89,6 +90,9 @@ pub(super) unsafe fn paint_d2d(
         }
     }
     for (hit, on) in [
+        (Hit::QaHoverExpand, qa.hover_expand),
+        (Hit::QaMirrorCaptures, qa.mirror_captures),
+        (Hit::QaCollectClipboard, qa.collect_clipboard),
         (Hit::EdgeHideToggle, extras.edge_hide.enabled),
         (Hit::OpacityLockToggle, prefs.opacity_floor_locked),
         (Hit::RulerSingleToggle, prefs.rulers.single),
@@ -137,19 +141,19 @@ pub(super) unsafe fn paint_d2d(
 
 pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState) {
     let (dpi, rows, in_r) = (c.dpi, &c.lay.rows, c.in_r);
-    if rows.len() < 10 {
+    if rows.len() < 11 {
         return;
     }
     for (row, key, reserve) in [
         (0, "preferences-dblclick-title", 244),
         (1, "preferences-qa-after-capture-title", 242),
-        (3, "preferences-edge-hide-title", 324),
-        (4, "preferences-opacity-floor", 56),
-        (5, "preferences-ruler-defaults", 476),
-        (6, "preferences-wincap-title", 390),
-        (7, "preferences-hide-desktop-icons", 56),
-        (8, "preferences-force-redaction", 56),
-        (9, "preferences-redact-style-title", 320),
+        (4, "preferences-edge-hide-title", 324),
+        (5, "preferences-opacity-floor", 56),
+        (6, "preferences-ruler-defaults", 476),
+        (7, "preferences-wincap-title", 390),
+        (8, "preferences-hide-desktop-icons", 160),
+        (9, "preferences-force-redaction", 56),
+        (10, "preferences-redact-style-title", 320),
     ] {
         c.title(rows[row], text(key), in_r - px(dpi, reserve));
     }
@@ -176,6 +180,15 @@ pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState) {
     c.sel(Hit::RulerKindSelect, text(kind));
     c.sel(Hit::RulerVisSelect, text(visibility));
     for (hit, key, width) in [
+        (
+            Hit::HideDesktopIconsToggle,
+            if state.draft.runtime_prefs.interactions.hide_desktop_icons {
+                "preferences-icons-hide"
+            } else {
+                "preferences-icons-keep"
+            },
+            102,
+        ),
         (Hit::RulerSingleToggle, "preferences-ruler-single", 132),
         (Hit::WinCapShadowToggle, "preferences-wincap-shadow", 102),
     ] {

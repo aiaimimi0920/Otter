@@ -23,10 +23,15 @@ pub(super) const TUTORIAL: usize = 0x2372;
 pub(super) fn is_silent(command: usize) -> bool {
     matches!(command, SILENT_OCR | QUICK_SAVE)
 }
+#[path = "capture_delay_freeze.rs"]
+mod delay_freeze;
+pub(super) use delay_freeze::{delayed, select_delay_region};
 #[path = "capture_input_dynamic.rs"]
 pub(super) mod dynamic;
 #[path = "long_capture_finish_route.rs"]
 pub(super) mod finish_route;
+#[path = "capture_instant.rs"]
+pub(super) mod instant;
 #[path = "capture_live_input.rs"]
 pub(super) mod live;
 #[path = "long_capture_dialog.rs"]
@@ -142,6 +147,8 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
         TUTORIAL => return super::sop_capture_session::start(hwnd, state),
         _ => {}
     }
+    let requested = command;
+    let command = instant::normalize(command);
     let Some(route) = route::Route::resolve(command) else {
         return;
     };
@@ -193,6 +200,12 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
         // Scope temporary desktop-icon hiding strictly to selection & pixel acquisition so icons
         // restore immediately before the new pin window opens and begins interactive dragging.
         let _icons = super::desktop_icons::TempHideGuard::enter(hide_icons);
+        if instant::is(requested) {
+            match instant::acquire(hwnd, state, requested)? {
+                instant::Action::Done(delivery) => return Ok(delivery),
+                instant::Action::SelectRegion => {} // Same capture guard and ordinary selector below.
+            }
+        }
         // Freeze before enumerating windows or changing the visible desktop. The
         // SDR crop must never be resampled through the ordinary HDR release path.
         if command == FROZEN {
@@ -323,51 +336,6 @@ unsafe fn run_with(
 ) -> Result<()> {
     run_destination(hwnd, state, false, capture)
 }
-pub(super) unsafe fn select_delay_region(_hwnd: HWND, state: &State) -> Result<Option<RECT>> {
-    if !super::capture_countdown::ready(state) || !exclusive_available(state) {
-        return Ok(None);
-    }
-    let Some(_capture) = super::file_dialog::Guard::begin(&state.capture_active) else {
-        return Ok(None);
-    };
-    let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
-        return Ok(None);
-    };
-    let _pause = state.long_recorder.pause();
-    state.canvas.borrow_mut().cancel_gesture();
-    if !GetCapture().is_invalid() {
-        let _ = ReleaseCapture();
-    }
-    let last = state.capture_history.borrow().last_region.clone();
-    let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
-    super::capture_region::select_delayed(super::capture_windows::snapshot()?, last)
-}
-
-pub(super) unsafe fn delayed(hwnd: HWND, state: &State, region: RECT) -> Result<()> {
-    if !super::capture_countdown::ready(state) || !exclusive_available(state) {
-        return Ok(());
-    }
-    let Some(_capture) = super::file_dialog::Guard::begin(&state.capture_active) else {
-        return Ok(());
-    };
-    let Some(_dialog) = super::file_dialog::Guard::begin(&state.file_dialog) else {
-        return Ok(());
-    };
-    let _pause = state.long_recorder.pause();
-    run_delivery(hwnd, state, true, |_| {
-        let _qa_suspend = super::quick_access_dock::CaptureSuspendGuard::enter();
-        let width = region.right.saturating_sub(region.left);
-        let height = region.bottom.saturating_sub(region.top);
-        let image = super::capture::region(region.left, region.top, width, height)?;
-        Ok(Some(Delivery::Delayed(
-            image,
-            POINT {
-                x: region.left,
-                y: region.top,
-            },
-        )))
-    })
-}
 pub(super) unsafe fn run_destination(
     hwnd: HWND,
     state: &State,
@@ -440,7 +408,9 @@ unsafe fn run_delivery(
                 right: image.width as i32,
                 bottom: image.height as i32,
             };
-            super::clipboard::copy_region(hwnd, &image, rect, origin, Some(&state.image_archive))
+            super::clipboard::copy_region(hwnd, &image, rect, origin, Some(&state.image_archive))?;
+            super::quick_access_dock::mirror_copy(state, image, origin);
+            Ok(())
         }
         Delivery::Export(image) => super::export_job::capture_dialog(hwnd, state, image),
         Delivery::SilentOcr(image, origin) => {

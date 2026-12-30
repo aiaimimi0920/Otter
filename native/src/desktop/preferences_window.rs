@@ -419,7 +419,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 return LRESULT(1);
             }
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if host.state.armed_slot.is_some() => {
+        // VK_SNAPSHOT is often delivered only on release.
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
+            if host.state.armed_slot.is_some()
+                && (matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) || wp.0 == 0x2c) =>
+        {
             let vk = wp.0 as u32;
             if matches!(vk, 0x10 | 0x11 | 0x12 | 0x5b | 0x5c | 0xa0..=0xa5) {
                 return LRESULT(0);

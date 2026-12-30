@@ -296,6 +296,54 @@ pub(super) fn https_get(
     alive: &AtomicBool,
     progress: Option<&body::DownloadProgress>,
 ) -> Result<Vec<u8>, String> {
+    request(
+        start_url,
+        proxy,
+        max_bytes,
+        Request::Github(api_json),
+        alive,
+        progress,
+    )
+}
+
+enum Request<'a> {
+    Github(bool),
+    Direct(Option<&'a str>),
+}
+
+// Only catalog-validated endpoints. Never forward a POST or follow a direct-source redirect.
+pub(super) fn direct(
+    url: &str,
+    proxy: &ProxySettings,
+    max_bytes: usize,
+    post: Option<&str>,
+    alive: &AtomicBool,
+    progress: Option<&body::DownloadProgress>,
+) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://")
+        || (post.is_some()
+            && !url.starts_with("https://assetlibrary.aiaimimi.com/v1/catalog/apps/"))
+    {
+        return Err("Invalid update endpoint".into());
+    }
+    request(
+        url,
+        proxy,
+        max_bytes,
+        Request::Direct(post),
+        alive,
+        progress,
+    )
+}
+
+fn request(
+    start_url: &str,
+    proxy: &ProxySettings,
+    max_bytes: usize,
+    request: Request<'_>,
+    alive: &AtomicBool,
+    progress: Option<&body::DownloadProgress>,
+) -> Result<Vec<u8>, String> {
     proxy.validate()?;
     let cfg = tls_config()?;
     let mut current = start_url.to_owned();
@@ -303,7 +351,10 @@ pub(super) fn https_get(
     // between hosts or keep them beyond this bounded redirect chain.
     let mut proxies = std::collections::HashMap::new();
     for _ in 0..=MAX_REDIRECTS {
-        if !alive.load(Ordering::Acquire) || !allowed_hop(start_url, &current) {
+        if !alive.load(Ordering::Acquire) {
+            return Err("Update cancelled".into());
+        }
+        if matches!(request, Request::Github(_)) && !allowed_hop(start_url, &current) {
             return Err("Blocked redirect outside GitHub release hosts".into());
         }
         let url = Url::parse(&current).map_err(|_| "Invalid release URL".to_owned())?;
@@ -331,13 +382,24 @@ pub(super) fn https_get(
         let conn = ClientConnection::new(Arc::clone(&cfg), server)
             .map_err(|e| format!("TLS handshake init failed: {e}"))?;
         let mut tls = StreamOwned::new(conn, tcp);
-        let accept = if api_json {
-            "application/vnd.github+json"
-        } else {
-            "application/octet-stream"
+        let accept = match request {
+            Request::Github(true) => "application/vnd.github+json",
+            Request::Direct(_) if progress.is_none() => "application/json",
+            _ => "application/octet-stream",
+        };
+        let (method, extra, payload) = match request {
+            Request::Direct(Some(body)) => (
+                "POST",
+                format!(
+                    "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                    body.len()
+                ),
+                body,
+            ),
+            _ => ("GET", String::new(), ""),
         };
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Otter/{}\r\nAccept: {accept}\r\nConnection: close\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Otter/{}\r\nAccept: {accept}\r\nAccept-Encoding: identity\r\n{extra}Connection: close\r\n\r\n{payload}",
             env!("CARGO_PKG_VERSION")
         );
         tls.write_all(req.as_bytes())
@@ -358,7 +420,11 @@ pub(super) fn https_get(
         for line in lines {
             if let Some((k, v)) = line.split_once(':') {
                 let (key, val) = (k.trim(), v.trim());
-                if key.eq_ignore_ascii_case("location") {
+                if key.eq_ignore_ascii_case("content-encoding")
+                    && !val.eq_ignore_ascii_case("identity")
+                {
+                    return Err("Unexpected content encoding".into());
+                } else if key.eq_ignore_ascii_case("location") {
                     if location.replace(val.to_owned()).is_some() {
                         return Err("Ambiguous redirect".into());
                     }
@@ -376,6 +442,9 @@ pub(super) fn https_get(
             }
         }
         if matches!(code, 301 | 302 | 303 | 307 | 308) {
+            if matches!(request, Request::Direct(_)) {
+                return Err("Unexpected update redirect".into());
+            }
             let next = location.ok_or_else(|| "Redirect missing Location".to_owned())?;
             current = url
                 .join(&next)

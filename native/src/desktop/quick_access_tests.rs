@@ -345,8 +345,14 @@ fn copy_and_save_expire_only_feedback_and_retain_cards_and_history() {
             assert_eq!(quick_access_dock::test_notice(2), Some(notice));
             assert_eq!(bounds(root).right, bounds(card).right - inset);
             assert_eq!(bounds(root).top, bounds(card).top + inset);
-            assert_eq!(bounds(ear).left < bounds(card).left, corner.left());
-            assert_eq!(bounds(card).top < bounds(cards[1]).top, corner.top());
+            if corner == otter_core::wave3_prefs::DockCorner::TopCenter {
+                assert!(bounds(ear).bottom < bounds(card).top);
+                assert_eq!(bounds(card).top, bounds(cards[1]).top);
+                assert!(bounds(card).right < bounds(cards[1]).left);
+            } else {
+                assert_eq!(bounds(ear).left < bounds(card).left, corner.left());
+                assert_eq!(bounds(card).top < bounds(cards[1]).top, corner.top());
+            }
         }
         let mut affinity = 0;
         GetWindowDisplayAffinity(root, &mut affinity).unwrap();
@@ -432,12 +438,13 @@ fn eviction_and_delete_route_to_recycle_bin_while_preserving_capture_history() {
         let state = State::new(None, false).unwrap();
         let doc = DocumentWindow::create(inst, state, false).unwrap();
         let mut app = Application::new(inst, doc);
-        quick_access_dock::apply_prefs(QuickAccessPrefs {
+        let mut prefs = QuickAccessPrefs {
             after_capture: AfterCaptureAction::QuickAccess,
             max_count: 2,
-            corner: Default::default(),
             auto_fold: AutoFoldTimeout::Never,
-        });
+            ..Default::default()
+        };
+        quick_access_dock::apply_prefs(prefs);
 
         let host_hwnd = app.documents[0].window.0;
         let host_state = &app.documents[0].state;
@@ -456,12 +463,8 @@ fn eviction_and_delete_route_to_recycle_bin_while_preserving_capture_history() {
             .unwrap();
         }
         // FIFO evicted seed=10; lower max_count to 1 to evict seed=20; then delete seed=30.
-        quick_access_dock::apply_prefs(QuickAccessPrefs {
-            after_capture: AfterCaptureAction::QuickAccess,
-            max_count: 1,
-            corner: Default::default(),
-            auto_fold: AutoFoldTimeout::Never,
-        });
+        prefs.max_count = 1;
+        quick_access_dock::apply_prefs(prefs);
         quick_access_dock::test_hover_ignores_escape_until_delete_clicked();
 
         assert_eq!(quick_access_dock::test_snapshot().4, 0);

@@ -40,7 +40,7 @@ unsafe extern "system" fn filter(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if crate::desktop::host_lifetime::owns(hwnd) {
                 let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const super::State);
                 if message.wParam.0 == VK_ESCAPE.0 as usize {
-                    if super::can_close_on_escape(state, message.lParam) {
+                    if super::can_close_on_key(state, message.lParam) {
                         message.hwnd = hwnd;
                         message.message = WM_CLOSE;
                         message.wParam = WPARAM(0);
