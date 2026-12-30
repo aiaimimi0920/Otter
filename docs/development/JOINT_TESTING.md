@@ -18,6 +18,11 @@
 
 ## Isolated native gates
 
+For managed Orch compute, use the Orchestrator repository's `.sba/tests/Invoke-OtterNativeUi.ps1`
+as described in its `docs/LOOM_COMPUTE.md`. The ignored `joint_desktop_loom` runs only
+in a fresh LAN fixture. Check `route.json.nativeUi` alongside the task receipt, not as
+evidence of a packaged tray click. Normal exit retains consent; revocation is a separate test.
+
 Start with the unfiltered Windows Nextest inventory in [Pin interaction joint testing](#pin-interaction-joint-testing).
 Use absolute paths to current test binaries, not the resident applications.
 Use fresh local C: scratch directories for `TEMP` and `TMP` and record SHA-256.

@@ -280,3 +280,7 @@ impl Application {
 #[cfg(test)]
 #[path = "application_loom_compute_tests.rs"]
 mod loom_compute;
+
+#[cfg(test)]
+#[path = "application_loom_compute_joint.rs"]
+mod joint;

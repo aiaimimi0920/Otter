@@ -513,6 +513,9 @@ The desktop keeps pin activation, inline key cues, crop dimensions and capture l
   test requires `OTTER_JOINT_DISPOSABLE_PROJECT` to select its sole `projects/build`
   directory and holds the Device key and grant only in memory. Both require real
   Loom approval and a connected worker; neither is a desktop UI test or fallback.
+  `joint_desktop_loom` instead drives the desktop owner on a private Win32 desktop.
+  It substitutes a fixed disposable folder and confirmation under `cfg(test)` only;
+  normal persistence, reconnect, revocation and shutdown remain in the application.
 - **Art surfaces:** Otter renders validated native scenes. Scripted surfaces run
   inside a restricted QuickJS process with CPU/memory limits and no browser DOM. Approved
   `Surface` operations and resource admission remain distinct from Loom execution.

@@ -237,5 +237,26 @@ unsafe fn choose_with(
 }
 
 #[cfg(test)]
+pub(in crate::desktop) unsafe fn joint_choice(
+    hwnd: HWND,
+    state: &State,
+    scope: &Scope,
+    projects: Option<PathBuf>,
+) {
+    let command = if projects.is_some() { PROJECTS } else { REVOKE };
+    assert!(state.authorization.borrow().compute.scope.as_deref() == Some(scope));
+    assert!(allowed(&state.authorization.borrow(), command));
+    choose_with(hwnd, state, command, |actual| {
+        assert!(actual == scope);
+        Ok(projects)
+    })
+    .unwrap();
+    assert!(matches!(
+        state.authorization.borrow().request,
+        Some(Request::Compute(_))
+    ));
+}
+
+#[cfg(test)]
 #[path = "device_compute_ui_tests.rs"]
 mod loom_compute;
