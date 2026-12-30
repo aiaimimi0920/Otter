@@ -164,6 +164,8 @@ fn action_label(action: &Action) -> Option<&'static str> {
         Action::None => None,
         Action::ToPin => Some(crate::ui_text::text("toast-action-to-pin")),
         Action::Locate(_) => Some(crate::ui_text::text("toast-action-locate")),
+        Action::LocateExport(_) => Some(crate::ui_text::text("toast-open-folder")),
+        Action::LoomSettings => Some(crate::ui_text::text("toast-loom-settings")),
     }
 }
 

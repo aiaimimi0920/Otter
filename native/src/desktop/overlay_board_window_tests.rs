@@ -2,6 +2,96 @@
 use super::*;
 
 #[test]
+fn screen_board_starts_undocked_and_exit_closes_without_a_pin() {
+    use crate::desktop::overlay_board_strip::ID_EXIT;
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        let bounds = RECT {
+            left: 0,
+            top: 0,
+            right: 1024,
+            bottom: 768,
+        };
+        let session =
+            OverlayWindowSession::spawn(HWND::default(), bounds, true, true, true).unwrap();
+        let strip = session.state.strip.borrow().clone().unwrap();
+        strip.tick_auto_collapse(0);
+        strip.tick_auto_collapse(2100);
+        let snap = (*strip.drag_raw).snap.get();
+        assert!(snap.edge.is_none() && !snap.collapsed && snap.origin.y >= 14);
+        assert!(IsWindowVisible(strip.panel).as_bool());
+        assert!(
+            IsWindowEnabled(GetDlgItem(Some(strip.panel), i32::from(ID_EXIT)).unwrap()).as_bool()
+        );
+        SendMessageW(
+            session.canvas_hwnd(),
+            STRIP_EXEC_MSG,
+            Some(WPARAM(ID_EXIT.into())),
+            Some(LPARAM(0)),
+        );
+        assert!(session.is_closed());
+        assert!(session.take_save_pin_snapshot().is_none());
+    });
+}
+
+#[test]
+fn screen_board_menu_only_arms_at_idle_and_reuses_board_actions() {
+    use crate::desktop::overlay_board::{ID_CLEAR, ID_SAVE_PIN};
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = crate::desktop::Apartment::new().unwrap();
+        let bounds = RECT {
+            left: 0,
+            top: 0,
+            right: 480,
+            bottom: 240,
+        };
+        let session =
+            OverlayWindowSession::spawn(HWND::default(), bounds, true, true, true).unwrap();
+        let st = &session.state;
+        let strip = st.strip.borrow().clone().unwrap();
+        let send = |msg, flags, x| {
+            SendMessageW(
+                session.canvas_hwnd(),
+                msg,
+                Some(WPARAM(flags)),
+                Some(LPARAM((x | (85 << 16)) as isize)),
+            );
+        };
+        send(WM_RBUTTONDOWN, 2, 50);
+        assert!(st.pointer.context_armed.get());
+        send(WM_CANCELMODE, 0, 50);
+        assert!(!st.pointer.context_armed.get());
+        send(WM_LBUTTONDOWN, 1, 50);
+        send(WM_RBUTTONDOWN, 3, 60);
+        assert!(!st.pointer.context_armed.get());
+        send(WM_RBUTTONUP, 1, 60);
+        send(WM_LBUTTONUP, 0, 80);
+        assert!(!st.board.borrow().has_ink());
+        let act = |id: u16| pointer::apply_context(st, &strip, id.into());
+        let menu =
+            || pointer::menu_items(&st.board.borrow(), IsWindowVisible(strip.panel).as_bool());
+        assert!(!menu()[2].enabled && menu()[4].separator);
+        act(pointer::TOOLBAR);
+        assert!(!menu()[1].checked);
+        act(0x56);
+        assert!(menu()[0].checked && menu()[1].checked);
+        act(0x56);
+        send(WM_LBUTTONDOWN, 1, 50);
+        send(WM_LBUTTONUP, 0, 110);
+        assert!(menu()[2].enabled);
+        act(ID_CLEAR);
+        assert!(!st.board.borrow().has_ink());
+        act(ID_SAVE_PIN);
+        assert!(session.is_closed());
+        assert!(session
+            .take_save_pin_snapshot()
+            .unwrap()
+            .elements()
+            .is_empty());
+    });
+}
+
+#[test]
 fn failed_composition_initialization_destroys_the_unpublished_board_window() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let owned = Cell::new(HWND::default());
@@ -13,6 +103,7 @@ fn failed_composition_initialization_destroys_the_unpublished_board_window() {
                 right: 64,
                 bottom: 64,
             },
+            false,
             false,
             false,
             |canvas, _| {
@@ -81,12 +172,14 @@ fn whiteboard_capture_pin_button_names_the_actual_action_in_both_languages() {
     ] {
         ui_text::set_language(language);
         let label = |show| {
-            strip_items(show).into_iter().find_map(|item| match item {
-                neuro_mini_ui::Item::Button(button) if button.id == ID_SAVE_PIN => {
-                    Some(button.label)
-                }
-                _ => None,
-            })
+            strip_items(show, true)
+                .into_iter()
+                .find_map(|item| match item {
+                    neuro_mini_ui::Item::Button(button) if button.id == ID_SAVE_PIN => {
+                        Some(button.label)
+                    }
+                    _ => None,
+                })
         };
         assert_eq!(label(true), Some(expected), "{language:?}");
         assert_eq!(label(false), None, "{language:?}");

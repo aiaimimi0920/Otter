@@ -35,9 +35,17 @@ pub(super) unsafe fn after_dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     // Focus/activation transitions while PinSettings is open (both activating from
     // an inactive desktop and handing focus from the pin to its owned popup) change
     // no tool or property and must not trigger redundant PinSettings rebuilds.
+    // Moving focus off the activated owner also sends IME context notifications.
+    // Leave native IME handling intact; skip only the post-dispatch projection.
     if matches!(
         msg,
-        WM_ACTIVATEAPP | WM_ACTIVATE | WM_NCACTIVATE | WM_SETFOCUS | WM_KILLFOCUS
+        WM_ACTIVATEAPP
+            | WM_ACTIVATE
+            | WM_NCACTIVATE
+            | WM_SETFOCUS
+            | WM_KILLFOCUS
+            | WM_IME_SETCONTEXT
+            | WM_IME_NOTIFY
     ) && super::super::host_lifetime::owns(hwnd)
     {
         let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State);

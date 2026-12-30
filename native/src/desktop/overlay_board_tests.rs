@@ -45,7 +45,7 @@ mod reentrancy_tests;
 
 #[test]
 fn overlay_strip_reuses_exact_pin_edit_strip_icons() {
-    let items = strip_items(true);
+    let items = strip_items(true, true);
     let find_icon = |id: u16| {
         items
             .iter()
@@ -78,6 +78,9 @@ fn overlay_strip_reuses_exact_pin_edit_strip_icons() {
     }
     find_icon(ID_LASER).validate().unwrap();
     find_icon(ID_SAVE_PIN).validate().unwrap();
+    find_icon(crate::desktop::overlay_board_strip::ID_EXIT)
+        .validate()
+        .unwrap();
 }
 
 #[test]

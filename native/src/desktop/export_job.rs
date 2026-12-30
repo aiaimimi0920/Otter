@@ -45,6 +45,8 @@ fn snapshot_if_current(
 #[derive(Debug)]
 enum Outcome {
     Saved,
+    // Actual published file, composite extent, and whether this is a page set.
+    Published(PathBuf, (u32, u32), bool),
     // Publication succeeded, but the previous file is still recoverable.
     Warning(String),
 }
@@ -79,19 +81,20 @@ impl ExportJob {
     pub(super) fn complete(self) -> Result<(), String> {
         // A retired pin no longer owns an HWND for a warning.
         self.complete_with(|_| eprintln!("native-export: original retained after overwrite"))
+            .map(|_| ())
     }
 
-    fn complete_with(mut self, warn: impl FnOnce(&str)) -> Result<(), String> {
+    fn complete_with(mut self, warn: impl FnOnce(&str)) -> Result<Outcome, String> {
         let outcome = self
             .worker
             .take()
             .unwrap()
             .join()
             .unwrap_or_else(|_| Err("Export worker failed".into()))?;
-        if let Outcome::Warning(message) = outcome {
-            warn(&message);
+        if let Outcome::Warning(message) = &outcome {
+            warn(message);
         }
-        Ok(())
+        Ok(outcome)
     }
 }
 impl Drop for ExportJob {
@@ -306,8 +309,43 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State) {
     }
     let job = state.export.borrow_mut().take().unwrap();
     let _ = KillTimer(Some(hwnd), EXPORT_TIMER);
-    if let Err(error) = job.complete_with(|message| notice(hwnd, message, MB_ICONWARNING)) {
-        report(hwnd, &error);
+    match job.complete_with(|message| notice(hwnd, message, MB_ICONWARNING)) {
+        Ok(Outcome::Published(path, (w, h), split)) => {
+            let key = if split {
+                "pin-export-pages"
+            } else {
+                "pin-export-done"
+            };
+            let title = crate::ui_text::format1(key, "size", format!("{w} × {h} px"));
+            use super::silent_capture_toast::{self as toast, Action, Tone};
+            let message = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            state.last_export.replace(Some(path.clone()));
+            // An unrelated export must not consume the pending OCR/capture image.
+            if toast::TOAST.with_borrow(|c| c.staged.is_some())
+                || toast::show(
+                    hwnd,
+                    Some(toast::cursor()),
+                    Tone::Success,
+                    &title,
+                    &message,
+                    Action::LocateExport(path),
+                    Some(3500),
+                )
+                .is_err()
+            {
+                if let Err(error) =
+                    super::extension_notices::show(hwnd, state, None, &title, &message)
+                {
+                    eprintln!("native-export: receipt unavailable: {error}");
+                }
+            }
+        }
+        Ok(_) => (),
+        Err(error) => report(hwnd, &error),
     }
 }
 

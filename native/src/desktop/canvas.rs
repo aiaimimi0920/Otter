@@ -302,6 +302,7 @@ impl Canvas {
                 .filter(|s| s.stamp.matches(&self.editor));
             let painted = scene.map_or(&self.editor, |s| &s.editor);
             let inpaint_hover = super::inpaint_job::hover(self);
+            let crop_readout = super::crop_input::dimensions::readout(self);
             let resources = self.target.as_mut().unwrap();
             resources.surface.resize(size)?;
             resources.sync_local(
@@ -484,7 +485,11 @@ impl Canvas {
                             dpi,
                             pass.lower(),
                             animation,
-                        )
+                        )?;
+                        if let Some(readout) = &crop_readout {
+                            readout.draw(target, &resources.brush, self.viewport)?;
+                        }
+                        Ok(())
                     },
                 )
             })?;

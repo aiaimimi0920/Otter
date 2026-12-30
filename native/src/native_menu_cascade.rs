@@ -77,6 +77,7 @@ impl SidePanel {
     }
 }
 pub struct Cascade {
+    aim: input::Aim,
     pub side: SidePanel,
     preview: Option<gallery::PreviewWindow>,
     pending_delete: Option<usize>,
@@ -131,6 +132,7 @@ impl Cascade {
         let dpi = unsafe { GetDpiForWindow(owner) }.clamp(48, 768);
         let row_dip = if slim { 24 } else { 28 };
         let mut this = Self {
+            aim: Default::default(),
             side: Default::default(),
             preview: None,
             pending_delete: None,
@@ -435,6 +437,7 @@ impl Cascade {
         self.command.take()
     }
     pub fn cancel(&mut self) {
+        self.aim = Default::default();
         self.preview = None;
         self.pending_delete = None;
         self.navigation.pending = None;
@@ -468,7 +471,7 @@ impl Cascade {
                     })
                 });
             let Some((level, event)) = next else {
-                return Ok(());
+                return self.expire_aim(std::time::Instant::now());
             };
             if let Err(error) = self.event(level, event) {
                 self.cancel();

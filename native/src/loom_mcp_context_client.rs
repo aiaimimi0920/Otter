@@ -43,8 +43,37 @@ impl Target {
         profile: &Path,
         selected: Option<(&str, &str)>,
         cancel: &Cancel,
-    ) -> Option<Self> {
-        Self::list(profile, selected, cancel).into_iter().next()
+    ) -> Result<Self, Error> {
+        // Preserve local-first discovery and the existing remote authority checks. Never retry a send.
+        Self::local_target(cancel).or_else(|error| {
+            if selected.is_none() {
+                return Err(error);
+            }
+            Self::remote_target(profile, selected)?.ok_or(Error::DeviceDenied)
+        })
+    }
+
+    fn local_target(cancel: &Cancel) -> Result<Self, Error> {
+        let transport = local_transport()?;
+        let loom_id = local_identity(&transport, cancel)?;
+        Ok(Self::Local { transport, loom_id })
+    }
+
+    fn remote_target(
+        profile: &Path,
+        selected: Option<(&str, &str)>,
+    ) -> Result<Option<Self>, Error> {
+        let Some((origin, loom_id)) = selected else {
+            return Ok(None);
+        };
+        Ok(Document::load(profile)?
+            .filter(|remote| {
+                remote.origin == origin
+                    && remote.loom_id == loom_id
+                    && !remote.certificate_pem.is_empty()
+                    && remote.device_id.is_some()
+            })
+            .map(Self::Remote))
     }
 
     pub(crate) fn list(
@@ -53,24 +82,11 @@ impl Target {
         cancel: &Cancel,
     ) -> Vec<Self> {
         let mut targets = Vec::with_capacity(2);
-        if let Ok(local) = local_transport() {
-            if let Ok(loom_id) = local_identity(&local, cancel) {
-                targets.push(Self::Local {
-                    transport: local,
-                    loom_id,
-                });
-            }
+        if let Ok(local) = Self::local_target(cancel) {
+            targets.push(local);
         }
-        if let Some((origin, loom_id)) = selected {
-            if let Ok(Some(remote)) = Document::load(profile) {
-                if remote.origin == origin
-                    && remote.loom_id == loom_id
-                    && !remote.certificate_pem.is_empty()
-                    && remote.device_id.is_some()
-                {
-                    targets.push(Self::Remote(remote));
-                }
-            }
+        if let Ok(Some(remote)) = Self::remote_target(profile, selected) {
+            targets.push(remote);
         }
         targets
     }
@@ -116,7 +132,17 @@ fn local_transport() -> Result<Local, Error> {
     Local::new(
         loom_discovery::Config::from_env()
             .load_media()
-            .map_err(|_| Error::Discovery)?,
+            .map_err(|error| match error {
+                loom_discovery::Error::NotFound
+                    if crate::elevation_status::allows_desktop_integrations() =>
+                {
+                    Error::Discovery
+                }
+                loom_discovery::Error::NotFound | loom_discovery::Error::Disabled => {
+                    Error::DeviceDenied
+                }
+                _ => Error::Response,
+            })?,
     )
 }
 
@@ -172,7 +198,11 @@ fn send_remote(
     cancel.clear();
     let (status, body) = result.map_err(Error::Session)?;
     if status != 201 && status != 200 {
-        return Err(Error::DeviceDenied);
+        return Err(if matches!(status, 401 | 403) {
+            Error::DeviceDenied
+        } else {
+            Error::Response
+        });
     }
     session
         .token_for(client.origin(), protocol::now().ok_or(Error::Response)?)

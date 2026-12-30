@@ -36,6 +36,7 @@ pub(super) use long_capture_dialog::preview as thumbnail_display;
 mod route;
 use dynamic::Delivery;
 use otter_core::capture_commit_intent::Intent;
+pub(super) use route::report_start_failure;
 #[path = "capture_info.rs"]
 pub(super) mod info;
 // Common capture entry points preserve current edits; replacement remains only in explicitly named menu commands.
@@ -267,7 +268,13 @@ unsafe fn start_inner(hwnd: HWND, state: &State, command: usize, allow_popup: bo
             Ok(acquired.map(|(image, origin)| Delivery::Image(image, origin)))
         }
     });
-    report_failure(hwnd, intent.get(), result);
+    if command == LONG_RECORDING {
+        if let Err(error) = result {
+            report_start_failure(hwnd, state, "long-capture-start-failed", &error);
+        }
+    } else {
+        report_failure(hwnd, intent.get(), result);
+    }
 }
 pub(super) unsafe fn recapture(hwnd: HWND, state: &State, last: crate::capture_last_region::Last) {
     if !exclusive_available(state) {

@@ -19,7 +19,7 @@ pub(super) use input::message;
 
 #[derive(Default)]
 pub(super) struct Viewport {
-    pub(super) cards: [[i32; 4]; 4],
+    pub(super) cards: [[i32; 4]; 5],
     pub(super) footer_y: i32,
     dividers: [[i32; 3]; 2],
     rows: Vec<children::Row>,
@@ -97,7 +97,9 @@ impl Viewport {
             left: layout::column(client.right, 8),
             top: self.px(layout::BODY_TOP),
             right: layout::column(client.right, 218),
-            bottom: self.px(self.footer_y - layout::BODY_GAP),
+            bottom: self
+                .px((self.footer_y - 2 * layout::BODY_GAP - layout::DEST_H)
+                    .max(layout::BODY_TOP + 1)),
         };
         self.gutter = RECT {
             left: layout::column(client.right, 212),
@@ -175,12 +177,30 @@ impl Viewport {
         modal_shell::paint_surface_with_footer(
             hwnd,
             dc,
-            &self.cards,
+            &self.cards[..3],
             &self.dividers,
             Some(self.footer_y),
             colors,
             Some(clip),
         );
+        let colors = modal_shell::theme(hwnd).map(|t| t.colors());
+        for &[x, y, w, h] in &self.cards[3..] {
+            let mut r = RECT {
+                left: x,
+                top: y,
+                right: x + w,
+                bottom: y + h,
+            };
+            if w > 0 && MapDialogRect(hwnd, &mut r).is_ok() {
+                modal_shell::aa::rounded(
+                    dc,
+                    r,
+                    modal_shell::px(hwnd, 6),
+                    colors.map_or(modal_shell::BG_CARD, |c| c.panel),
+                    colors.map_or(modal_shell::BORDER_CARD, |c| c.line),
+                );
+            }
+        }
         if self.limit > 0 {
             let color =
                 modal_shell::theme(hwnd).map_or_else(modal_shell::text_muted, |t| t.colors().muted);

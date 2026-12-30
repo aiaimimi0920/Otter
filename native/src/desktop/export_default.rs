@@ -33,7 +33,10 @@ pub(in crate::desktop) unsafe fn start(hwnd: HWND, state: &State) {
             return;
         }
     };
-    super::spawn(hwnd, state, move || prepared.save().map(|_| ()));
+    super::schedule(hwnd, state, || super::ExportJob::start_with_outcome(move || {
+        let (path, extent) = prepared.save()?;
+        Ok(super::Outcome::Published(path, extent, false))
+    }));
 }
 
 struct Prepared {
@@ -78,7 +81,7 @@ fn prepare(state: &State, root: PathBuf) -> Result<Option<Prepared>, String> {
     }))
 }
 impl Prepared {
-    fn save(self) -> Result<PathBuf, String> {
+    fn save(self) -> Result<(PathBuf, (u32,u32)), String> {
         if !self.root.is_absolute() {
             return Err("Default save directory must be absolute".into());
         }

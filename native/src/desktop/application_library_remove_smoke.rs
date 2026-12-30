@@ -83,7 +83,7 @@ pub(in crate::desktop::application) unsafe fn run(instance: HINSTANCE) -> Result
         let kind = [Kind::RecycleBin, Kind::ReferenceLibrary][library];
         let selected = crate::session_library::decode(source, kind).unwrap();
         if selected.entries().len() != 64
-            || selected.find("entry-64").is_some()
+            || selected.find(["entry-0", "entry-64"][library]).is_some()
             || app.documents.len() != 1
             || !IsWindow(Some(hwnd)).as_bool()
         {

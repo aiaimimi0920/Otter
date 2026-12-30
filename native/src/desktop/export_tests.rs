@@ -62,6 +62,7 @@ fn mosaic_serial_and_text_annotations_export_and_roundtrip_history() {
     editor.set_style(
         editor
             .style()
+            .with_mosaic_mode(crate::stroke_style::MosaicMode::PrivacyGrid)
             .with_width(12.0)
             .unwrap()
             .with_opacity(0.0)
@@ -98,6 +99,7 @@ fn mosaic_serial_and_text_annotations_export_and_roundtrip_history() {
     editor.set_style(
         editor
             .style()
+            .with_mosaic_mode(crate::stroke_style::MosaicMode::PrivacyGrid)
             .with_width(20.0)
             .unwrap()
             .with_opacity(0.1)

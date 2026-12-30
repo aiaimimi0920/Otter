@@ -3,7 +3,7 @@
 use super::{callout_profile::CalloutProfile, index, ToolProfiles, STYLE_SLOT_COUNT};
 use crate::{
     editor::{stamp::Mark, LensShape, Tool},
-    stroke_style::{Color, DashPattern, PaintAlpha, StrokeStyle},
+    stroke_style::{Color, DashPattern, MosaicMode, PaintAlpha, StrokeStyle},
     text_annotation::{TextAlignH, TextAlignV, TextFont},
 };
 use otter_core::tool_style_presets::Paint;
@@ -19,6 +19,7 @@ pub struct SavedToolMetric {
     pub arrow: bool,
     pub sides: u8,
     pub mosaic_cell: f32,
+    pub mosaic_mode: MosaicMode,
 }
 otter_core::impl_json_object! {
     for SavedToolMetric (allow_unknown) {
@@ -29,6 +30,7 @@ otter_core::impl_json_object! {
         req "arrow" => arrow: bool,
         req "sides" => sides: u8,
         req "mosaicCell" => mosaic_cell: f32,
+        def "mosaicMode" => mosaic_mode: MosaicMode,
     }
 }
 
@@ -42,6 +44,7 @@ impl SavedToolMetric {
             arrow: s.arrow(),
             sides: s.sides(),
             mosaic_cell: s.mosaic_cell(),
+            mosaic_mode: s.mosaic_mode(),
         }
     }
 
@@ -59,6 +62,7 @@ impl SavedToolMetric {
             .ok_or("Invalid tool opacity in saved tool profile")?
             .with_arrow(self.arrow)
             .with_sides(self.sides)
+            .with_mosaic_mode(self.mosaic_mode)
             .with_mosaic_cell_value(self.mosaic_cell)
             .ok_or("Invalid mosaic cell in saved tool profile")?)
     }

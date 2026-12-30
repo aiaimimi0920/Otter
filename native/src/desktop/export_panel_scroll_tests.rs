@@ -39,7 +39,7 @@ fn export_save_dialog_fixed_size_fits_work_area_at_96_and_144_dpi() {
             assert_eq!(expanded.footer_y, base.footer_y);
             assert!(expanded.max_scroll > 0);
             assert_eq!(
-                expanded.dest_y + 64 - expanded.max_scroll,
+                expanded.dest_y + layout::DEST_H,
                 base.footer_y - layout::BODY_GAP
             );
         }
@@ -131,6 +131,10 @@ fn export_save_dialog_scroll_clips_hwnds_reveals_focus_and_resets_split_overwrit
             [
                 rect(h),
                 rect(ctl(PREVIEW_ID)),
+                rect(ctl(FILE_EDIT_ID)),
+                rect(ctl(DIR_EDIT_ID)),
+                rect(ctl(BROWSE_ID)),
+                rect(ctl(PREVIEW_EXTENT)),
                 rect(ctl(OVERWRITE_ID)),
                 rect(ctl(IDOK.0)),
             ]
@@ -144,7 +148,7 @@ fn export_save_dialog_scroll_clips_hwnds_reveals_focus_and_resets_split_overwrit
         let v = (*draft.get()).viewport.body;
         let file = ctl(FILE_EDIT_ID);
         let top = rect(file).top;
-        assert_eq!(GetWindowRgnBox(file, &mut RECT::default()), NULLREGION);
+        assert!(top >= rect(h).top + v.bottom);
         let (size, before) = modal_bitmap_fixture::client_rgb(h);
         wheel(h, size.right - 40, v.top + 20);
         assert_eq!(
@@ -153,7 +157,7 @@ fn export_save_dialog_scroll_clips_hwnds_reveals_focus_and_resets_split_overwrit
             "preview wheel must not scroll the left column"
         );
         wheel(h, v.left + 10, v.top + 20);
-        assert!(rect(file).top < top);
+        assert_eq!(rect(file).top, top);
         let (_, after) = modal_bitmap_fixture::client_rgb(h);
         assert!(before != after);
         for y in (0..v.top).chain(v.bottom..size.bottom) {
@@ -179,7 +183,11 @@ fn export_save_dialog_scroll_clips_hwnds_reveals_focus_and_resets_split_overwrit
             assert_eq!(GetFocus(), child);
             let bounds = rect(child);
             assert!(
-                bounds.top >= rect(h).top + v.top && bounds.bottom <= rect(h).top + v.bottom,
+                if id == FMT_PNG {
+                    bounds.top >= rect(h).top + v.top && bounds.bottom <= rect(h).top + v.bottom
+                } else {
+                    bounds.top >= rect(h).top + v.bottom && bounds.bottom <= rect(ctl(IDOK.0)).top
+                },
                 "Tab did not reveal {id}: {bounds:?}"
             );
             assert_eq!(fixed(), initial);
@@ -197,6 +205,10 @@ fn export_save_dialog_scroll_clips_hwnds_reveals_focus_and_resets_split_overwrit
             assert_eq!(IsWindowEnabled(check).as_bool(), i == 0);
             assert!(!checked());
         }
+        click(ORIGINAL_DRAFT);
+        assert!(!(*draft.get()).beautify.enabled);
+        assert!(!IsWindowVisible(ctl(ORIGINAL_DRAFT)).as_bool());
+        assert_eq!(fixed(), initial);
         let _ = EnableWindow(h, false);
         SendMessageW(h, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
         assert!(IsWindow(Some(h)).as_bool() && (*draft.get()).value.is_none());

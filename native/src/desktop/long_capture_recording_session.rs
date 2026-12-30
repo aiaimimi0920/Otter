@@ -16,7 +16,6 @@ struct Active {
     initial: LongCapturePrefs,
     gate: long_capture_source::SampleGate,
     _hidden: capture_input::Hidden,
-    _icons: desktop::desktop_icons::TempHideGuard,
 }
 
 impl Recorder {
@@ -60,6 +59,7 @@ impl Recorder {
         }
         let initial = input.recording.panoramic_prefs();
         let input = Box::new(input);
+        input.finish.icons.set(Some(icons));
         // A pin used to launch the picker may close during a later screenshot.
         let panel = overlay::open(HWND::default(), &input)?;
         input.finish.detach()?;
@@ -70,7 +70,6 @@ impl Recorder {
             initial,
             gate,
             _hidden: hidden,
-            _icons: icons,
         });
         Ok(())
     }

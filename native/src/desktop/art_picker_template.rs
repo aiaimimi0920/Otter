@@ -15,7 +15,7 @@ pub(super) fn template() -> Vec<u32> {
         WS_POPUP.0 | WS_CLIPCHILDREN.0 | DS_SETFONT as u32,
     );
     dword(&mut data, WS_EX_TOOLWINDOW.0);
-    data.extend([6, 0, 0, 180, 210, 0, 0]);
+    data.extend([7, 0, 0, 180, 210, 0, 0]);
     string(&mut data, crate::ui_text::text("art-picker-title"));
     data.push(9);
     string(&mut data, "Microsoft YaHei UI");
@@ -55,6 +55,16 @@ pub(super) fn template() -> Vec<u32> {
             74,
             20,
             crate::ui_text::text("art-picker-refresh"),
+        ),
+        (
+            SETTINGS,
+            0x80,
+            WS_TABSTOP.0 | BS_OWNERDRAW as u32,
+            8,
+            250,
+            74,
+            20,
+            crate::ui_text::text("integration-choose-loom"),
         ),
         (
             CLEAR,

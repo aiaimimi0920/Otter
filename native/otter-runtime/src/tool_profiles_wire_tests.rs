@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn mosaic_mode_survives_profile_save_and_tool_switch() {
+    let mut tools = ToolProfiles::default();
+    let original = StrokeStyle::default();
+    assert_eq!(original.mosaic_mode(), MosaicMode::Pixelate);
+    tools.record_active(
+        Tool::Mosaic,
+        original.with_mosaic_mode(MosaicMode::PrivacyGrid),
+    );
+    let wire = serde_json::to_string(&SavedToolProfiles::capture(&tools, false, 50)).unwrap();
+    assert!(wire.contains("privacy-grid"));
+    let mut dst = ToolProfiles::default();
+    serde_json::from_str::<SavedToolProfiles>(&wire)
+        .unwrap()
+        .apply_to(&mut dst)
+        .unwrap();
+    assert_eq!(
+        dst.switch(Tool::Brush, Tool::Mosaic, original)
+            .mosaic_mode(),
+        MosaicMode::PrivacyGrid
+    );
+    assert!(
+        serde_json::from_str::<SavedToolProfiles>(&wire.replace("privacy-grid", "bogus")).is_err()
+    );
+}
+
+#[test]
 fn magic_auto_refill_is_opt_in_and_survives_profile_restore() {
     let mut tools = ToolProfiles::default();
     assert!(!tools.magic_eraser.auto_refill);

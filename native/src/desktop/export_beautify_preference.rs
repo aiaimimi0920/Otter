@@ -75,17 +75,20 @@ impl Choice {
         let stop = AtomicBool::new(false);
         if let Some(page) = self.split {
             let image = self.draft.flatten_png(&stop).map_err(|e| e.to_string())?;
-            super::split::write_pages(&self.path, &image, page, &stop)?;
-            return Ok(Outcome::Saved);
+            let first = super::split::write_pages(&self.path, &image, page, &stop)?;
+            return Ok(Outcome::Published(first, (image.width, image.height), true));
         }
-        let bytes = self.draft.encode(&stop).map_err(|e| e.to_string())?;
+        let mut extent = (0,0);
+        let bytes = self.draft.encode_measured(&stop, &mut extent).map_err(|e| e.to_string())?;
         if let Some(replace) = self.replace {
-            return replace.publish(&self.path, &bytes, &stop);
+            if let warning @ Outcome::Warning(_) = replace.publish(&self.path, &bytes, &stop)? {
+                return Ok(warning);
+            }
         } else {
             crate::session_file_write::Staged::prepare_bytes(&self.path, bytes, &stop)
                 .and_then(|s| s.commit_new(&stop))
                 .map_err(|e| e.to_string())?;
         }
-        Ok(Outcome::Saved)
+        Ok(Outcome::Published(self.path, extent, false))
     }
 }

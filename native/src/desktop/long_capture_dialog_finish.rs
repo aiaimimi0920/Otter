@@ -13,6 +13,7 @@ enum Phase {
     Closed,
 }
 pub(super) struct State {
+    pub(super) icons: Cell<Option<crate::desktop::desktop_icons::TempHideGuard>>,
     direct: Cell<bool>,
     lifetime: Rc<()>,
     capture: Rc<Cell<bool>>,
@@ -22,6 +23,7 @@ pub(super) struct State {
 impl State {
     pub fn new(capture: Rc<Cell<bool>>) -> Self {
         Self {
+            icons: Cell::new(None),
             direct: Cell::new(false),
             lifetime: Rc::new(()),
             capture,

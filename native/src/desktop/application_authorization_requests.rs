@@ -41,6 +41,14 @@ impl Application {
     ) {
         let mut view = self.authorization.borrow_mut();
         match request {
+            Request::Compute(change) => {
+                self.loom_compute.request(
+                    &mut view,
+                    &mut self.authorization_owner,
+                    *change,
+                    self.execution_wake.callback(),
+                );
+            }
             Request::AccountProjection(_)
             | Request::WatchLive(_)
             | Request::StopLive(_)
@@ -252,6 +260,8 @@ impl Application {
                 };
             }
             Request::Start(action) => {
+                // Generic authorization has no managed Loom identity for local compute consent.
+                view.loom_id = None;
                 Self::reset_remote_and_projection(
                     &mut self.remote_sessions,
                     &mut view,

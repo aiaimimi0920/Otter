@@ -306,6 +306,13 @@ pub(in crate::desktop) unsafe fn value(c: &mut Canvas, id: u16, raw: Option<&str
         }
         SIDES if tool == Tool::Polygon => Some(style.with_sides(number(raw, 3, 12)? as u8)),
         OPACITY => style.with_opacity(number(raw, 0, 100)? / 100.0),
+        MOSAIC_MODE if tool == Tool::Mosaic && style.solid_mask().is_none() => {
+            use crate::stroke_style::MosaicMode::*;
+            Some(style.with_mosaic_mode(match style.mosaic_mode() {
+                Pixelate => PrivacyGrid,
+                PrivacyGrid => Pixelate,
+            }))
+        }
         CELL if tool == Tool::Mosaic && style.solid_mask().is_none() => {
             style.with_mosaic_cell_value(number(raw, 2, 64)?)
         }

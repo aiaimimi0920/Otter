@@ -304,7 +304,19 @@ pub(super) unsafe fn start(owner: HWND, state: &State) {
         return;
     };
     let qa = CaptureSuspendGuard::enter();
-    let chosen = Scope::select();
+    // Keep the picker exclusive, but release the modal flag before starting the modeless HUD.
+    let chosen = {
+        let _dialog = if state.modals.is_popup_flag(&state.file_dialog) {
+            None
+        } else {
+            let Some(guard) = super::file_dialog::Guard::begin(&state.file_dialog) else {
+                return;
+            };
+            Some(guard)
+        };
+        let _suspend = state.modals.suspend_popup();
+        Scope::select()
+    };
     if STOPPING.get() || !state.lifetime.owns(owner) || state.session_end.paused() {
         return;
     }

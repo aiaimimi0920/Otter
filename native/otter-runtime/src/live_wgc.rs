@@ -122,7 +122,10 @@ impl Session {
             if let Some(crop) = crop {
                 let size = item.Size()?;
                 let bounds = target.frame_bounds().map_err(|_| Error::TargetChanged)?;
-                if !crop.matches_texture(bounds, [size.Width as u32, size.Height as u32])? {
+                if !crop
+                    .matches_texture(bounds, [size.Width as u32, size.Height as u32])
+                    .map_err(|_| Error::Resized)?
+                {
                     return Err(Error::Resized);
                 }
             }
@@ -233,6 +236,7 @@ impl Session {
         result
     }
     fn next_inner(&mut self, validate: &mut dyn FnMut() -> bool) -> Result<u64, Error> {
+        let mut mismatch = resize::Mismatch::default();
         loop {
             let frame = self.acquire_latest(validate)?;
             self.signal.check()?;
@@ -247,11 +251,13 @@ impl Session {
                 windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool()
                     || !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool()
             }) {
+                mismatch = resize::Mismatch::default();
                 continue;
             }
             if let Some((target, crop)) = &self.window_crop {
                 // Minimization does not rebuild a zero-sized pool; old resize frames must not be delivered as a differently offset image.
                 if content.Width == 0 || content.Height == 0 {
+                    mismatch = resize::Mismatch::default();
                     continue;
                 }
                 if content.Width < 0 || content.Height < 0 {
@@ -271,13 +277,19 @@ impl Session {
                                     .as_bool()
                             } =>
                     {
-                        continue
+                        mismatch = resize::Mismatch::default();
+                        continue;
                     }
                     Err(_) => return Err(Error::TargetChanged),
                 };
-                if !crop.matches_texture(bounds, [content.Width as u32, content.Height as u32])? {
+                if !crop
+                    .matches_texture(bounds, [content.Width as u32, content.Height as u32])
+                    .map_err(|_| Error::Resized)?
+                {
+                    mismatch.skipped(std::time::Instant::now())?;
                     continue;
                 }
+                mismatch = resize::Mismatch::default();
             }
             match resize::plan(self.resize_allowed, self.size, content)? {
                 resize::Plan::Same => {}

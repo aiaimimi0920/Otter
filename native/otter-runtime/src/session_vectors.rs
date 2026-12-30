@@ -220,7 +220,7 @@ pub fn restore_with_resources(
             "arrow" => (Tool::Arrow, false),
             "polyline" => (Tool::Polyline, false),
             "bezier" => (Tool::Bezier, false),
-            "mosaic" | "mosaic-rect" => (Tool::Mosaic, false),
+            "mosaic" | "mosaic-rect" | "pixelate" | "pixelate-rect" => (Tool::Mosaic, false),
             "solid" | "solid-rect" => (Tool::Mosaic, false),
             "blur" | "blur-rect" => (Tool::Blur, false),
             "brush" => (
@@ -278,7 +278,10 @@ pub fn restore_with_resources(
             }
             points.iter().map(point).collect::<Result<Vec<_>, _>>()?
         };
-        let rectangular = matches!(kind, "mosaic-rect" | "blur-rect" | "solid-rect");
+        let rectangular = matches!(
+            kind,
+            "mosaic-rect" | "pixelate-rect" | "blur-rect" | "solid-rect"
+        );
         if rectangular && clip.is_some() {
             return Err(Error::Unsupported);
         }
@@ -334,6 +337,10 @@ pub fn restore_with_resources(
             }
             .ok_or(Error::Style)?;
             if tool == Tool::Mosaic {
+                if matches!(kind, "mosaic" | "mosaic-rect") {
+                    restored_style = restored_style
+                        .with_mosaic_mode(crate::stroke_style::MosaicMode::PrivacyGrid);
+                }
                 restored_style = restored_style
                     .with_mosaic_cell_value(strength)
                     .ok_or(Error::Style)?;

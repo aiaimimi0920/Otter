@@ -11,6 +11,8 @@ pub(super) mod magnifier;
 #[path = "annotation_spotlight.rs"]
 pub(super) mod spotlight;
 use magnifier::Pass;
+#[path = "annotation_mosaic_source.rs"]
+pub(super) mod sampling;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Preview<'a> {
@@ -22,6 +24,7 @@ pub(super) struct Preview<'a> {
     pub translation_effects: Option<&'a Editor>,
 }
 pub(super) struct RasterScene<'a> {
+    pub source: Option<crate::mosaic::pixelate::Source<'a>>,
     pub opacity: f32,
     pub allow_blur: bool,
     pub individual_planes: bool,
@@ -256,6 +259,7 @@ pub(super) unsafe fn draw_scene(
         return (plane_scene.border)();
     }
     cache.planes.clear();
+    let source = sampling::prepare(editor, &mut raster, strokes(), preview_state, mosaic);
     let scene_owns_raster = raster.is_some();
     if let Some(raster) = raster {
         if let Some(image) = spot_blur.filter(|_| raster.allow_blur) {
@@ -336,7 +340,15 @@ pub(super) unsafe fn draw_scene(
                 let _rotation = super::annotation_rotation::apply(target, stroke, position);
                 super::annotation_blur::draw_with_image(target, stroke, position, cache, texture)?;
             } else {
-                draw_stroke(target, brush, stroke, position, cacheable, cache)?;
+                draw_stroke(
+                    target,
+                    brush,
+                    stroke,
+                    position,
+                    cacheable,
+                    cache,
+                    source.as_ref(),
+                )?;
             }
         }
     }
@@ -359,6 +371,7 @@ unsafe fn draw_stroke(
     viewport: Viewport,
     cacheable: bool,
     cache: &mut Cache,
+    source: Option<&crate::mosaic::pixelate::Source<'_>>,
 ) -> windows::core::Result<()> {
     if !stroke.visible_paint() || stroke.points.is_empty() {
         return Ok(());
@@ -375,7 +388,7 @@ unsafe fn draw_stroke(
         if let Some(color) = stroke.solid_mask {
             return solid::draw(target, stroke, viewport, color);
         }
-        return super::annotation_mosaic::draw(target, stroke, viewport, &mut cache.mosaic);
+        return super::annotation_mosaic::draw(target, stroke, viewport, &mut cache.mosaic, source);
     }
     if stroke.tool == Tool::Paintbrush {
         return super::annotation_paintbrush::draw_cached(

@@ -27,7 +27,7 @@ pub(in crate::desktop) fn cards(
             if stop.load(Ordering::Acquire) {
                 break;
             }
-            let Some(e) = data.entries().get(i) else {
+            let Some(e) = super::index::displayed(data.entries(), kind, i) else {
                 continue;
             };
             if let Some(t) = [e.window.preview_src.as_deref(), e.window.src.as_deref()]
@@ -184,10 +184,12 @@ fn decode(library: usize, range: Range<usize>, source: Source, signal: &AtomicBo
     if signal.load(Ordering::Acquire) {
         return ready;
     }
-    if let Ok(data) =
-        session_library::decode(&source, [Kind::RecycleBin, Kind::ReferenceLibrary][library])
-    {
-        for entry in data.entries().iter().skip(range.start).take(range.len()) {
+    let kind = [Kind::RecycleBin, Kind::ReferenceLibrary][library];
+    if let Ok(data) = session_library::decode(&source, kind) {
+        for slot in range {
+            let Some(entry) = super::index::displayed(data.entries(), kind, slot) else {
+                break;
+            };
             if signal.load(Ordering::Acquire) {
                 break;
             }

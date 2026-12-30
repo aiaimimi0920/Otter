@@ -13,7 +13,7 @@ use std::{
     io::Write,
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 use windows::{
@@ -40,16 +40,9 @@ const ASYNC_RESTORE_MAX_MOVING: Duration = Duration::from_millis(3500);
 const ASYNC_RESTORE_MAX_DRAG: Duration = Duration::from_millis(8000);
 const POINTER_STILL_PX: i32 = 3;
 
-static RESTORE_GEN: AtomicU64 = AtomicU64::new(0);
-static PENDING_RESTORE: AtomicBool = AtomicBool::new(false);
-// Serialize only the final Explorer command with ownership transfer, never pointer polling.
-static RESTORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn take_pending() -> bool {
-    let _lock = RESTORE_LOCK.lock().unwrap();
-    RESTORE_GEN.fetch_add(1, Ordering::AcqRel);
-    PENDING_RESTORE.swap(false, Ordering::AcqRel)
-}
+#[path = "desktop_icons_retry.rs"]
+mod retry;
+use retry::{schedule_async_restore, take_pending};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HideMethod {
@@ -164,14 +157,16 @@ unsafe fn find_desktop_views() -> Option<(HWND, HWND)> {
     None
 }
 
-unsafe fn hide_list_view_direct(list: HWND, flush_dwm: bool) -> bool {
-    let _ = ShowWindowAsync(list, SW_HIDE);
+unsafe fn hide_list_view_direct(list: HWND, flush_dwm: bool) -> Option<bool> {
+    if !ShowWindowAsync(list, SW_HIDE).as_bool() {
+        return None;
+    }
     for _ in 0..LIST_HIDE_WAIT_STEPS {
         if !IsWindowVisible(list).as_bool() {
             if flush_dwm {
                 let _ = DwmFlush();
             }
-            return true;
+            return Some(true);
         }
         std::thread::sleep(Duration::from_millis(LIST_HIDE_WAIT_MS));
     }
@@ -179,9 +174,9 @@ unsafe fn hide_list_view_direct(list: HWND, flush_dwm: bool) -> bool {
         if flush_dwm {
             let _ = DwmFlush();
         }
-        true
+        Some(true)
     } else {
-        false
+        Some(false)
     }
 }
 
@@ -197,12 +192,16 @@ unsafe fn restore_icons(profile: Option<&Path>, method: HideMethod) -> bool {
             HideMethod::ExplorerCommand => toggle_explorer_icons_sync(view, false),
         }
     }
-    for _ in 0..LIST_HIDE_WAIT_STEPS {
+    for _ in 0..LIST_HIDE_WAIT_STEPS * 3 {
         if IsWindowVisible(list).as_bool() {
             remove_flag(profile);
             return true;
         }
         std::thread::sleep(Duration::from_millis(LIST_HIDE_WAIT_MS));
+    }
+    if IsWindowVisible(list).as_bool() {
+        remove_flag(profile);
+        return true;
     }
     false
 }
@@ -238,56 +237,30 @@ unsafe fn hide_desktop(
         discard_marker(&flag);
         return None;
     }
-    if hidden || !IsWindowVisible(list).as_bool() {
+    if hidden == Some(true) || !IsWindowVisible(list).as_bool() {
         return Some(HideMethod::ListViewWindow);
+    }
+    // A queued hide may still run. Do not race it with a non-idempotent Explorer toggle.
+    if hidden == Some(false) {
+        cancel_hide(&flag, || ShowWindowAsync(list, SW_SHOW).as_bool());
+        return None;
     }
     if flag.write_all(b"explorer\n").is_err() {
         let _ = ShowWindowAsync(list, SW_SHOW);
         discard_marker(&flag);
         return None;
     }
-    drop(flag);
     toggle_explorer_icons_sync(view, flush_dwm);
     if IsWindowVisible(list).as_bool() {
-        remove_flag(profile);
+        cancel_hide(&flag, || ShowWindowAsync(list, SW_SHOW).as_bool());
         return None;
     }
     Some(HideMethod::ExplorerCommand)
 }
 
-fn restore_pending(gen: u64, profile: Option<&Path>) {
-    let _lock = RESTORE_LOCK.lock().unwrap();
-    if RESTORE_GEN.load(Ordering::Acquire) == gen
-        && PENDING_RESTORE.load(Ordering::Acquire)
-        && unsafe { restore_icons(profile, HideMethod::ExplorerCommand) }
-    {
-        PENDING_RESTORE.store(false, Ordering::Release);
-    }
-}
-
-fn schedule_async_restore(profile: Option<PathBuf>) {
-    let gen = RESTORE_GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-    PENDING_RESTORE.store(true, Ordering::Release);
-    let fallback_profile = profile.clone();
-    let spawned = std::thread::Builder::new()
-        .name("otter-desktop-icons-restore".into())
-        .spawn(move || {
-            let (init_pt, _) = unsafe { sample_pointer() };
-            let mut gate = RestoreGate::new(Instant::now(), init_pt);
-            loop {
-                std::thread::sleep(Duration::from_millis(ASYNC_RESTORE_POLL_MS));
-                if RESTORE_GEN.load(Ordering::Acquire) != gen {
-                    return;
-                }
-                let (pt, down) = unsafe { sample_pointer() };
-                if gate.ready(Instant::now(), pt, down) {
-                    break;
-                }
-            }
-            restore_pending(gen, profile.as_deref());
-        });
-    if spawned.is_err() {
-        restore_pending(gen, fallback_profile.as_deref());
+fn cancel_hide(flag: &std::fs::File, show: impl FnOnce() -> bool) {
+    if show() {
+        discard_marker(flag);
     }
 }
 
@@ -314,6 +287,9 @@ fn write_flag(profile_dir: Option<&Path>) -> Option<std::fs::File> {
     let dir = profile_dir?;
     let _pins = crate::profile_directory::pin(dir).ok()?;
     let path = dir.join(FLAG_FILE);
+    // Called only for a visible list with no outstanding restore owner. Never
+    // truncate an unrecognized marker, a reparse target or another writer's file.
+    remove_flag(profile_dir);
     let mut f = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -373,7 +349,7 @@ pub(super) unsafe fn recover_if_needed(profile_dir: Option<&Path>) {
         }
     }
     if !restore_icons(profile_dir, method) {
-        ICONS.with(|cell| cell.borrow_mut().manual_method = Some(method));
+        schedule_async_restore(profile_dir.map(Path::to_path_buf), method);
     }
 }
 
@@ -390,15 +366,15 @@ pub(super) unsafe fn toggle_manual() {
     match current {
         None => {
             if !IsWindowVisible(list).as_bool() {
-                if had_pending {
+                if let Some(method) = had_pending {
+                    ICONS.with(|cell| cell.borrow_mut().manual_method = Some(method));
+                } else {
                     ICONS.with(|cell| {
-                        cell.borrow_mut().manual_method = Some(HideMethod::ExplorerCommand)
+                        let mut s = cell.borrow_mut();
+                        s.manual_method = s.temp_method.take();
                     });
                 }
                 return;
-            }
-            if had_pending {
-                remove_flag(profile.as_deref());
             }
             if let Some(method) = hide_desktop(view, list, false, profile.as_deref()) {
                 ICONS.with(|cell| cell.borrow_mut().manual_method = Some(method));
@@ -432,10 +408,7 @@ pub(super) unsafe fn restore_on_shutdown() {
             s.profile_dir.clone(),
         )
     });
-    if let Some(method) = manual
-        .or(temp)
-        .or(had_pending.then_some(HideMethod::ExplorerCommand))
-    {
+    if let Some(method) = manual.or(temp).or(had_pending) {
         restore_icons(profile.as_deref(), method);
     }
 }
@@ -461,29 +434,26 @@ impl TempHideGuard {
             )
         });
         if first_layer && !already_manual {
-            if let Some((view, list)) = find_desktop_views() {
-                let absorbed_pending = take_pending();
-                if absorbed_pending && !IsWindowVisible(list).as_bool() {
-                    ICONS.with(|cell| {
-                        cell.borrow_mut().temp_method = Some(HideMethod::ExplorerCommand)
-                    });
-                } else {
-                    if absorbed_pending {
-                        remove_flag(profile.as_deref());
-                    }
-                    if let Some(method) = hide_desktop(view, list, true, profile.as_deref()) {
-                        ICONS.with(|cell| cell.borrow_mut().temp_method = Some(method));
-                    }
+            let pending = take_pending();
+            let method = match find_desktop_views() {
+                Some((view, list)) if IsWindowVisible(list).as_bool() => {
+                    hide_desktop(view, list, true, profile.as_deref())
                 }
-            }
+                _ => pending,
+            };
+            ICONS.with(|cell| cell.borrow_mut().temp_method = method);
         }
         Self { active: true }
     }
 }
 
-impl Drop for TempHideGuard {
-    fn drop(&mut self) {
-        if !self.active {
+impl TempHideGuard {
+    fn release(
+        &mut self,
+        show: impl FnOnce(Option<&Path>, HideMethod) -> bool,
+        retry: impl FnOnce(Option<PathBuf>, HideMethod),
+    ) {
+        if !std::mem::take(&mut self.active) {
             return;
         }
         let (method, profile) = ICONS.with(|cell| {
@@ -498,17 +468,20 @@ impl Drop for TempHideGuard {
             }
             (method, s.profile_dir.clone())
         });
-        match method {
-            Some(HideMethod::ListViewWindow) => unsafe {
-                if !restore_icons(profile.as_deref(), HideMethod::ListViewWindow) {
-                    ICONS.with(|cell| {
-                        cell.borrow_mut().manual_method = Some(HideMethod::ListViewWindow)
-                    });
-                }
-            },
-            Some(HideMethod::ExplorerCommand) => schedule_async_restore(profile),
-            None => {}
+        if let Some(method) = method {
+            if method == HideMethod::ExplorerCommand || !show(profile.as_deref(), method) {
+                retry(profile, method);
+            }
         }
+    }
+}
+
+impl Drop for TempHideGuard {
+    fn drop(&mut self) {
+        self.release(
+            |profile, method| unsafe { restore_icons(profile, method) },
+            schedule_async_restore,
+        );
     }
 }
 

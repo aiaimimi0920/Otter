@@ -1,7 +1,8 @@
 //! Placement, Live-Pin follow (`anchored_stack`), and `420ms` 4-edge auto-collapse for `OverlayStrip`.
 use super::{OverlayStrip, StripPlacement};
 use crate::desktop::{
-    overlay_board_dock::EDGE_SNAP_DIP, tool_panel::strip::position::anchored_stack,
+    overlay_board_dock::{DockEdge, EDGE_SNAP_DIP},
+    tool_panel::strip::position::anchored_stack,
 };
 use windows::{
     core::Result,
@@ -36,7 +37,7 @@ impl OverlayStrip {
         }
         let dpi = GetDpiForWindow(self.owner).max(96);
         match self.placement.get() {
-            StripPlacement::ScreenDock(bounds) => {
+            StripPlacement::ScreenDock(bounds, _) => {
                 let (work, mon) = monitor_work_and_full(&bounds);
                 (*self.drag_raw).monitor.set(mon);
                 neuro_mini_ui::resize(self.panel, (bounds.right - bounds.left).max(320), dpi)?;
@@ -48,7 +49,18 @@ impl OverlayStrip {
                 let y = bounds.top.max(work.top);
                 let snap_px = ((EDGE_SNAP_DIP * dpi as i32) + 48) / 96;
                 let mut sn = (*self.drag_raw).snap.get();
-                let pt = sn.snap_in_bounds(mon, x, y, w, h, snap_px);
+                let pt = if self.show_save_pin {
+                    // 14 DIP lies inside the drag magnet: only a real drag should dock this bar.
+                    sn.edge = None;
+                    sn.clear_leave();
+                    sn.origin = POINT {
+                        x,
+                        y: (y + (14 * dpi as i32 + 48) / 96).min((work.bottom - h).max(work.top)),
+                    };
+                    sn.origin
+                } else {
+                    sn.snap_in_bounds(mon, x, y, w, h, snap_px)
+                };
                 SetWindowPos(
                     self.panel,
                     Some(HWND_TOPMOST),
@@ -66,7 +78,7 @@ impl OverlayStrip {
     }
 
     pub(super) unsafe fn band(&self) -> HWND {
-        if matches!(self.placement.get(), StripPlacement::ScreenDock(_))
+        if matches!(self.placement.get(), StripPlacement::ScreenDock(..))
             || GetWindowLongPtrW(self.owner, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0
         {
             HWND_TOPMOST
@@ -137,8 +149,8 @@ impl OverlayStrip {
     }
 
     pub unsafe fn set_screen_bounds(&self, next: RECT) {
-        if matches!(self.placement.get(), StripPlacement::ScreenDock(_)) {
-            self.placement.set(StripPlacement::ScreenDock(next));
+        if let StripPlacement::ScreenDock(_, exit) = self.placement.get() {
+            self.placement.set(StripPlacement::ScreenDock(next, exit));
             let _ = self.place_initial();
         }
     }
@@ -164,11 +176,31 @@ impl OverlayStrip {
         }
     }
 
+    pub(in crate::desktop) unsafe fn set_toolbar_visible(&self, visible: bool) {
+        let mut sn = (*self.drag_raw).snap.get();
+        sn.collapsed = false;
+        sn.clear_leave();
+        (*self.drag_raw).snap.set(sn);
+        let _ = ShowWindow(self.tab_hwnd, SW_HIDE);
+        if visible {
+            let _ = ShowWindow(self.panel, SW_SHOWNOACTIVATE);
+            let _ = neuro_mini_ui::sync_attached(self.panel);
+        } else {
+            if let Some(prop) = neuro_mini_ui::property_window(self.panel) {
+                let _ = ShowWindow(prop, SW_HIDE);
+            }
+            let _ = ShowWindow(self.panel, SW_HIDE);
+        }
+    }
+
     pub unsafe fn tick_auto_collapse(&self, now_ms: u64) {
         if self.popup_open.get() || (*self.drag_raw).dragging.get().is_some() {
             return;
         }
         let mut sn = (*self.drag_raw).snap.get();
+        if !sn.collapsed && (sn.edge.is_none() || !IsWindowVisible(self.panel).as_bool()) {
+            return;
+        }
         let mut cur = POINT::default();
         if GetCursorPos(&mut cur).is_err() {
             return;
@@ -218,6 +250,8 @@ impl OverlayStrip {
                 let _ = ShowWindow(prop, SW_HIDE);
             }
             let _ = ShowWindow(self.panel, SW_HIDE);
+            let reverse = matches!(sn.edge, Some(DockEdge::Bottom | DockEdge::Right));
+            SetWindowLongPtrW(self.tab_hwnd, GWLP_USERDATA, reverse as isize);
             let _ = SetWindowPos(
                 self.tab_hwnd,
                 Some(self.band()),

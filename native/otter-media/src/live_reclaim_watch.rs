@@ -35,6 +35,13 @@ pub struct Watcher {
     event: OwnedHandle,
     _thread: PhantomData<Rc<()>>,
 }
+fn hook_error() -> Error {
+    if unsafe { GetLastError() } == ERROR_SUCCESS {
+        Error::new(E_FAIL, "Cannot install Live reclaim event hook")
+    } else {
+        Error::from_win32()
+    }
+}
 impl Watcher {
     pub fn install() -> Result<Self> {
         if EVENT.with(|event| !event.get().is_invalid()) {
@@ -70,6 +77,7 @@ impl Watcher {
                 Some(module.into()),
                 0,
             )?);
+            SetLastError(ERROR_SUCCESS);
             owner.foreground = SetWinEventHook(
                 EVENT_SYSTEM_FOREGROUND,
                 EVENT_SYSTEM_FOREGROUND,
@@ -80,8 +88,9 @@ impl Watcher {
                 WINEVENT_OUTOFCONTEXT,
             );
             if owner.foreground.is_invalid() {
-                return Err(Error::from_win32());
+                return Err(hook_error());
             }
+            SetLastError(ERROR_SUCCESS);
             owner.minimize = SetWinEventHook(
                 EVENT_SYSTEM_MINIMIZESTART,
                 EVENT_SYSTEM_MINIMIZEEND,
@@ -92,8 +101,9 @@ impl Watcher {
                 WINEVENT_OUTOFCONTEXT,
             );
             if owner.minimize.is_invalid() {
-                return Err(Error::from_win32());
+                return Err(hook_error());
             }
+            SetLastError(ERROR_SUCCESS);
             owner.hide = SetWinEventHook(
                 EVENT_OBJECT_HIDE,
                 EVENT_OBJECT_HIDE,
@@ -104,7 +114,7 @@ impl Watcher {
                 WINEVENT_OUTOFCONTEXT,
             );
             if owner.hide.is_invalid() {
-                return Err(Error::from_win32());
+                return Err(hook_error());
             }
         }
         Ok(owner)

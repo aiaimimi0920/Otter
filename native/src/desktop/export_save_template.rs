@@ -39,6 +39,8 @@ pub(super) const OVERWRITE_ID: i32 = 356;
 pub(super) const MODAL_W: i32 = 384;
 pub(super) const FOOTER_Y: i32 = 227;
 pub(super) const BODY_TOP: i32 = 30;
+pub(super) const ORIGINAL_DRAFT: i32 = 357;
+pub(super) const DEST_H: i32 = 45;
 pub(super) const BODY_GAP: i32 = 6;
 pub(super) const ACTION_H: i32 = 16;
 pub(super) const BEAUTIFY_HEADER_H: i32 = ACTION_H + 2 * 5;
@@ -54,7 +56,7 @@ pub(super) struct LayoutFlags {
 }
 
 pub(super) struct CardLayout {
-    pub cards: [[i32; 4]; 4],
+    pub cards: [[i32; 4]; 5],
     pub dividers: [[i32; 3]; 2],
     pub footer_y: i32,
     pub max_scroll: i32,
@@ -78,15 +80,16 @@ pub(super) fn compute_at(flags: LayoutFlags, footer_y: i32) -> CardLayout {
         };
     let wm_y = beautify_y + c2_h + 5;
     let c3_h = if flags.lsb_hint { 50 } else { 25 };
-    let dest_y = wm_y + c3_h;
-    let c4_h = if flags.long { 64 } else { 45 };
+    let dest_y = footer_y - BODY_GAP - DEST_H;
+    let options_h = c3_h + if flags.long { 19 } else { 0 };
     let preview_h = footer_y - BODY_TOP - BODY_GAP;
     CardLayout {
         cards: [
             [8, BODY_TOP, 204, c1_h],
             [8, beautify_y, 204, c2_h],
-            [8, wm_y, 204, c3_h + c4_h],
+            [8, wm_y, 204, options_h],
             [218, BODY_TOP, 158, preview_h],
+            [8, dest_y, 204, DEST_H],
         ],
         dividers: [
             if flags.beautify {
@@ -94,10 +97,14 @@ pub(super) fn compute_at(flags: LayoutFlags, footer_y: i32) -> CardLayout {
             } else {
                 [0, 0, 0]
             },
-            [16, dest_y, 188],
+            if flags.long {
+                [16, wm_y + c3_h, 188]
+            } else {
+                [0; 3]
+            },
         ],
         footer_y,
-        max_scroll: (dest_y + c4_h + BODY_GAP - footer_y).max(0),
+        max_scroll: (wm_y + options_h + BODY_GAP - dest_y).max(0),
         beautify_y,
         wm_y,
         dest_y,
@@ -203,9 +210,11 @@ pub(super) unsafe fn apply_accordion(
     place_dlu(hwnd, DIR_EDIT_ID, 16, dy + 24, 138, 16, true);
     place_dlu(hwnd, BROWSE_ID, 158, dy + 24, 46, ACTION_H, true);
     if flags.long {
-        place_dlu(hwnd, SPLIT_LABEL_ID, 16, dy + 45, 136, 12, true);
-        place_dlu(hwnd, SPLIT_COMBO_ID, 156, dy + 43, 48, 80, true);
+        let split_y = wy + if flags.lsb_hint { 50 } else { 25 };
+        place_dlu(hwnd, SPLIT_LABEL_ID, 16, split_y + 3, 136, 12, true);
+        place_dlu(hwnd, SPLIT_COMBO_ID, 156, split_y + 1, 48, 80, true);
     }
+    place_dlu(hwnd, ORIGINAL_DRAFT, 300, 51, 67, 14, flags.beautify);
     geom
 }
 
@@ -213,10 +222,10 @@ pub(super) unsafe fn place_fixed(hwnd: HWND, fy: i32) {
     use crate::desktop::modal_shell::{CLOSE_ID, TITLE_ID};
     place_dlu(hwnd, i32::from(TITLE_ID), 2, 2, 344, 20, true);
     place_dlu(hwnd, i32::from(CLOSE_ID), 360, 4, 16, 16, true);
-    place_dlu(hwnd, PREVIEW_HEADING, 226, 36, 54, 11, true);
-    place_dlu(hwnd, PREVIEW_AFTER, 283, 34, 41, 14, true);
-    place_dlu(hwnd, PREVIEW_BEFORE, 326, 34, 41, 14, true);
-    place_dlu(hwnd, PREVIEW_ID, 226, 52, 142, fy - 76, true);
+    place_dlu(hwnd, PREVIEW_HEADING, 226, 53, 73, 12, true);
+    place_dlu(hwnd, PREVIEW_AFTER, 226, 34, 69, 14, true);
+    place_dlu(hwnd, PREVIEW_BEFORE, 298, 34, 69, 14, true);
+    place_dlu(hwnd, PREVIEW_ID, 226, 68, 142, (fy - 92).max(1), true);
     place_dlu(hwnd, PREVIEW_EXTENT, 226, fy - 20, 70, 12, true);
     place_dlu(hwnd, OVERWRITE_ID, 298, fy - 22, 70, 14, true);
     place_dlu(hwnd, STATUS_LABEL_ID, 8, fy + 5, 232, 18, true);
@@ -243,7 +252,7 @@ pub(super) unsafe fn draw_button(
     let (style, bg) = match id {
         _ if id == IDOK.0 => (Style::Primary, modal_shell::BG_FOOTER),
         _ if id == IDCANCEL.0 => (Style::Ghost, modal_shell::BG_FOOTER),
-        BROWSE_ID => (Style::Ghost, modal_shell::BG_CARD),
+        BROWSE_ID | ORIGINAL_DRAFT => (Style::Ghost, modal_shell::BG_CARD),
         FMT_PNG | FMT_JPEG | FMT_WEBP_LOSSLESS | FMT_WEBP_LOSSY => (
             Style::Segment {
                 active: id == active_format_id(panel.preview.desired),
@@ -307,6 +316,7 @@ pub(super) unsafe fn init_dialog(hwnd: HWND, panel: &mut super::Panel) -> Result
         WM_INV_SWITCH,
         WM_CONFIG_BTN,
         BROWSE_ID,
+        ORIGINAL_DRAFT,
         PREVIEW_BEFORE,
         PREVIEW_AFTER,
         IDOK.0,

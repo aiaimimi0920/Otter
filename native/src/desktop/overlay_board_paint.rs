@@ -19,6 +19,27 @@ fn c4(rgb: u32, a: f32) -> D2D1_COLOR_F {
     }
 }
 
+/// Session chrome only, outside the editor snapshot and the recording overlay.
+pub(super) unsafe fn draw_screen_edge(
+    target: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    pass: bool,
+) {
+    let size = target.GetSize();
+    let rect = D2D_RECT_F {
+        left: 1.0,
+        top: 1.0,
+        right: size.width - 1.0,
+        bottom: size.height - 1.0,
+    };
+    brush.SetColor(&if pass {
+        c4(0xCBD0D6, 0.28)
+    } else {
+        c4(0xD9FF38, 0.65)
+    });
+    target.DrawRectangle(&rect, brush, 2.0, None);
+}
+
 fn to_d2d(p: Point, vp: Viewport) -> D2D_POINT_2F {
     D2D_POINT_2F {
         x: vp.origin.x + p.x * vp.scale,

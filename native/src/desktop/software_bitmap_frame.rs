@@ -1,5 +1,6 @@
 //! Temporary interaction frames: write content and borders with independent opacity into a premultiplied DIB together, without overwriting source images.
 use super::*;
+use crate::desktop::pin_border_style::Accent;
 
 // Four independent 16-bit lanes (B, R, G, A); (v + (v >> 8)) >> 8
 // for v = channel * alpha + 128 is exact rounded division by 255.
@@ -28,7 +29,7 @@ impl Bitmap {
         Self::allocate(size, size.width as usize * size.height as usize * 4)
     }
 
-    /// Use the same premultiplied white border as complete interaction frames; the transparent center does not overwrite host content.
+    /// Use the same two rings as complete interaction frames; never overwrite host content.
     pub fn border(size: D2D_SIZE_U, padding: u32, alpha: u8) -> Result<Self> {
         if padding > 16 || size.width <= 2 * padding || size.height <= 2 * padding {
             return Err(Error::new(E_INVALIDARG, "Invalid border geometry"));
@@ -46,19 +47,31 @@ impl Bitmap {
 
     /// The caller owns a fresh DIB or has already drained GDI after EndDraw.
     pub fn fill_border(&mut self, padding: u32, alpha: u8) {
+        self.accent_border(padding, alpha, Accent::Idle);
+    }
+    pub(crate) fn accent_border(&mut self, padding: u32, alpha: u8, accent: Accent) {
         let size = self.size;
         assert!(padding <= 16 && size.width > 2 * padding && size.height > 2 * padding);
+        let (outer, dark, light) = accent.rings(alpha, padding);
         unsafe {
             let output = std::slice::from_raw_parts_mut(
                 self._bits.as_ptr().cast::<[u8; 4]>(),
                 self._lease.bytes() / 4,
             );
             for (y, row) in output.chunks_exact_mut(size.width as usize).enumerate() {
-                if y < padding as usize || y >= (size.height - padding) as usize {
-                    row.fill([alpha; 4]);
+                let edge = y.min(size.height as usize - 1 - y);
+                if edge < outer as usize {
+                    row.fill(dark);
                 } else {
-                    row[..padding as usize].fill([alpha; 4]);
-                    row[(size.width - padding) as usize..].fill([alpha; 4]);
+                    let len = row.len();
+                    row[..outer as usize].fill(dark);
+                    row[len - outer as usize..].fill(dark);
+                    if edge < padding as usize {
+                        row[outer as usize..len - outer as usize].fill(light);
+                    } else {
+                        row[outer as usize..padding as usize].fill(light);
+                        row[len - padding as usize..len - outer as usize].fill(light);
+                    }
                 }
             }
         }
@@ -67,7 +80,10 @@ impl Bitmap {
         if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
             return Err(Error::new(E_INVALIDARG, "Invalid zoom frame decoration"));
         }
-        let result = Self::padded(self.size, padding)?;
+        let mut result = Self::padded(self.size, padding)?;
+        if border {
+            result.fill_border(padding, crate::desktop::pin_border_style::alpha(opacity));
+        }
         let size = result.size;
         unsafe {
             GdiFlush().ok()?;
@@ -80,20 +96,12 @@ impl Bitmap {
                 (size.width * size.height) as usize,
             );
             let alpha = (opacity * 255.0).round() as u8;
-            let edge = if border {
-                [crate::desktop::pin_border_style::alpha(opacity); 4]
-            } else {
-                [0; 4]
-            };
             for (y, row) in output.chunks_exact_mut(size.width as usize).enumerate() {
                 if y < padding as usize || y >= (size.height - padding) as usize {
-                    row.fill(edge);
                     continue;
                 }
                 let start = (y - padding as usize) * self.size.width as usize;
                 let source = &source[start..start + self.size.width as usize];
-                row[..padding as usize].fill(edge);
-                row[(size.width - padding) as usize..].fill(edge);
                 let content = &mut row[padding as usize..(size.width - padding) as usize];
                 if alpha == 255 {
                     content.copy_from_slice(source);
@@ -206,11 +214,35 @@ mod tests {
         assert_eq!(pixels[2 * 6 + 3], [0; 4]);
         for (i, pixel) in pixels.iter().enumerate() {
             if i != 14 && i != 15 {
-                assert_eq!(*pixel, [191; 4]);
+                let outer = matches!(i % 6, 0 | 5) || matches!(i / 6, 0 | 4);
+                assert_eq!(*pixel, if outer { [9, 8, 8, 86] } else { [191; 4] });
             }
         }
         assert_eq!(source.pixels()[0], [20, 40, 60, 128]);
         assert_eq!(source.framed(2, 1.0, false).unwrap().pixels()[0], [0; 4]);
         assert!(source.framed(17, 1.0, true).is_err());
+    }
+    #[test]
+    fn double_ring_changes_only_decoration_on_hover_and_activation() {
+        let mut bmp = Bitmap::border(
+            D2D_SIZE_U {
+                width: 8,
+                height: 8,
+            },
+            3,
+            255,
+        )
+        .unwrap();
+        for (accent, inner) in [
+            (Accent::Idle, [255; 4]),
+            (Accent::Hover, [141, 255, 233, 255]),
+            (Accent::Editing, [56, 255, 217, 255]),
+        ] {
+            bmp.accent_border(3, 255, accent);
+            let pixels = bmp.pixels();
+            assert_eq!(pixels[0], [12, 11, 11, 115]);
+            assert_eq!(pixels[2 * 8 + 2], inner);
+            assert_eq!(pixels[3 * 8 + 3], [0; 4]);
+        }
     }
 }

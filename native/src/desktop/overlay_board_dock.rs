@@ -244,7 +244,43 @@ unsafe extern "system" fn tab_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     bottom: (rc.bottom - 2).max(rc.top + 3),
                 };
                 SetDCBrushColor(dc, COLORREF(0x0038FFD9));
-                FillRect(dc, &inset, brush);
+                let old = SelectObject(dc, brush.into());
+                let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+                let thickness = rc.right.min(rc.bottom);
+                let _ = RoundRect(
+                    dc,
+                    inset.left,
+                    inset.top,
+                    inset.right,
+                    inset.bottom,
+                    thickness,
+                    thickness,
+                );
+                SelectObject(dc, old_pen);
+                SelectObject(dc, old);
+                // The chevron points inward regardless of the docked edge.
+                SetDCBrushColor(dc, COLORREF(0x001D1612));
+                let sign = if GetWindowLongPtrW(h, GWLP_USERDATA) == 0 {
+                    1
+                } else {
+                    -1
+                };
+                let radius = (thickness / 3).max(2);
+                for i in -radius..=radius {
+                    let j = sign * (radius / 2 - i.abs());
+                    let (dx, dy) = if rc.right > rc.bottom { (i, j) } else { (j, i) };
+                    let (x, y) = (rc.right / 2 + dx, rc.bottom / 2 + dy);
+                    FillRect(
+                        dc,
+                        &RECT {
+                            left: x - 1,
+                            top: y - 1,
+                            right: x + 1,
+                            bottom: y + 1,
+                        },
+                        brush,
+                    );
+                }
             }
             let _ = EndPaint(h, &ps);
             LRESULT(0)

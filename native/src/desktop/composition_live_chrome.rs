@@ -138,6 +138,25 @@ fn blend(base: D2D1_COLOR_F, rgb: [u8; 3], k: f32) -> D2D1_COLOR_F {
     }
 }
 
+/// A pre-frame visual is never a captured frame or an input target.
+pub(super) fn draw_waiting(target: &ID2D1RenderTarget, size: D2D_SIZE_U) -> Result<()> {
+    let (w, h) = (size.width as f32, size.height as f32);
+    let t = 1.5f32.min(w).min(h);
+    unsafe {
+        target.Clear(Some(&rgba(17, 20, 24, 0.10)));
+        let edge = target.CreateSolidColorBrush(&rgba(217, 255, 56, 1.0), None)?;
+        for line in [
+            rect(0., 0., w, t),
+            rect(0., h - t, w, h),
+            rect(0., 0., t, h),
+            rect(w - t, 0., w, h),
+        ] {
+            target.FillRectangle(&line, &edge);
+        }
+    }
+    Ok(())
+}
+
 impl Chrome {
     pub(super) fn new(target: &ID2D1RenderTarget) -> Result<Self> {
         unsafe {

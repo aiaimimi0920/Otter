@@ -1,6 +1,7 @@
 //! One export drawing transaction; transform logical window styles/document coordinates separately, with rounded corners enclosing the full content stack.
 use super::*;
 pub(super) struct Paint<'a> {
+    pub image: &'a Image,
     pub target: &'a ID2D1RenderTarget,
     pub factory: &'a ID2D1Factory,
     pub bitmap: &'a ID2D1Bitmap,
@@ -137,6 +138,13 @@ impl Paint<'_> {
                         &mut super::super::effect_cache::Cache::default(),
                         pass,
                         Some(annotations::RasterScene {
+                            source: if self.translation.is_none() {
+                                source_resolution::base_draw::mosaic(
+                                    self.image, layout, sampling, crop,
+                                )
+                            } else {
+                                None
+                            },
                             opacity,
                             allow_blur: true,
                             individual_planes: self.translation.is_none()

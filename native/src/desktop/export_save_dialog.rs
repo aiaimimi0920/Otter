@@ -268,6 +268,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
     }
     let id = (wp.0 & 0xffff) as i32;
+    let id = if msg == WM_COMMAND
+        && (wp.0 >> 16) as u16 == BN_CLICKED as u16
+        && id == layout::ORIGINAL_DRAFT
+        && panel.beautify.enabled
+    {
+        panel.before = false;
+        beautify::TOGGLE
+    } else {
+        id
+    };
     let notify = ((wp.0 >> 16) & 0xffff) as u16;
     if msg == WM_CLOSE || (msg == WM_COMMAND && id == IDCANCEL.0) {
         window::close(hwnd);
@@ -421,6 +431,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             _ => return Ok(false),
         }
         if msg != WM_TIMER {
+            let heading = if panel.beautify.enabled {
+                let ratio = beautify::RATIOS
+                    .iter()
+                    .find(|(r, _)| *r == panel.beautify.ratio)
+                    .map_or("", |(_, s)| *s);
+                format!("{} {}", crate::ui_text::text("export-output-framed"), ratio)
+            } else {
+                crate::ui_text::text("export-output-original").to_owned()
+            };
+            label(hwnd, layout::PREVIEW_HEADING, heading.trim_end())?;
             let text = crate::ui_text::text("export-quality-short");
             if panel.shown_quality_label != text {
                 panel.shown_quality_label = text.into();

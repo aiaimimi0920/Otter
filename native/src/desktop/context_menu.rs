@@ -31,6 +31,7 @@ pub(super) const RADIUS_UP: usize = 0x1006;
 pub(super) const UNDO: usize = 0x1007;
 pub(super) const REDO: usize = 0x1008;
 pub(super) const EXPORT: usize = 0x1009;
+pub(super) const REVEAL_EXPORT: usize = 0x10af;
 pub(super) const OPEN: usize = 0x100A;
 const REMOVE_LAST: usize = 0x100B;
 pub(super) const APPLY_STYLE: usize = 0x100C;
@@ -179,6 +180,15 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     if super::pin_anim_extract::command(hwnd, state, command) {
         return Ok(());
     }
+    if command == REVEAL_EXPORT {
+        let last = state.last_export.borrow().clone();
+        if let Some(path) = last {
+            if let Err(error) = super::silent_quick_save::reveal_export(&path) {
+                super::extension_notices::show_kind(hwnd,state,None,crate::ui_text::text("pin-export-missing"),&error,super::extension_notices::Kind::Error)?;
+            }
+        }
+        return Ok(());
+    }
     if command == super::vault_export::COMMAND {
         let _ = super::vault_export::start_pin(hwnd, state);
         return Ok(());
@@ -220,6 +230,7 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     if !matches!(
         command,
         EXPORT
+            | app::SAVE_PNG_DEFAULT
             | super::vault_export::COMMAND
             | super::copy_job::COMMAND
             | super::copy_job::COMMAND_BEAUTIFIED

@@ -268,6 +268,39 @@ fn old_array_budget_precedes_identity_merge_and_layer_sorting() {
 }
 
 #[test]
+fn mosaic_modes_round_trip_without_changing_shape_or_cell_size() {
+    use crate::stroke_style::MosaicMode::*;
+    let mut editor = Editor::default();
+    for mode in [PrivacyGrid, Pixelate] {
+        for rect in [true, false] {
+            editor.set_style(
+                editor
+                    .style()
+                    .with_mosaic_mode(mode)
+                    .with_mosaic_cell(18)
+                    .unwrap(),
+            );
+            editor.begin(Tool::Mosaic, Point { x: 8., y: 10. }).unwrap();
+            if rect {
+                editor.mark_effect_rect().unwrap();
+            }
+            editor.extend(Point { x: 56., y: 60. }).unwrap();
+            assert!(editor.commit());
+        }
+    }
+    let saved = encode(&editor, None, |_| Err(Error::Unsupported)).unwrap();
+    let loaded = restore(saved);
+    assert_eq!(loaded.editor.elements().len(), 4);
+    for (a, b) in editor.elements().iter().zip(loaded.editor.elements()) {
+        assert_eq!(
+            (a.mosaic_mode, a.effect_rect, a.mosaic_cell),
+            (b.mosaic_mode, b.effect_rect, b.mosaic_cell)
+        );
+        assert_eq!(a.points, b.points);
+    }
+}
+
+#[test]
 fn effects_round_trip_path_bounds_strength_and_resource_reference() {
     let mut editor = Editor::default();
     editor

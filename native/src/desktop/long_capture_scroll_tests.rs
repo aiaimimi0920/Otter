@@ -1,5 +1,62 @@
 use super::*;
 
+#[test]
+fn recording_tolerance_intersects_without_expanding_or_retargeting() {
+    let bounds = (-200, 10, 100, 150);
+    let inside = Region {
+        left: -200,
+        top: 10,
+        width: 300,
+        height: 140,
+    };
+    for offset in [0, 1, 2, 16, 17] {
+        let requested = Region {
+            left: -200 - offset,
+            top: 10 - offset,
+            width: 300 + 2 * offset,
+            height: 140 + 2 * offset,
+        };
+        assert_eq!(
+            bounded_region(requested, bounds, 16).ok(),
+            (offset <= 16).then_some(inside),
+            "offset {offset}"
+        );
+        assert_eq!(
+            bounded_region(requested, bounds, 0).ok(),
+            (offset == 0).then_some(inside)
+        );
+    }
+    let partial = Region {
+        left: -202,
+        top: 30,
+        width: 102,
+        height: 60,
+    };
+    assert_eq!(
+        bounded_region(partial, bounds, 16).unwrap(),
+        Region {
+            left: -200,
+            width: 100,
+            ..partial
+        }
+    );
+    for invalid in [
+        Region {
+            width: 2,
+            ..partial
+        },
+        Region {
+            left: i32::MAX,
+            ..partial
+        },
+    ] {
+        assert_eq!(
+            bounded_region(invalid, bounds, 16).unwrap_err(),
+            OUTSIDE_TARGET
+        );
+    }
+}
+
 impl Target {
     // Geometry only, for the hidden dialog's synthetic CaptureSource. These
     // invalid handles cannot authorize screen reads or wheel delivery.

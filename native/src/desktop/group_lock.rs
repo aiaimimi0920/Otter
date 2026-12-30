@@ -17,7 +17,8 @@ pub(super) fn editing_busy(state: &State) -> bool {
         || state.rasterize_job.borrow().is_some()
 }
 pub(super) fn allows(command: usize) -> bool {
-    super::group_menu::handles(command)
+    super::tool_panel_availability::global_capture(command)
+        || super::group_menu::handles(command)
         || super::render_commands::handles(command)
         || super::device_authorization_ui::handles(command)
         || matches!(
@@ -39,17 +40,10 @@ pub(super) fn allows(command: usize) -> bool {
                 | super::capability_catalog::COMMAND
                 | menu::OPEN
                 | menu::EXPORT
+                | menu::REVEAL_EXPORT
                 | super::copy_job::COMMAND
                 | super::pin_palette_dock::COMMAND
                 | super::paste_input::COMMAND
-                | super::capture_input::NEW_PIN
-                | super::capture_input::FROZEN
-                | super::capture_input::NEW_FULL_PIN
-                | super::capture_input::LONG_RECORDING
-                | super::capture_input::LONG_VERTICAL
-                | super::capture_input::LONG_HORIZONTAL
-                | super::capture_input::SILENT_OCR
-                | super::capture_input::QUICK_SAVE
                 | super::tray::COMMAND
                 | super::capture_history_ui::COMMAND
                 | super::global_capture::COMMAND

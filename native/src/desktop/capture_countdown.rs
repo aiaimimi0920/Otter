@@ -27,6 +27,7 @@ struct Pending {
     host: HWND,
     timer: usize,
     deadline: Instant,
+    retried: bool,
     region: RECT,
     close: close::Button,
     hud: Window,
@@ -66,214 +67,19 @@ fn label(seconds: u32, r: RECT) -> HSTRING {
     ))
 }
 
-unsafe extern "system" fn border_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-    id: usize,
-    _: usize,
-) -> LRESULT {
-    match msg {
-        WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut ps);
-            if !dc.is_invalid() {
-                let mut client = RECT::default();
-                let _ = GetClientRect(hwnd, &mut client);
-                SetDCBrushColor(dc, SIGNAL);
-                FillRect(dc, &client, HBRUSH(GetStockObject(DC_BRUSH).0));
-            }
-            let _ = EndPaint(hwnd, &ps);
-            LRESULT(0)
-        }
-        WM_NCDESTROY => {
-            let _ = RemovePropW(hwnd, w!("NonRudeHWND"));
-            let _ = RemoveWindowSubclass(hwnd, Some(border_proc), id);
-            DefSubclassProc(hwnd, msg, wp, lp)
-        }
-        _ => DefSubclassProc(hwnd, msg, wp, lp),
-    }
-}
-
-unsafe extern "system" fn badge_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-    id: usize,
-    _: usize,
-) -> LRESULT {
-    match msg {
-        WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut ps);
-            if !dc.is_invalid() {
-                let mut client = RECT::default();
-                let _ = GetClientRect(hwnd, &mut client);
-                let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-                let colors = super::strip_theme::current().colors();
-                let accent = super::modal_shell::bgr(colors.accent);
-                SetDCBrushColor(dc, super::modal_shell::bgr(colors.panel));
-                FillRect(dc, &client, brush);
-                SetDCBrushColor(dc, super::modal_shell::bgr(colors.edge));
-                FrameRect(dc, &client, brush);
-                let old = SelectObject(dc, font::object(hwnd));
-                SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, accent);
-                let mut buf = [0u16; 128];
-                let len = GetWindowTextW(hwnd, &mut buf) as usize;
-                let mut text_rect = client;
-                DrawTextW(
-                    dc,
-                    &mut buf[..len],
-                    &mut text_rect,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-                let _ = SelectObject(dc, old);
-            }
-            let _ = EndPaint(hwnd, &ps);
-            LRESULT(0)
-        }
-        WM_NCDESTROY => {
-            let _ = RemovePropW(hwnd, w!("NonRudeHWND"));
-            font::release(hwnd);
-            let _ = RemoveWindowSubclass(hwnd, Some(badge_proc), id);
-            DefSubclassProc(hwnd, msg, wp, lp)
-        }
-        _ => DefSubclassProc(hwnd, msg, wp, lp),
-    }
-}
-
-unsafe fn overlay_window(text: &HSTRING) -> Result<Window> {
-    let w = Window(CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-        w!("STATIC"),
-        text,
-        WS_DISABLED | WS_POPUP,
-        0,
-        0,
-        1,
-        1,
-        None,
-        None,
-        None,
-        None,
-    )?);
-    SetWindowDisplayAffinity(w.0, WDA_EXCLUDEFROMCAPTURE)?;
-    Ok(w)
-}
-
-unsafe fn build_overlay(
-    region: RECT,
-    seconds: u32,
-) -> Result<(Window, close::Button, [Window; 4])> {
-    if region.right <= region.left || region.bottom <= region.top {
-        return Err(Error::new(E_INVALIDARG, "Invalid delayed capture region"));
-    }
-    let corner = POINT {
-        x: region.left,
-        y: region.top,
-    };
-    let monitor = MonitorFromPoint(corner, MONITOR_DEFAULTTONEAREST);
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as _,
-        ..Default::default()
-    };
-    GetMonitorInfoW(monitor, &mut info).ok()?;
-    let hud = overlay_window(&label(seconds, region))?;
-    SetLayeredWindowAttributes(hud.0, COLORREF(0), 242, LWA_ALPHA)?;
-    SetWindowSubclass(hud.0, Some(badge_proc), BADGE_SUBCLASS, 0).ok()?;
-    SetPropW(hud.0, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
-    // The unpositioned badge may still be on another display. Size both targets together.
-    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-    let (mut dx, mut dy) = (96, 96);
-    let dpi = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() {
-        dx
-    } else {
-        GetDpiForWindow(hud.0)
-    }
-    .clamp(96, 768);
-    font::update(hud.0, dpi)?;
-    let s = |n| crate::capture_loupe_layout::scale(n, dpi);
-    let bw = s(288);
-    let bh = s(30);
-    let bx = region.left.clamp(
-        info.rcWork.left + s(4),
-        (info.rcWork.right - bw - bh - s(4)).max(info.rcWork.left + s(4)),
-    );
-    let by = if region.top - bh - s(6) >= info.rcWork.top {
-        region.top - bh - s(6)
-    } else {
-        (region.top + s(6)).clamp(
-            info.rcWork.top,
-            (info.rcWork.bottom - bh).max(info.rcWork.top),
-        )
-    };
-    let line = s(2).max(2);
-    let strips = [
-        (
-            region.left.saturating_sub(line),
-            region.top.saturating_sub(line),
-            region.right.saturating_add(line),
-            region.top,
-        ),
-        (
-            region.left.saturating_sub(line),
-            region.bottom,
-            region.right.saturating_add(line),
-            region.bottom.saturating_add(line),
-        ),
-        (
-            region.left.saturating_sub(line),
-            region.top,
-            region.left,
-            region.bottom,
-        ),
-        (
-            region.right,
-            region.top,
-            region.right.saturating_add(line),
-            region.bottom,
-        ),
-    ];
-    let empty = HSTRING::new();
-    let mut frame_vec = Vec::with_capacity(4);
-    for (l, t, r, b) in strips {
-        let strip = overlay_window(&empty)?;
-        SetLayeredWindowAttributes(strip.0, COLORREF(0), 240, LWA_ALPHA)?;
-        SetWindowSubclass(strip.0, Some(border_proc), BORDER_SUBCLASS, 0).ok()?;
-        SetPropW(strip.0, w!("NonRudeHWND"), Some(HANDLE(1usize as *mut _)))?;
-        SetWindowPos(
-            strip.0,
-            Some(HWND_TOPMOST),
-            l,
-            t,
-            (r - l).max(1),
-            (b - t).max(1),
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        )?;
-        frame_vec.push(strip);
-    }
-    let frame: [Window; 4] = frame_vec
-        .try_into()
-        .map_err(|_| Error::new(E_FAIL, "Incomplete delayed capture outline"))?;
-    SetWindowPos(
-        hud.0,
-        Some(HWND_TOPMOST),
-        bx,
-        by,
-        bw,
-        bh,
-        SWP_NOACTIVATE | SWP_SHOWWINDOW,
-    )?;
-    let button = close::create(bx + bw, by, bh)?;
-    Ok((hud, button, frame))
-}
+#[path = "capture_countdown_overlay.rs"]
+mod overlay;
+use overlay::build_overlay;
 
 pub(super) unsafe fn start(hwnd: HWND, state: &State, command: usize) -> Result<()> {
+    let result = try_start(hwnd, state, command);
+    if let Err(error) = &result {
+        capture_input::report_start_failure(hwnd, state, "tray-delay", error);
+    }
+    result
+}
+
+unsafe fn try_start(hwnd: HWND, state: &State, command: usize) -> Result<()> {
     if command != START {
         return Err(Error::from(E_INVALIDARG));
     }
@@ -309,6 +115,7 @@ unsafe fn start_region(hwnd: HWND, state: &State, seconds: u32, region: RECT) ->
             host: hwnd,
             timer,
             deadline: Instant::now() + Duration::from_secs(seconds.into()),
+            retried: false,
             region,
             close,
             hud,
@@ -351,15 +158,28 @@ unsafe fn dispatch_with(
     enum Step {
         Tick(Option<(HWND, u32, RECT)>),
         Fire(RECT),
+        Busy,
     }
+    let now = Instant::now();
+    let due = ACTIVE.with_borrow(|p| p.as_ref().is_some_and(|p| now >= p.deadline));
+    let busy = due && (!ready(state) || !capture_input::exclusive_available(state));
     let step = ACTIVE.with_borrow_mut(|p| {
         let p = p.as_mut()?;
         let remaining = p
             .deadline
-            .saturating_duration_since(Instant::now())
+            .saturating_duration_since(now)
             .as_nanos()
             .div_ceil(1_000_000_000) as u32;
         if remaining == 0 {
+            if busy {
+                if p.retried {
+                    return Some(Step::Busy);
+                }
+                // Reuse the periodic 200 ms timer and retain the cancellable HUD.
+                p.retried = true;
+                p.deadline = now + Duration::from_millis(200);
+                return Some(Step::Tick(None));
+            }
             return Some(Step::Fire(p.region));
         }
         let changed = p.shown != remaining;
@@ -375,33 +195,19 @@ unsafe fn dispatch_with(
             res
         }
         Some(Step::Tick(None)) | None => Ok(()),
+        Some(Step::Busy) => Err(Error::new(
+            E_ABORT,
+            crate::ui_text::text("capture-delay-busy"),
+        )),
         Some(Step::Fire(region)) => {
             cancel(); // Destroy frame and badge before compositor fence so neither appears in captured pixels.
-            if ready(state) {
-                let _ = DwmFlush();
-                capture(region)
-            } else {
-                Ok(())
-            }
+            let _ = DwmFlush();
+            capture(region)
         }
     };
     if let Err(error) = result {
         cancel();
-        if IsWindow(Some(hwnd)).as_bool() && !state.modals.blocked() && !state.exit_requested.get()
-        {
-            if let Some(_guard) = super::file_dialog::Guard::begin(&state.file_dialog) {
-                crate::desktop::modal_message::show(
-                    Some(hwnd),
-                    &HSTRING::from(crate::ui_text::format1(
-                        "capture-failed",
-                        "error",
-                        error.to_string(),
-                    )),
-                    w!("Otter"),
-                    MB_OK | MB_ICONWARNING,
-                );
-            }
-        }
+        capture_input::report_start_failure(hwnd, state, "tray-delay", &error);
     }
     true
 }
@@ -481,6 +287,22 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
         let (id, hud, border, _) = read().unwrap();
         let button = ACTIVE.with_borrow(|p| p.as_ref().unwrap().close.window.0);
         ACTIVE.with_borrow_mut(|slot| slot.as_mut().unwrap().deadline = Instant::now());
+        state.file_dialog.set(true);
+        let before = Instant::now();
+        assert!(dispatch_with(
+            owner.0,
+            &state,
+            WM_TIMER,
+            WPARAM(id),
+            |_| panic!("captured through menu")
+        ));
+        assert_eq!(read(), Some((id, hud, border, target)));
+        ACTIVE.with_borrow_mut(|slot| {
+            let pending = slot.as_mut().unwrap();
+            assert!(pending.retried && pending.deadline >= before + Duration::from_millis(200));
+            pending.deadline = Instant::now();
+        });
+        state.file_dialog.set(false);
         let called = Cell::new(None);
         assert!(dispatch_with(
             owner.0,
@@ -499,5 +321,19 @@ fn countdown_cancel_and_stale_ticks_never_capture_and_expiry_retires_hud_first()
             }
         ));
         assert_eq!(called.get(), Some(target));
+        start_region(owner.0, &state, 3, target).unwrap();
+        let (id, _, _, _) = read().unwrap();
+        state.capture_active.set(true);
+        for retry in [true, false] {
+            ACTIVE.with_borrow_mut(|slot| slot.as_mut().unwrap().deadline = Instant::now());
+            assert!(dispatch_with(
+                owner.0,
+                &state,
+                WM_TIMER,
+                WPARAM(id),
+                |_| panic!("busy capture")
+            ));
+            assert_eq!(active(), retry);
+        }
     }
 }

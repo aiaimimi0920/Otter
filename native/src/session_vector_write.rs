@@ -176,37 +176,7 @@ fn fields(stroke: &Stroke, z: Value, old: Value) -> Result<(Fields, Fields), Err
     let Value::Object(mut object) = old else {
         return Err(Error::Shape);
     };
-    let kind = match stroke.tool {
-        Tool::Rectangle => "rect",
-        Tool::SpotRect => "spotlight-rect",
-        Tool::Magnifier => "magnifier",
-        Tool::SpotRounded => "spotlight-round",
-        Tool::SpotEllipse => "spotlight-ellipse",
-        Tool::RoundedRectangle => "round-rect",
-        Tool::Ellipse => "ellipse",
-        Tool::Triangle => "triangle",
-        Tool::Polygon => "polygon",
-        Tool::Line => "line",
-        Tool::Arrow => "arrow",
-        Tool::Bezier => "bezier",
-        Tool::Polyline => "polyline",
-        Tool::Brush | Tool::Paintbrush => "brush",
-        Tool::Highlighter => "highlighter",
-        Tool::Text if stroke.text.as_ref().and_then(|t| t.callout()).is_some() => "text-callout",
-        Tool::Text if stroke.text.as_ref().and_then(|t| t.geometry()).is_some() => "text-box",
-        Tool::Text => "text",
-        Tool::Serial if stroke.serial_arrow_tip.is_some() => "serial-arrow",
-        Tool::Serial => "serial",
-        Tool::Mosaic if stroke.solid_mask.is_some() && stroke.effect_rect => "solid-rect",
-        Tool::Mosaic if stroke.solid_mask.is_some() => "solid",
-        Tool::Mosaic if stroke.effect_rect => "mosaic-rect",
-        Tool::Blur if stroke.effect_rect => "blur-rect",
-        Tool::Mosaic => "mosaic",
-        Tool::Blur => "blur",
-        Tool::MagicEraser => "magic-eraser",
-        Tool::Simplify => "ui-simplify",
-        _ => return Err(Error::Unsupported),
-    };
+    let kind = mapping::kind(stroke)?;
     // Clear owned fields so removing fill or switching tools cannot revive old parameters; preserve unknown extensions unchanged.
     if !object.is_empty() {
         for key in [

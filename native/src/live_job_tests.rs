@@ -1,4 +1,26 @@
 use super::*;
+#[test]
+fn live_errors_preserve_native_codes_and_distinguish_capture_failures() {
+    use crate::capture_wgc::live::Error;
+    use crate::live_window_target::snapshot::{HIDE_DENIED, LAYERED_UNAVAILABLE};
+    for (code, key) in [
+        (HIDE_DENIED, "action-live-hide-denied"),
+        (LAYERED_UNAVAILABLE, "action-live-layered-unavailable"),
+    ] {
+        let native = windows::core::Error::new(code, "fixture");
+        let error = startup_error(std::io::Error::other(native));
+        assert_eq!(error.code(), code);
+        assert_eq!(error.message(), crate::ui_text::text(key));
+        assert!(!error.to_string().contains("0x80004005"));
+        assert!(!error.to_string().contains("0x00000000"));
+    }
+    for (error, key) in [
+        (Error::Resized, "action-live-size-changed"),
+        (Error::SourceClosed, "action-live-source-closed"),
+    ] {
+        assert_eq!(worker_error("capture", error), crate::ui_text::text(key));
+    }
+}
 use std::{
     sync::mpsc,
     time::{Duration, Instant},

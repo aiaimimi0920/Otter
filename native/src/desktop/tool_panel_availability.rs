@@ -1,6 +1,28 @@
 //! Panel availability comes from document/task owners; recheck during execution so stale clicks cannot start conflicting operations.
 use super::{context_menu as menu, Canvas, State};
 use crate::editor::Tool;
+
+/// These start independent workflows, never replace the tray owner's pixels.
+pub(super) fn global_capture(command: usize) -> bool {
+    use super::capture_input as capture;
+    matches!(
+        command,
+        capture::NEW_PIN
+            | capture::FROZEN
+            | capture::NEW_FULL_PIN
+            | capture::LONG_RECORDING
+            | capture::LONG_VERTICAL
+            | capture::LONG_HORIZONTAL
+            | capture::SILENT_OCR
+            | capture::QUICK_SAVE
+            | capture::TUTORIAL
+            | capture::live::COMMAND
+            | capture::live::WINDOW
+            | super::capture_countdown::START
+            | super::record_entry::COMMAND
+            | super::whiteboard_overlay::COMMAND
+    )
+}
 #[derive(Clone, Copy, Default)]
 pub(super) struct Availability {
     image: bool,
@@ -74,6 +96,9 @@ impl Availability {
         })
     }
     pub(super) fn allows(self, command: usize) -> bool {
+        if global_capture(command) {
+            return !self.busy && !self.flipping && !self.capture_blocked;
+        }
         if self.minified
             && !matches!(
                 command,
@@ -81,16 +106,7 @@ impl Availability {
                     | menu::EXPORT
                     | super::copy_job::COMMAND
                     | super::copy_job::COMMAND_BEAUTIFIED
-                    | super::capture_input::NEW_PIN
-                    | super::capture_input::FROZEN
-                    | super::capture_input::NEW_FULL_PIN
-                    | super::capture_input::LONG_RECORDING
-                    | super::capture_input::LONG_VERTICAL
-                    | super::capture_input::LONG_HORIZONTAL
-                    | super::capture_input::SILENT_OCR
-                    | super::capture_input::QUICK_SAVE
                     | super::capture_input::QUICK_ACCESS
-                    | super::capture_input::TUTORIAL
             )
         {
             return false;
@@ -118,19 +134,8 @@ impl Availability {
             | super::tool_commands::SPOT_ELLIPSE => self.image,
             super::tool_commands::MAGIC_ERASER | super::tool_commands::SIMPLIFY => self.static_lens,
             super::capture_input::COMMAND
-            | super::record_entry::COMMAND
-            | super::whiteboard_overlay::COMMAND
             | super::capture_input::FULL_SCREEN
-            | super::capture_input::NEW_PIN
-            | super::capture_input::FROZEN
-            | super::capture_input::NEW_FULL_PIN
-            | super::capture_input::LONG_RECORDING
-            | super::capture_input::LONG_VERTICAL
-            | super::capture_input::LONG_HORIZONTAL
-            | super::capture_input::SILENT_OCR
-            | super::capture_input::QUICK_SAVE
-            | super::capture_input::QUICK_ACCESS
-            | super::capture_input::TUTORIAL => !self.capture_blocked,
+            | super::capture_input::QUICK_ACCESS => !self.capture_blocked,
             menu::EXPORT => self.image && !self.exporting,
             super::copy_job::COMMAND | super::copy_job::COMMAND_BEAUTIFIED => {
                 self.image && !self.copying
@@ -154,6 +159,49 @@ impl Availability {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn global_capture_ignores_pin_locks_but_not_exclusive_work() {
+        use crate::desktop::{
+            capture_countdown, capture_input as capture, group_lock, record_entry,
+            whiteboard_overlay,
+        };
+        let host = Availability {
+            locked: true,
+            minified: true,
+            image: true,
+            ..Default::default()
+        };
+        for id in [
+            capture::NEW_PIN,
+            capture::live::COMMAND,
+            capture::live::WINDOW,
+            capture::LONG_RECORDING,
+            capture::TUTORIAL,
+            capture::SILENT_OCR,
+            capture::QUICK_SAVE,
+            capture_countdown::START,
+            record_entry::COMMAND,
+            whiteboard_overlay::COMMAND,
+        ] {
+            assert!(group_lock::allows(id) && host.allows(id), "{id:#x}");
+            for blocked in [
+                Availability { busy: true, ..host },
+                Availability {
+                    capture_blocked: true,
+                    ..host
+                },
+                Availability {
+                    flipping: true,
+                    ..host
+                },
+            ] {
+                assert!(!blocked.allows(id), "{id:#x}");
+            }
+        }
+        for id in [capture::COMMAND, capture::FULL_SCREEN, 0x42] {
+            assert!(!group_lock::allows(id) && !host.allows(id), "{id:#x}");
+        }
+    }
     #[test]
     fn mirror_presentation_keeps_command_gate_and_other_restrictions() {
         let flipping = Availability {

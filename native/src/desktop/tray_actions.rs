@@ -22,6 +22,14 @@ fn known(command: usize) -> bool {
     ENTRIES.iter().any(|(id, _)| *id == command)
 }
 fn available(state: &State, command: usize) -> bool {
+    // Only block a second instance of the same workflow; ordinary capture
+    // during an active recording remains supported.
+    match command {
+        crate::desktop::record_entry::COMMAND if state.record_studio.occupied() => return false,
+        capture_input::LONG_RECORDING if state.long_recorder.occupied() => return false,
+        capture_input::TUTORIAL if crate::desktop::sop_capture_session::occupied() => return false,
+        _ => {}
+    }
     known(command)
         && capture_input::exclusive_available(state)
         && state
@@ -86,6 +94,7 @@ pub(in crate::desktop) unsafe fn append(menu: HMENU, state: &State) -> Result<()
         &windows::core::HSTRING::from(crate::ui_text::text("tray-receive")),
     )?;
     std::mem::forget(sub);
+    crate::desktop::device_authorization_ui::compute::append(menu, &state.authorization.borrow())?;
     append_action(menu, state, context_menu::OPEN, "tray-open-image")?;
     AppendMenuW(
         menu,

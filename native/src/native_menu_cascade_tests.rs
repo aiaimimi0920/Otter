@@ -52,6 +52,68 @@ fn item(id: usize) -> Item {
 }
 
 #[test]
+fn tray_diagonal_aim_preserves_child_until_entry_or_timeout() {
+    use std::time::{Duration, Instant};
+    let owner = Owner::new();
+    let mut parent = item(1);
+    parent.children = Some(vec![item(42), item(43), item(44), item(45)]);
+    let mut menu = Cascade::open_with_tray_mode(
+        owner.0,
+        vec![parent, item(2)],
+        POINT { x: 100, y: 100 },
+        true,
+    )
+    .unwrap();
+    let width = menu.content_width(0);
+    let first = menu.pages[0].layout.rect(0, width);
+    let next = menu.pages[0].layout.rect(1, width);
+    let start = Event::Move(width / 4, (first.top + first.bottom) / 2);
+    let across = Event::Move(width * 3 / 4, next.top + 2);
+    menu.event(0, start).unwrap();
+    assert_eq!(menu.pages.len(), 2);
+    menu.event(0, across).unwrap();
+    assert_eq!(menu.pages.len(), 2);
+    menu.event(1, Event::Move(10, 10)).unwrap();
+    menu.expire_aim(Instant::now() + Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(menu.pages.len(), 2);
+    assert_eq!(menu.pages[1].focus, Some(0));
+    menu.event(0, start).unwrap();
+    menu.event(0, across).unwrap();
+    let since = menu.aim.pending.unwrap().0;
+    menu.expire_aim(since + Duration::from_millis(119)).unwrap();
+    assert_eq!(menu.pages.len(), 2);
+    menu.expire_aim(since + Duration::from_millis(120)).unwrap();
+    assert_eq!(menu.pages.len(), 1);
+    assert_eq!(menu.pages[0].focus, Some(1));
+    menu.event(0, start).unwrap();
+    menu.event(0, Event::Move(width / 4, next.top + 2)).unwrap();
+    assert_eq!(menu.pages.len(), 1);
+}
+
+#[test]
+fn tray_aim_wedge_mirrors_for_left_opening_submenus() {
+    let left = RECT {
+        left: -100,
+        right: 0,
+        top: -150,
+        bottom: 50,
+    };
+    for (x, y, expected) in [
+        (30, -60, true),
+        (30, 48, false),
+        (80, -10, false),
+        (90, 0, false),
+    ] {
+        assert_eq!(
+            input::toward_child(POINT { x: 80, y: 0 }, POINT { x, y }, left),
+            expected,
+            "{x},{y}"
+        );
+    }
+}
+
+#[test]
 fn hover_opens_real_child_and_keyboard_returns_command_after_cleanup() {
     let owner = Owner::new();
     let mut parent = item(1);

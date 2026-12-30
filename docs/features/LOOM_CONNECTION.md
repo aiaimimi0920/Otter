@@ -120,9 +120,84 @@ modifying system root certificates. For preconfiguration without UDP, use truste
 connection details as described below.
 
 The LAN endpoint is disabled by default and separate from local administration. Its restricted
-routes cover device authentication, display-language reports, projection, Surface, wall, local Art HTTP and authorized
-Live media WebSocket (`/v1/live/media`). This does not expose administration APIs or the local
+routes cover device authentication, display-language reports, projection, Surface, wall, local Art HTTP,
+managed Orch compute (`POST /v1/otter/orch-compute`) and authorized Live media WebSocket
+(`/v1/live/media`). This does not expose administration APIs or the local
 bridge; every operation still requires its own authorization checks.
+
+## Managed Orch compute
+
+This development feature is off by default. On the computer running Loom, use Loom's own
+executor. On another Windows x64 computer, run native Otter **without elevation**. Pairing,
+importing connection details or allowing projection does not grant compute access. To detect
+duplicate hosts, Otter sends Loom a hash of the Loom ID and the `C:` volume GUID, not the
+raw GUID. This is a conflict check, not hardware attestation.
+
+1. On the Loom computer, configure the Orch uplink, trusted HTTPS package source
+   (`LOOM_ORCH_PACKAGE_ORIGIN`) and publisher public key (`LOOM_ORCH_PACKAGE_KEY`).
+   Loom alone contacts the package source and owns the Hub credentials. Otter exchanges
+   control messages and package chunks with the selected Loom over Device HTTPS; it does
+   not fall back to a direct Hub or package download. Loom's own executor need not be enabled.
+2. Before launching Otter, set `OTTER_ORCH_PACKAGE_KEY` from an independently trusted
+   copy of the same publisher's **public** Ed25519 key (32 raw bytes, standard padded
+   Base64, 44 characters). Do not use a private key, a pairing code or a key from a
+   package offer. A missing or invalid key prevents activation, including from cache.
+3. Connect to the intended Loom and complete normal Device approval. In the tray menu,
+   open **Loom · Orch compute** → **Allow signed installation, builds and tests…**.
+   Check the Loom address, select a dedicated local `C:` **parent** of trusted projects
+   and choose **Authorize this Loom**. No separate Orch pairing code is needed.
+   Build scripts run as your Windows user, not in a sandbox. The grant covers the parent,
+   not a frozen list of projects: future subdirectories may also be discovered.
+4. On the Loom computer, go to **Orch local compute → Orch compute on Otter devices**,
+   select the device and confirm **Enable**. Or use `loom orch otter-status` and run
+   `loom orch otter-enable <hostId>`. This also adds the device to the shared list.
+   Check `status` for `connected` and `herdr` for session availability; `online` and
+   `enabled` alone do not indicate a ready executor. `loom orch otter-update <hostId>`
+   requests an update.
+
+Compute has a stricter network boundary than ordinary Device connections. Before sending
+a compute request, Otter checks **every** address pinned by the Device HTTPS client,
+without resolving the hostname again. Only private IPv4, unique-local IPv6, link-local
+and loopback addresses are allowed. IPv4-mapped IPv6 addresses use the IPv4 rules. A
+single public address, even in a mixed list, blocks compute. This check does not sandbox
+network access by project code. If Loom reports `awaiting_consent`, check the Otter
+build, local grant and LAN connection; Loom has not seen a current authorized poll.
+
+Keep the project parent and Otter profile separate: neither can contain the other. The
+parent must have a subdirectory, at most 4,096 direct entries and no direct reparse points.
+Do not use network paths or junctions. **Allow Herdr sessions…** is a separate grant
+to start and resume sessions, including writes allowed by the selected configuration.
+Choose a regular UTF-8 `.toml` file (1–65,536 bytes) on `C:` outside both the projects
+and the profile. Otter pins its SHA-256 digest. Use **Revoke Herdr access** before editing
+it, then review and authorize it again. This leaves basic build and test access in place.
+
+The profile's `loom-compute.json` holds one grant for the selected origin, Loom ID and
+Device ID. A new grant replaces the previous one. Windows DPAPI protects the integrity
+check for the user and profile, not the visibility of the stored paths. Otter checks
+the project directory identity and optional config digest again on reconnect. A normal
+restart can restore compute only after a matching signed session returns.
+
+On normal Device renewal, the desktop passes a later-expiring lease for the same scope
+to the running worker. It switches credentials between polls, not during a request, so
+renewal alone need not restart the executor. Loom accepts a replacement only while both
+sessions are valid and the device key and session epoch still match. Expiry, connection
+loss or a permission change can interrupt work. Disconnecting pauses automatic connection.
+Disconnecting, switching Loom or exiting stops the worker without erasing the saved
+grant. A stop cancels the current compute lease and discards any pending replacement.
+
+Choose **Revoke compute access** in the same menu to stop the worker and clear local
+consent without unpairing. If saving fails, retry before restarting: a grant still on
+disk may be restored. On the Loom computer, `loom orch otter-disable <hostId>` separately
+withdraws the offer and unshares the device; it does not erase Otter's consent. Disable
+there first if the Otter menu is unavailable. Revocation does not uninstall cached executables.
+
+Otter verifies the `orch.loom-node.v1` signature, `windows-x86_64` target, version,
+size (up to 64 MiB) and SHA-256 before running code from the profile's `orch-compute/`
+cache. A partial download, downgrade or conflicting build of the same accepted version
+cannot replace a working node. Otter probes the candidate with `--otter-probe` before
+draining an active node, waits for idle and launches `--otter-managed` over private
+pipes. The new version becomes known-good only after the node reports its connection.
+If activation fails, Otter can restore a still-valid known-good build.
 
 ## Importing public connection details
 
@@ -164,6 +239,9 @@ See [display language](DISPLAY_LANGUAGE.md) for request lifetime, revision confl
 - Native connection and pause state: `loom_local_connection_tests.rs`, `application_loom_connection_tests.rs`
   and adjacent tests for `application_loom_preference.rs`. Tests for `device_authorization_dialog.rs`
   cover input-dialog behavior.
+- Managed compute: `test(loom_compute)` covers desktop consent and worker fixtures.
+  `joint_real_loom` is ignored by default and requires the isolated joint harness.
+  These tests are not a release, interactive desktop acceptance or a physical three-machine test.
 - Import-script contracts: `scripts/tests/Test-LoomConnectionImport.ps1`, using a fresh test output directory.
 - For real Loom service fixtures, see [joint testing](../development/JOINT_TESTING.md). Diagnose
   connections in order: selected address, discovery port, certificate and Loom ID, device approval,

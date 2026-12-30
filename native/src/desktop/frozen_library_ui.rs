@@ -8,6 +8,7 @@ pub(super) struct View {
     pub busy: bool,
     pub request: Option<Request>,
     pub batch: std::collections::VecDeque<Request>,
+    pub restored_origins: Vec<[i32; 2]>,
     pub reference: Option<super::reference_ui::Request>,
     pub configure_recycle: Option<UnitId>,
     pub preferences_page: super::preferences_dialog::Page,
@@ -107,6 +108,7 @@ pub(super) unsafe fn enqueue(
     {
         return Ok(());
     }
+    view.restored_origins.clear();
     view.request = Some(Request {
         choice,
         origin: state.unit_id.clone(),

@@ -145,6 +145,34 @@ fn local_surface_requires_explicit_origin_and_never_derives_https_from_wss() {
     }
 }
 #[test]
+fn refreshed_selection_queues_only_the_catalog_shown_to_the_user() {
+    unsafe {
+        let _apartment = Apartment::new().unwrap();
+        let (_, doc) = document();
+        let shown = catalog(|_| {});
+        for stale in [true, false] {
+            choose(doc.window.0, &doc.state, |_| {
+                doc.state.catalog.borrow_mut().loaded = Some(if stale {
+                    catalog(|_| {})
+                } else {
+                    shown.clone()
+                });
+                Ok(dialog::Outcome::Updated(0, shown.clone()))
+            })
+            .unwrap();
+            let request = doc.state.art_request.take();
+            if stale {
+                assert!(request.is_none());
+            } else {
+                let request = request.unwrap();
+                assert_eq!(request.index, 0);
+                assert!(Rc::ptr_eq(&request.catalog, &shown));
+            }
+            assert!(!doc.state.file_dialog.get());
+        }
+    }
+}
+#[test]
 fn cancelled_or_changed_selection_never_changes_source_and_single_pending_slot_is_bounded() {
     unsafe {
         let _apartment = Apartment::new().unwrap();

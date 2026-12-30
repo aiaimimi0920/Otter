@@ -151,6 +151,7 @@ pub(crate) struct State {
     pub(super) canvas: std::rc::Rc<RefCell<Canvas>>,
     pub(super) error: RefCell<Option<Error>>,
     pub(super) export: RefCell<Option<export_job::ExportJob>>,
+    pub(super) last_export: RefCell<Option<std::path::PathBuf>>,
     pub(super) export_panel: RefCell<Option<export_job::ExportPanel>>,
     pub(super) open_job: RefCell<Option<open_job::OpenJob>>,
     pub(super) blur_job: RefCell<crate::blur_job::Job>,

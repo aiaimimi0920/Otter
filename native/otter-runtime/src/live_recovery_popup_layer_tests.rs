@@ -67,10 +67,14 @@ fn layer_only_record_and_binding_do_not_need_readable_window_snapshot() {
     f.layered_without_attributes();
     let lease = f.show();
     let target = Target::bind(f.popup.0).unwrap();
-    assert!(
-        Snapshot::read(&target).is_err(),
-        "full snapshot must still refuse unknown attributes"
+    let error = Snapshot::read(&target)
+        .err()
+        .expect("full snapshot must still refuse unknown attributes");
+    assert_eq!(
+        error.code(),
+        crate::live_window_target::snapshot::LAYERED_UNAVAILABLE
     );
+    assert!(!error.to_string().contains("0x00000000"));
     let record = f.record(lease);
     assert!(matches!(&record.restoration, Restoration::PopupLayer(_)));
     let bound = Binding::bind(&record).unwrap();

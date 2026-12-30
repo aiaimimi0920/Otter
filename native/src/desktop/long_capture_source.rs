@@ -119,8 +119,8 @@ pub fn start_recording(region: Region) -> Result<(SessionJob, scroll::Target), S
         .map_err(|error| error.to_string())?;
     // The selection window is destroyed and recording windows not yet created; await compositor transition before binding/capturing the first frame.
     unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.map_err(|error| error.to_string())?;
-    let target = scroll::Target::bind(region)?;
-    let mut source = owner::Source::recording(region, target.clone());
+    let target = scroll::Target::bind_recording(region)?;
+    let mut source = owner::Source::recording(target.region(), target.clone());
     let first = source.capture(
         CaptureMode::Current,
         &std::sync::atomic::AtomicBool::new(false),
@@ -137,8 +137,8 @@ pub(super) fn start_recording_with_prefs(
     super::capture::validate_region(region.left, region.top, region.width, region.height)
         .map_err(|error| error.to_string())?;
     unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.map_err(|error| error.to_string())?;
-    let target = scroll::Target::bind(region)?;
-    let mut source = owner::Source::recording(region, target.clone());
+    let target = scroll::Target::bind_recording(region)?;
+    let mut source = owner::Source::recording(target.region(), target.clone());
     source.gate = gate;
     let first = source.capture(
         CaptureMode::Current,

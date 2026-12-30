@@ -511,6 +511,7 @@ impl Cascade {
                 page.delete_pressed = None;
             }
         } else if message.message == WM_MOUSEMOVE {
+            self.aim = Default::default();
             self.preview = None;
             for page in &self.pages {
                 page.panel.set_delete_hover(None);

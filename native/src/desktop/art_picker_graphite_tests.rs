@@ -68,7 +68,8 @@ unsafe fn sample(state: CatalogState, action: impl FnOnce(HWND) + 'static) -> Ou
         .unwrap(),
     );
     let session_end = Rc::new(desktop::session_end::Control::default());
-    let catalog = (state == CatalogState::Ready).then(catalog);
+    use desktop::capability_catalog::CatalogError;
+    let starts = Cell::new(0);
     let seen = Rc::new(Cell::new(HWND::default()));
     let handle = seen.clone();
     READY.with(|slot| {
@@ -86,16 +87,46 @@ unsafe fn sample(state: CatalogState, action: impl FnOnce(HWND) + 'static) -> Ou
     let result = show_with(
         owner.0,
         Context {
-            catalog,
+            initial: Frame {
+                catalog: (state == CatalogState::Ready).then(catalog),
+                loading: state == CatalogState::Loading,
+                failure: (state == CatalogState::Failed).then_some(CatalogError::ConnectionFailed),
+            },
+            step: &|start| {
+                if start {
+                    starts.set(starts.get() + 1);
+                }
+                if start || state == CatalogState::Loading {
+                    Frame {
+                        loading: true,
+                        ..Frame::default()
+                    }
+                } else if state == CatalogState::Missing {
+                    Frame {
+                        failure: Some(CatalogError::LoomNotRunning),
+                        ..Frame::default()
+                    }
+                } else {
+                    Frame {
+                        catalog: Some(catalog()),
+                        ..Frame::default()
+                    }
+                }
+            },
             origin: None,
             allowed: &|index| !matches!(index, 1 | 5),
             session_end: &session_end,
             protected: true,
-            loading: state == CatalogState::Loading,
-            failed: state == CatalogState::Failed,
         },
     );
     check_hook();
+    assert_eq!(
+        starts.get(),
+        i32::from(matches!(
+            state,
+            CatalogState::Missing | CatalogState::Failed
+        ))
+    );
     let h = seen.get();
     assert!(!IsWindow(Some(h)).as_bool() && !modeless::tracks(h));
     result.unwrap()
@@ -224,28 +255,62 @@ fn art_picker_graphite_loading_missing_and_failure_actions() {
         let _language = access_language();
         for (state, name) in [
             (CatalogState::Loading, "art-picker-loading"),
-            (CatalogState::Missing, "art-picker-not-loaded"),
+            (CatalogState::Missing, "art-picker-no-loom"),
             (CatalogState::Failed, "art-picker-failed"),
         ] {
-            let retry = state != CatalogState::Loading;
             let result = sample(state, move |h| {
                 let [status, refresh, close, list] =
                     [STATUS, REFRESH, IDCANCEL.0, LIST].map(|id| GetDlgItem(Some(h), id).unwrap());
+                let settings = GetDlgItem(Some(h), SETTINGS).unwrap();
+                let tick = || {
+                    SendMessageW(h, WM_TIMER, Some(WPARAM(loading::TIMER)), None);
+                };
+                if state == CatalogState::Missing {
+                    assert_eq!(text(status), crate::ui_text::text("art-picker-loading"));
+                    assert!(!IsWindowEnabled(refresh).as_bool());
+                    tick();
+                    tick();
+                }
                 assert_eq!(text(status), crate::ui_text::text(name));
                 assert!(IsWindowVisible(status).as_bool() && !IsWindowVisible(list).as_bool());
-                assert_eq!(IsWindowVisible(refresh).as_bool(), retry);
-                let button = if retry { refresh } else { close };
+                assert!(IsWindowVisible(refresh).as_bool());
+                assert_eq!(
+                    IsWindowEnabled(refresh).as_bool(),
+                    state != CatalogState::Loading
+                );
+                assert_eq!(
+                    IsWindowVisible(settings).as_bool(),
+                    state != CatalogState::Loading
+                );
+                let button = match state {
+                    CatalogState::Missing => settings,
+                    CatalogState::Failed => refresh,
+                    _ => close,
+                };
                 let _ = SetFocus(Some(button));
                 dialog_pair(h, name);
                 assert_region(h);
                 assert_eq!(GetFocus(), button);
                 SendMessageW(button, BM_CLICK, None, None);
+                if state == CatalogState::Failed {
+                    assert!(IsWindowVisible(h).as_bool() && !IsWindowEnabled(refresh).as_bool());
+                    assert_eq!(text(status), crate::ui_text::text("art-picker-loading"));
+                    command(h, REFRESH);
+                    tick();
+                    assert!(
+                        IsWindowVisible(list).as_bool() && !IsWindowVisible(settings).as_bool()
+                    );
+                    assert_eq!(SendMessageW(list, LB_GETCOUNT, None, None).0, 12);
+                    command(h, IDOK.0);
+                }
                 assert!(!IsWindowVisible(h).as_bool(), "{name}");
             });
             assert!(
                 matches!(
-                    (retry, result),
-                    (true, Outcome::Refresh) | (false, Outcome::Cancel)
+                    (state, result),
+                    (CatalogState::Failed, Outcome::Updated(0, _))
+                        | (CatalogState::Loading, Outcome::Cancel)
+                        | (CatalogState::Missing, Outcome::Settings)
                 ),
                 "{name}"
             );

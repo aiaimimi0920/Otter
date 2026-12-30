@@ -1,5 +1,28 @@
 //! Tool-group options use original menu-target evidence/modal admission, without bypassing command availability or background-task ownership.
 use super::*;
+/// Read the effective chord, not the default suffix from the translation.
+pub(super) fn tooltip(state: &State, command: usize, label: &str) -> String {
+    let mut name = label.split('\t').next().unwrap_or(label);
+    let key = match command {
+        id if id == catalog::MODE as usize => Some("Q".into()),
+        0x1007 => Some("Ctrl+Z".into()),
+        0x1008 => Some("Ctrl+Y".into()),
+        id if id == catalog::RULER as usize => {
+            name = name.split(" · ").next().unwrap_or(name);
+            Some("Alt+R".into())
+        }
+        id if id == catalog::OCR as usize => Some("Alt+4".into()),
+        id if id == catalog::TRANSLATE as usize => Some("Alt+5".into()),
+        _ => crate::desktop::tool_commands::TOOLS
+            .iter()
+            .find(|e| e.id == command)
+            .and_then(|e| e.shortcut(state)),
+    };
+    match key {
+        Some(key) => format!("{name} ({key})"),
+        None => name.to_owned(),
+    }
+}
 pub(super) unsafe fn show(owner: HWND, state: &State, id: u16) -> Result<usize> {
     show_group(owner, state, id)
 }

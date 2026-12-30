@@ -279,6 +279,7 @@ fn selected_mosaic_and_solid_keep_their_geometry_and_use_distinct_parameters() {
         assert_eq!(fields.contains(&WIDTH), !rect);
         assert_eq!(fields.contains(&SOLID_COLOR), solid);
         assert_eq!(fields.contains(&CELL), !solid);
+        assert_eq!(fields.contains(&MOSAIC_MODE), !solid);
         if rect {
             assert!(unsafe { apply::value(&mut c, WIDTH, Some("37")) }.is_err());
         } else {
@@ -320,6 +321,37 @@ fn selected_mosaic_and_solid_keep_their_geometry_and_use_distinct_parameters() {
         assert_eq!(old.solid_mask, solid.then_some(Color(7, 8, 9)));
         assert_eq!(old.mosaic_cell, 14.);
         assert_eq!(defaults(&c), original);
+    }
+}
+
+#[test]
+fn mosaic_mode_toggle_remembers_creation_but_undo_only_changes_selection() {
+    use crate::stroke_style::MosaicMode::*;
+    let mut c = canvas();
+    c.select_tool(Tool::Mosaic);
+    assert_eq!(c.editor.style().mosaic_mode(), Pixelate);
+    assert!(matches!(
+        kind(&c, MOSAIC_MODE),
+        Kind::Action { active: false, .. }
+    ));
+    unsafe { apply::value(&mut c, MOSAIC_MODE, None) }.unwrap();
+    c.select_tool(Tool::Brush);
+    c.select_tool(Tool::Mosaic);
+    assert_eq!(c.editor.style().mosaic_mode(), PrivacyGrid);
+    assert!(matches!(
+        kind(&c, MOSAIC_MODE),
+        Kind::Action { active: true, .. }
+    ));
+    for rect in [false, true] {
+        let mut c = selected(Tool::Mosaic, rect, false);
+        let before = defaults(&c);
+        edit(&mut c, MOSAIC_MODE, "");
+        assert_eq!(c.editor.elements()[0].mosaic_mode, PrivacyGrid);
+        assert_eq!(defaults(&c), before);
+        assert!(c.editor.undo());
+        assert_eq!(c.editor.elements()[0].mosaic_mode, Pixelate);
+        assert!(c.editor.redo());
+        assert_eq!(c.editor.elements()[0].mosaic_mode, PrivacyGrid);
     }
 }
 

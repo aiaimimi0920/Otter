@@ -63,7 +63,12 @@ unsafe fn select_and_click(app: &mut Application, remove: bool) {
     keys[VK_CONTROL.0 as usize] = 0x80;
     SetKeyboardState(&keys).unwrap();
     let metrics = layout::Metrics::compute(hwnd, &w.state).unwrap();
-    for rank in [2, 0] {
+    // Choose charlie then alpha: only the recycle view reverses storage order.
+    for rank in if w.page() == Page::Recycle {
+        [0, 2]
+    } else {
+        [2, 0]
+    } {
         click_rect(hwnd, metrics.shot_rect(rank, 0));
     }
     keys[VK_CONTROL.0 as usize] = 0;

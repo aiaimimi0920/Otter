@@ -107,20 +107,25 @@ pub(in crate::desktop) unsafe fn choose(
     if !owns(hwnd, state) || !available(state) {
         return Ok(());
     }
-    let snapshot = model::Snapshot::capture(hwnd, state);
+    let mut snapshot = model::Snapshot::capture(hwnd, state);
     let flag = state.file_dialog.clone();
     let Some(guard) = desktop::file_dialog::Guard::begin(&flag) else {
         return Ok(());
     };
     let outcome = show(&snapshot)?;
     drop(guard);
+    outcome.bind(&mut snapshot.catalog);
     if !snapshot.current(hwnd, state) || !available(state) {
         return Ok(());
     }
     match outcome {
         dialog::Outcome::Cancel => (),
-        dialog::Outcome::Refresh => desktop::capability_catalog::request(hwnd, state)?,
-        dialog::Outcome::Select(index) => {
+        dialog::Outcome::Settings => desktop::device_authorization_ui::execute(
+            hwnd,
+            state,
+            desktop::device_authorization_ui::SELECT,
+        )?,
+        dialog::Outcome::Select(index) | dialog::Outcome::Updated(index, _) => {
             if let Some(request) = snapshot.request(index, state) {
                 request.queue(hwnd, state)?;
             }

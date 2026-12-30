@@ -1,6 +1,72 @@
 //! Cascade navigation/visible-row mapping; return commands only when press/release hit the same current item.
 use super::*;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub(super) struct Aim {
+    origin: Option<(usize, POINT)>,
+    pub(super) pending: Option<(Instant, usize, POINT, RECT)>,
+}
+
+// Test the wedge from the last point on the parent row to the child's near
+// edge. The child may open to the left, or above the pointer near the taskbar.
+pub(super) fn toward_child(from: POINT, to: POINT, child: RECT) -> bool {
+    let edge = if from.x < child.left {
+        child.left
+    } else if from.x >= child.right {
+        child.right
+    } else {
+        return false;
+    };
+    let progress = (f64::from(to.x) - f64::from(from.x)) / (f64::from(edge) - f64::from(from.x));
+    let y = |corner| f64::from(from.y) + progress * (f64::from(corner) - f64::from(from.y));
+    progress > 0.0 && progress <= 1.0 && (y(child.top)..=y(child.bottom)).contains(&f64::from(to.y))
+}
+
 impl Cascade {
+    fn defer_aim(
+        &mut self,
+        level: usize,
+        x: i32,
+        y: i32,
+        index: Option<usize>,
+        now: Instant,
+    ) -> bool {
+        let page = &self.pages[level];
+        let pt = POINT {
+            x: page.bounds.left + x,
+            y: page.bounds.top + y,
+        };
+        if let (Some((base, origin)), Some(child)) = (self.aim.origin, self.pages.get(level + 1)) {
+            if base == level && index != page.focus && toward_child(origin, pt, child.bounds) {
+                // Do not extend the grace period on each subsequent move.
+                let since = self.aim.pending.map_or(now, |p| p.0);
+                if now.duration_since(since) < Duration::from_millis(120) {
+                    self.aim.pending = Some((since, level, pt, child.bounds));
+                    return true;
+                }
+            }
+        }
+        self.aim.pending = None;
+        self.aim.origin = index.map(|_| (level, pt));
+        false
+    }
+
+    pub(super) fn expire_aim(&mut self, now: Instant) -> Result<()> {
+        let Some((since, level, pt, child)) = self.aim.pending else {
+            return Ok(());
+        };
+        if now.duration_since(since) >= Duration::from_millis(120) {
+            self.aim = Aim::default();
+            if self.pages.get(level + 1).is_some_and(|p| p.bounds == child) {
+                let r = self.pages[level].bounds;
+                if pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom {
+                    self.event(level, Event::Move(pt.x - r.left, pt.y - r.top))?;
+                }
+            }
+        }
+        Ok(())
+    }
     pub(super) fn row_at(&self, level: usize, x: i32, y: i32) -> Option<usize> {
         let page = &self.pages[level];
         if x < 0
@@ -49,6 +115,17 @@ impl Cascade {
                 return Ok(());
             }
             self.command = Some(command);
+            if self.tray_mode {
+                // Only the foreground popup may pass permission to this same
+                // process. Never activate or show a hidden pin to bridge menus.
+                unsafe {
+                    if self.pages[0].panel.handle()? == GetForegroundWindow() {
+                        if let Err(error) = AllowSetForegroundWindow(std::process::id()) {
+                            eprintln!("native-tray-foreground: {error}");
+                        }
+                    }
+                }
+            }
             self.cancel();
             Ok(())
         }
@@ -73,6 +150,11 @@ impl Cascade {
         Ok(())
     }
     pub(super) fn event(&mut self, level: usize, event: Event) -> Result<()> {
+        if !matches!(event, Event::Move(..))
+            || self.aim.origin.is_some_and(|(base, _)| base != level)
+        {
+            self.aim = Aim::default();
+        }
         if event == Event::PreviewPointer {
             self.retire_clicks();
             return Ok(());
@@ -142,6 +224,9 @@ impl Cascade {
             }
             Event::Move(x, y) => {
                 let index = self.row_at(level, x, y);
+                if self.tray_mode && self.defer_aim(level, x, y, index, Instant::now()) {
+                    return Ok(());
+                }
                 self.focus(level, index)?;
                 self.pages[level]
                     .panel

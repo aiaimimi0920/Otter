@@ -19,6 +19,7 @@ pub struct Input {
 }
 
 pub(in crate::desktop) struct Append {
+    pub recycle_anchor: Option<(f64, f64)>,
     pub source: Source,
     pub retained: crate::pixels::Pixels,
 }
@@ -45,7 +46,7 @@ impl Input {
             .find(&self.entry_id)
             .ok_or("Frozen entry not found")?;
         let copy: Source = session_library::candidate::encode_selected(
-            &document, entry, self.unit, self.mouse, cancel,
+            &document, entry, self.kind, self.unit, self.mouse, cancel,
         )?
         .bytes
         .into();
@@ -67,6 +68,7 @@ impl Input {
         Ok((
             restore,
             Append {
+                recycle_anchor: matches!(self.kind, Kind::RecycleBin).then_some(self.mouse),
                 source: self.source,
                 retained,
             },

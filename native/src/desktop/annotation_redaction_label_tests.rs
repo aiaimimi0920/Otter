@@ -200,6 +200,10 @@ fn rectangle_redaction_reopens_as_a_solid_area_not_as_a_diagonal_path() {
             .unwrap();
             e.begin_blur(p(40., 40.), blur).unwrap();
         } else {
+            e.set_style(
+                e.style()
+                    .with_mosaic_mode(crate::stroke_style::MosaicMode::PrivacyGrid),
+            );
             e.begin(tool, p(40., 40.)).unwrap();
         }
         e.mark_effect_rect().unwrap();

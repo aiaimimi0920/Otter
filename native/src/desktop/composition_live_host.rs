@@ -36,6 +36,7 @@ impl Presented {
 pub struct Host {
     signal: Option<WindowSignal<Texture>>,
     surface: Option<Surface>,
+    waiting: Option<Box<Composition>>,
     pending: Option<Arc<Frame<Texture>>>,
     hwnd: HWND,
     failures: u64,
@@ -60,6 +61,7 @@ impl Host {
         Ok(Self {
             signal: Some(WindowSignal::bind(hwnd, consumer)?),
             surface: None,
+            waiting: None,
             pending: None,
             hwnd,
             failures: 0,
@@ -194,6 +196,7 @@ impl Host {
     /// Pause output without unsubscribing; retain only the latest frame, with recovery independent of further source-image changes.
     pub fn suspend(&mut self) {
         self.presented.clear();
+        self.waiting = None;
         if let Some(surface) = self.surface.take() {
             if self.pending.is_none() {
                 self.pending = Some(surface.frame.clone());
@@ -229,6 +232,9 @@ impl Host {
         present: impl FnOnce(&Surface) -> Result<bool>,
     ) -> Result<bool> {
         if let Some(frame) = self.pending.take() {
+            // DComp allows only one topmost target per HWND. Release the placeholder's
+            // default device chain before attaching the capture-device chain.
+            self.waiting = None;
             match self.surface.as_mut() {
                 Some(surface) => {
                     surface.set_frame(frame)?;
@@ -237,6 +243,18 @@ impl Host {
             }
         }
         let Some(surface) = self.surface.as_mut() else {
+            if !self.is_closed() {
+                if self.waiting.is_none() {
+                    self.waiting = Some(Box::new(Composition::new(self.hwnd, size)?));
+                }
+                if let Some(waiting) = self.waiting.as_mut() {
+                    waiting.resize(size)?;
+                    waiting.set_opacity(self.opacity)?;
+                    waiting.draw(|target| chrome::draw_waiting(target, size))?;
+                    waiting.present()?;
+                }
+            }
+            // No submitted source pixels: snapshots and input must remain unavailable.
             return Ok(false);
         };
         if surface.composition.state.size != size {
@@ -289,6 +307,7 @@ impl Host {
         self.presented.clear();
         self.failures = self.notification_failures();
         self.signal = None;
+        self.waiting = None;
         self.pending = None;
         self.surface = None;
     }

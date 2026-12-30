@@ -144,7 +144,7 @@ impl LiveJob<Texture> {
                 && !cancel.load(Ordering::Acquire)
                 && worker_target.validate().is_err()
             {
-                Err("Live capture failed: TargetChanged".into())
+                Err(crate::ui_text::text("action-live-source-closed").into())
             } else {
                 result
             }
@@ -215,6 +215,32 @@ impl LiveJob<Texture> {
         )
     }
 }
+/// Unwrap native failures instead of formatting a Windows error as another E_FAIL.
+pub(crate) fn startup_error(error: io::Error) -> windows::core::Error {
+    use crate::live_window_target::snapshot::{HIDE_DENIED, LAYERED_UNAVAILABLE};
+    use windows::{core::Error, Win32::Foundation::E_FAIL};
+    let Some(native) = error.get_ref().and_then(|e| e.downcast_ref::<Error>()) else {
+        return Error::new(E_FAIL, error.to_string());
+    };
+    let key = match native.code() {
+        LAYERED_UNAVAILABLE => "action-live-layered-unavailable",
+        HIDE_DENIED => "action-live-hide-denied",
+        _ => return native.clone(),
+    };
+    Error::new(native.code(), crate::ui_text::text(key))
+}
+
+fn worker_error(stage: &str, error: crate::capture_wgc::live::Error) -> String {
+    use crate::capture_wgc::live::Error;
+    match error {
+        Error::Resized => crate::ui_text::text("action-live-size-changed").into(),
+        Error::SourceClosed | Error::TargetChanged => {
+            crate::ui_text::text("action-live-source-closed").into()
+        }
+        other => format!("Live {stage} failed: {other:?}"),
+    }
+}
+
 fn run_session(
     session: Result<crate::capture_wgc::live::Session, crate::capture_wgc::live::Error>,
     cancel: &AtomicBool,
@@ -224,13 +250,13 @@ fn run_session(
     let mut session = match session {
         Ok(session) => session,
         Err(Error::NoConsumers) => return Ok(()),
-        Err(error) => return Err(format!("Live startup failed: {error:?}")),
+        Err(error) => return Err(worker_error("startup", error)),
     };
     while !cancel.load(Ordering::Acquire) {
         match session.next_frame_checked(&mut validate) {
             Ok(_) => {}
             Err(Error::Cancelled | Error::NoConsumers) => break,
-            Err(error) => return Err(format!("Live capture failed: {error:?}")),
+            Err(error) => return Err(worker_error("capture", error)),
         }
     }
     Ok(())

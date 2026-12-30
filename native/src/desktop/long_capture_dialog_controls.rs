@@ -13,7 +13,16 @@ pub(super) unsafe fn prepare_recording(
         height: rect.bottom - rect.top,
     };
     let (job, target) = long_capture_source::start_recording_with_prefs(region, prefs, gate)
-        .map_err(|error| Error::new(E_FAIL, error))?;
+        .map_err(|error| match error.as_str() {
+            long_capture_source::scroll::TARGET_COVERED => {
+                Error::new(E_FAIL, tr("long-capture-covered"))
+            }
+            long_capture_source::scroll::OUTSIDE_TARGET
+            | "Cannot auto-scroll an Otter window"
+            | "Scroll target is not visible" => Error::new(E_FAIL, tr("long-capture-one-window")),
+            _ => Error::new(E_FAIL, error),
+        })?;
+    let region = target.region();
     let mut input = Input::new(job, region, Axis::Vertical, capture_owner, Some(target));
     input.recording = input.recording.with_panoramic(prefs);
     Ok((input, region))
@@ -81,6 +90,14 @@ pub(super) unsafe fn route_theme(
     }
     if message == WM_DESTROY {
         modal_shell::unbind_profile(hwnd);
+        // Result delivery may wait for a free mailbox. Desktop visibility must not.
+        if let Some(icons) = input.finish.icons.take() {
+            drop(icons);
+            // The modeless recorder has no HWND owner; wake the owning UI thread.
+            if let Err(error) = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0)) {
+                eprintln!("native-long-capture-wake: {error}");
+            }
+        }
         return None;
     }
     if input.modeless.get() && input.recording.has_panoramic() {

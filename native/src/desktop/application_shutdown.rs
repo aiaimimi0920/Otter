@@ -2,6 +2,7 @@
 use super::*;
 impl Application {
     pub(super) fn shutdown(&mut self) {
+        self.shutdown_loom_compute();
         if let Err(error) = self.drain_preferences() {
             self.error.get_or_insert(error);
         }

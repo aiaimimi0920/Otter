@@ -69,8 +69,19 @@ pub(super) enum Scope {
     Window(Target),
     Region(RECT),
 }
+// The selector clips to the virtual desktop. Match that projection exactly, not just
+// any larger rectangle behind it, then revalidate the whole WGC target and PID.
+fn projected(bounds: RECT, screen: RECT) -> RECT {
+    RECT {
+        left: bounds.left.max(screen.left),
+        top: bounds.top.max(screen.top),
+        right: bounds.right.min(screen.right),
+        bottom: bounds.bottom.min(screen.bottom),
+    }
+}
 impl Scope {
     pub(super) unsafe fn select() -> Result<Option<Self>, ()> {
+        let screen = super::capture_region::release::virtual_screen().map_err(|_| ())?;
         let candidates = super::capture_windows::candidates().map_err(|_| ())?;
         let Some((rect, whole)) =
             super::capture_region::select_tutorial_target(candidates.iter().map(|c| c.0).collect())
@@ -82,13 +93,17 @@ impl Scope {
         if !whole {
             return Ok(Some(Self::Region(rect)));
         }
-        let &(_, raw, pid) = candidates.iter().find(|c| c.0 == rect).ok_or(())?;
+        let &(bounds, raw, pid) = candidates
+            .iter()
+            .find(|c| projected(c.0, screen) == rect)
+            .ok_or(())?;
+        dimensions(bounds).ok_or(())?;
         let hwnd = HWND(raw as *mut _);
         if hwnd == GetShellWindow() || hwnd == GetDesktopWindow() {
             return Err(());
         }
         let target = Target::bind(hwnd).map_err(|_| ())?;
-        if target.process_id() != pid || target.frame_bounds().map_err(|_| ())? != rect {
+        if target.process_id() != pid || target.frame_bounds().map_err(|_| ())? != bounds {
             return Err(());
         }
         Ok(Some(Self::Window(target)))
@@ -126,6 +141,27 @@ impl Scope {
 }
 fn contains(r: RECT, p: POINT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[test]
+fn tutorial_matches_only_the_visible_projection_of_a_whole_window() {
+    let screen = RECT {
+        left: -1920,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    let window = RECT {
+        left: -1928,
+        top: -8,
+        right: 0,
+        bottom: 1088,
+    };
+    let picked = RECT { right: 0, ..screen };
+    assert_eq!(projected(window, screen), picked);
+    assert_ne!(projected(screen, screen), picked);
+    assert_eq!(projected(picked, screen), picked);
 }
 fn dimensions(r: RECT) -> Option<(u32, u32)> {
     let w = r.right.checked_sub(r.left)? as u32;

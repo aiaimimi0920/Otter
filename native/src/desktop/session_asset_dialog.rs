@@ -25,16 +25,31 @@ unsafe fn choose_with_title(owner: HWND, title: &str) -> Result<Option<Root>> {
         .transpose()
 }
 pub(super) unsafe fn choose_path(owner: HWND, title: &str) -> Result<Option<PathBuf>> {
+    choose_local(owner, title, true, None)
+}
+pub(super) unsafe fn choose_local(
+    owner: HWND,
+    title: &str,
+    directory: bool,
+    confirm: Option<&str>,
+) -> Result<Option<PathBuf>> {
     let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
     dialog.SetOptions(
         dialog.GetOptions()?
-            | FOS_PICKFOLDERS
+            | if directory {
+                FOS_PICKFOLDERS
+            } else {
+                FOS_FILEMUSTEXIST
+            }
             | FOS_FORCEFILESYSTEM
             | FOS_PATHMUSTEXIST
             | FOS_NOCHANGEDIR
             | FOS_DONTADDTORECENT,
     )?;
     dialog.SetTitle(&HSTRING::from(title))?;
+    if let Some(label) = confirm {
+        dialog.SetOkButtonLabel(&HSTRING::from(label))?;
+    }
     show_path(owner, &dialog)
 }
 

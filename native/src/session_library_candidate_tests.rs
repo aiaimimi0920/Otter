@@ -57,7 +57,8 @@ fn prepared_snapshot_enters_existing_worker_without_granting_file_access() {
             let ready = result.unwrap().restore.vector;
             assert_eq!(ready.candidate.placements.len(), 1);
             assert_eq!(ready.candidate.placements[0].unit, prepared.unit);
-            assert_eq!(ready.candidate.placements[0].rect.x, 60.0);
+            assert_eq!(ready.candidate.placements[0].rect.x, 1.0);
+            assert_eq!(ready.candidate.placements[0].rect.y, 2.0);
             assert_eq!(ready.vectors.len(), 1);
             assert!(ready.candidate.images[0].display().is_none());
         }
@@ -96,7 +97,7 @@ fn minified_copy_keeps_saved_frame_and_crop_contract() {
     let expanded = window.expanded_rect().unwrap();
     assert_eq!(
         (expanded.x, expanded.y, expanded.w, expanded.h),
-        (45.0, 40.0, 200.0, 100.0)
+        (-4.0, -8.0, 200.0, 100.0)
     );
 }
 
@@ -134,7 +135,7 @@ fn fresh_instance_preserves_raw_extensions_but_not_runtime_ownership() {
     assert_eq!(window.id, "fresh");
     assert_eq!(
         (window.x, window.y, window.w, window.h),
-        (-50.0, 250.0, 80.0, 60.0)
+        (1.0, 2.0, 80.0, 60.0)
     );
     assert_eq!(window.opacity(false), 0.6);
     assert!(window.group_id.is_none());
@@ -192,6 +193,8 @@ fn reference_can_be_copied_repeatedly_and_missing_entry_fails() {
         )
         .unwrap();
         assert_eq!(copy.unit.as_str(), id);
+        let decoded = crate::session_document::decode(copy.bytes.as_ref()).unwrap();
+        assert_eq!((decoded.windows[0].x, decoded.windows[0].y), (50., 50.));
     }
     assert!(prepare(
         &document,

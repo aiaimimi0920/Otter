@@ -138,6 +138,7 @@ pub(super) unsafe fn prepare(panel: HWND, state: &State) -> Result<()> {
         return Ok(());
     }
     neuro_mini_ui::prepare(panel)?;
+    strip::focus::attach_buttons(panel)?;
     strip::detach_ime(panel);
     strip::refresh(state);
     Ok(())

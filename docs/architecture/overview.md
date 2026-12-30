@@ -79,6 +79,10 @@ The same UI-thread projection updates the port and group painters, progress noti
 
 ## 1. Runtime boundaries
 
+Manual mosaics default to **Pixelate**, a visual effect rather than a privacy guarantee. Preview and export compute the same document-aligned PBGRA cell means on the current working image. Cells intersecting protected bounds use the source-free privacy grid instead. When the lower raster cannot be isolated safely, the whole effect uses that grid. Solid redaction remains independent, and sensitive-review mosaics always start in privacy mode. New sessions distinguish brush and rectangle variants of `pixelate` and `mosaic` explicitly.
+
+The desktop keeps pin activation, inline key cues, crop dimensions and capture labels outside the exported document. Crop dimensions use the clamped preview operation even when there is no room for a thumbnail. Desktop icon restoration retains ownership across bounded retries; Art discovery refreshes the open dialog rather than replacing its selection with an unseen catalog.
+
 - Static and Live pins each own a temporary `otter-core` edge-hide tracker for one drag.
   A fast cursor impact is remembered through pauses, but only bypasses the ordinary size
   thresholds if the pin still crosses that monitor edge on release. Cancellation discards it.
@@ -496,6 +500,19 @@ The same UI-thread projection updates the port and group painters, progress noti
   Built-in shortcut configuration is a targeted request: Otter validates the revision,
   applies local registration and publishes the settings before acknowledging success.
   Hook/Art shortcuts remain independently owned.
+- **[Managed Orch compute](../features/LOOM_CONNECTION.md#managed-orch-compute):** On a remote
+  Windows x64 computer, Otter needs a signed Device lease, a matching local grant and
+  per-device enablement by Loom. The Loom computer uses Loom's own executor instead.
+  Loom owns the Hub connection, credentials and package source. Otter verifies the
+  publisher independently and runs the node as the desktop user over private pipes
+  in a Windows Job. This is neither an Art worker nor a sandbox for project code.
+  The desktop owner stops the worker on disconnect, scope change, revocation or exit;
+  package transfer and process supervision stay off the UI thread.
+  The ignored `joint_paired_loom` test exercises persisted Device pairing and revocable
+  projects-only consent in a disposable profile. The separate `joint_ephemeral_loom`
+  test requires `OTTER_JOINT_DISPOSABLE_PROJECT` to select its sole `projects/build`
+  directory and holds the Device key and grant only in memory. Both require real
+  Loom approval and a connected worker; neither is a desktop UI test or fallback.
 - **Art surfaces:** Otter renders validated native scenes. Scripted surfaces run
   inside a restricted QuickJS process with CPU/memory limits and no browser DOM. Approved
   `Surface` operations and resource admission remain distinct from Loom execution.

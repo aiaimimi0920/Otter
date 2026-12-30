@@ -2,6 +2,8 @@
 use super::*;
 #[path = "edit_extension_toolbar_tests.rs"]
 mod extension_tools;
+#[path = "edit_strip_focus_tests.rs"]
+mod focus_tests;
 #[path = "edit_strip_icon_tests.rs"]
 mod glyphs;
 #[path = "edit_strip_interaction_tests.rs"]

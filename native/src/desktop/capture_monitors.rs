@@ -57,6 +57,46 @@ pub(super) unsafe fn snapshot() -> Result<Vec<Bounds>> {
     Ok(displays)
 }
 
+/// Work areas are for window placement only; never crop actual capture topology.
+pub(super) unsafe fn work_areas() -> Result<Vec<(Bounds, u32)>> {
+    unsafe extern "system" fn visit(monitor: HMONITOR, _: HDC, _: *mut RECT, p: LPARAM) -> BOOL {
+        let out = &mut *(p.0 as *mut Vec<(Bounds, u32)>);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if out.len() >= 64 || !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return BOOL(0);
+        }
+        let r = info.rcWork;
+        if r.left < r.right && r.top < r.bottom {
+            let (mut dx, mut dy) = (0, 0);
+            let dpi = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok()
+                && dx > 0
+            {
+                dx
+            } else {
+                96
+            };
+            out.push(([r.left, r.top, r.right, r.bottom], dpi));
+        }
+        BOOL(1)
+    }
+    let mut areas = Vec::new();
+    if !EnumDisplayMonitors(
+        None,
+        None,
+        Some(visit),
+        LPARAM(&mut areas as *mut _ as isize),
+    )
+    .as_bool()
+        || areas.is_empty()
+    {
+        return Err(Error::new(E_FAIL, "Cannot determine desktop work areas"));
+    }
+    Ok(areas)
+}
+
 /// Volatile evidence for immediate re-capture, never decoded from saved metadata.
 /// A monitor move, DPI change or hotplug must not retarget a capture silently.
 #[derive(Clone, Debug, PartialEq, Eq)]

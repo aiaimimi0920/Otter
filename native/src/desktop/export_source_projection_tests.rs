@@ -25,6 +25,57 @@ fn encode(image: &Image, editor: &Editor, frame: Frame, opacity: f32) -> Result<
     Ok(decoded)
 }
 #[test]
+fn pixelate_source_resolution_uses_projected_visible_colors_only() {
+    let logical = Size {
+        width: 20.,
+        height: 10.,
+    };
+    let mut editor = Editor::with_layers(crate::erase_layers::Layers {
+        size: (20, 10),
+        base: vec![0; 800].into(),
+        annotations: None,
+        annotation_size: None,
+    })
+    .unwrap()
+    .with_restored_size(logical)
+    .unwrap();
+    editor
+        .begin(crate::editor::Tool::Mosaic, Point { x: 0., y: 0. })
+        .unwrap();
+    editor.mark_effect_rect().unwrap();
+    editor.extend(Point { x: 20., y: 10. }).unwrap();
+    assert!(editor.commit());
+    editor
+        .crop_to(Rect {
+            x: 5.,
+            y: 0.,
+            width: 10.,
+            height: 10.,
+        })
+        .unwrap();
+    let source = Image {
+        width: 80,
+        height: 40,
+        pixels: (0..80 * 40)
+            .flat_map(|i| {
+                if !(20..60).contains(&(i % 80)) {
+                    [0, 0, 255, 255]
+                } else {
+                    [0, if i % 2 == 0 { 100 } else { 200 }, 0, 255]
+                }
+            })
+            .collect::<Vec<u8>>()
+            .into(),
+    };
+    let out = encode(&source, &editor, logical.into(), 1.).unwrap();
+    assert_eq!((out.width, out.height), (40, 40));
+    for x in [4, 20, 36] {
+        let offset = (20 * 40 + x) * 4;
+        assert_eq!(&out.pixels[offset..offset + 4], &[0, 150, 0, 255]);
+    }
+}
+
+#[test]
 fn projection_source_natural_pixels_and_logical_annotations_are_independent() {
     let source = image(80, 40);
     let logical = Size {

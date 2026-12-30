@@ -1,6 +1,49 @@
 //! Base-image-only clipping and source-subrectangle drawing; clip must not leak into borders/annotations.
 use super::*;
 
+/// Use exactly the current export raster and destination, not a retained original or HWND.
+pub(in crate::desktop::export) fn mosaic<'a>(
+    image: &'a Image,
+    layout: Option<&Layout>,
+    sampling: Sampling,
+    mut crop: Option<Rect>,
+) -> Option<crate::mosaic::pixelate::Source<'a>> {
+    let bounds = |r: D2D_RECT_F| Rect {
+        x: r.left.into(),
+        y: r.top.into(),
+        width: (r.right - r.left).into(),
+        height: (r.bottom - r.top).into(),
+    };
+    let mapping = match layout.map_or(sampling, |l| l.sampling) {
+        Sampling::Empty => return None,
+        Sampling::Region(p) => Some(p),
+        Sampling::Full => layout.map(|l| Projection {
+            source: Rect {
+                x: 0.,
+                y: 0.,
+                width: image.width.into(),
+                height: image.height.into(),
+            },
+            target: bounds(l.base),
+        }),
+    };
+    if let Some(l) = layout {
+        if let Some(c) = l.base_clip {
+            let r = bounds(c);
+            let v = l.visible;
+            let x = r.x.max(v.x);
+            let y = r.y.max(v.y);
+            crop = Some(Rect {
+                x,
+                y,
+                width: (r.x + r.width).min(v.x + v.width) - x,
+                height: (r.y + r.height).min(v.y + v.height) - y,
+            });
+        }
+    }
+    annotations::sampling::image(image, mapping, crop)
+}
+
 pub(in crate::desktop::export) fn draw(
     target: &ID2D1RenderTarget,
     bitmap: &ID2D1Bitmap,

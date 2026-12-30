@@ -49,7 +49,16 @@ fn clipped_nonzero_scanlines_preserve_colors_and_pixels_outside_dirty_rect() {
             let frame = buffered_paint::Frame::begin(target.dc(), dirty)
                 .unwrap()
                 .unwrap();
-            render_clipped(frame.dc, &image, Some(*dirty), None, 96, false).unwrap();
+            render_clipped(
+                frame.dc,
+                &image,
+                Some(*dirty),
+                None,
+                96,
+                false,
+                placement(*dirty, POINT::default(), &[], None),
+            )
+            .unwrap();
             frame.commit().unwrap();
             GdiFlush().unwrap();
             for y in 0..8 {
@@ -117,6 +126,57 @@ fn labels_clipped_at_top_right_and_outside_dirty_region_do_not_cancel_capture() 
                 render(frame.dc, &image, Some(rect), 96, false).unwrap();
                 frame.commit().unwrap();
             }
+        }
+    }
+}
+
+#[test]
+fn maximized_selection_keeps_all_four_edges_and_badge_on_its_display() {
+    unsafe {
+        let target = crate::software_dib::Bitmap::new(D2D_SIZE_U {
+            width: 1200,
+            height: 400,
+        })
+        .unwrap();
+        let client = RECT {
+            right: 1200,
+            bottom: 400,
+            ..Default::default()
+        };
+        let rect = RECT {
+            left: 600,
+            top: 80,
+            ..client
+        };
+        let layout = placement(
+            client,
+            POINT { x: -600, y: 0 },
+            &[[-600, 0, 0, 400], [0, 80, 600, 400]],
+            Some(rect),
+        );
+        assert_eq!(layout.stroke, rect);
+        assert_eq!(layout.badge, rect);
+        for dpi in [96, 144, 192] {
+            fill(target.dc(), &client, COLORREF(0)).unwrap();
+            decorations_with_suffix(
+                target.dc(),
+                Some(rect),
+                dpi,
+                false,
+                true,
+                layout,
+                (None, Some("REC")),
+            )
+            .unwrap();
+            GdiFlush().ok().unwrap();
+            for (x, y) in [(600, 220), (1199, 220), (900, 80), (900, 399)] {
+                assert_eq!(GetPixel(target.dc(), x, y), SIGNAL, "{dpi}: {x},{y}");
+            }
+            assert_eq!(GetPixel(target.dc(), 599, 200), COLORREF(0));
+            assert_eq!(
+                GetPixel(target.dc(), 610, 400 - (27 * dpi as i32 / 96)),
+                PANEL
+            );
         }
     }
 }

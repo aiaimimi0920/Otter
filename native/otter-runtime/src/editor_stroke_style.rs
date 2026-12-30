@@ -16,6 +16,7 @@ impl Stroke {
             .with_sides_value(self.sides)
             .unwrap()
             .with_arrow(self.arrow)
+            .with_mosaic_mode(self.mosaic_mode)
             .with_mosaic_cell_value(self.mosaic_cell)
             .unwrap()
             .with_paint_alpha(self.paint_alpha)
@@ -33,6 +34,7 @@ impl Stroke {
         self.sides = style.sides();
         self.arrow = style.arrow();
         self.mosaic_cell = style.mosaic_cell();
+        self.mosaic_mode = style.mosaic_mode();
         self.solid_mask = style.solid_mask().filter(|_| self.tool == Tool::Mosaic);
         previous
     }

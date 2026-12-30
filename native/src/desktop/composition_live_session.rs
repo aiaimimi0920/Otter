@@ -402,7 +402,8 @@ impl Session {
             // Do not hide sources after output closes or tasks finish, preventing late ACKs from causing hide/restore flicker.
             if let Some(protection) = self.protection.as_ref().filter(|_| self.window.is_some()) {
                 if let Err(error) = protection.poll() {
-                    self.error.get_or_insert_with(|| error.to_string());
+                    self.error
+                        .get_or_insert_with(|| crate::live_job::startup_error(error).message());
                     self.window.take();
                     self.disable_input();
                     if self.input_completion_handle().is_none() {

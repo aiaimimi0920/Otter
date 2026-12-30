@@ -210,7 +210,8 @@ fn pin_context_menu_keeps_stitch_in_image_section_and_layout_after_groups() {
                 |h| snap.append(h),
             )
             .unwrap();
-            let tree = crate::native_menu::snapshot(m.0).unwrap();
+            let mut tree = crate::native_menu::snapshot(m.0).unwrap();
+            assert_eq!(tree.remove(3).command, crate::desktop::application::SAVE_PNG_DEFAULT);
             let n = usize::from(multi);
             assert_eq!(tree.len(), 15 + n);
             let copy = tree[1].children.as_ref().unwrap();
@@ -245,8 +246,8 @@ fn pin_context_menu_keeps_stitch_in_image_section_and_layout_after_groups() {
                     use crate::desktop::strip_theme::samples;
                     let mut children = crate::native_menu::snapshot(m.0).unwrap();
                     samples::menu(hwnd, "pin-copy", children[1].children.take().unwrap());
-                    samples::menu(hwnd, "pin-save", children[3].children.take().unwrap());
-                    samples::menu(hwnd, "pin", tree);
+                    samples::menu(hwnd, "pin-save", children[4].children.take().unwrap());
+                    samples::menu(hwnd, "pin", crate::native_menu::snapshot(m.0).unwrap());
                 }
             }
         }

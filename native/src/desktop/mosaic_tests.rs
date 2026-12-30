@@ -1,6 +1,92 @@
 //! Real WIC output verifies tile seams/inverse-rotation clipping, without user-image reads.
+use super::effect_preview_tests::render_layers;
 use super::*;
+use crate::desktop::canvas::Canvas;
 use crate::editor::Tool;
+
+#[test]
+fn pixelate_green_brush_and_rectangle_match_png_and_never_sample_solid_content() {
+    use crate::stroke_style::{Color, MosaicMode};
+    let _apartment = Apartment::new().unwrap();
+    for rect in [false, true] {
+        let mut protected = None;
+        for secret in [0u8, 255] {
+            let pixels = (0..64 * 64)
+                .flat_map(|i| {
+                    let (x, y) = (i % 64, i / 64);
+                    if (14..20).contains(&x) && (26..32).contains(&y) {
+                        [secret, 0, secret, 255]
+                    } else {
+                        [10, if x % 2 == 0 { 120 } else { 220 }, 30, 255]
+                    }
+                })
+                .collect::<Vec<_>>();
+            let image = Image {
+                width: 64,
+                height: 64,
+                pixels: pixels.into(),
+            };
+            let mut c = Canvas::new(Some(image.clone())).unwrap();
+            c.viewport = Viewport {
+                origin: Point::default(),
+                scale: 1.,
+            };
+            c.editor
+                .set_style(c.editor.style().with_solid_mask(Some(Color(0, 0, 0))));
+            c.editor
+                .begin(Tool::Mosaic, Point { x: 13., y: 25. })
+                .unwrap();
+            c.editor.mark_effect_rect().unwrap();
+            c.editor.extend(Point { x: 21., y: 33. }).unwrap();
+            assert!(c.editor.commit());
+            c.editor.set_style(
+                c.editor
+                    .style()
+                    .with_solid_mask(None)
+                    .with_width(20.)
+                    .unwrap(),
+            );
+            c.editor
+                .begin(
+                    Tool::Mosaic,
+                    Point {
+                        x: 6.,
+                        y: if rect { 20. } else { 30. },
+                    },
+                )
+                .unwrap();
+            if rect {
+                c.editor.mark_effect_rect().unwrap();
+            }
+            c.editor
+                .extend(Point {
+                    x: 56.,
+                    y: if rect { 40. } else { 30. },
+                })
+                .unwrap();
+            assert!(c.editor.commit());
+            let png = decode_png(encode(&image, &c.editor).unwrap());
+            let preview = render_layers(&c, false, true);
+            assert_eq!(&preview[..], &png.pixels[..]);
+            let pixel = |x: usize| (30 * 64 + x) * 4;
+            assert_eq!(&preview[pixel(37)..pixel(38)], &[10, 170, 30, 255]);
+            if let Some(previous) = &protected {
+                assert_eq!(&preview, previous);
+            }
+            protected = Some(preview);
+            assert!(c.editor.restyle(
+                1,
+                c.editor.style().with_mosaic_mode(MosaicMode::PrivacyGrid)
+            ));
+            let grid = decode_png(encode(&image, &c.editor).unwrap());
+            let expected = crate::mosaic::generate(64, 64, 12., Point::default()).unwrap();
+            assert_eq!(
+                &grid.pixels[pixel(37)..pixel(38)],
+                &expected[pixel(37)..pixel(38)]
+            );
+        }
+    }
+}
 
 fn image() -> Image {
     Image {
@@ -11,7 +97,13 @@ fn image() -> Image {
 }
 fn long_path() -> Editor {
     let mut editor = Editor::default();
-    editor.set_style(editor.style().with_width(20.0).unwrap());
+    editor.set_style(
+        editor
+            .style()
+            .with_width(20.0)
+            .unwrap()
+            .with_mosaic_mode(crate::stroke_style::MosaicMode::PrivacyGrid),
+    );
     editor
         .begin(
             Tool::Mosaic,

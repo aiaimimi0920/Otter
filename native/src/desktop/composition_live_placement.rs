@@ -111,8 +111,13 @@ pub(super) fn place_client_while(
             let mut origin = POINT::default();
             let mut client = RECT::default();
             GetClientRect(hwnd, &mut client)?;
+            SetLastError(ERROR_SUCCESS);
             if !ClientToScreen(hwnd, &mut origin).as_bool() {
-                return Err(Error::from_win32());
+                return Err(if GetLastError() == ERROR_SUCCESS {
+                    Error::new(E_FAIL, "Cannot locate Live client on screen")
+                } else {
+                    Error::from_win32()
+                });
             }
             if origin.x == screen.left
                 && origin.y == screen.top

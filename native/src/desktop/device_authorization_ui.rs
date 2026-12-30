@@ -9,6 +9,8 @@ use windows::{
 };
 #[path = "device_account_projection_ui.rs"]
 pub(in crate::desktop) mod account;
+#[path = "device_compute_ui.rs"]
+pub(super) mod compute;
 #[path = "device_authorization_dialog.rs"]
 mod dialog;
 #[path = "device_projection_edit_ui.rs"]
@@ -52,6 +54,7 @@ pub(super) const CONFIRM_SURFACE: usize = 0x109a;
 pub(super) const RESUME_SURFACE: usize = 0x109b;
 
 pub(super) enum Request {
+    Compute(Box<compute::Change>),
     AccountProjection(Box<account::Request>),
     WatchLive(live::Selection),
     StopLive(std::sync::Arc<crate::desktop::composition::relay::sessions::ViewerKey>),
@@ -85,6 +88,7 @@ pub(super) enum Request {
 }
 #[derive(Default)]
 pub(super) struct View {
+    pub compute: compute::View,
     pub ai_gate: super::pin_ai_spatial::gate::Gate,
     pub account: account::View,
     pub share: Option<std::rc::Rc<share::Window>>,
@@ -148,6 +152,7 @@ pub(super) fn handles(command: usize) -> bool {
             | CONFIRM_SURFACE
             | RESUME_SURFACE
     ) || live::handles(command)
+        || compute::handles(command)
         || policy::handles(command)
         || projection::handles(command)
         || command == targets::REFRESH
@@ -217,7 +222,8 @@ unsafe fn append_connection(menu: HMENU, view: &View) -> Result<()> {
                 crate::ui_text::text("integration-cancel-clear-session"),
             ),
         ],
-    )
+    )?;
+    compute::append(menu, view)
 }
 unsafe fn append_actions(menu: HMENU, view: &View, actions: &[(usize, &str)]) -> Result<()> {
     for &(id, label) in actions {
@@ -240,6 +246,8 @@ unsafe fn append_actions(menu: HMENU, view: &View, actions: &[(usize, &str)]) ->
 pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Result<()> {
     let result = if live::handles(command) {
         live::execute(hwnd, state, command)
+    } else if compute::handles(command) {
+        compute::execute(hwnd, state, command)
     } else if editing::handles(command) {
         editing::execute(hwnd, state, command)
     } else if sender::handles(command) {

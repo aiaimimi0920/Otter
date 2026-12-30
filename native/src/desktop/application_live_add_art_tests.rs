@@ -150,7 +150,10 @@ fn live_add_art_refresh_defers_catalog_job_and_busy_session_does_not_open_picker
         let mut app = environment.app();
         let (hwnd, unit) = live(&mut app, true);
         assert!(!app
-            .create_live_art_with(&unit, |_, _, _| Ok(dialog::Outcome::Refresh))
+            .create_live_art_with(&unit, |app, hwnd, _| {
+                crate::desktop::capability_catalog::request_for(hwnd, &app.catalog)?;
+                Ok(dialog::Outcome::Cancel)
+            })
             .unwrap());
         assert!(app.catalog.borrow().requested && !app.catalog.borrow().job.is_busy());
         app.catalog.borrow_mut().requested = false;

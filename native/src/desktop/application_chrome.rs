@@ -14,6 +14,7 @@ use std::{
 mod backing;
 #[path = "workspace_chrome_border.rs"]
 mod border;
+pub(in crate::desktop) use border::refresh_accent;
 #[path = "workspace_candidate_auxiliary.rs"]
 mod candidate_auxiliary;
 #[path = "workspace_chrome_disclosure.rs"]

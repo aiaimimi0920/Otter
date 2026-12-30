@@ -30,8 +30,7 @@ mod loom_connection;
 pub(in crate::desktop) mod pin_arrange;
 #[path = "pin_layer_actions.rs"]
 pub(super) mod pin_layer_actions;
-pub(in crate::desktop) use pin_arrange::stitch::Job as StitchJob;
-pub(in crate::desktop) use pin_arrange::stitch::Source as ComposedPinSource;
+pub(in crate::desktop) use pin_arrange::stitch::{Job as StitchJob, Source as ComposedPinSource};
 #[path = "application_projection_inbox.rs"]
 mod projection;
 #[path = "application_projection_edit.rs"]
@@ -245,6 +244,7 @@ pub(super) struct Application {
     active_group_filter: Vec<super::tray_groups_flyout::GroupFilterId>,
     authorization_owner: crate::device_authorization_owner::Owner,
     local_loom: crate::loom_local_connection::owner::Owner,
+    loom_compute: loom_connection::compute::Owner,
     authorization: std::rc::Rc<std::cell::RefCell<super::device_authorization_ui::View>>,
     live_sessions: Vec<super::composition::live::session::Session>,
     live_freeze_job: Option<live::freeze::Pending>,

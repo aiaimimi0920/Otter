@@ -1,5 +1,8 @@
 //! Synchronous owned catalog picker: real EDIT/LISTBOX, IME precedence, no draft recreation on DPI changes, and intent delivered only after exit.
 use super::*;
+#[path = "art_picker_refresh.rs"]
+mod loading;
+pub(in crate::desktop) use loading::Frame;
 use std::cell::{Cell, RefCell};
 use windows::{
     core::{w, Error, HSTRING},
@@ -21,14 +24,17 @@ const LIST: i32 = 1002;
 const STATUS: i32 = 1003;
 const REFRESH: i32 = 1004;
 const CLEAR: i32 = 1005;
+const SETTINGS: i32 = 1006;
 const USER: WINDOW_LONG_PTR_INDEX =
     WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
 pub(in crate::desktop) enum Outcome {
     Cancel,
-    Refresh,
+    Settings,
+    Updated(usize, Rc<Loaded>),
     Select(usize),
 }
 struct Ui<'a> {
+    frame: RefCell<Frame>,
     context: Context<'a>,
     result: RefCell<Outcome>,
     error: RefCell<Option<Error>>,
@@ -39,37 +45,41 @@ struct Ui<'a> {
 }
 /// Borrow for synchronous display; reuse only catalog UI, without fabricating document State or execution authorization for Live.
 pub(in crate::desktop) struct Context<'a> {
-    pub catalog: Option<Rc<Loaded>>,
+    pub initial: Frame,
+    pub step: &'a dyn Fn(bool) -> Frame,
     pub origin: Option<String>,
     pub allowed: &'a dyn Fn(usize) -> bool,
     pub session_end: &'a Rc<desktop::session_end::Control>,
     pub protected: bool,
-    pub loading: bool,
-    pub failed: bool,
 }
 pub(in crate::desktop) unsafe fn show(
     owner: HWND,
     state: &State,
     snapshot: &model::Snapshot,
 ) -> Result<Outcome> {
-    let catalog = state.catalog.borrow();
-    let (loading, failed) = (catalog.job.is_busy() || catalog.requested, catalog.failed);
-    drop(catalog);
     show_with(
         owner,
         Context {
-            catalog: snapshot.catalog.clone(),
+            initial: Frame::capture(&state.catalog),
+            step: &|start| Frame::step(&state.catalog, start),
             origin: snapshot.origin.clone(),
-            allowed: &|index| snapshot.route(index, state).is_some(),
+            allowed: &|index| {
+                model::route(
+                    state.catalog.borrow().loaded.as_deref(),
+                    index,
+                    &snapshot.origin,
+                    &state.authorization.borrow(),
+                )
+                .is_some()
+            },
             session_end: &state.session_end,
             protected: state.capture_protection_requested.get(),
-            loading,
-            failed,
         },
     )
 }
 pub(in crate::desktop) unsafe fn show_with(owner: HWND, context: Context<'_>) -> Result<Outcome> {
     let ui = Ui {
+        frame: RefCell::new(context.initial.clone()),
         context,
         result: RefCell::new(Outcome::Cancel),
         error: RefCell::new(None),
@@ -117,7 +127,8 @@ unsafe fn refresh(hwnd: HWND, ui: &Ui<'_>) {
     ui.pressed.set(None);
     ui.hovered.set(None);
     SendMessageW(list, LB_RESETCONTENT, None, None);
-    if let Some(catalog) = &ui.context.catalog {
+    let displayed = ui.frame.borrow().displayed();
+    if let Some(catalog) = &displayed {
         let matches = model::search(Some(catalog), &query);
         // A fixed-height LISTBOX needs a uniform second line when only the ID matched.
         id_rows = !needle.is_empty()
@@ -167,17 +178,8 @@ unsafe fn update(hwnd: HWND, ui: &Ui<'_>) {
         CLEAR,
         !text(GetDlgItem(Some(hwnd), SEARCH).unwrap_or_default()).is_empty(),
     );
-    let status = if ui.context.loading {
-        crate::ui_text::text("art-picker-loading")
-    } else if ui.context.failed {
-        crate::ui_text::text("art-picker-failed")
-    } else if ui.context.catalog.is_none() {
-        crate::ui_text::text("art-picker-not-loaded")
-    } else if selected(hwnd).is_none() {
-        crate::ui_text::text("art-picker-empty")
-    } else {
-        ""
-    };
+    let frame = ui.frame.borrow().clone();
+    let status = frame.status(selected(hwnd).is_none());
     let empty = SendMessageW(
         GetDlgItem(Some(hwnd), LIST).unwrap_or_default(),
         LB_GETCOUNT,
@@ -187,7 +189,12 @@ unsafe fn update(hwnd: HWND, ui: &Ui<'_>) {
     .0 == 0;
     view::visible(hwnd, LIST, !empty);
     view::visible(hwnd, STATUS, empty);
-    view::visible(hwnd, REFRESH, empty && !ui.context.loading);
+    view::visible(hwnd, REFRESH, empty);
+    let _ = EnableWindow(
+        GetDlgItem(Some(hwnd), REFRESH).unwrap_or_default(),
+        !frame.loading,
+    );
+    view::visible(hwnd, SETTINGS, empty && frame.failure.is_some());
     let _ = SetWindowTextW(
         GetDlgItem(Some(hwnd), STATUS).unwrap_or_default(),
         &HSTRING::from(status),
@@ -204,6 +211,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
         SetWindowLongPtrW(hwnd, USER, lp.0);
     }
     if msg == WM_NCDESTROY {
+        let _ = KillTimer(Some(hwnd), loading::TIMER);
         SetWindowLongPtrW(hwnd, USER, 0);
         desktop::tool_panel::font::release(hwnd);
         return 0;
@@ -225,7 +233,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
             )?;
             // Install once, before position() transfers the rounded region to Windows.
             desktop::strip_theme::modeless::attach_with_refresh(hwnd, view::refresh_theme)?;
-            desktop::modal_shell::install(hwnd, &[], &[], &[REFRESH, CLEAR, IDCANCEL.0])?;
+            desktop::modal_shell::install(hwnd, &[], &[], &[REFRESH, SETTINGS, CLEAR, IDCANCEL.0])?;
             SendMessageW(
                 GetDlgItem(Some(hwnd), SEARCH)?,
                 EM_SETLIMITTEXT,
@@ -240,7 +248,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
                     HSTRING::from(crate::ui_text::text("art-picker-search")).as_ptr() as isize,
                 )),
             );
-            for id in [SEARCH, LIST, REFRESH, CLEAR, IDCANCEL.0] {
+            for id in [SEARCH, LIST, REFRESH, SETTINGS, CLEAR, IDCANCEL.0] {
                 SetWindowSubclass(
                     GetDlgItem(Some(hwnd), id)?,
                     Some(policy),
@@ -250,7 +258,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
                 .ok()?;
             }
             view::position(hwnd, GetWindow(hwnd, GW_OWNER)?)?;
-            refresh(hwnd, ui);
+            loading::initialize(hwnd, ui)?;
             Ok(())
         })();
         if let Err(error) = initialized {
@@ -291,6 +299,10 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     if blocked(ui, msg) {
         return 1;
     }
+    if msg == WM_TIMER && wp.0 == loading::TIMER {
+        loading::poll(hwnd, ui);
+        return 1;
+    }
     if msg == WM_LBUTTONDOWN && view::focus_search(hwnd, lp) {
         return 1;
     }
@@ -319,14 +331,18 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
             return 1;
         }
         if id == REFRESH {
-            *ui.result.borrow_mut() = Outcome::Refresh;
+            loading::retry(hwnd, ui);
+            return 1;
+        }
+        if id == SETTINGS && ui.frame.borrow().failure.is_some() {
+            *ui.result.borrow_mut() = Outcome::Settings;
             let _ = EndDialog(hwnd, 1);
             return 1;
         }
         if id == IDOK.0 || id == LIST && notification == LBN_DBLCLK {
             if ui.composing.get() == 0 {
                 if let Some(index) = selected(hwnd).filter(|index| (ui.context.allowed)(*index)) {
-                    *ui.result.borrow_mut() = Outcome::Select(index);
+                    *ui.result.borrow_mut() = ui.selection(index);
                     let _ = EndDialog(hwnd, 1);
                 }
             }

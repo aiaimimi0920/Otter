@@ -4,6 +4,7 @@ use std::sync::Arc;
 pub(in crate::desktop) struct Snapshot {
     document: crate::desktop::popup_menu::target::MenuTarget,
     origin: Option<String>,
+    compute: Option<Arc<crate::loom_compute::consent::Scope>>,
     directory: Option<Arc<crate::projection_delivery::targets::Directory>>,
     invitations: Vec<Arc<crate::projection_delivery::Invitation>>,
     recovery: Vec<Arc<crate::projection_delivery::journal::Ticket>>,
@@ -32,6 +33,7 @@ impl Snapshot {
                 &state.canvas.borrow(),
             ),
             origin: view.origin.clone(),
+            compute: view.compute.scope.clone(),
             directory: view.targets.directory.clone(),
             invitations: view.projection.entries.clone(),
             recovery: view.projection.recovery.entries.clone(),
@@ -70,6 +72,7 @@ impl Snapshot {
                 .zip(&view.live.watching)
                 .all(|(key, viewer)| Arc::ptr_eq(key, &viewer.key))
             && self.origin == view.origin
+            && same(&self.compute, &view.compute.scope)
             && same(&self.directory, &view.targets.directory)
             && same_list(&self.invitations, &view.projection.entries)
             && same_list(&self.recovery, &view.projection.recovery.entries)

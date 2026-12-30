@@ -144,6 +144,9 @@ impl Local {
         }
         let (status, data) =
             self.post_once(ROUTE, body, MAX_RECEIPT, Duration::from_secs(10), cancel)?;
+        if matches!(status, 401 | 403) {
+            return Err(Error::DeviceDenied);
+        }
         if !(200..300).contains(&status) {
             return Err(Error::LocalHttp);
         }

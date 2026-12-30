@@ -138,7 +138,7 @@ fn restore_menu_is_disabled_while_mounting_and_without_a_current_candidate() {
         }
     }
 }
-unsafe fn window() -> Window {
+pub(super) unsafe fn window() -> Window {
     Window(
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),

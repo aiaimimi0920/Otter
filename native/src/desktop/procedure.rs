@@ -92,6 +92,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, animated: &mut 
         return result;
     }
     super::extension_shortcuts::observe(state, msg, wp);
+    super::tool_panel::strip::focus::observe(hwnd, state, msg, wp);
     super::pixel_ruler_hud::observe(hwnd, state, msg, lp);
     super::pin_pixel_hover::observe(hwnd, state, msg, lp);
     if msg != WM_LBUTTONUP {

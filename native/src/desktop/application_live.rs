@@ -183,7 +183,7 @@ impl Application {
                         })
                     }
                 }
-                .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+                .map_err(crate::live_job::startup_error)?;
                 self.admit_live(session, visible)?;
                 Ok(())
             })();
@@ -196,7 +196,7 @@ impl Application {
                     &HSTRING::from(crate::ui_text::format1(
                         "action-live-start-failed",
                         "error",
-                        error.to_string(),
+                        error.message(),
                     )),
                     w!("Otter"),
                     MB_OK | MB_ICONWARNING,
@@ -211,16 +211,19 @@ impl Application {
         crop: Option<crate::live_window_target::region::Crop>,
     ) -> std::io::Result<Session> {
         // Record the user-selected source's physical visible outer frame before hide/restore protection takes over.
-        let frame = target.frame_bounds().map_err(std::io::Error::other)?;
+        let frame = target.frame_bounds().map_err(|error| {
+            if target.validate().is_err() {
+                std::io::Error::other(crate::ui_text::text("action-live-source-closed"))
+            } else {
+                std::io::Error::other(error)
+            }
+        })?;
         let screen = crop
             .map(|crop| crop.screen(frame))
             .transpose()
-            .map_err(std::io::Error::other)?
+            .map_err(|_| std::io::Error::other(crate::ui_text::text("action-live-size-changed")))?
             .unwrap_or(frame);
-        let protection = self
-            .live_visibility
-            .acquire(target.clone())
-            .map_err(std::io::Error::other)?;
+        let protection = self.live_visibility.acquire(target.clone())?;
         Session::start_window_region(target, crop, screen).map(|mut session| {
             session.protect(protection);
             session
@@ -324,6 +327,7 @@ impl Application {
             }))
             .chain(self.local_arts.deadline())
             .chain(self.local_loom.deadline())
+            .chain(self.loom_compute.deadline())
             .chain(self.authorization.borrow().ai_gate.deadline())
             .chain(self.authorization.borrow().targets.next)
             .chain(

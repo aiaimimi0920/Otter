@@ -25,6 +25,8 @@ use windows::Win32::{
     },
 };
 
+#[path = "crop_dimensions.rs"]
+pub(super) mod dimensions;
 #[path = "crop_expand_paint.rs"]
 mod expand_paint;
 #[path = "crop_expand_ghost.rs"]

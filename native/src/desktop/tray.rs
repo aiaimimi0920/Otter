@@ -402,6 +402,12 @@ pub(super) unsafe fn finish(
     command: usize,
 ) -> Result<()> {
     if IsWindow(Some(hwnd)).as_bool() {
+        if super::tool_panel_availability::global_capture(command) {
+            windows::Win32::Graphics::Dwm::DwmFlush()?;
+            if !state.lifetime.owns(hwnd) || state.exit_requested.get() || state.modals.blocked() {
+                return Ok(());
+            }
+        }
         match command {
             1 => activate(hwnd, state),
             2 => {
@@ -419,7 +425,9 @@ pub(super) unsafe fn finish(
                 super::desktop_icons::toggle_manual();
             }
             startup::COMMAND => startup::execute(hwnd, state, startup),
-            id if super::device_authorization_ui::policy::handles(id) => {
+            id if super::device_authorization_ui::policy::handles(id)
+                || super::device_authorization_ui::compute::handles(id) =>
+            {
                 if state.lifetime.owns(hwnd)
                     && !state.modals.blocked()
                     && !state.exit_requested.get()

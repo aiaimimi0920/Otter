@@ -120,7 +120,7 @@ pub(super) fn write_pages(
     image: &Image,
     page: Page,
     stop: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let before = |error: String| format("export-split-before", &[("error", error.into())]);
     let stopped = crate::blur::cancel_check(stop);
     check(&stopped).map_err(|e| before(e.to_string()))?;
@@ -176,5 +176,5 @@ pub(super) fn write_pages(
             ));
         }
     }
-    Ok(())
+    Ok(part_path(1))
 }

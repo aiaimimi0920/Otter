@@ -12,6 +12,8 @@ use windows::{
 };
 #[path = "text_box_draft.rs"]
 pub(in crate::desktop) mod boxed;
+#[path = "text_inline_keycap.rs"]
+mod keycap;
 #[path = "text_inline_messages.rs"]
 mod messages;
 #[path = "text_inline_paint.rs"]

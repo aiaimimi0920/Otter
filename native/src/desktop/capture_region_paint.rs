@@ -9,6 +9,48 @@ use windows::{
 const SIGNAL: COLORREF = COLORREF(0x38ffd9); // main: #d9ff38
 const PANEL: COLORREF = COLORREF(0x18120e); // main: #0e1218
 
+#[derive(Clone, Copy)]
+pub(super) struct Placement {
+    stroke: RECT,
+    badge: RECT,
+}
+
+// Keep a spanning selection intact; anchor its size badge to the physical display
+// with the largest intersection, never to a gap in the virtual desktop.
+pub(super) fn placement(
+    client: RECT,
+    origin: POINT,
+    displays: &[[i32; 4]],
+    rect: Option<RECT>,
+) -> Placement {
+    let mut placement = Placement {
+        stroke: client,
+        badge: client,
+    };
+    let Some(rect) = rect else { return placement };
+    let mut largest = 0;
+    for &[l, t, r, b] in displays {
+        let display = RECT {
+            left: l - origin.x,
+            top: t - origin.y,
+            right: r - origin.x,
+            bottom: b - origin.y,
+        };
+        let w = rect.right.min(display.right) - rect.left.max(display.left);
+        let h = rect.bottom.min(display.bottom) - rect.top.max(display.top);
+        let area = i64::from(w.max(0)) * i64::from(h.max(0));
+        if area > largest {
+            largest = area;
+            placement.badge = display;
+            if w == rect.right - rect.left && h == rect.bottom - rect.top {
+                placement.stroke = display;
+                break;
+            }
+        }
+    }
+    placement
+}
+
 pub(super) fn decoration_bounds(rect: RECT, dpi: u32) -> RECT {
     let scale = |value: i32| (value * dpi as i32 + 48) / 96;
     let pad = scale(6);
@@ -68,6 +110,16 @@ pub(super) unsafe fn paint(hwnd: HWND, state: &Selection<'_>, dc: HDC, dirty: &R
         state.preview_rect(),
         GetDpiForWindow(hwnd).clamp(96, 768),
         state.mode != Mode::Quick,
+        placement(
+            RECT {
+                right: state.image.width as i32,
+                bottom: state.image.height as i32,
+                ..Default::default()
+            },
+            state.origin,
+            state.hud.get().map_or(&[], |h| h.displays()),
+            state.preview_rect(),
+        ),
     )?;
     frame.commit()
 }
@@ -80,7 +132,20 @@ unsafe fn render(
     dpi: u32,
     handles: bool,
 ) -> Result<()> {
-    render_clipped(dc, image, None, selection, dpi, handles)
+    let client = RECT {
+        right: image.width as i32,
+        bottom: image.height as i32,
+        ..Default::default()
+    };
+    render_clipped(
+        dc,
+        image,
+        None,
+        selection,
+        dpi,
+        handles,
+        placement(client, POINT::default(), &[], selection),
+    )
 }
 
 unsafe fn render_clipped(
@@ -90,6 +155,7 @@ unsafe fn render_clipped(
     selection: Option<RECT>,
     dpi: u32,
     handles: bool,
+    placement: Placement,
 ) -> Result<()> {
     let height = image.height as i32;
     let width = image.width as i32;
@@ -133,26 +199,7 @@ unsafe fn render_clipped(
             return Err(Error::new(E_FAIL, "Cannot draw frozen capture"));
         }
     }
-    decorations(dc, selection, dpi, handles, false, None)
-}
-
-pub(super) unsafe fn decorations(
-    dc: HDC,
-    selection: Option<RECT>,
-    dpi: u32,
-    handles: bool,
-    opaque_label: bool,
-    release_hint: Option<RECT>,
-) -> Result<()> {
-    decorations_with_suffix(
-        dc,
-        selection,
-        dpi,
-        handles,
-        opaque_label,
-        release_hint.map(|r| (r, "capture-release-hint")),
-        None,
-    )
+    decorations_with_suffix(dc, selection, dpi, handles, false, placement, (None, None))
 }
 pub(super) unsafe fn decorations_with_suffix(
     dc: HDC,
@@ -160,14 +207,26 @@ pub(super) unsafe fn decorations_with_suffix(
     dpi: u32,
     handles: bool,
     opaque_label: bool,
-    release_hint: Option<(RECT, &'static str)>,
-    badge_suffix: Option<&str>,
+    placement: Placement,
+    labels: (Option<&'static str>, Option<&str>),
 ) -> Result<()> {
     if let Some(rect) = selection {
         let scale = |value: i32| (value * dpi as i32 + 48) / 96;
         let width = scale(2);
-        // The solid stroke lies entirely outside the measured region, preserving capture dimensions and edge pixels inside the selection.
-        for edge in edges(rect, width) {
+        // Prefer the outer stroke; only move it inward where an edge would be invisible.
+        let screen = placement.stroke;
+        let mut outline = edges(rect, width);
+        outline[0].top = outline[0].top.max(screen.top);
+        outline[0].bottom = outline[0].top + width;
+        outline[1].bottom = outline[1].bottom.min(screen.bottom);
+        outline[1].top = outline[1].bottom - width;
+        outline[2].left = outline[2].left.max(screen.left);
+        outline[2].right = outline[2].left + width;
+        outline[3].right = outline[3].right.min(screen.right);
+        outline[3].left = outline[3].right - width;
+        for mut edge in outline {
+            edge.left = edge.left.max(screen.left);
+            edge.right = edge.right.min(screen.right);
             fill(dc, &edge, SIGNAL)?;
         }
         if handles {
@@ -184,7 +243,15 @@ pub(super) unsafe fn decorations_with_suffix(
                 }
             }
         }
-        label(dc, rect, dpi, opaque_label, release_hint, badge_suffix)?;
+        badge::label(
+            dc,
+            rect,
+            dpi,
+            opaque_label,
+            placement.badge,
+            labels.0,
+            labels.1,
+        )?;
     }
     Ok(())
 }
@@ -222,298 +289,11 @@ unsafe fn fill(dc: HDC, rect: &RECT, color: COLORREF) -> Result<()> {
     }
     Ok(())
 }
-struct Font(HFONT);
-impl Drop for Font {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteObject(self.0.into());
-        }
-    }
-}
-struct DcState(HDC, i32);
-impl Drop for DcState {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = RestoreDC(self.0, self.1);
-        }
-    }
-}
-
-std::thread_local! {
-    static CACHED_FONT: std::cell::RefCell<Option<(u32, Font)>> = const { std::cell::RefCell::new(None) };
-    static CACHED_TINT: std::cell::RefCell<Option<crate::software_dib::Bitmap>> = const { std::cell::RefCell::new(None) };
-}
-
-pub(super) fn clear_cached_resources() {
-    CACHED_FONT.with(|slot| {
-        slot.borrow_mut().take();
-    });
-    CACHED_TINT.with(|slot| {
-        slot.borrow_mut().take();
-    });
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn label_text(rect: RECT) -> String {
-    label_text_with(rect, None)
-}
-fn label_text_with(rect: RECT, suffix: Option<&str>) -> String {
-    format!(
-        "{} x {}  {}",
-        rect.right - rect.left,
-        rect.bottom - rect.top,
-        suffix.unwrap_or_else(|| crate::ui_text::text("capture-size-more"))
-    )
-}
-unsafe fn select_label_font(dc: HDC, dpi: u32) -> Result<DcState> {
-    let scale = |value: i32| (value * dpi as i32 + 48) / 96;
-    // Reuse the DPI-matched UI HFONT and 1x1 tint DIB across WM_PAINT frames during a capture session
-    // instead of creating and destroying GDI fonts/DIBs/DCs on every 240Hz mouse move; `clear_cached_resources()`
-    // releases both handles deterministically when the capture modal exits.
-    let font_handle = CACHED_FONT.with(|slot| -> Result<HFONT> {
-        let mut guard = slot.borrow_mut();
-        if let Some((cached_dpi, font)) = guard.as_ref() {
-            if *cached_dpi == dpi {
-                return Ok(font.0);
-            }
-        }
-        let created = Font(CreateFontW(
-            -scale(11),
-            0,
-            0,
-            0,
-            600,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,
-            (VARIABLE_PITCH.0 | FF_SWISS.0) as u32,
-            w!("Microsoft YaHei UI"),
-        ));
-        if created.0.is_invalid() {
-            return Err(Error::from_win32());
-        }
-        let handle = created.0;
-        *guard = Some((dpi, created));
-        Ok(handle)
-    })?;
-    let saved = SaveDC(dc);
-    if saved == 0 {
-        return Err(Error::from_win32());
-    }
-    let guard = DcState(dc, saved); // Restore the DC before releasing fonts.
-    if SelectObject(dc, font_handle.into()).is_invalid() {
-        return Err(Error::from_win32());
-    }
-    Ok(guard)
-}
-
-pub(super) unsafe fn instruction(
-    dc: HDC,
-    display: RECT,
-    dirty: &RECT,
-    dpi: u32,
-    value: &str,
-) -> Result<()> {
-    let _saved = select_label_font(dc, dpi)?;
-    let scale = |value: i32| (value * dpi as i32 + 48) / 96;
-    let pad = scale(12).min((display.right - display.left) / 3);
-    let mut text: Vec<u16> = value.encode_utf16().collect();
-    let mut size = RECT {
-        right: display.right - display.left - 2 * pad,
-        ..Default::default()
-    };
-    let flags = DT_WORDBREAK | DT_NOPREFIX;
-    if DrawTextW(dc, &mut text, &mut size, DT_CALCRECT | flags) == 0 {
-        return Err(Error::from_win32());
-    }
-    let width = (size.right + 2 * pad).min(display.right - display.left);
-    let left = display.left + (display.right - display.left - width) / 2;
-    let height = size.bottom + scale(12);
-    let top = (display.top + scale(16))
-        .min(display.bottom - height)
-        .max(display.top);
-    let mut panel = RECT {
-        left,
-        top,
-        right: left + width,
-        bottom: (top + height).min(display.bottom),
-    };
-    if !IntersectRect(&mut RECT::default(), &panel, dirty).as_bool() {
-        return Ok(());
-    }
-    fill(dc, &panel, PANEL)?;
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, SIGNAL);
-    panel.left += pad;
-    panel.right -= pad;
-    panel.top += scale(6);
-    if DrawTextW(dc, &mut text, &mut panel, DT_CENTER | flags) == 0 {
-        return Err(Error::from_win32());
-    }
-    Ok(())
-}
-
-unsafe fn label(
-    dc: HDC,
-    rect: RECT,
-    dpi: u32,
-    opaque: bool,
-    release_hint: Option<(RECT, &'static str)>,
-    badge_suffix: Option<&str>,
-) -> Result<()> {
-    let _saved = select_label_font(dc, dpi)?;
-    let scale = |value: i32| (value * dpi as i32 + 48) / 96;
-    let mut text: Vec<u16> = label_text_with(rect, badge_suffix).encode_utf16().collect();
-    let mut measured = RECT::default();
-    if DrawTextW(
-        dc,
-        &mut text,
-        &mut measured,
-        DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
-    ) == 0
-    {
-        return Err(Error::from_win32());
-    }
-    let mut hint = Vec::new();
-    let mut size = RECT::default();
-    let width = measured.right + scale(18);
-    let mut left = rect.left;
-    let mut top = rect.top - scale(28);
-    if let Some((client, key)) = release_hint {
-        hint.extend(crate::ui_text::text(key).encode_utf16());
-        if DrawTextW(
-            dc,
-            &mut hint,
-            &mut size,
-            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
-        ) == 0
-        {
-            return Err(Error::from_win32());
-        }
-        left = left
-            .min(client.right - width - size.right - scale(22))
-            .max(0);
-        if top < 0 {
-            top = (rect.bottom + scale(2))
-                .min(client.bottom - scale(26))
-                .max(0);
-        }
-    }
-    let panel = RECT {
-        left,
-        top,
-        right: left + width,
-        bottom: top + scale(26),
-    };
-    // Blend a scaled one-pixel color block into only the label background; do not alter the frozen image or recapture the desktop.
-    let tint_dc = if !opaque {
-        Some(CACHED_TINT.with(|slot| -> Result<HDC> {
-            let mut guard = slot.borrow_mut();
-            if guard.is_none() {
-                *guard = Some(crate::software_dib::Bitmap::new(
-                    windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
-                        width: 1,
-                        height: 1,
-                    },
-                )?);
-            }
-            Ok(guard.as_ref().unwrap().dc())
-        })?)
-    } else {
-        None
-    };
-    if let Some(tint_dc) = tint_dc {
-        blend(dc, tint_dc, panel, PANEL, 245)?;
-    } else {
-        fill(dc, &panel, PANEL)?;
-    }
-    let line = scale(1);
-    let inner = RECT {
-        left: panel.left + line,
-        top: panel.top + line,
-        right: panel.right - line,
-        bottom: panel.bottom - line,
-    };
-    for edge in edges(inner, line) {
-        if let Some(tint_dc) = tint_dc {
-            blend(dc, tint_dc, edge, SIGNAL, 97)?;
-        } else {
-            fill(dc, &edge, SIGNAL)?;
-        }
-    }
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, SIGNAL);
-    let mut content = RECT {
-        left: panel.left + scale(9),
-        top: panel.top + scale(5),
-        right: panel.right - scale(9),
-        bottom: panel.bottom - scale(5),
-    };
-    if DrawTextW(
-        dc,
-        &mut text,
-        &mut content,
-        DT_LEFT | DT_SINGLELINE | DT_NOPREFIX,
-    ) == 0
-    {
-        return Err(Error::from_win32());
-    }
-    if release_hint.is_some() {
-        let left = panel.right + scale(4);
-        let r = RECT {
-            left,
-            right: left + size.right + scale(18),
-            ..panel
-        };
-        fill(dc, &r, PANEL)?;
-        let mut text = RECT {
-            left: left + scale(9),
-            ..r
-        };
-        DrawTextW(
-            dc,
-            &mut hint,
-            &mut text,
-            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-        );
-    }
-    Ok(())
-}
-unsafe fn blend(dc: HDC, source: HDC, rect: RECT, color: COLORREF, alpha: u8) -> Result<()> {
-    fill(
-        source,
-        &RECT {
-            left: 0,
-            top: 0,
-            right: 1,
-            bottom: 1,
-        },
-        color,
-    )?;
-    AlphaBlend(
-        dc,
-        rect.left,
-        rect.top,
-        rect.right - rect.left,
-        rect.bottom - rect.top,
-        source,
-        0,
-        0,
-        1,
-        1,
-        BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: alpha,
-            AlphaFormat: 0,
-        },
-    )
-    .ok()
-}
+#[path = "capture_region_label.rs"]
+mod badge;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+use badge::label_text;
+pub(super) use badge::{clear_cached_resources, instruction};
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_region_paint_tests.rs"]

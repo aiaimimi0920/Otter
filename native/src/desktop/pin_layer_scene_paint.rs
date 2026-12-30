@@ -156,6 +156,8 @@ pub(super) unsafe fn draw(
                 vp,
                 replacement.is_none() && i != usize::MAX,
                 cache,
+                // A reordered plane stack has no single authoritative lower raster.
+                None,
             )?;
         }
     }

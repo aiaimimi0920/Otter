@@ -227,8 +227,17 @@ pub(super) unsafe fn reveal_saved_file(path: &Path) -> Result<(), String> {
     let saved = root.join("saved");
     let _pins = crate::profile_directory::pin_existing(&saved).map_err(|e| e.to_string())?;
     let canon_path = checked_saved_file(&saved, path)?;
+    reveal_checked(&canon_path)
+}
+
+// Only a committed export receipt supplies this path. Never run a shell command.
+pub(super) unsafe fn reveal_export(path: &Path) -> Result<(), String> {
+    let directory = path.parent().ok_or("Missing export directory")?;
+    reveal_checked(&checked_saved_file(directory, path)?)
+}
+unsafe fn reveal_checked(canon_path: &Path) -> Result<(), String> {
     let _apartment = super::Apartment::new().map_err(|e| e.to_string())?;
-    let display_path = shell_display_path(&canon_path);
+    let display_path = shell_display_path(canon_path);
     let pidl = Pidl(ILCreateFromPathW(&HSTRING::from(&*display_path)));
     if pidl.0.is_null() {
         return Err("Cannot resolve Shell item for saved file".into());

@@ -23,16 +23,17 @@ impl Snapshot {
             SetLastError(ERROR_SUCCESS);
             let previous = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
             if previous == 0 && GetLastError() != ERROR_SUCCESS {
-                return Err(Error::from_win32());
+                return Err(Error::new(HIDE_DENIED, "Cannot change Live source style"));
             }
             self.target.validate()?;
             if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & style != style {
                 return Err(Error::new(
-                    E_FAIL,
+                    HIDE_DENIED,
                     "Live source rejected transparency style",
                 ));
             }
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA)?;
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA)
+                .map_err(|_| Error::new(HIDE_DENIED, "Cannot set Live source opacity"))?;
             self.target.validate()?;
             // Apply `alpha = 1` before `SW_SHOWNOACTIVATE` so un-minimizing or un-hiding a tray window never flashes on screen.
             if IsIconic(hwnd).as_bool() || tray_hidden {

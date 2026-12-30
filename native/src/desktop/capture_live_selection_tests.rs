@@ -21,7 +21,13 @@ fn candidate() -> (crate::desktop::Window, Candidate) {
         );
         let target = Target::bind(window.0).unwrap();
         let bounds = target.frame_bounds().unwrap();
-        (window, Candidate { target, bounds })
+        (
+            window,
+            Candidate {
+                target: Some(target),
+                bounds,
+            },
+        )
     }
 }
 #[test]
@@ -38,7 +44,7 @@ fn frozen_identity_resolves_crop_or_whole_and_never_retargets_changed_window() {
     assert!(!ignored_class("Chrome_WidgetWin_1"));
     for whole in [false, true] {
         let (_window, candidate) = candidate();
-        let target = candidate.target.clone();
+        let target = candidate.target.clone().unwrap();
         let frame = candidate.bounds;
         let screen = RECT {
             left: frame.left + 20,
@@ -138,4 +144,34 @@ fn frozen_identity_resolves_crop_or_whole_and_never_retargets_changed_window() {
         resolve(vec![front, back], dragged, false).unwrap(),
         Request::Region(r) if r == dragged
     ));
+}
+
+#[test]
+fn only_dragged_pixels_can_fall_back_for_unsnapshotable_overlays() {
+    let (window, mut behind) = candidate();
+    let hwnd = window.0;
+    assert!(screen_only(hwnd, "Shell_TrayWnd", 0));
+    assert!(screen_only(hwnd, "Shell_SecondaryTrayWnd", 0));
+    assert!(screen_only(hwnd, "Floating", WS_EX_TOOLWINDOW.0));
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, WS_EX_LAYERED.0 as isize);
+        assert!(screen_only(hwnd, "Layered", WS_EX_LAYERED.0));
+        SetLayeredWindowAttributes(hwnd, COLORREF(0), 100, LWA_ALPHA).unwrap();
+        assert!(!screen_only(hwnd, "Layered", WS_EX_LAYERED.0));
+    }
+    let screen = RECT {
+        left: 0,
+        top: 0,
+        right: 8,
+        bottom: 8,
+    };
+    behind.bounds = screen;
+    let overlay = || Candidate {
+        target: None,
+        bounds: screen,
+    };
+    assert!(
+        matches!(resolve(vec![overlay(), behind], screen, false).unwrap(), Request::Region(r) if r==screen)
+    );
+    assert!(resolve(vec![overlay()], screen, true).is_err());
 }

@@ -274,7 +274,7 @@ unsafe fn publish(
         title,
         summarize(&text),
         Action::ToPin,
-        Some(2000),
+        Some(3200),
     );
 }
 

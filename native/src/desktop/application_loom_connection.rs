@@ -1,6 +1,8 @@
 //! Local Loom integration for the ordinary product; enable only in the message pump, so constructing Application in tests never implicitly networks.
 use super::*;
 use crate::desktop::device_authorization_ui::Request;
+#[path = "application_loom_compute.rs"]
+pub(super) mod compute;
 #[path = "application_loom_preference.rs"]
 mod preference;
 fn profile() -> Option<std::path::PathBuf> {
@@ -61,6 +63,9 @@ impl Application {
                 ),
             };
         }
+        if view.closed || matches!(view.request, Some(Request::Cancel)) {
+            self.loom_compute.disconnect(&mut view.compute);
+        }
         if matches!(view.request, Some(Request::Cancel)) {
             if let Some(origin) = view.origin.as_deref() {
                 let now = crate::desktop::surface_windows::now_ms().unwrap_or(u64::MAX);
@@ -94,6 +99,7 @@ impl Application {
                 || !self.local_loom.manages(&origin)
                 || !view.connection_password.is_empty()
             {
+                self.loom_compute.disconnect(&mut view.compute);
                 self.local_loom.stop();
                 self.local_loom.select(&origin);
                 self.local_loom
@@ -187,6 +193,7 @@ impl Application {
                     self.remote_sessions.cancel_discovery();
                     view.catalog = None;
                 }
+                let device_id = connected.session.device_id().to_owned();
                 let result = crate::loom_local_connection::remember(&connected).and_then(|_| {
                     let now = crate::desktop::surface_windows::now_ms()
                         .map_err(|_| crate::loom_local_connection::Error::Stopped)?;
@@ -197,6 +204,14 @@ impl Application {
                 match result {
                     Ok(()) => {
                         self.local_loom.installed();
+                        self.loom_compute.connected(
+                            &mut view.compute,
+                            crate::loom_compute::consent::Scope {
+                                origin: connected.origin.clone(),
+                                loom_id: connected.loom_id.clone(),
+                                device_id,
+                            },
+                        );
                         view.local_disconnect_error = None;
                         view.origin = Some(connected.origin);
                         view.busy = false;
@@ -206,6 +221,7 @@ impl Application {
                         view.loom_id = Some(connected.loom_id);
                     }
                     Err(error) => {
+                        view.loom_id = None;
                         view.local_disconnect_error = None;
                         view.status = crate::ui_text::format1(
                             "app-loom-authorization-not-installed",

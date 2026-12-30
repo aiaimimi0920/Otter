@@ -88,6 +88,11 @@ impl Canvas {
                             &mut resources.effects,
                             pass,
                             Some(annotations::RasterScene {
+                                source: annotations::sampling::image(
+                                    image,
+                                    projection,
+                                    editor.annotation_frame(),
+                                ),
                                 opacity: 1.0,
                                 allow_blur: true,
                                 individual_planes: projection.is_none(),

@@ -10,6 +10,8 @@ use windows::{
 pub(in crate::desktop) mod catalog;
 #[path = "edit_strip_divider.rs"]
 mod divider;
+#[path = "edit_strip_focus.rs"]
+pub(in crate::desktop) mod focus;
 #[path = "edit_strip_icons.rs"]
 pub(in crate::desktop) mod icons;
 #[path = "edit_strip_menus.rs"]
@@ -65,6 +67,7 @@ pub(super) unsafe fn create(owner: HWND, state: &State, visible: bool) -> Result
     crate::desktop::button_visual_scheme::attach_toolbar(panel.0)?;
     divider::attach(panel.0)?;
     crate::desktop::pin_click_through::panels::bind(panel.0, owner, state, true)?;
+    focus::attach(panel.0, owner)?;
     state.tool_panel.set(panel.0);
     place(owner, state, None)?;
     if visible {
@@ -295,10 +298,17 @@ pub(super) unsafe fn refresh(state: &State) {
             super::super::tool_commands::TOOLS
                 .iter()
                 .find(|entry| entry.id == command)
-                .map_or(button.label, |entry| {
-                    entry.label().split('\t').next().unwrap_or(entry.label())
-                })
+                .map_or(button.label, |entry| entry.label())
         };
+        let tooltip = menus::tooltip(
+            state,
+            if button.id == catalog::MODE {
+                catalog::MODE as usize
+            } else {
+                command
+            },
+            label,
+        );
         if let Err(error) = neuro_mini_ui::update(
             panel,
             button.id,
@@ -312,7 +322,7 @@ pub(super) unsafe fn refresh(state: &State) {
                     .iter()
                     .any(|command| allowed(state, available, *command))
             },
-            label,
+            &tooltip,
         ) {
             eprintln!("native-edit-strip-refresh: {error}");
         }
@@ -329,23 +339,20 @@ pub(super) unsafe fn refresh(state: &State) {
         }
     }
 }
-pub(super) unsafe fn close(owner: HWND, state: &State) {
+pub(super) use focus::close;
+pub(super) unsafe fn execute(owner: HWND, state: &State, id: usize, dropdown: bool) {
     if state.lifetime.owns(owner)
-        && !state.session_end.paused()
-        && !state.group_locked.get()
         && !state.group_hidden.get()
-        && super::super::capture_input::exclusive_available(state)
+        && !state.group_locked.get()
+        && !state.session_end.paused()
+        && !state.click.active()
+        && IsWindowVisible(state.tool_panel.get()).as_bool()
     {
-        if let Err(error) = super::super::edit_mode::toolbar_mode(owner, state, false) {
-            eprintln!("native-edit-strip-close: {error}");
+        focus::activate(owner);
+        if !state.lifetime.owns(owner) {
             return;
         }
-        let _ = ShowWindow(state.tool_panel.get(), SW_HIDE);
-        super::super::pin_ai_spatial::follow(owner, state);
-        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(owner));
     }
-}
-pub(super) unsafe fn execute(owner: HWND, state: &State, id: usize, dropdown: bool) {
     if super::super::edit_extension_toolbar::handles(id) {
         if let Err(error) = super::super::edit_extension_toolbar::execute(owner, state, id) {
             eprintln!("native-extension-toolbar-command: {error}");

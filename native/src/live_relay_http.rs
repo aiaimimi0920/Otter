@@ -272,6 +272,19 @@ impl<'a> Control<'a> {
     ) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.send_limited(method, path, body, timeout, protocol::MAX_JSON)
     }
+    #[cfg(windows)]
+    pub(crate) fn orch_compute(&self, body: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+        if body.is_empty() || body.len() > 1024 * 1024 {
+            return Err(Error::Input);
+        }
+        self.send_limited(
+            "POST",
+            "/v1/otter/orch-compute",
+            body,
+            Duration::from_secs(6),
+            2 * 1024 * 1024,
+        )
+    }
     fn send_limited(
         &self,
         method: &'static str,

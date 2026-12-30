@@ -105,6 +105,33 @@ fn snapshot_uses_latest_pending_without_changing_presented_and_retains_owner_aft
     }
 }
 #[test]
+fn first_frame_placeholder_draws_border_without_publishing_or_accepting_input() {
+    let _apartment = Apartment::new().unwrap();
+    unsafe {
+        let window = window();
+        let source = Source::new();
+        let mut host = Host::bind(window.0, source.subscribe().unwrap()).unwrap();
+        let size = D2D_SIZE_U {
+            width: 32,
+            height: 32,
+        };
+        assert!(!host.paint(size).unwrap());
+        let pixels = host.waiting.as_ref().unwrap().readback_for_test();
+        assert_eq!(&pixels.bytes[0..4], &[56, 255, 217, 255]);
+        assert!((24..=27).contains(&pixels.bytes[(16 * 32 + 16) * 4 + 3]));
+        assert!(host.snapshot_frame().unwrap().is_none());
+        assert!(host.presented_viewport([32, 32]).is_none());
+        assert!(host.source_dimensions().is_none());
+        publish(&source, &device(), [0, 0, 255, 255]);
+        host.paint(size).unwrap();
+        assert!(host.waiting.is_none());
+        assert_eq!(host.snapshot_frame().unwrap().unwrap().sequence, 1);
+        host.close();
+        assert!(!host.paint(size).unwrap());
+        assert!(host.waiting.is_none());
+    }
+}
+#[test]
 fn messages_coalesce_until_paint_and_close_releases_frame_and_subscription() {
     let _apartment = Apartment::new().unwrap();
     unsafe {

@@ -201,6 +201,7 @@ impl Editor {
             brush_weights,
             text: None,
             mosaic_cell: self.style.mosaic_cell(),
+            mosaic_mode: self.style.mosaic_mode(),
             effect_rect: false,
             visual_clip: None,
             solid_mask: self.style.solid_mask().filter(|_| tool == Tool::Mosaic),

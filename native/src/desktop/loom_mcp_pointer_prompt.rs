@@ -22,6 +22,43 @@ use windows::{
 use zeroize::Zeroizing;
 
 type Receipts = Vec<(String, [u32; 2])>;
+type Delivery = std::result::Result<Receipts, PointerFailure>;
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(super) enum PointerFailure {
+    LoomNotRunning,
+    Unauthorized,
+    PinNotReady,
+    TransportFailed,
+}
+impl From<crate::loom_local_connection::Error> for PointerFailure {
+    fn from(error: crate::loom_local_connection::Error) -> Self {
+        use crate::{
+            device_session_attempt::Error as Auth, device_session_client::Error as Client,
+            loom_local_connection::Error::*,
+        };
+        match error {
+            Discovery => Self::LoomNotRunning,
+            DeviceDenied
+            | AwaitingApproval
+            | LanDisabled
+            | LocalOnly
+            | Session(Client::Protocol(
+                Auth::PendingApproval | Auth::Credential | Auth::Expired | Auth::Http(401 | 403),
+            )) => Self::Unauthorized,
+            _ => Self::TransportFailed,
+        }
+    }
+}
+impl PointerFailure {
+    fn key(self) -> &'static str {
+        match self {
+            Self::LoomNotRunning => "pointer-no-loom",
+            Self::Unauthorized => "pointer-unauthorized",
+            Self::PinNotReady => "pointer-not-ready",
+            Self::TransportFailed => "pointer-transport",
+        }
+    }
+}
 type Authority = Option<(String, String)>;
 fn authority(state: &State) -> Authority {
     let a = state.authorization.borrow();
@@ -36,7 +73,7 @@ struct Task {
     stamps: Vec<(UnitId, Evidence, bool)>,
     authority: Authority,
     cancel: Arc<Cancel>,
-    job: Job<Result<Receipts>>,
+    job: Job<Result<Delivery>>,
 }
 impl Drop for Task {
     fn drop(&mut self) {
@@ -45,7 +82,7 @@ impl Drop for Task {
 }
 #[derive(Default, Clone)]
 pub(super) struct WorkerSlot {
-    slot: Slot<Result<Receipts>>,
+    slot: Slot<Result<Delivery>>,
     pending: Rc<RefCell<Option<(u32, Evidence)>>>,
     active: Rc<RefCell<Option<Task>>>,
 }
@@ -73,7 +110,7 @@ impl WorkerSlot {
         &self,
         gate: std::sync::mpsc::Receiver<()>,
     ) -> Arc<std::sync::atomic::AtomicBool> {
-        self.slot.retire_gated(Ok(vec![]), gate)
+        self.slot.retire_gated(Ok(Ok(vec![])), gate)
     }
     #[cfg(test)]
     pub(super) fn requested(&self) -> bool {
@@ -154,16 +191,20 @@ unsafe fn start(
         .loom_mcp_worker
         .slot
         .start_output("otter-pointer", move |stop| {
-            let target = Target::discover(
+            let target = match Target::discover(
                 &path,
                 remote.as_ref().map(|(o, id)| (o.as_str(), id.as_str())),
                 &worker,
-            )
-            .ok_or_else(|| Error::from(E_FAIL))?;
+            ) {
+                Ok(target) => target,
+                Err(error) => return Ok(Err(error.into())),
+            };
             let mut receipts = Vec::new();
             for (note, ocr, source) in jobs {
                 super::pin_palette_source::cancelled(stop)?;
-                let f = Frozen::capture(source, stop)?;
+                let Ok(f) = Frozen::capture(source, stop) else {
+                    return Ok(Err(PointerFailure::PinNotReady));
+                };
                 let push = Push {
                     png: f.png,
                     digest: f.digest,
@@ -172,12 +213,13 @@ unsafe fn start(
                     note,
                     ocr,
                 };
-                let handle = target
-                    .send(&path, push, &worker)
-                    .map_err(|_| Error::from(E_FAIL))?;
+                let handle = match target.send(&path, push, &worker) {
+                    Ok(handle) => handle,
+                    Err(error) => return Ok(Err(error.into())),
+                };
                 receipts.push((handle, f.dimensions));
             }
-            Ok(receipts)
+            Ok(Ok(receipts))
         })?;
     s.loom_mcp_worker.active.replace(Some(Task {
         sequence,
@@ -207,6 +249,8 @@ pub(super) enum PointerNotice {
     Copied,
     NotCopied,
     Failed,
+    Rejected(PointerFailure),
+    NotSent,
 }
 impl PointerNotice {
     pub(super) unsafe fn show(self, hwnd: HWND, state: &State) -> Result<()> {
@@ -215,6 +259,27 @@ impl PointerNotice {
             Self::Copied => ("pointer-copied", Kind::Success),
             Self::NotCopied => ("pointer-not-copied", Kind::Warning),
             Self::Failed => ("pointer-failure", Kind::Error),
+            Self::NotSent => ("pointer-not-sent", Kind::Error),
+            Self::Rejected(reason) => {
+                use super::silent_capture_toast as toast;
+                // Never replace a pending capture whose action still owns the staged image.
+                if reason != PointerFailure::PinNotReady
+                    && !toast::TOAST.with_borrow(|c| c.staged.is_some())
+                    && toast::show(
+                        hwnd,
+                        Some(toast::cursor()),
+                        toast::Tone::Warning,
+                        tr("pin-mcp-menu"),
+                        tr(reason.key()),
+                        toast::Action::LoomSettings,
+                        Some(5000),
+                    )
+                    .is_ok()
+                {
+                    return Ok(());
+                }
+                (reason.key(), Kind::Error)
+            }
         };
         extension_notices::show_kind(hwnd, state, None, tr("pointer-title"), tr(key), kind)
     }
@@ -232,8 +297,12 @@ pub(super) unsafe fn pump(docs: &[Doc], selected: impl Fn() -> Vec<UnitId>) {
             let _ = receipt.show(doc.window.0, s);
         };
         if let Some((seq, e)) = slot.pending.take() {
-            if start(doc, docs, &selected(), seq, e).is_err() {
-                notice(PointerNotice::Failed)
+            if let Err(error) = start(doc, docs, &selected(), seq, e) {
+                notice(if error.code() == E_ABORT {
+                    PointerNotice::Rejected(PointerFailure::PinNotReady)
+                } else {
+                    PointerNotice::NotSent
+                })
             }
         }
         let Some(mut task) = slot.active.take() else {
@@ -247,7 +316,8 @@ pub(super) unsafe fn pump(docs: &[Doc], selected: impl Fn() -> Vec<UnitId>) {
             None => {
                 slot.active.replace(Some(task));
             }
-            Some(Ok(Ok(rows))) if rows.len() == task.stamps.len() => {
+            Some(Ok(Ok(Err(reason)))) => notice(PointerNotice::Rejected(reason)),
+            Some(Ok(Ok(Ok(rows)))) if rows.len() == task.stamps.len() => {
                 let copied = super::clipboard::copy_extension_text_guarded(
                     doc.window.0,
                     &prompt(&rows),
@@ -268,6 +338,31 @@ pub(super) unsafe fn pump(docs: &[Doc], selected: impl Fn() -> Vec<UnitId>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pointer_failures_distinguish_missing_loom_authorization_and_transport() {
+        use crate::{
+            device_session_attempt::Error as Auth, device_session_client::Error as Client,
+            loom_local_connection::Error::*,
+        };
+        for (error, key) in [
+            (Discovery, "pointer-no-loom"),
+            (DeviceDenied, "pointer-unauthorized"),
+            (
+                Session(Client::Protocol(Auth::Http(403))),
+                "pointer-unauthorized",
+            ),
+            (
+                Session(Client::Protocol(Auth::Http(503))),
+                "pointer-transport",
+            ),
+            (Session(Client::Deadline), "pointer-transport"),
+            (Response, "pointer-transport"),
+            (Stopped, "pointer-transport"),
+        ] {
+            assert_eq!(PointerFailure::from(error).key(), key);
+        }
+        assert_eq!(PointerFailure::PinNotReady.key(), "pointer-not-ready");
+    }
     #[test]
     fn verified_prompt_preserves_order_json_and_blank_line() {
         let mut rows = vec![("@otter:ctx_abcdefghijkl".into(), [32, 48])];

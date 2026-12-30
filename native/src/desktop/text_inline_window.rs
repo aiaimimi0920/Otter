@@ -7,6 +7,7 @@ pub(super) struct Window {
     hwnd: HWND,
     edit: HWND,
     marker: Box<u8>,
+    keycap: Option<desktop::Window>,
     pub(super) font: std::cell::Cell<HFONT>,
     epoch: usize,
     pub(super) backing: std::cell::RefCell<Option<desktop::Window>>,
@@ -109,6 +110,7 @@ impl Window {
             hwnd,
             edit: HWND::default(),
             marker: Box::new(0),
+            keycap: None,
             font: std::cell::Cell::new(HFONT::default()),
             epoch,
             backing: std::cell::RefCell::new(None),
@@ -136,6 +138,10 @@ impl Window {
         GetWindowDisplayAffinity(owner, &mut affinity)?;
         SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(affinity))?;
         paint.install(hwnd)?;
+        // This cue is not part of the editable image; failure must never block typing.
+        ui.keycap = keycap::create(hwnd)
+            .inspect_err(|e| eprintln!("native-inline-keycap: {e}"))
+            .ok();
         let backing = paint.backing(class, owner)?;
         if let Some(b) = &backing {
             SetWindowDisplayAffinity(b.0, WINDOW_DISPLAY_AFFINITY(affinity))?;
@@ -288,13 +294,24 @@ impl Window {
         if !self.alive() {
             return Err(Error::new(E_HANDLE, "Inline text window retired"));
         }
+        // A fixed-width draft wraps at the exact document width. Grow its
+        // decoration outwards instead of borrowing pixels from the EDIT.
+        let extra = i32::from(self.keyed.get() && self.inset.is_some() && size.x >= 4.);
+        let origin = POINT {
+            x: origin.x.saturating_sub(extra),
+            y: origin.y.saturating_sub(extra),
+        };
+        let outer = Point {
+            x: size.x + (extra * 2) as f32,
+            y: size.y + (extra * 2) as f32,
+        };
         SetWindowPos(
             self.hwnd,
             None,
             origin.x,
             origin.y,
-            size.x as i32,
-            size.y as i32,
+            outer.x as i32,
+            outer.y as i32,
             SWP_NOACTIVATE | SWP_NOZORDER,
         )?;
         let backing_hwnd = self.backing.borrow().as_ref().map(|b| b.0);
@@ -304,14 +321,14 @@ impl Window {
                 Some(self.hwnd),
                 origin.x,
                 origin.y,
-                size.x as i32,
-                size.y as i32,
+                outer.x as i32,
+                outer.y as i32,
                 SWP_NOACTIVATE,
             )?;
         }
         let radius = self.radius_px.get();
         if radius > 0 {
-            let (w, h) = (size.x as i32, size.y as i32);
+            let (w, h) = (outer.x as i32, outer.y as i32);
             paint::rounded(self.hwnd, w, h, radius)?;
             if let Some(b_hwnd) = backing_hwnd {
                 paint::rounded(b_hwnd, w, h, radius)?;
@@ -319,16 +336,21 @@ impl Window {
         } else {
             let _ = SetWindowRgn(self.hwnd, None, true);
         }
+        let edge = if self.keyed.get() && outer.x >= 6. {
+            2
+        } else {
+            1
+        };
         SetWindowPos(
             self.edit,
             None,
-            1,
-            1,
-            size.x as i32 - 2,
-            size.y as i32 - 2,
+            edge,
+            edge,
+            outer.x as i32 - 2 * edge,
+            outer.y as i32 - 2 * edge,
             SWP_NOACTIVATE | SWP_NOZORDER,
         )?;
-        let rect = if let Some(inset) = self.inset {
+        let mut rect = if let Some(inset) = self.inset {
             RECT {
                 left: inset,
                 top: inset,
@@ -343,6 +365,8 @@ impl Window {
                 bottom: size.y as i32 - 5,
             }
         };
+        // Preserve the free EDIT caret origin when the chrome grows a second pixel.
+        let _ = OffsetRect(&mut rect, 1 + extra - edge, 1 + extra - edge);
         SendMessageW(
             self.edit,
             EM_SETRECT,
@@ -350,9 +374,18 @@ impl Window {
             Some(LPARAM((&rect as *const RECT) as isize)),
         );
         if let Some(view) = &self.view {
-            view.place(size.x as i32 - 2, size.y as i32 - 2)?;
+            view.place(outer.x as i32 - 2 * edge, outer.y as i32 - 2 * edge)?;
         }
+        self.place_keycap();
         Ok(())
+    }
+    unsafe fn place_keycap(&self) {
+        if let Some(cap) = &self.keycap {
+            if let Err(e) = keycap::place(self.hwnd, cap.0) {
+                let _ = ShowWindow(cap.0, SW_HIDE);
+                eprintln!("native-inline-keycap-place: {e}");
+            }
+        }
     }
     pub(super) unsafe fn show(&self) -> Result<()> {
         let backing_hwnd = self.backing.borrow().as_ref().map(|b| b.0);
@@ -361,6 +394,7 @@ impl Window {
         }
         let _ = ShowWindow(self.edit, SW_SHOWNOACTIVATE);
         let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        self.place_keycap();
         RedrawWindow(
             Some(self.hwnd),
             None,
@@ -383,6 +417,9 @@ impl Window {
     }
     pub(super) unsafe fn hide(&self) {
         if self.alive() {
+            if let Some(cap) = &self.keycap {
+                let _ = ShowWindow(cap.0, SW_HIDE);
+            }
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         let backing_hwnd = self.backing.borrow().as_ref().map(|b| b.0);
@@ -446,6 +483,7 @@ impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
             if self.alive() {
+                self.keycap.take();
                 let _ = RemovePropW(self.hwnd, MARKER);
                 let _ = DestroyWindow(self.hwnd);
             }

@@ -32,6 +32,17 @@ use windows::{
     },
 };
 
+/// Verify activation after synchronous callbacks. Don't steal focus if the user switched away.
+unsafe fn focus_selector(hwnd: HWND) {
+    let requested = SetForegroundWindow(hwnd).as_bool();
+    if GetForegroundWindow() == hwnd && GetFocus() != hwnd {
+        let _ = SetFocus(Some(hwnd));
+    }
+    if GetForegroundWindow() != hwnd || GetFocus() != hwnd {
+        eprintln!("native-selector: keyboard focus unavailable (requested={requested})");
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Quick,
@@ -215,7 +226,7 @@ fn select_bounds_with(
         if visible {
             state.hud.install(window.0)?;
             let _ = ShowWindow(window.0, SW_SHOW);
-            let _ = SetForegroundWindow(window.0);
+            focus_selector(window.0);
             state.hud.prime(window.0, &state.pointer, origin);
             state.hover.set(
                 state

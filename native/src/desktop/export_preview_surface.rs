@@ -60,13 +60,17 @@ impl Draft {
         self.source
             .flatten_png(self.wrapper.as_ref(), self.watermark(), stop)
     }
+    #[cfg(test)]
     pub fn encode(&self, stop: &AtomicBool) -> Result<crate::pixels::Pixels> {
+        self.encode_measured(stop, &mut (0,0))
+    }
+    pub fn encode_measured(&self, stop: &AtomicBool, extent: &mut (u32,u32)) -> Result<crate::pixels::Pixels> {
         self.source.encode_wrapped(
             self.format,
             self.wrapper.as_ref(),
             self.watermark(),
             stop,
-            |_, _| Ok(()),
+            |_, bitmap| unsafe { bitmap.GetSize(&mut extent.0, &mut extent.1) },
         )
     }
 }

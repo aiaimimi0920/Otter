@@ -12,6 +12,7 @@ pub(super) struct Border {
     token: Box<Cell<u32>>,
     size: Cell<Option<(i32, i32, u32)>>,
     alpha: Cell<u8>,
+    accent: Cell<desktop::pin_border_style::Accent>,
     leased: Cell<bool>,
     prepared: RefCell<Option<PreparedRegion>>,
 }
@@ -67,6 +68,7 @@ impl Border {
             token,
             size: Cell::new(None),
             alpha: Cell::new(0),
+            accent: Cell::new(desktop::pin_border_style::Accent::Idle),
             leased: Cell::new(false),
             prepared: RefCell::new(None),
         }))
@@ -131,7 +133,9 @@ impl Border {
                 return Err(Error::from_win32());
             }
         }
-        let repaint = resized || self.alpha.get() != node.border_alpha;
+        let accent = desktop::tool_panel::strip::focus::accent(self.host);
+        let repaint =
+            resized || self.alpha.get() != node.border_alpha || self.accent.get() != accent;
         let mut affinity = 0;
         GetWindowDisplayAffinity(self.hwnd, &mut affinity)?;
         let desired = if node.protected {
@@ -150,7 +154,10 @@ impl Border {
         let x = node.rect.left - padding as i32;
         let y = node.rect.top - padding as i32;
         if repaint {
-            let bitmap = frame_bitmap(node)?;
+            let mut bitmap = frame_bitmap(node)?;
+            if accent != desktop::pin_border_style::Accent::Idle {
+                bitmap.accent_border(padding, node.border_alpha, accent);
+            }
             UpdateLayeredWindow(
                 self.hwnd,
                 None,
@@ -171,6 +178,7 @@ impl Border {
                 ULW_ALPHA,
             )?;
             self.alpha.set(node.border_alpha);
+            self.accent.set(accent);
             self.size.set(Some((width, height, padding)));
         } else if current
             != (RECT {
@@ -225,6 +233,7 @@ pub(super) fn lease(ui: &Ui, host: HWND) -> Option<HWND> {
         return None;
     }
     border.size.set(None);
+    border.accent.set(desktop::pin_border_style::Accent::Idle);
     Some(border.hwnd)
 }
 pub(super) fn release(ui: &Ui, hwnd: HWND) {
@@ -282,6 +291,34 @@ pub(super) unsafe fn sync(ui: &Ui, nodes: &[Node]) -> Result<()> {
     // DestroyWindow can reenter; release old owners after replacement, holding no RefCell borrow across window calls.
     drop(ui.borders.replace(borders));
     Ok(())
+}
+/// Do not touch the host image or a leased composite during a hover transition.
+pub(in crate::desktop) unsafe fn refresh_accent(binding: &Binding, host: HWND) {
+    let Some(ui) = binding.try_borrow().ok().and_then(|b| b.upgrade()) else {
+        return;
+    };
+    if ui.blocked() || ui.capturing() {
+        return;
+    }
+    let Some(node) = ui
+        .nodes
+        .try_borrow()
+        .ok()
+        .and_then(|ns| ns.iter().find(|n| n.hwnd == host.0 as isize).cloned())
+    else {
+        return;
+    };
+    let Some(border) = ui
+        .borders
+        .try_borrow()
+        .ok()
+        .and_then(|bs| bs.iter().find(|b| b.matches(&node)).cloned())
+    else {
+        return;
+    };
+    if let Err(e) = border.refresh(&node, ui.mode.get(), false) {
+        eprintln!("native-pin-accent: {e}");
+    }
 }
 pub(super) unsafe fn refresh(ui: &Ui) -> Result<()> {
     let borders = ui.borders.borrow().clone();

@@ -31,7 +31,7 @@ fn previews_decode_bounded_viewport_ranges_and_bind_images_to_entry_identity() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let thumbnail = previews.image(0, "entry-256").unwrap();
+    let thumbnail = previews.image(0, "entry-0").unwrap();
     assert_eq!(thumbnail.pixels(), [0, 0, 255, 255].repeat(2));
     let mut batch = previews.batch(0);
     assert_eq!(
@@ -40,10 +40,10 @@ fn previews_decode_bounded_viewport_ranges_and_bind_images_to_entry_identity() {
     );
     assert_eq!(
         batch.last().map(|(slot, id, _)| (slot, id)),
-        Some((256, "entry-256"))
+        Some((256, "entry-0"))
     );
     assert!(previews.image(1, "entry-256").is_none());
-    assert!(previews.image(0, "entry-0").is_none());
+    assert!(previews.image(0, "entry-256").is_none());
     assert_eq!(previews.ready[0].as_ref().unwrap().entries.len(), 129);
     assert!(previews.ready[1].is_none());
     assert!(previews.job.is_none());
@@ -53,8 +53,8 @@ fn previews_decode_bounded_viewport_ranges_and_bind_images_to_entry_identity() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert!(previews.image(0, "entry-0").is_some());
-    assert!(previews.image(0, "entry-256").is_none());
+    assert!(previews.image(0, "entry-256").is_some());
+    assert!(previews.image(0, "entry-0").is_none());
     assert_eq!(previews.ready[0].as_ref().unwrap().entries.len(), 192);
     assert!(!previews.update(&source, 0, 0..15, 257));
     assert!(!previews.update(&source, 0, 240..255, 257));
@@ -64,7 +64,7 @@ fn previews_decode_bounded_viewport_ranges_and_bind_images_to_entry_identity() {
         assert!(!previews.update(&source, 0, 0..15, 257));
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert!(previews.image(0, "entry-0").is_some());
+    assert!(previews.image(0, "entry-256").is_some());
     assert!(image("https://127.0.0.1:1/forbidden", &AtomicBool::new(false)).is_none());
     assert!(image("C:/private.png", &AtomicBool::new(false)).is_none());
 }

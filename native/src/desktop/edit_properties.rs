@@ -100,6 +100,7 @@ pub(in crate::desktop) const CROP_SEAM_HINT: u16 = 44;
 pub(in crate::desktop) const CROP_FILL_MODE: u16 = 45;
 pub(in crate::desktop) const SPOT_BLUR: u16 = 46;
 pub(in crate::desktop) const TEXT_SAMPLE: u16 = 53;
+pub(in crate::desktop) const MOSAIC_MODE: u16 = 54;
 #[derive(Default)]
 pub(super) struct Session {
     target: Option<MenuTarget>,

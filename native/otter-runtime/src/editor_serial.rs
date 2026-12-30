@@ -102,6 +102,7 @@ impl Editor {
             text: Some(text),
             blur: None,
             mosaic_cell: style.mosaic_cell(),
+            mosaic_mode: style.mosaic_mode(),
             effect_rect: false,
             visual_clip: None,
             solid_mask: None,

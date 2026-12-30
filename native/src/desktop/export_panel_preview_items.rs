@@ -30,6 +30,16 @@ pub(super) fn items(
 ) -> Vec<(u16, u16, u32, u16, u16, u16, u16, &'static str)> {
     let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
     vec![
+        (
+            ORIGINAL_DRAFT as u16,
+            0x80,
+            btn,
+            300,
+            51,
+            67,
+            14,
+            tr("export-use-original"),
+        ),
         // Right Column: Live Image Preview Stage
         (
             PREVIEW_HEADING as u16,

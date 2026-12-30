@@ -48,6 +48,10 @@ pub(super) unsafe fn build_with(
         tr("pin-context-more-copy"),
     )?;
     label(menu, EXPORT, tr("pin-context-save"), flags)?;
+    label(menu, d::application::SAVE_PNG_DEFAULT, tr("pin-save-plain"), flags)?;
+    if state.last_export.borrow().is_some() {
+        label(menu, REVEAL_EXPORT, tr("pin-export-reveal"), MF_STRING)?;
+    }
     attach(
         menu,
         more_save(state, flags, egress)?,

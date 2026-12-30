@@ -106,6 +106,8 @@ pub mod loom_art_control;
 pub mod loom_art_exchange;
 pub mod loom_base64;
 pub mod loom_bridge_client;
+#[cfg(windows)]
+pub(crate) mod loom_compute;
 pub mod loom_discovery;
 pub mod loom_discovery_manifest;
 pub mod loom_extension_session;

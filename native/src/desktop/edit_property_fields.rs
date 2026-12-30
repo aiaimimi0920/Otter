@@ -415,6 +415,15 @@ pub(in crate::desktop) fn fields_for(c: &Canvas, panel: HWND) -> Vec<Field> {
                 number(CELL, "edit-mosaic-cell", style.mosaic_cell(), 2, 64)
             };
             f.push(parameter);
+            if tool == Tool::Mosaic && solid.is_none() {
+                let privacy = style.mosaic_mode() == crate::stroke_style::MosaicMode::PrivacyGrid;
+                let label = if privacy {
+                    "edit-mosaic-privacy"
+                } else {
+                    "edit-mosaic-pixelate"
+                };
+                f.push(action(MOSAIC_MODE, label, "", privacy));
+            }
             f
         }
         Tool::Eraser => vec![

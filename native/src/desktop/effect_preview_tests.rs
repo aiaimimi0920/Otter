@@ -35,6 +35,10 @@ fn canvas(tool: Tool) -> Canvas {
 }
 
 fn render(canvas: &Canvas, preview: bool) -> Vec<u8> {
+    render_layers(canvas, preview, false)
+}
+
+pub(super) fn render_layers(canvas: &Canvas, preview: bool, base: bool) -> Vec<u8> {
     unsafe {
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
@@ -60,6 +64,17 @@ fn render(canvas: &Canvas, preview: bool) -> Vec<u8> {
         let mut cache = Cache::default();
         target.BeginDraw();
         target.Clear(Some(&D2D1_COLOR_F::default()));
+        if base {
+            let image = canvas.image.as_ref().unwrap();
+            let bmp = super::super::mosaic_cache::upload(&target, 64, 64, &image.pixels).unwrap();
+            target.DrawBitmap(
+                &bmp,
+                None,
+                1.,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                None,
+            );
+        }
         if preview && !canvas.group_preview.is_empty() {
             annotations::draw_group_preview(
                 &target,

@@ -19,6 +19,9 @@ and repository `AGENTS.md` for development and verification requirements.
 
 ## Cross-module entry points
 
+- Mosaic: `otter-core/src/mosaic_pixelate.rs` owns bounded working-raster sampling; `annotation_mosaic_source.rs` excludes protected areas for each paint pass. `annotation_mosaic.rs` shares masks across preview and export; only source-independent grid tiles use the privacy LRU.
+- Desktop interaction feedback: `edit_strip_focus` owns peer activation and hover, `text_inline_keycap` the transient keyboard cue, and `crop_dimensions` the preview-derived readout. `capture_region_label` and `capture_countdown_overlay` paint capture feedback. `desktop_icons_retry` owns bounded restoration, and `art_picker_refresh` owns in-dialog discovery.
+
 - `settings_startup` selects the early profile. `modeless_theme` owns applied-theme subscriptions, non-client refresh and teardown for live HWNDs, including nested modals. `modal_shell` and `shape_dialog_form` keep draft binding separate from host painting.
 - `surface_control_colors` and `surface_number_spinner_paint` adapt scene fields without overriding declared colors. `tile_manager_menu` and `tile_terminal_chrome` project the existing Tile commands and stop state; `art_picker_{paint,icons}` and `tray_groups_flyout_card` paint existing picker rows and group previews.
 
@@ -66,6 +69,8 @@ status, template sections and bounded PNG transfer respectively.
 | Saving, recovery and workspace switching | Host `session_*`; desktop `application_save_*`, `application_restore_*` and `application_workflow_retirement`. |
 | Restart checkpoint verification | `workspace_profile` owns the exclusive lease; `workspace_restart_checkpoint` pins the exact existing checkpoint. Hidden startup restores the verified buffer, checks its revision and never enters the resident desktop loop. |
 | Loom connection and execution | Host `loom_local_connection_owner`, `loom_connection_task` and `loom_execution_tasks`; extension catalogs and commands retain separate owners. |
+| [Managed Orch compute](../features/LOOM_CONNECTION.md#managed-orch-compute) | Desktop `device_compute_ui` collects consent; `application_loom_compute` and `application_loom_compute_job` own lease changes and background grant I/O. Host `loom_compute/consent` binds the local grant; `loom_compute/{wire,runtime}` exchange Device messages through `live_relay_http`, while `loom_compute/{package,process}` verify and run the managed node. |
+| Paired compute acceptance | Test-only `loom_compute/tests/paired` owns the disposable profile, Device approval handoff, locale reporting and managed worker lifetime. Only the ephemeral test uses `tests/disposable` to pin the explicitly selected `projects/build` without storing consent. The joint harness owns the private directory ACL and verifies the targeted task result. |
 | Bundled offline Art | `desktop/art_bundled.rs` owns the closed first-party registry, ordered flat inputs and formal result publication. It neither registers external packages nor routes to Loom. |
 | Whiteboard Live candidate | `desktop/whiteboard_live_candidate.rs` owns short-lived selection, same-frame masking, board composition and direct memory delivery. `live_relay_source_http` checks the publication identity and exclusive viewer membership; it does not attest an online receiver. |
 | Region capture provenance | `otter-runtime/src/live_wgc_region_frame.rs` binds the physical region at presentation admission and stamps only newly copied WGC tiles. This is a capture generation, not whiteboard consent, mask coverage, or permission to send. |

@@ -194,6 +194,10 @@ fn brush_mosaic_restores_its_mask_width_and_rounded_grid_strength() {
     assert_eq!(stroke.tool, Tool::Mosaic);
     assert_eq!(stroke.width, 24.0);
     assert_eq!(stroke.mosaic_cell, 8.0);
+    assert_eq!(
+        stroke.mosaic_mode,
+        crate::stroke_style::MosaicMode::PrivacyGrid
+    );
     assert_eq!(stroke.opacity, 0.75);
     assert_eq!(
         stroke.points,

@@ -27,7 +27,7 @@ pub(in crate::desktop) fn fixture_sized(rect: bool, width: u32, height: u32) -> 
     c.select_tool(desktop::tool_commands::tool_for_command(0x4d).unwrap());
     assert_eq!(
         fields::fields(&c).iter().map(|f| f.id).collect::<Vec<_>>(),
-        vec![EFFECT_RECT, WIDTH, CELL]
+        vec![EFFECT_RECT, WIDTH, CELL, MOSAIC_MODE]
     );
     assert!(c.select_solid_redact());
     assert_eq!(

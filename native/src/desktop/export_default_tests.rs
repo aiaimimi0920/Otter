@@ -47,18 +47,19 @@ fn default_save_creates_png_on_worker_increments_and_keeps_frozen_settings() {
     let first = prepare(&state, directory.0.clone()).unwrap().unwrap();
     assert!(!directory.0.exists());
     state.naming.borrow_mut().sticker_save_pattern = "后来的名字".into();
-    let path = std::thread::spawn(move || first.save())
+    let (path, extent) = std::thread::spawn(move || first.save())
         .join()
         .unwrap()
         .unwrap();
-    assert_eq!(path.file_name().unwrap(), "固定_2x2.png");
+    assert_eq!(path, directory.0.join("saved/固定_2x2.png"));
+    assert_eq!(extent,(2,2));
     let original = fs::read(&path).unwrap();
     let image = export::decode_png(original.clone());
     assert_eq!((image.width, image.height), (2, 2));
     assert_eq!(&*image.pixels, &[255; 16]);
     state.naming.borrow_mut().sticker_save_pattern = "固定_{width}x{height}".into();
     let second = prepare(&state, directory.0.clone()).unwrap().unwrap();
-    let next = std::thread::spawn(move || second.save())
+    let (next, _) = std::thread::spawn(move || second.save())
         .join()
         .unwrap()
         .unwrap();
@@ -96,7 +97,7 @@ fn long_pin_annotation_save_reopens_at_source_dimensions() {
         let prepared = prepare(&state, directory.0.clone()).unwrap().unwrap();
         // A later edit must not silently alter the already requested export.
         assert!(state.canvas.borrow_mut().editor.undo());
-        let path = std::thread::spawn(move || prepared.save())
+        let (path, extent) = std::thread::spawn(move || prepared.save())
             .join()
             .unwrap()
             .unwrap();
@@ -105,6 +106,7 @@ fn long_pin_annotation_save_reopens_at_source_dimensions() {
             format!("{width}x{height}.png")
         );
         let reopened = crate::desktop::open_image::PreparedDocument::open(&path, true).unwrap();
+        assert_eq!(extent,(width,height));
         assert_eq!(
             (reopened.image.width, reopened.image.height),
             (width, height)

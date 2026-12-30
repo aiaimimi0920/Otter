@@ -65,6 +65,7 @@ pub(super) unsafe fn layout(hwnd: HWND, id_rows: bool) -> Result<()> {
         ),
         (STATUS, px(8), px(95), (width - px(16)).max(1), px(38)),
         (REFRESH, px(54), px(137), (width - px(108)).max(1), px(30)),
+        (SETTINGS, px(54), px(175), (width - px(108)).max(1), px(30)),
     ] {
         let control = GetDlgItem(Some(hwnd), id)?;
         SendMessageW(
@@ -262,7 +263,7 @@ pub(super) unsafe fn paint(
         WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN
     ) {
         let c = strip_theme::current().colors();
-        let ink = if msg == WM_CTLCOLORSTATIC && ui.context.failed {
+        let ink = if msg == WM_CTLCOLORSTATIC && ui.frame.borrow().failure.is_some() {
             neuro_mini_ui::theme::Feedback::Danger.ink(strip_theme::current())
         } else {
             c.muted

@@ -4,6 +4,42 @@ use crate::desktop::capture::Frame;
 
 use otter_core::capture_commit_intent::Intent;
 
+// A staged silent capture may already own its action toast. Use an independent,
+// document-owned notice so failures never displace the pending user action.
+pub(in crate::desktop) unsafe fn report_start_failure(
+    hwnd: HWND,
+    state: &State,
+    title: &str,
+    error: &Error,
+) {
+    use crate::desktop::extension_notices::{show_kind, Kind};
+    if !state.lifetime.owns(hwnd) || state.exit_requested.get() || state.session_end.paused() {
+        return;
+    }
+    let reason = error.message();
+    let message = if reason.is_empty() {
+        error.to_string()
+    } else {
+        reason
+    };
+    if let Err(failure) = show_kind(
+        hwnd,
+        state,
+        None,
+        crate::ui_text::text(title),
+        &message,
+        Kind::Error,
+    ) {
+        eprintln!("native-capture-feedback: {}", failure.code());
+        crate::desktop::modal_message::show(
+            Some(hwnd),
+            &HSTRING::from(message),
+            w!("Otter"),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+
 pub(super) unsafe fn report_failure(hwnd: HWND, intent: Option<Intent>, result: Result<()>) {
     if let Err(error) = result {
         if matches!(intent, Some(Intent::SilentOcr | Intent::QuickSave)) {

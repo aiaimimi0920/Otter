@@ -226,6 +226,7 @@ impl State {
             canvas: std::rc::Rc::new(RefCell::new(canvas)),
             error: RefCell::new(None),
             export: RefCell::new(None),
+            last_export: RefCell::new(None),
             export_panel: RefCell::new(None),
             copy_job: RefCell::new(None),
             ai_path: Default::default(),

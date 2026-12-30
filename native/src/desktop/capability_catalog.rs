@@ -1,4 +1,4 @@
-//! Session-level capability catalog and native loading menu; retain the old catalog on failure, without automatic loading/retries.
+//! Shared capability job: both message pumps may reap it; failure retains the last known catalog.
 use super::{
     capability_job::{Job, Loaded, Source},
     State,
@@ -15,7 +15,34 @@ pub(super) struct Catalog {
     pub requested: bool,
     pub job: Job,
     pub loaded: Option<std::rc::Rc<Loaded>>,
-    pub failed: bool,
+    pub failure: Option<CatalogError>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CatalogError {
+    LoomNotRunning,
+    ElevatedSessionBlocked,
+    ConnectionFailed,
+    Timeout,
+}
+impl CatalogError {
+    fn classify(error: super::capability_job::Error, integrations: bool) -> Self {
+        use super::capability_job::Error::*;
+        use crate::{loom_discovery::Error as D, loom_handshake_exchange::Error as E};
+        match error {
+            Discovery(D::NotFound) => Self::LoomNotRunning,
+            Discovery(D::Disabled) if !integrations => Self::ElevatedSessionBlocked,
+            Exchange(E::Timeout) => Self::Timeout,
+            _ => Self::ConnectionFailed,
+        }
+    }
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::LoomNotRunning => "art-picker-no-loom",
+            Self::ElevatedSessionBlocked => "art-picker-elevated",
+            Self::ConnectionFailed => "art-picker-failed",
+            Self::Timeout => "art-picker-timeout",
+        }
+    }
 }
 pub(super) unsafe fn request(hwnd: HWND, state: &State) -> Result<()> {
     request_for(hwnd, &state.catalog)
@@ -32,32 +59,51 @@ pub(super) unsafe fn request_for(hwnd: HWND, catalog: &std::cell::RefCell<Catalo
     }
     Ok(())
 }
-impl super::application::Application {
-    pub(super) fn process_catalog(&mut self) {
-        let mut catalog = self.catalog.borrow_mut();
-        if let Some(result) = catalog.job.poll() {
+impl Catalog {
+    fn drive(&mut self, wake: impl FnOnce() -> super::loom_execution_signal::Notify) {
+        if let Some(result) = self.job.poll() {
             match result {
                 Ok(loaded) => {
-                    catalog.loaded = Some(std::rc::Rc::new(loaded));
-                    catalog.failed = false;
+                    self.loaded = Some(std::rc::Rc::new(loaded));
+                    self.failure = None;
                 }
-                Err(_) => catalog.failed = true,
+                Err(error) => {
+                    self.failure = Some(CatalogError::classify(
+                        error,
+                        crate::elevation_status::allows_desktop_integrations(),
+                    ))
+                }
             }
         }
-        if std::mem::take(&mut catalog.requested) && !catalog.job.is_busy() {
-            catalog.failed = false;
-            if catalog
+        if std::mem::take(&mut self.requested) && !self.job.is_busy() {
+            self.failure = self
                 .job
                 .start(
                     Source::Discovery(crate::loom_discovery::Config::from_env()),
-                    self.execution_wake.callback(),
+                    wake(),
                 )
-                .is_err()
-            {
-                catalog.failed = true;
-            }
+                .err()
+                .map(|_| CatalogError::ConnectionFailed);
         }
-        drop(catalog);
+    }
+    pub(super) fn picker_step(&mut self, start: bool) {
+        if start && !self.job.is_busy() {
+            self.requested = true;
+        }
+        // The modal timer reaps completions. If dismissed first, wake the original UI thread.
+        self.drive(|| {
+            let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+            std::sync::Arc::new(move || unsafe {
+                let _ = PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0));
+            })
+        });
+    }
+}
+impl super::application::Application {
+    pub(super) fn process_catalog(&mut self) {
+        self.catalog
+            .borrow_mut()
+            .drive(|| self.execution_wake.callback());
         if let Err(error) = self.rebind_restored_arts() {
             eprintln!("native-session-rebind: {error}");
         }
@@ -68,7 +114,7 @@ pub(super) unsafe fn append(menu: HMENU, state: &State) -> Result<()> {
     let catalog = state.catalog.borrow();
     let label = if catalog.job.is_busy() {
         crate::ui_text::text("integration-loading-capabilities").into()
-    } else if catalog.failed {
+    } else if catalog.failure.is_some() {
         crate::ui_text::text("integration-capabilities-load-failed").into()
     } else if let Some(loaded) = &catalog.loaded {
         crate::ui_text::format(
@@ -95,6 +141,20 @@ pub(super) unsafe fn append(menu: HMENU, state: &State) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picker_distinguishes_discovery_policy_and_exchange_errors() {
+        use super::super::capability_job::Error::*;
+        use crate::{loom_discovery::Error as D, loom_handshake_exchange::Error as E};
+        for (error, allowed, key) in [
+            (Discovery(D::NotFound), true, "art-picker-no-loom"),
+            (Discovery(D::Disabled), false, "art-picker-elevated"),
+            (Discovery(D::Disabled), true, "art-picker-failed"),
+            (Exchange(E::Closed), true, "art-picker-failed"),
+            (Exchange(E::Timeout), true, "art-picker-timeout"),
+        ] {
+            assert_eq!(CatalogError::classify(error, allowed).key(), key);
+        }
+    }
     #[test]
     fn failed_menu_wakeup_rolls_back_load_request() {
         let state = State::new(None, false).unwrap();

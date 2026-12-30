@@ -91,7 +91,10 @@ fn unreadable_layered_attributes_reject_snapshot_without_changing_style() {
         let window = window(WS_EX_LAYERED | WS_EX_TOOLWINDOW);
         let target = Target::bind(window.0).unwrap();
         let before = GetWindowLongPtrW(window.0, GWL_EXSTYLE);
-        assert!(Snapshot::read(&target).is_err());
+        let error = Snapshot::read(&target).err().unwrap();
+        assert_eq!(error.code(), LAYERED_UNAVAILABLE);
+        assert!(!error.to_string().contains("0x00000000"));
+        assert!(!error.to_string().contains("0x80004005"));
         assert_eq!(GetWindowLongPtrW(window.0, GWL_EXSTYLE), before);
         assert!(!IsWindowVisible(window.0).as_bool());
         assert!(target.validate().is_ok());

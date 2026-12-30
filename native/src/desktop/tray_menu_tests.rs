@@ -1,5 +1,59 @@
 use super::*;
 #[test]
+fn loom_compute_submenu_requires_a_managed_device_and_separate_grants() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let state = State::new(None, false).unwrap();
+        let scope = std::sync::Arc::new(crate::loom_compute::consent::Scope {
+            origin: "https://loom.example".into(),
+            loom_id: format!("loom-{}", "a".repeat(64)),
+            device_id: "device:one".into(),
+        });
+        {
+            let mut view = state.authorization.borrow_mut();
+            view.connected = true;
+            view.origin = Some(scope.origin.clone());
+            view.loom_id = Some(scope.loom_id.clone());
+        }
+        let commands = || {
+            let (menu, _) = build_menu(&state).unwrap();
+            super::super::popup_menu::contents(&state, menu.0, true)
+                .unwrap()
+                .tray_tree()
+                .into_iter()
+                .find(|i| i.label == crate::ui_text::text("integration-compute"))
+                .and_then(|item| item.children)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|i| {
+                    i.enabled && super::super::device_authorization_ui::compute::handles(i.command)
+                })
+                .map(|i| i.label)
+                .collect::<Vec<_>>()
+        };
+        assert!(commands().is_empty());
+        state.authorization.borrow_mut().compute.scope = Some(scope);
+        assert_eq!(
+            commands(),
+            [crate::ui_text::text("integration-compute-grant")]
+        );
+        state.authorization.borrow_mut().compute.projects = Some("C:/Projects".into());
+        assert_eq!(
+            commands(),
+            [
+                crate::ui_text::text("integration-compute-herdr"),
+                crate::ui_text::text("integration-compute-revoke")
+            ]
+        );
+        state.authorization.borrow_mut().compute.projects =
+            Some(format!("C:/{}leaf", "build&work/".repeat(420)).into());
+        state.authorization.borrow_mut().connected = false;
+        assert_eq!(
+            commands(),
+            [crate::ui_text::text("integration-compute-revoke")]
+        );
+    });
+}
+#[test]
 fn actual_tray_builder_preserves_main_order_without_recovery_or_migration_commands() {
     crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
         crate::ui_text::set_language(crate::ui_text::DisplayLanguage::SimplifiedChinese);

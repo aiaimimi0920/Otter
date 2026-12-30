@@ -58,7 +58,7 @@ pub(in crate::desktop) fn select_action(
         .take_command()
         .and_then(|command| model.take(command))
         .ok_or_else(|| Error::new(E_FAIL, "Frozen selection lost painted identity"))?;
-    if choice.entry_id != "entry-64" || choice.remove != remove {
+    if choice.entry_id != ["entry-0", "entry-64"][library] || choice.remove != remove {
         return Err(Error::new(
             E_FAIL,
             "Frozen scrolling selected wrong identity",

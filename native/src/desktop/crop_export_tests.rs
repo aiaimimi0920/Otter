@@ -360,6 +360,12 @@ fn crop_keeps_blur_and_mosaic_sampling_in_source_coordinates() {
     editor.begin_blur(Point { x: 12.0, y: 12.0 }, blur).unwrap();
     editor.extend(Point { x: 18.0, y: 12.0 }).unwrap();
     editor.commit();
+    // The source-free grid is invariant under cropping. Sampled edge cells must instead exclude the hidden area.
+    editor.set_style(
+        editor
+            .style()
+            .with_mosaic_mode(crate::stroke_style::MosaicMode::PrivacyGrid),
+    );
     editor
         .begin(Tool::Mosaic, Point { x: 22.0, y: 16.0 })
         .unwrap();

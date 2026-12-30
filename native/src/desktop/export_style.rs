@@ -386,7 +386,7 @@ impl Snapshot {
         editor: &Editor,
         opacity: f32,
         mark: &watermark::Settings,
-    ) -> std::result::Result<std::path::PathBuf, String> {
+    ) -> std::result::Result<(std::path::PathBuf,(u32,u32)), String> {
         save_allocated(image, editor, opacity, Some(self), mark, || {
             crate::file_naming::allocate::create_unique_file(
                 directory,

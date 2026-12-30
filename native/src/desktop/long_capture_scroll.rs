@@ -163,6 +163,42 @@ fn send_checked(
     Ok(())
 }
 pub(in crate::desktop) const TARGET_COVERED: &str = "Long capture target region is covered";
+pub(in crate::desktop) const OUTSIDE_TARGET: &str =
+    "Scroll region must stay inside one target window";
+
+// Intersect only: never read a pixel outside the user's original selection.
+fn bounded_region(
+    region: Region,
+    bounds: (i32, i32, i32, i32),
+    tolerance: i32,
+) -> Result<Region, String> {
+    let (l, t, r, b) = bounds;
+    let right = region
+        .left
+        .checked_add(region.width)
+        .ok_or(OUTSIDE_TARGET)?;
+    let bottom = region
+        .top
+        .checked_add(region.height)
+        .ok_or(OUTSIDE_TARGET)?;
+    let left = region.left.max(l);
+    let top = region.top.max(t);
+    if left >= right.min(r)
+        || top >= bottom.min(b)
+        || l.saturating_sub(region.left) > tolerance
+        || t.saturating_sub(region.top) > tolerance
+        || right.saturating_sub(r) > tolerance
+        || bottom.saturating_sub(b) > tolerance
+    {
+        return Err(OUTSIDE_TARGET.into());
+    }
+    Ok(Region {
+        left,
+        top,
+        width: right.min(r) - left,
+        height: bottom.min(b) - top,
+    })
+}
 pub(in crate::desktop) const DELIVERY_FAILED: &str = "Scroll delivery failed or timed out";
 
 fn settle_navigation(
@@ -311,6 +347,16 @@ impl Target {
     }
     /// Bind after user selection confirmation but before showing scrolling-capture controls; Otter itself cannot be a scroll target.
     pub fn bind(region: Region) -> Result<Self, String> {
+        // Existing frozen images cannot be clipped without also cropping their pixels.
+        Self::bind_with_tolerance(region, 0)
+    }
+    pub(in crate::desktop) fn region(&self) -> Region {
+        self.region
+    }
+    pub(super) fn bind_recording(region: Region) -> Result<Self, String> {
+        Self::bind_with_tolerance(region, 16)
+    }
+    fn bind_with_tolerance(region: Region, tolerance: i32) -> Result<Self, String> {
         let point = center(region)?;
         unsafe {
             let window = WindowFromPoint(POINT {
@@ -321,13 +367,15 @@ impl Target {
             if identity.process == GetCurrentProcessId() {
                 return Err("Cannot auto-scroll an Otter window".into());
             }
-            let (left, top, right, bottom) = identity.bounds;
-            if region.left < left
-                || region.top < top
-                || region.left + region.width > right
-                || region.top + region.height > bottom
+            let region = bounded_region(region, identity.bounds, tolerance)?;
+            let point = center(region)?;
+            // Do not retarget an adjacent child when clipping shifts the wheel point.
+            if WindowFromPoint(POINT {
+                x: point.0,
+                y: point.1,
+            }) != window
             {
-                return Err("Scroll region must stay inside one target window".into());
+                return Err(TARGET_COVERED.into());
             }
             Ok(Self {
                 identity,

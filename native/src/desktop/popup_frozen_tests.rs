@@ -96,6 +96,37 @@ fn filtered_favorite_keeps_original_id_outside_the_first_batch() {
     assert!(!choice.remove);
 }
 #[test]
+fn newest_recycle_entry_and_original_favorite_bind_both_actions() {
+    let entries: Vec<_> = (0..3).map(|n| serde_json::json!({"entryId":format!("entry-{n}"),"sourceStickerId":format!("source-{n}"),"createdAt":"", "snapshot":{"id":format!("source-{n}"),"x":0,"y":0,"w":2,"h":1}})).collect();
+    let source: Source =
+        serde_json::to_vec(&serde_json::json!({"recycleBin":entries,"referenceLibrary":entries}))
+            .unwrap()
+            .into();
+    let slot = worker::Slot::default();
+    let mut job = index::Job::start(&slot, source.clone(), None)
+        .unwrap()
+        .unwrap();
+    let mut menu = model(0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    menu.data = Some(loop {
+        if let Some(result) = job.poll() {
+            break result;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    });
+    menu.source = Some(source.clone());
+    for (library, expected) in ["entry-2", "entry-0"].into_iter().enumerate() {
+        for command in [BASE, REMOVE] {
+            let choice = menu.take(command + library * CAPACITY).unwrap();
+            assert_eq!(choice.entry_id, expected);
+            assert_eq!(choice.remove, command == REMOVE);
+        }
+    }
+    let saved = crate::session_library::decode(&source, Kind::RecycleBin).unwrap();
+    assert_eq!(saved.entries()[0].entry_id, "entry-0");
+}
+#[test]
 fn bad_library_is_isolated_from_valid_library_and_worker_is_reaped() {
     let source = serde_json::to_vec(&serde_json::json!({"recycleBin":42,"referenceLibrary":[{
         "entryId":"entry","sourceStickerId":"old","createdAt":"A&B","snapshot":{"id":"old","x":0,"y":0,"w":32,"h":32}
@@ -187,7 +218,7 @@ fn real_menu_loads_trailing_entry_without_paging_and_selects_both_actions() {
     for library in 0..2 {
         for remove in [false, true] {
             let choice = smoke::select_action(owner.0, source.clone(), library, remove).unwrap();
-            assert_eq!(choice.entry_id, "entry-64");
+            assert_eq!(choice.entry_id, ["entry-0", "entry-64"][library]);
             assert_eq!(choice.remove, remove);
             assert!(choice.source.same_storage(&source));
         }

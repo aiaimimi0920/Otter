@@ -7,6 +7,17 @@ pub struct Color(pub u8, pub u8, pub u8);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum MosaicMode {
+    #[default]
+    Pixelate,
+    PrivacyGrid,
+}
+crate::impl_json_enum! {
+    for MosaicMode { "pixelate" => Pixelate, "privacy-grid" => PrivacyGrid }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum DashPattern {
     #[default]
     Solid,
@@ -46,6 +57,7 @@ pub struct StrokeStyle {
     sides: u8,
     arrow: bool,
     mosaic_cell: f32,
+    mosaic_mode: MosaicMode,
     solid_mask: Option<Color>,
 }
 
@@ -62,6 +74,7 @@ impl Default for StrokeStyle {
             sides: 6,
             arrow: false,
             mosaic_cell: 12.0,
+            mosaic_mode: MosaicMode::Pixelate,
             solid_mask: None,
         }
     }
@@ -73,6 +86,13 @@ impl StrokeStyle {
     }
     pub fn with_solid_mask(mut self, color: Option<Color>) -> Self {
         self.solid_mask = color;
+        self
+    }
+    pub fn mosaic_mode(self) -> MosaicMode {
+        self.mosaic_mode
+    }
+    pub fn with_mosaic_mode(mut self, mode: MosaicMode) -> Self {
+        self.mosaic_mode = mode;
         self
     }
     pub fn mosaic_cell(self) -> f32 {

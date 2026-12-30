@@ -1,9 +1,12 @@
-//! Occlusion grids without source-image reads; absolute-grid hashing matches mainline stickerEffects.ts.
+//! Absolute-grid tiles. Privacy generation never receives source pixels.
 //! Allocate only target regions and cover integer pixel bounds outward, avoiding transparent seams from fractional coordinates.
 use crate::{
     pixels::{self, Pixels},
     viewport::{checked_image_bytes, Point},
 };
+
+#[path = "mosaic_pixelate.rs"]
+pub mod pixelate;
 
 const PALETTE: [[u8; 3]; 8] = [
     [108, 122, 142],
@@ -39,6 +42,16 @@ fn color(column: i32, row: i32) -> [u8; 4] {
 
 /// Return opaque PBGRA; the interface deliberately excludes original images to prevent future accidental content sampling.
 pub fn generate(width: u32, height: u32, cell: f32, origin: Point) -> Result<Pixels, MosaicError> {
+    tile(width, height, cell, origin, |x, y, _| color(x, y))
+}
+
+fn tile(
+    width: u32,
+    height: u32,
+    cell: f32,
+    origin: Point,
+    mut shade: impl FnMut(i32, i32, f64) -> [u8; 4],
+) -> Result<Pixels, MosaicError> {
     let count = checked_image_bytes(width, height).ok_or(MosaicError::InvalidInput)?;
     if !cell.is_finite()
         || cell.abs() > 1_000_000.0
@@ -74,7 +87,7 @@ pub fn generate(width: u32, height: u32, cell: f32, origin: Point) -> Result<Pix
             let right = ((f64::from(column) + 1.0) * size - x)
                 .ceil()
                 .min(f64::from(width)) as usize;
-            let pixel = color(column, row);
+            let pixel = shade(column, row, size);
             for line in top..bottom {
                 for target in
                     bytes[line * stride + left * 4..line * stride + right * 4].chunks_exact_mut(4)

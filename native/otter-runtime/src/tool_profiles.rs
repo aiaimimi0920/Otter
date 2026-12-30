@@ -346,7 +346,9 @@ impl ToolProfiles {
         result = result.with_dash(stored.dash());
         if next == Tool::Mosaic {
             result = result.with_mosaic_cell_value(stored.mosaic_cell()).unwrap();
-            result = result.with_solid_mask(None);
+            result = result
+                .with_mosaic_mode(stored.mosaic_mode())
+                .with_solid_mask(None);
         }
         if next == Tool::Polygon {
             result = result.with_sides(stored.sides());

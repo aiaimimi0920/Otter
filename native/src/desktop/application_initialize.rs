@@ -84,6 +84,7 @@ impl Application {
             active_group_filter: Vec::new(),
             authorization_owner: Default::default(),
             local_loom: Default::default(),
+            loom_compute: Default::default(),
             authorization: initial.state.authorization.clone(),
             live_sessions: Vec::new(),
             live_freeze_job: None,

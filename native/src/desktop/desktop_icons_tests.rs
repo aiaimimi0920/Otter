@@ -1,6 +1,7 @@
 //! Unit tests for `desktop_icons` direct `SysListView32` visibility toggling and fallback
 //! `RestoreGate` idle gating.
 use super::*;
+use std::sync::atomic::Ordering;
 
 #[test]
 fn desktop_icon_marker_requires_ownership_and_records_the_restore_method() {
@@ -9,7 +10,7 @@ fn desktop_icon_marker_requires_ownership_and_records_the_restore_method() {
     let path = root.path().join(FLAG_FILE);
     assert!(write_flag(None).is_none());
     drop(write_flag(profile).unwrap());
-    assert!(write_flag(profile).is_none());
+    drop(write_flag(profile).expect("an owned stale marker can be renewed"));
     assert_eq!(read_flag(profile), Some(HideMethod::ListViewWindow));
     remove_flag(profile);
     let mut marker = write_flag(profile).unwrap();
@@ -28,6 +29,23 @@ fn desktop_icon_marker_requires_ownership_and_records_the_restore_method() {
     assert_eq!(read_flag(profile), None);
     remove_flag(profile);
     assert_eq!(std::fs::read(path).unwrap(), b"unrelated");
+}
+
+#[test]
+fn hide_timeout_revokes_queued_hide_before_retiring_the_marker() {
+    for accepted in [true, false] {
+        let root = crate::capture_history::store::fixture::Root::new();
+        let profile = Some(root.path());
+        let marker = write_flag(profile).unwrap();
+        let mut shows = 0;
+        cancel_hide(&marker, || {
+            shows += 1;
+            accepted
+        });
+        drop(marker);
+        assert_eq!(shows, 1);
+        assert_eq!(read_flag(profile).is_some(), !accepted);
+    }
 }
 
 #[test]
@@ -100,7 +118,7 @@ fn direct_list_view_hide_toggles_child_visibility_without_touching_parent_window
     unsafe {
         assert!(IsWindowVisible(parent).as_bool());
         assert!(IsWindowVisible(child).as_bool());
-        assert!(hide_list_view_direct(child, false));
+        assert_eq!(hide_list_view_direct(child, false), Some(true));
         assert!(
             IsWindowVisible(parent).as_bool(),
             "parent SHELLDLL_DefView must remain visible to preserve desktop wallpaper"

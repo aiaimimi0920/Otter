@@ -37,10 +37,11 @@ mod property_tests;
 mod props;
 
 pub(in crate::desktop) const STRIP_EXEC_MSG: u32 = WM_APP + 0x5E;
+pub(super) const ID_EXIT: u16 = 0x6113;
 
 #[derive(Clone, Copy)]
 pub(in crate::desktop) enum StripPlacement {
-    ScreenDock(RECT),
+    ScreenDock(RECT, bool), // Bounds and standalone whiteboard exit affordance.
     AttachedPin,
 }
 
@@ -74,7 +75,7 @@ fn overlay_choices(id: u16) -> &'static [usize] {
     }
 }
 
-pub(in crate::desktop) fn strip_items(show_save_pin: bool) -> Vec<Item> {
+pub(in crate::desktop) fn strip_items(show_save_pin: bool, show_exit: bool) -> Vec<Item> {
     let btn = |id: u16, key: &'static str, icon: Icon, dropdown: bool| {
         let raw = crate::ui_text::text(key);
         Item::Button(Button {
@@ -112,6 +113,13 @@ pub(in crate::desktop) fn strip_items(show_save_pin: bool) -> Vec<Item> {
             save_pin_icon(),
             false,
         ));
+    }
+    if show_exit {
+        let close = Icon::svg(
+            r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>"#,
+        );
+        v.push(Item::Divider);
+        v.push(btn(ID_EXIT, "board-tool-exit", close, false));
     }
     v
 }
@@ -155,9 +163,12 @@ impl OverlayStrip {
         board: &OverlayBoard,
         prepare: impl FnOnce(&Self) -> Result<()>,
     ) -> Result<Self> {
-        let items = strip_items(show_save_pin);
+        let items = strip_items(
+            show_save_pin,
+            matches!(placement, StripPlacement::ScreenDock(_, true)),
+        );
         let anchor = match placement {
-            StripPlacement::ScreenDock(r) => r,
+            StripPlacement::ScreenDock(r, _) => r,
             StripPlacement::AttachedPin => {
                 let mut r = RECT::default();
                 GetWindowRect(owner, &mut r)?;
@@ -249,7 +260,8 @@ impl OverlayStrip {
         } else {
             None
         };
-        for item in strip_items(self.show_save_pin) {
+        // Exit is static; it never takes on a tool's label or active state.
+        for item in strip_items(self.show_save_pin, false) {
             let Item::Button(b) = item else { continue };
             let mut cmd = stored_choice(self.panel, b.id);
             if board.special == OverlaySpecial::None {
@@ -360,6 +372,9 @@ impl OverlayStrip {
             return out;
         }
         let id = wp.0 as u16;
+        if id == ID_EXIT && matches!(self.placement.get(), StripPlacement::ScreenDock(_, true)) {
+            return BoardOutcome::Exit;
+        }
         let dropdown = lp.0 == 1;
         let cmd = if dropdown && !overlay_choices(id).is_empty() {
             let line_faces = board

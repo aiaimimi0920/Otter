@@ -41,6 +41,7 @@ impl Editor {
                         return Err(EditError::InvalidPoint);
                     }
                     StrokeStyle::default()
+                        .with_mosaic_mode(crate::stroke_style::MosaicMode::PrivacyGrid)
                         .with_solid_mask(None)
                         .with_mosaic_cell_value(cell.round())
                         .ok_or(EditError::InvalidPoint)?

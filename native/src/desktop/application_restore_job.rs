@@ -285,10 +285,43 @@ impl Application {
             .into_parts_for(self.catalog.borrow().loaded.as_ref(), &cancel)
             .map_err(|_| Error::new(E_ABORT, "Session binding became stale"))?
             .prepare_states(&cancel)?;
-        let batch = self.prepare_restored_batch(prepared, &cancel, |placement| {
-            space.physical(placement.rect).map_err(|_| {
-                Error::new(E_INVALIDARG, "Session window coordinate conversion failed")
+        let recycle = frozen
+            .as_ref()
+            .and_then(|f| f.recycle_anchor)
+            .map(|anchor| {
+                crate::desktop::capture_monitors::work_areas().map(|areas| (anchor, areas))
             })
+            .transpose()?;
+        let mut restored_origin = None;
+        let batch = self.prepare_restored_batch(prepared, &cancel, |placement| {
+            let physical = space
+                .physical(placement.rect)
+                .or_else(|error| {
+                    // Valid logical coordinates may overflow after a DPI/origin change.
+                    let Some(((x, y), _)) = &recycle else {
+                        return Err(error);
+                    };
+                    space.physical(crate::session_window::Rect {
+                        x: *x,
+                        y: *y,
+                        ..placement.rect
+                    })
+                })
+                .map_err(|_| {
+                    Error::new(E_INVALIDARG, "Session window coordinate conversion failed")
+                })?;
+            let Some((_, areas)) = &recycle else {
+                return Ok(physical);
+            };
+            let [x, y] = crate::desktop::application::history::restore::recycle_origin(
+                [physical.x, physical.y],
+                (physical.width, physical.height),
+                areas,
+                &self.frozen_library.borrow().restored_origins,
+            );
+            // A minified placement also asks for its expanded frame second.
+            restored_origin.get_or_insert([x, y]);
+            Ok(crate::pin_geometry::PinRect { x, y, ..physical })
         })?;
         if let Some(frozen) = frozen {
             // Build the appended source document from the active set at task start; reentry during window creation still requires checking the original task credentials.
@@ -303,7 +336,13 @@ impl Application {
             let append = self.prepare_append(batch, frozen.source, frozen.retained, space)?;
             self.publish_append(append, visible)?;
             self.sync_frozen_menu();
-            self.frozen_library.borrow_mut().appended(&prior, &retained);
+            let mut view = self.frozen_library.borrow_mut();
+            view.appended(&prior, &retained);
+            if view.batch.is_empty() {
+                view.restored_origins.clear();
+            } else if let Some(origin) = restored_origin {
+                view.restored_origins.push(origin);
+            }
             return Ok(());
         }
         self.publish_restored_batch(batch, visible)?;

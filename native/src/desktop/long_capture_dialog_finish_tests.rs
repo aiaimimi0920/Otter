@@ -190,7 +190,14 @@ fn cancel_close_destroy_and_display_change_discard_pending_finish_output() {
             handle(window.0, WM_COMMAND, WPARAM(101), LPARAM(0));
             handle(window.0, WM_COMMAND, WPARAM(1), LPARAM(0));
             if message == WM_DESTROY {
+                input
+                    .finish
+                    .icons
+                    .set(Some(crate::desktop::desktop_icons::TempHideGuard::enter(
+                        false,
+                    )));
                 DestroyWindow(window.0).unwrap();
+                assert!(input.finish.icons.take().is_none());
             } else {
                 handle(window.0, message, WPARAM(2), LPARAM(0));
             }

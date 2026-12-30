@@ -218,6 +218,7 @@ impl Presentation {
                     effects,
                     pass,
                     Some(annotations::RasterScene {
+                        source: annotations::sampling::layers(editor),
                         opacity: 1.0,
                         allow_blur: true,
                         individual_planes: self.views.image == self.views.annotations,

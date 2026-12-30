@@ -39,6 +39,7 @@ impl Watcher {
                 .map_err(|_| Error::new(E_OUTOFMEMORY, "Cannot allocate Live watcher"))
         })?;
         let hook = unsafe {
+            SetLastError(ERROR_SUCCESS);
             SetWinEventHook(
                 EVENT_OBJECT_DESTROY,
                 EVENT_OBJECT_DESTROY,
@@ -50,7 +51,11 @@ impl Watcher {
             )
         };
         if hook.is_invalid() {
-            return Err(Error::from_win32());
+            return Err(if unsafe { GetLastError() } == ERROR_SUCCESS {
+                Error::new(E_FAIL, "Cannot watch Live source destruction")
+            } else {
+                Error::from_win32()
+            });
         }
         let entry = Rc::new(Entry {
             identity,

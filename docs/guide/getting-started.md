@@ -106,6 +106,19 @@ To recover a Surface closed in this session, use the Loom menu to query closed S
 then explicitly confirm a recovery candidate. See [Surface recovery](../development/SURFACE.md);
 this does not promise automatic recovery across processes or versions.
 
+### Optional Orch compute (development build)
+
+Use Loom's own executor on the Loom computer. On another Windows x64 computer, set
+`OTTER_ORCH_PACKAGE_KEY` to the independently trusted publisher public key before launching
+Otter without elevation. Connect to the intended Loom, then open **Loom · Orch compute**
+in the tray menu. Select a local `C:` parent containing only trusted projects, then choose
+**Authorize this Loom**. Build scripts run as your user, not in a sandbox. The Loom
+administrator must also enable this device. Herdr sessions require a separate grant.
+Disconnecting pauses compute; **Revoke compute access** clears the permission. See
+[setup and verification limits](../features/LOOM_CONNECTION.md#managed-orch-compute).
+This feature has not had a formal release, interactive desktop acceptance or a physical
+three-machine test.
+
 ## 4. Project a pinned image to another device
 
 A device here means an Otter receiver that supports the existing projection protocol and has completed the required connection and authorization. It does not imply compatibility with every client or platform. Start with two Windows computers running Otter and paired to the same Loom:

@@ -1,5 +1,27 @@
 use super::*;
 use crate::byte_budget::Budget;
+#[test]
+fn persistent_crop_mismatch_stops_but_resize_bursts_and_suspension_do_not() {
+    let base = Instant::now();
+    let mut mismatch = Mismatch::default();
+    for ms in 0..500 {
+        mismatch.skipped(base + Duration::from_millis(ms)).unwrap();
+    }
+    assert!(matches!(
+        mismatch.skipped(base + Duration::from_millis(500)),
+        Err(Error::Resized)
+    ));
+    mismatch = Mismatch::default();
+    for seconds in [1, 2] {
+        mismatch
+            .skipped(base + Duration::from_secs(seconds))
+            .unwrap();
+    }
+    assert!(matches!(
+        mismatch.skipped(base + Duration::from_secs(3)),
+        Err(Error::Resized)
+    ));
+}
 fn size(width: i32, height: i32) -> SizeInt32 {
     SizeInt32 {
         Width: width,

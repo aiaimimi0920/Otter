@@ -76,19 +76,7 @@ impl Cache {
             },
         )
         .map_err(|e| Error::new(E_INVALIDARG, format!("Mosaic texture rejected: {e:?}")))?;
-        let bitmap = target.CreateBitmap(
-            D2D_SIZE_U { width, height },
-            Some(pixels.as_ptr().cast()),
-            width * 4,
-            &D2D1_BITMAP_PROPERTIES {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-            },
-        )?;
+        let bitmap = upload(target, width, height, &pixels)?;
         self.entries.push_back((key, bitmap.clone()));
         #[cfg(test)]
         {
@@ -96,6 +84,30 @@ impl Cache {
         }
         Ok(bitmap)
     }
+}
+
+pub(super) unsafe fn upload(
+    target: &ID2D1RenderTarget,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Result<ID2D1Bitmap> {
+    if crate::viewport::checked_image_bytes(width, height) != Some(pixels.len()) {
+        return Err(Error::new(E_INVALIDARG, "Invalid mosaic upload"));
+    }
+    target.CreateBitmap(
+        D2D_SIZE_U { width, height },
+        Some(pixels.as_ptr().cast()),
+        width * 4,
+        &D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        },
+    )
 }
 
 #[cfg(test)]

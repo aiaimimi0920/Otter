@@ -166,10 +166,7 @@ pub(in crate::desktop) fn select_capture_with_preset(
             }
             let _ = ShowWindow(input.0, SW_SHOW);
             let _ = ShowWindow(outline.0, SW_SHOWNOACTIVATE);
-            let _ = SetForegroundWindow(input.0);
-            if GetForegroundWindow() == input.0 && GetFocus() != input.0 {
-                let _ = SetFocus(Some(input.0));
-            }
+            crate::desktop::capture_region::focus_selector(input.0);
             state.hud.prime(input.0, &state.pointer, origin);
             state.hover.set(
                 state

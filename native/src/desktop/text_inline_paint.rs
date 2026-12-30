@@ -150,6 +150,11 @@ pub(super) unsafe fn popup(hwnd: HWND) -> LRESULT {
         SetDCBrushColor(dc, color(hwnd, BACKGROUND));
         FillRect(dc, &rect, brush);
         if GetPropW(hwnd, FILL_ONLY).is_invalid() {
+            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 && rect.right >= 6 {
+                SetDCBrushColor(dc, rgb(Color(24, 24, 27)));
+                FrameRect(dc, &rect, brush);
+                let _ = InflateRect(&mut rect, -1, -1);
+            }
             let signal = neuro_mini_ui::Palette::default().signal;
             SetDCBrushColor(
                 dc,

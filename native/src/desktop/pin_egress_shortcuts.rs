@@ -57,18 +57,18 @@ pub(super) unsafe fn command(hwnd: HWND, state: &State, id: usize) -> bool {
     let notice = if eligible(state) {
         open(hwnd, state, id).err().map(|error| {
             eprintln!("native-pin-egress: command={id:#x} code={:?}", error.code());
-            if id == PRINT {
-                "pin-print-failure"
-            } else {
-                "pin-mcp-failure"
-            }
+            dispatch_failure(id)
         })
     } else if state.canvas.borrow().pinned
         && !state.click.active()
         && !state.group_hidden.get()
         && super::capture_input::exclusive_available(state)
     {
-        Some("pin-egress-unavailable")
+        Some(if id == PUSH {
+            "pointer-not-ready"
+        } else {
+            "pin-egress-unavailable"
+        })
     } else {
         None
     };
@@ -76,13 +76,20 @@ pub(super) unsafe fn command(hwnd: HWND, state: &State, id: usize) -> bool {
         let title = if id == PRINT {
             "pin-print-title"
         } else {
-            "pin-mcp-title"
+            "pin-mcp-menu"
         };
         let _ = super::extension_notices::show(hwnd, state, None, tr(title), tr(message));
     }
     true
 }
 
+fn dispatch_failure(id: usize) -> &'static str {
+    if id == PRINT {
+        "pin-print-failure"
+    } else {
+        "pointer-not-sent"
+    }
+}
 unsafe fn open(hwnd: HWND, state: &State, id: usize) -> Result<()> {
     let Some((source, evidence)) = Source::capture_display(state) else {
         return Err(E_FAIL.into());
@@ -146,6 +153,16 @@ pub(super) unsafe fn key(hwnd: HWND, state: &State, pressed: Chord, lp: LPARAM) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_pin_reports_not_sent_without_queueing_a_pointer() {
+        let state = State::new(None, true).unwrap();
+        let result = unsafe { open(HWND::default(), &state, PUSH) };
+        assert_eq!(
+            result.err().map(|_| dispatch_failure(PUSH)),
+            Some("pointer-not-sent")
+        );
+        assert!(!state.loom_mcp_worker.requested());
+    }
     #[test]
     fn pin_print_and_configured_mcp_only_claim_exact_modifiers() {
         let state = State::new(None, true).unwrap();

@@ -99,6 +99,59 @@ fn distance_sq(a: [i64; 4], b: [i64; 4]) -> i128 {
     dx * dx + dy * dy
 }
 
+/// Recycle restoration always targets one work area. Reduce the margin before
+/// sacrificing pixels on a nearly-full display; anchor oversized axes at the start.
+pub(in crate::desktop) fn recycle_origin(
+    origin: [i32; 2],
+    size: (u32, u32),
+    areas: &[([i32; 4], u32)],
+    used: &[[i32; 2]],
+) -> [i32; 2] {
+    let [x, y] = origin.map(i64::from);
+    let (w, h) = (i64::from(size.0), i64::from(size.1));
+    let target = [x, y, x + w, y + h];
+    let &(area, dpi) = areas
+        .iter()
+        .max_by_key(|(r, _)| {
+            let bounds = r.map(i64::from);
+            (overlap_area(target, bounds), -distance_sq(target, bounds))
+        })
+        .expect("work area snapshot must not be empty");
+    let [left, top, right, bottom] = area.map(i64::from);
+    let dip = |v: i64| ((v * i64::from(dpi) + 48) / 96).max(1);
+    let fit = |p: i64, start: i64, end: i64, extent: i64| {
+        let room = end - start - extent;
+        if room < 0 {
+            return (start + dip(8).min(end - start - 1)) as i32;
+        }
+        let margin = dip(8).min(room / 2);
+        p.clamp(start + margin, end - extent - margin) as i32
+    };
+    let clamp = |x, y| [fit(x, left, right, w), fit(y, top, bottom, h)];
+    let first = clamp(x, y);
+    if !used.contains(&first) {
+        return first;
+    }
+    let [x, y] = first.map(i64::from);
+    for i in 1..=used.len() {
+        let step = i as i64 * dip(20);
+        for (dx, dy) in [
+            (step, step),
+            (-step, -step),
+            (step, 0),
+            (-step, 0),
+            (0, step),
+            (0, -step),
+        ] {
+            let point = clamp(x + dx, y + dy);
+            if !used.contains(&point) {
+                return point;
+            }
+        }
+    }
+    first
+}
+
 pub(in crate::desktop) struct Batch {
     profile_root: Option<PathBuf>,
     center: POINT,
@@ -129,7 +182,10 @@ pub(super) unsafe fn snapshot(
         y: client.bottom / 2,
     };
     ClientToScreen(source_hwnd, &mut center).ok()?;
-    let monitors = crate::desktop::capture_monitors::snapshot().unwrap_or_default();
+    let monitors = crate::desktop::capture_monitors::work_areas()?
+        .into_iter()
+        .map(|(area, _)| area)
+        .collect();
     let unavailable = || {
         Error::new(
             E_FAIL,

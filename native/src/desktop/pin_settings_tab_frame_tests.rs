@@ -152,6 +152,11 @@ fn pin_settings_tabs_commit_one_frame_and_restore_every_control() {
             }
         };
         check(common);
+        // Focus hand-off can emit these even when the test desktop has no active IME.
+        let before_ime = settings::REFRESHES.get();
+        SendMessageW(f.owner.0, WM_IME_SETCONTEXT, Some(WPARAM(0)), None);
+        SendMessageW(f.owner.0, WM_IME_NOTIFY, Some(WPARAM(1)), None);
+        assert_eq!(settings::REFRESHES.get(), before_ime);
         crate::desktop::strip_theme::samples::check(viewport, "pin", || {
             check(common);
             assert_eq!(field(root, settings::WIDTH), width);

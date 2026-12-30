@@ -42,11 +42,12 @@ pub(super) unsafe fn root(h: HWND, dc: HDC, ui: &Ui<'_>) -> Result<()> {
 
     let status = GetDlgItem(Some(h), STATUS)?;
     if GetWindowLongW(status, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
-        let (glyph, color) = if ui.context.loading {
+        let frame = ui.frame.borrow();
+        let (glyph, color) = if frame.loading {
             (Glyph::Loading, Feedback::Info.ink(t))
-        } else if ui.context.failed {
+        } else if frame.failure.is_some() {
             (Glyph::Failed, Feedback::Danger.ink(t))
-        } else if ui.context.catalog.is_none() {
+        } else if frame.catalog.is_none() {
             (Glyph::Node, c.muted)
         } else {
             (Glyph::Empty, c.muted)
@@ -105,15 +106,12 @@ unsafe fn button(item: &DRAWITEMSTRUCT) {
         item.itemState.0 & ODS_SELECTED.0 != 0,
     );
     let focused = item.itemState.0 & ODS_FOCUS.0 != 0 || GetFocus() == h;
-    let face = if id == REFRESH {
-        Face::Secondary
-    } else {
-        Face::Close
-    };
+    let action = matches!(id, REFRESH | SETTINGS);
+    let face = if action { Face::Secondary } else { Face::Close };
     let mut style = t.style(face, state, focused);
     let back = if id == CLEAR { c.field } else { c.background };
     aa::fill(dc, rc, back);
-    if id != REFRESH && state == Interaction::Idle {
+    if !action && state == Interaction::Idle {
         style.fill = back;
         style.edge = back;
         style.ink = c.muted;
@@ -123,7 +121,7 @@ unsafe fn button(item: &DRAWITEMSTRUCT) {
         style.edge = style.fill;
     }
     rounded(dc, rc, px(h, 5), style.fill, style.edge, style.focus);
-    if id == REFRESH {
+    if action {
         label(dc, &text(h), rc, style.ink, true);
     } else {
         let icon = if id == CLEAR {
@@ -149,9 +147,8 @@ unsafe fn row(item: &DRAWITEMSTRUCT, ui: &Ui<'_>) {
     if item.itemID == u32::MAX {
         return;
     }
-    let Some(art) = ui
-        .context
-        .catalog
+    let displayed = ui.frame.borrow().displayed();
+    let Some(art) = displayed
         .as_ref()
         .and_then(|catalog| catalog.handshake.capability(item.itemData))
     else {

@@ -47,6 +47,7 @@ pub(in crate::desktop) struct OverlayWindowSession {
 }
 
 struct SessionState {
+    screen_board: bool,
     bounds: Cell<RECT>,
     board: RefCell<OverlayBoard>,
     strip: RefCell<Option<Rc<OverlayStrip>>>,
@@ -95,6 +96,13 @@ impl SessionState {
                     let brush = t.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
                     if let Ok(mut b) = self.board.try_borrow_mut() {
                         b.draw_annotations(t, &brush, SCREEN_VP, now)?;
+                        if self.screen_board {
+                            crate::desktop::overlay_board_paint::draw_screen_edge(
+                                t,
+                                &brush,
+                                b.pass_through(),
+                            );
+                        }
                     }
                     Ok(())
                 })?;
@@ -145,6 +153,9 @@ impl SessionState {
             BoardOutcome::TogglePassThrough(enable) => {
                 self.finish_inline(true);
                 self.sync_pass_through(enable);
+                if enable && self.screen_board {
+                    pointer::restore_toolbar(self);
+                }
                 self.request_paint(true);
             }
             BoardOutcome::BeginInlineText(spec) => {
@@ -306,8 +317,8 @@ unsafe fn dispatch_canvas(st: &SessionState, h: HWND, msg: u32, wp: WPARAM, lp: 
             st.apply_outcome(out, true);
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_CANCELMODE
-        | WM_CAPTURECHANGED => pointer::dispatch(st, h, msg, wp, lp),
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEMOVE | WM_LBUTTONUP
+        | WM_CANCELMODE | WM_CAPTURECHANGED => pointer::dispatch(st, h, msg, wp, lp),
         WM_TIMER if wp.0 == TICK_ID => {
             pointer::clear_cancelled(st);
             let now = st.now();
@@ -336,13 +347,14 @@ impl OverlayWindowSession {
         owner: HWND,
         bounds: RECT,
         show_save_pin: bool,
-        _show_exit: bool,
+        show_exit: bool,
         exclude_canvas_capture: bool,
     ) -> Result<Self> {
         Self::spawn_with_canvas(
             owner,
             bounds,
             show_save_pin,
+            show_exit,
             exclude_canvas_capture,
             |canvas, size| Composition::new(canvas, size),
         )
@@ -352,6 +364,7 @@ impl OverlayWindowSession {
         owner: HWND,
         bounds: RECT,
         show_save_pin: bool,
+        show_exit: bool,
         exclude_canvas_capture: bool,
         create_canvas: impl FnOnce(HWND, D2D_SIZE_U) -> Result<Composition>,
     ) -> Result<Self> {
@@ -360,6 +373,7 @@ impl OverlayWindowSession {
         let w = (bounds.right - bounds.left).max(1);
         let h = (bounds.bottom - bounds.top).max(1);
         let state = Rc::new(SessionState {
+            screen_board: show_save_pin,
             bounds: Cell::new(bounds),
             board: RefCell::new(OverlayBoard::new()),
             strip: RefCell::new(None),
@@ -410,7 +424,7 @@ impl OverlayWindowSession {
 
         let strip = OverlayStrip::spawn(
             canvas_hwnd,
-            StripPlacement::ScreenDock(bounds),
+            StripPlacement::ScreenDock(bounds, show_save_pin && show_exit),
             show_save_pin,
             &session.state.board.borrow(),
         )?;

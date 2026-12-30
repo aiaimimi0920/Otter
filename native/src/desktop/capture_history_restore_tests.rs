@@ -30,6 +30,33 @@ fn pattern_image(width: u32, height: u32) -> crate::image_decode::Image {
 }
 
 #[test]
+fn recycled_pins_fit_dpi_work_areas_and_stagger_collisions() {
+    let areas = [([-1920, 0, 0, 1040], 96), ([0, 0, 3840, 2088], 144)];
+    for (case, raw, size, expected) in [
+        ("taskbar portrait", [3820, 2130], (345, 509), [3483, 1567]),
+        ("oversize height", [3820, 2130], (345, 2400), [3483, 12]),
+        ("oversize width", [200, 400], (4200, 300), [12, 400]),
+        ("full width", [0, 400], (3840, 600), [0, 400]),
+        ("negative monitor", [-200, 80], (345, 509), [-353, 80]),
+        ("saved position", [40, 100], (100, 100), [40, 100]),
+    ] {
+        assert_eq!(
+            restore::recycle_origin(raw, size, &areas, &[]),
+            expected,
+            "{case}"
+        );
+    }
+    assert_eq!(
+        restore::recycle_origin([3820, 2130], (345, 509), &areas, &[[3483, 1567]]),
+        [3453, 1537]
+    );
+    assert_eq!(
+        restore::clamp_origin_to_monitors([3200, 1600], (345, 509), &[areas[1].0]),
+        [3200, 1579]
+    );
+}
+
+#[test]
 fn clamp_origin_preserves_inbounds_and_cross_monitor_and_clamps_offscreen() {
     let single = [[0, 0, 1920, 1080]];
     assert_eq!(
@@ -185,7 +212,11 @@ fn application_restores_1_to_1_size_at_clamped_capture_origin_and_drags_full_res
         assert_eq!((image.width, image.height), (520, 310));
         assert_eq!(&*image.pixels, &*src.pixels);
 
-        let monitors = crate::desktop::capture_monitors::snapshot().unwrap();
+        let monitors = crate::desktop::capture_monitors::work_areas()
+            .unwrap()
+            .into_iter()
+            .map(|(area, _)| area)
+            .collect::<Vec<_>>();
         let expected_xy = restore::clamp_origin_to_monitors([-90000, 60], (520, 310), &monitors);
         let mut win_rc = RECT::default();
         GetWindowRect(restored.window.0, &mut win_rc).unwrap();

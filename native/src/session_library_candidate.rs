@@ -51,7 +51,7 @@ pub fn prepare(
     check(cancel)?;
     let library = source.library(kind)?;
     let entry = library.find(entry_id).ok_or("Frozen entry not found")?;
-    let prepared = encode_selected(source, entry, unit, mouse, cancel)?;
+    let prepared = encode_selected(source, entry, kind, unit, mouse, cancel)?;
     crate::session_document::decode(prepared.bytes.as_ref())
         .map_err(|error| format!("Invalid frozen candidate: {error:?}"))?;
     check(cancel)?;
@@ -62,6 +62,7 @@ pub fn prepare(
 pub(crate) fn encode_selected(
     source: &Document<'_>,
     entry: &Entry<'_>,
+    kind: Kind,
     unit: UnitId,
     mouse: (f64, f64),
     cancel: &AtomicBool,
@@ -75,7 +76,18 @@ pub(crate) fn encode_selected(
     {
         return Err("Frozen copy requires a fresh unit identity".into());
     }
-    let (x, y) = (mouse.0 + 50.0, mouse.1 + 50.0);
+    if ![mouse.0, mouse.1]
+        .iter()
+        .all(|v| v.is_finite() && v.abs() <= i32::MAX as f64)
+    {
+        return Err("Invalid frozen copy position".into());
+    }
+    // Decoding has already validated the snapshot's logical window rectangle.
+    // A favorite is a new copy; a recycled pin returns to its saved position.
+    let (x, y) = match kind {
+        Kind::RecycleBin => (entry.window.x, entry.window.y),
+        Kind::ReferenceLibrary => (mouse.0 + 50.0, mouse.1 + 50.0),
+    };
     let mut fields = fields(entry.snapshot_json())?;
     // Never inherit original-window groups, node ports, execution state, or edit-propagation ownership.
     for key in [
@@ -100,9 +112,6 @@ pub(crate) fn encode_selected(
         ),
     ] {
         fields.insert(key.into(), Cow::Owned(raw.map_err(|e| e.to_string())?));
-    }
-    if !x.is_finite() || !y.is_finite() {
-        return Err("Invalid frozen copy position".into());
     }
     let root: Coordinates =
         crate::json_utf8::from_slice(source.original_json()).map_err(|error| error.to_string())?;

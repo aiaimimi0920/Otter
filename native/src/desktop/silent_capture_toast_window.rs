@@ -24,6 +24,15 @@ fn lparam_point(lp: LPARAM) -> POINT {
 }
 
 pub(super) unsafe fn ensure_window() -> Result<HWND> {
+    create_or_reuse(|hwnd| {
+        let mut affinity = 0;
+        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
+        GetWindowDisplayAffinity(hwnd, &mut affinity)?;
+        Ok(affinity == WDA_EXCLUDEFROMCAPTURE.0)
+    })
+}
+
+unsafe fn create_or_reuse(protect: impl FnOnce(HWND) -> Result<bool>) -> Result<HWND> {
     let hwnd = TOAST.with_borrow(|c| c.hwnd);
     if IsWindow(Some(hwnd)).as_bool() {
         return Ok(hwnd);
@@ -56,16 +65,13 @@ pub(super) unsafe fn ensure_window() -> Result<HWND> {
         Some(instance),
         None,
     )?;
-    let mut affinity = 0;
-    let protected = SetPropW(hwnd, NON_RUDE, Some(HANDLE(1usize as *mut _)))
-        .and_then(|()| SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
-        .and_then(|()| GetWindowDisplayAffinity(hwnd, &mut affinity));
-    if protected.is_err() || affinity != WDA_EXCLUDEFROMCAPTURE.0 {
+    if let Err(error) = SetPropW(hwnd, NON_RUDE, Some(HANDLE(1usize as *mut _))) {
         let _ = DestroyWindow(hwnd);
-        return protected.and(Err(Error::new(
-            E_FAIL,
-            "Silent toast capture exclusion unavailable",
-        )));
+        return Err(error);
+    }
+    // Result feedback can degrade; capture and recording surfaces cannot.
+    if !matches!(protect(hwnd), Ok(true)) {
+        eprintln!("native-silent-toast: capture exclusion unavailable");
     }
     TOAST.with_borrow_mut(|c| c.hwnd = hwnd);
     Ok(hwnd)
@@ -85,7 +91,18 @@ pub(super) unsafe fn hide_window(hwnd: HWND) {
     }
 }
 
+const LOOM_REQUEST: u32 = WM_APP + 0x672;
+
 pub(in crate::desktop) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, wp: WPARAM) -> bool {
+    if msg == LOOM_REQUEST {
+        if Ticket(wp.0).current() {
+            use crate::desktop::device_authorization_ui as loom;
+            if let Err(error) = loom::execute(hwnd, state, loom::SELECT) {
+                eprintln!("native-loom-settings: {error}");
+            }
+        }
+        return true;
+    }
     if msg == PIN_REQUEST {
         if Ticket(wp.0).current() {
             pin_staged(hwnd, state);
@@ -163,6 +180,25 @@ unsafe fn on_click(pt: POINT) {
         {
             TOAST.with_borrow_mut(|c| c.staged = None);
         }
+        Action::LoomSettings if IsWindow(Some(owner)).as_bool() => {
+            if let Err(error) = PostMessageW(Some(owner), LOOM_REQUEST, WPARAM(ticket.0), LPARAM(0))
+            {
+                eprintln!("native-loom-request: {error}");
+            }
+        }
+        Action::LocateExport(path) => {
+            if super::super::silent_quick_save::reveal_export(&path).is_err() {
+                let _ = super::show(
+                    owner,
+                    Some(cursor()),
+                    super::Tone::Warning,
+                    crate::ui_text::text("pin-export-missing"),
+                    "",
+                    Action::None,
+                    Some(3200),
+                );
+            }
+        }
         Action::Locate(path) => {
             if let Err(error) = super::super::silent_quick_save::reveal_saved_file(&path) {
                 eprintln!("native-silent-locate: {error}");
@@ -214,4 +250,31 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[test]
+fn receipt_survives_affinity_failure() {
+    crate::desktop::workspace_window_fixture::with_private_desktop(|| unsafe {
+        let _apt = crate::desktop::Apartment::new().unwrap();
+        for result in [Err(Error::from(E_FAIL)), Ok(false)] {
+            let hwnd = create_or_reuse(|_| result).unwrap();
+            super::show(
+                HWND::default(),
+                Some(POINT { x: 100, y: 100 }),
+                super::Tone::Success,
+                "ok",
+                "",
+                Action::ToPin,
+                Some(3200),
+            )
+            .unwrap();
+            assert!(IsWindowVisible(hwnd).as_bool());
+            assert_eq!(
+                SendMessageW(hwnd, WM_MOUSEACTIVATE, None, None),
+                LRESULT(MA_NOACTIVATE as isize)
+            );
+            super::shutdown();
+        }
+    });
 }

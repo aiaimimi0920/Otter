@@ -1,4 +1,4 @@
-//! Mosaic path masks and visible-region tiles; do not read the base image or allocate textures spanning the entire path.
+//! Shared path masks and visible-region tiles for privacy and sampled mosaics.
 use crate::{
     editor::Stroke,
     viewport::{Point, Viewport},
@@ -13,6 +13,7 @@ pub(super) unsafe fn draw(
     stroke: &Stroke,
     viewport: Viewport,
     cache: &mut super::mosaic_cache::Cache,
+    source: Option<&crate::mosaic::pixelate::Source<'_>>,
 ) -> Result<()> {
     let Some(first) = stroke.points.first() else {
         return Ok(());
@@ -72,7 +73,31 @@ pub(super) unsafe fn draw(
             if mask.CompareWithGeometry(&bounds, None, 0.25)? == D2D1_GEOMETRY_RELATION_DISJOINT {
                 continue;
             }
-            let bitmap = cache.bitmap(target, x, y, width, height, stroke.mosaic_cell)?;
+            // The LRU is deliberately source-independent. Never put working image colors in it.
+            let bitmap = if let Some(src) = source.filter(|_| {
+                stroke.mosaic_mode == crate::stroke_style::MosaicMode::Pixelate
+                    && stroke.rotation == 0.
+            }) {
+                let pixels = src
+                    .generate(
+                        width,
+                        height,
+                        stroke.mosaic_cell,
+                        Point {
+                            x: x as f32,
+                            y: y as f32,
+                        },
+                    )
+                    .map_err(|e| {
+                        windows::core::Error::new(
+                            windows::Win32::Foundation::E_INVALIDARG,
+                            format!("Pixelation tile rejected: {e:?}"),
+                        )
+                    })?;
+                super::mosaic_cache::upload(target, width, height, &pixels)?
+            } else {
+                cache.bitmap(target, x, y, width, height, stroke.mosaic_cell)?
+            };
             target.DrawBitmap(
                 &bitmap,
                 Some(&D2D_RECT_F {
@@ -207,7 +232,7 @@ mod tests {
                 let previous_uploads = cache.uploads;
                 target.BeginDraw();
                 target.Clear(Some(&D2D1_COLOR_F::default()));
-                draw(&target, &editor.elements()[0], viewport, &mut cache).unwrap();
+                draw(&target, &editor.elements()[0], viewport, &mut cache, None).unwrap();
                 target.EndDraw(None, None).unwrap();
                 assert!(
                     cache.uploads >= 3 && cache.uploads < 9,

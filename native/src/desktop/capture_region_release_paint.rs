@@ -61,18 +61,25 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
             dpi,
             state.adjusting.get(),
             true,
-            (state.purpose == Purpose::Ordinary && !state.adjusting.get()).then_some((
+            super::super::drawing::placement(
                 bounds,
-                if state.intent.get() == Intent::QuickAccess {
-                    "capture-release-quick-hint"
-                } else {
-                    "capture-release-hint"
-                },
-            )),
-            suffix.as_deref().or(preset).or(cycle_tag.as_deref()),
+                state.origin,
+                state.hud.get().map_or(&[], |h| h.displays()),
+                state.preview(),
+            ),
+            (
+                (state.purpose == Purpose::Ordinary && !state.adjusting.get()).then_some(
+                    if state.intent.get() == Intent::QuickAccess {
+                        "capture-release-quick-hint"
+                    } else {
+                        "capture-release-hint"
+                    },
+                ),
+                suffix.as_deref().or(preset).or(cycle_tag.as_deref()),
+            ),
         )?;
         // The borderless selector has no visible caption, even over an empty desktop.
-        if state.purpose == Purpose::Tutorial && !state.model.get().is_dragging() {
+        if state.purpose.window_or_region() && !state.model.get().is_dragging() {
             let draw = |area| {
                 super::super::drawing::instruction(
                     frame.dc,
@@ -105,7 +112,7 @@ pub(super) unsafe fn render(hwnd: HWND, state: &Selection, dc: HDC, dirty: &RECT
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[test]
-fn tutorial_alone_shows_instructions_before_hover_and_hides_them_on_drag() {
+fn tutorial_and_recording_show_mode_before_hover_and_hide_it_on_drag() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let area = RECT {
             left: 0,
@@ -136,7 +143,7 @@ fn tutorial_alone_shows_instructions_before_hover_and_hides_them_on_drag() {
                 };
                 assert_eq!(
                     visible(),
-                    purpose == Purpose::Tutorial,
+                    matches!(purpose, Purpose::Tutorial | Purpose::Recording),
                     "{}",
                     purpose.title()
                 );
@@ -147,6 +154,18 @@ fn tutorial_alone_shows_instructions_before_hover_and_hides_them_on_drag() {
                     Some(LPARAM(60 | (110 << 16))),
                 );
                 assert!(!visible(), "{}", purpose.title());
+                if purpose == Purpose::Recording {
+                    // The hidden fixture cannot own the foreground. Interrupted recording
+                    // must retire its input layer rather than consume the next drag.
+                    SendMessageW(
+                        hwnd,
+                        WM_MOUSEMOVE,
+                        Some(WPARAM(1)),
+                        Some(LPARAM(110 | (140 << 16))),
+                    );
+                    SendMessageW(hwnd, WM_CANCELMODE, None, None);
+                    assert!(state.done.get() && !state.accepted.get());
+                }
                 SendMessageW(hwnd, WM_CLOSE, None, None);
             })
             .unwrap();

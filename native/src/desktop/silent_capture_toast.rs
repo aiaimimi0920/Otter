@@ -37,6 +37,8 @@ pub(super) enum Action {
     None,
     ToPin,
     Locate(PathBuf),
+    LocateExport(PathBuf),
+    LoomSettings,
 }
 
 #[derive(Default)]

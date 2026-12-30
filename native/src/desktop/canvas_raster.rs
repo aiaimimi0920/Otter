@@ -215,6 +215,11 @@ impl Local<'_> {
             effects,
             pass,
             Some(annotations::RasterScene {
+                source: if erasing.is_none() && translation.is_none() {
+                    annotations::sampling::layers(editor)
+                } else {
+                    None
+                },
                 opacity: 1.0,
                 allow_blur: erasing.is_none(),
                 individual_planes: erasing.is_none()

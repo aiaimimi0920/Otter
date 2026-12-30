@@ -16,6 +16,33 @@ pub struct Layered {
     pub flags: LAYERED_WINDOW_ATTRIBUTES_FLAGS,
 }
 
+// Live failures survive io::Error boundaries without parsing localized Win32 text.
+pub const LAYERED_UNAVAILABLE: windows::core::HRESULT =
+    windows::core::HRESULT(0x8004_4C01u32 as i32);
+pub const HIDE_DENIED: windows::core::HRESULT = windows::core::HRESULT(0x8004_4C02u32 as i32);
+
+impl Layered {
+    pub fn read(hwnd: HWND) -> Result<Self> {
+        let mut attributes = Self {
+            color: COLORREF::default(),
+            alpha: 0,
+            flags: LAYERED_WINDOW_ATTRIBUTES_FLAGS::default(),
+        };
+        // UpdateLayeredWindow may return FALSE without setting LastError. Never guess
+        // defaults: doing so would lose the original state during restoration.
+        unsafe {
+            GetLayeredWindowAttributes(
+                hwnd,
+                Some(&mut attributes.color),
+                Some(&mut attributes.alpha),
+                Some(&mut attributes.flags),
+            )
+        }
+        .map_err(|_| Error::new(LAYERED_UNAVAILABLE, "Live layered attributes unavailable"))?;
+        Ok(attributes)
+    }
+}
+
 /// Retain original values instead of inferring them again from the current window; later restoration must revalidate target.
 pub struct Snapshot {
     pub target: Target,
@@ -46,19 +73,7 @@ impl Snapshot {
                 return Err(Error::from_win32());
             }
             let layered = if extended_style & WS_EX_LAYERED.0 as isize != 0 {
-                let mut attributes = Layered {
-                    color: COLORREF::default(),
-                    alpha: 0,
-                    flags: LAYERED_WINDOW_ATTRIBUTES_FLAGS::default(),
-                };
-                // Paths such as UpdateLayeredWindow may not permit reading this attribute. Reject failures rather than guessing defaults.
-                GetLayeredWindowAttributes(
-                    hwnd,
-                    Some(&mut attributes.color),
-                    Some(&mut attributes.alpha),
-                    Some(&mut attributes.flags),
-                )?;
-                Some(attributes)
+                Some(Layered::read(hwnd)?)
             } else {
                 None
             };

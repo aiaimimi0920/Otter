@@ -35,21 +35,25 @@ impl Picker {
         app: &Application,
         hwnd: HWND,
     ) -> Result<dialog::Outcome> {
-        let catalog = app.catalog.borrow();
-        let (loading, failed) = (catalog.job.is_busy() || catalog.requested, catalog.failed);
-        drop(catalog);
         let mut affinity = 0;
         GetWindowDisplayAffinity(hwnd, &mut affinity)?;
         dialog::show_with(
             hwnd,
             dialog::Context {
-                catalog: self.catalog.clone(),
+                initial: dialog::Frame::capture(&app.catalog),
+                step: &|start| dialog::Frame::step(&app.catalog, start),
                 origin: self.origin.clone(),
-                allowed: &|index| self.route(app, index).is_some(),
+                allowed: &|index| {
+                    model::route(
+                        app.catalog.borrow().loaded.as_deref(),
+                        index,
+                        &self.origin,
+                        &app.authorization.borrow(),
+                    )
+                    .is_some()
+                },
                 session_end: &app.session_end,
                 protected: affinity != WDA_NONE.0,
-                loading,
-                failed,
             },
         )
     }
@@ -102,13 +106,14 @@ impl Application {
         }
         let source = Source::capture_live(self, unit)?;
         let guard = restore_batch::guard::Guard::capture(self)?;
-        let picker = Picker::capture(self);
+        let mut picker = Picker::capture(self);
         let flag = Rc::new(std::cell::Cell::new(false));
         self.modals.register(&flag);
         let modal = desktop::file_dialog::Guard::begin(&flag).unwrap();
         let outcome = choose(self, source.hwnd, &picker);
         drop(modal);
         let outcome = outcome?;
+        outcome.bind(&mut picker.catalog);
         if matches!(outcome, dialog::Outcome::Cancel) {
             return Ok(false);
         }
@@ -123,8 +128,18 @@ impl Application {
                 crate::ui_text::text("app-live-art-selection-changed"),
             ));
         }
-        let dialog::Outcome::Select(index) = outcome else {
-            desktop::capability_catalog::request_for(source.hwnd, &self.catalog)?;
+        let (dialog::Outcome::Select(index) | dialog::Outcome::Updated(index, _)) = outcome else {
+            // A resident State owns the shared authorization view; the Live HWND owns the dialog.
+            let doc = self
+                .documents
+                .iter()
+                .find(|d| d.is_alive())
+                .ok_or_else(|| Error::from(E_ABORT))?;
+            desktop::device_authorization_ui::execute(
+                source.hwnd,
+                &doc.state,
+                desktop::device_authorization_ui::SELECT,
+            )?;
             return Ok(false);
         };
         let route = picker.route(self, index).ok_or_else(|| {

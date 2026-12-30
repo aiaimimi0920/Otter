@@ -9,6 +9,10 @@ fn fixed(id: i32) -> bool {
     matches!(
         id,
         PREVIEW_ID
+            | FILE_EDIT_ID
+            | DIR_EDIT_ID
+            | BROWSE_ID
+            | ORIGINAL_DRAFT
             | PREVIEW_HEADING
             | PREVIEW_BEFORE
             | PREVIEW_AFTER

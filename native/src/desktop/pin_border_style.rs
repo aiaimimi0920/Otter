@@ -1,4 +1,30 @@
-//! Physical width and premultiplied white alpha shared by ordinary/Live borders and composite previews; document pixels remain unchanged.
+//! Physical padding and premultiplied BGRA for stationary and moving pins; document pixels remain unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Accent {
+    Idle,
+    Hover,
+    Editing,
+    Live,
+}
+impl Accent {
+    pub(crate) fn rings(self, alpha: u8, width: u32) -> (u32, [u8; 4], [u8; 4]) {
+        let premul = |b: u8, g: u8, r: u8, a: u8| {
+            let scale = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+            [scale(b), scale(g), scale(r), a]
+        };
+        let dark = premul(27, 24, 24, ((u16::from(alpha) * 115 + 127) / 255) as u8);
+        match self {
+            Self::Idle => (width / 2, dark, [alpha; 4]),
+            Self::Hover => (width / 2, dark, premul(141, 255, 233, alpha)),
+            Self::Editing => (
+                (width / 4).max(1).min(width),
+                dark,
+                premul(56, 255, 217, alpha),
+            ),
+            Self::Live => (0, [alpha; 4], [alpha; 4]),
+        }
+    }
+}
 pub(crate) fn width(dpi: u32) -> u32 {
     (2 * dpi.clamp(96, 768) + 48) / 96
 }

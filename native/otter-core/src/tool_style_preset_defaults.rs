@@ -36,7 +36,8 @@ impl Default for ToolStylePresets {
                 serial_radius: [14., 14., 14., 20.][i],
             }),
             text: std::array::from_fn(|i| Text {
-                paint: paint(i),
+                // Opt-in contrast preset; never recolor a draft or an existing profile.
+                paint: if i == 3 { Paint { color: Color(255,255,255), fill: Some(Color(24,24,27)), ..paint(i) } } else { paint(i) },
                 radius: 0.,
                 box_style: None,
                 font_size: [16., 16., 16., 24.][i],
@@ -68,6 +69,9 @@ mod tool_style_presets_tests {
     fn seed_round_trip_preserves_four_distinct_slots_per_family() {
         let seeds = ToolStylePresets::default();
         let encoded = serde_json::to_vec(&seeds).unwrap();
+        let StylePresetSlot::Text(contrast) = seeds.slot(PresetFamily::Text, 3) else {unreachable!()};
+        assert_eq!(contrast.paint.color,Color(255,255,255));
+        assert_eq!(contrast.paint.fill,Some(Color(24,24,27)));
         assert_eq!(
             serde_json::from_slice::<ToolStylePresets>(&encoded).unwrap(),
             seeds

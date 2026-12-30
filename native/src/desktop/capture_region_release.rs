@@ -116,16 +116,15 @@ pub(in crate::desktop) fn delayed(
     windows: Vec<RECT>,
     last: Option<crate::capture_last_region::Last>,
 ) -> Result<Option<RECT>> {
-    select_mode(windows, vec![], last, Purpose::Delayed).map(|s| s.map(|(r, _, _)| r))
+    select_mode(windows, last, Purpose::Delayed).map(|s| s.map(|(r, _, _)| r))
 }
 pub(in crate::desktop) fn record(windows: Vec<RECT>) -> Result<Option<(RECT, bool)>> {
-    select_mode(windows, vec![], None, Purpose::Recording)
-        .map(|s| s.map(|(r, _, whole)| (r, whole)))
+    select_mode(windows, None, Purpose::Recording).map(|s| s.map(|(r, _, whole)| (r, whole)))
 }
 pub(in crate::desktop) fn tutorial(windows: Vec<RECT>) -> Result<Option<(RECT, bool)>> {
-    select_mode(windows, vec![], None, Purpose::Tutorial).map(|s| s.map(|(r, _, whole)| (r, whole)))
+    select_mode(windows, None, Purpose::Tutorial).map(|s| s.map(|(r, _, whole)| (r, whole)))
 }
-fn virtual_screen() -> Result<RECT> {
+pub(in crate::desktop) fn virtual_screen() -> Result<RECT> {
     unsafe {
         let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
         let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -141,14 +140,13 @@ fn virtual_screen() -> Result<RECT> {
 }
 fn select_mode(
     windows: Vec<RECT>,
-    targets: Vec<super::super::capture_windows::Candidate>,
     last: Option<crate::capture_last_region::Last>,
     purpose: Purpose,
 ) -> Result<Option<(RECT, Intent, bool)>> {
     select_with_targets(
         virtual_screen()?,
         windows,
-        targets,
+        vec![],
         last,
         true,
         purpose,
@@ -424,6 +422,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
             let mut model = state.model.get();
+            if state.purpose == Purpose::Recording
+                && model.is_dragging()
+                && GetForegroundWindow() != hwnd
+            {
+                state.done.set(true);
+            }
             model.cancel_drag();
             state.model.set(model);
             state.press.set(None);

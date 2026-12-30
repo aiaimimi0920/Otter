@@ -14,6 +14,14 @@ pub(in crate::desktop) struct Entry {
     pub keywords: IndexText,
 }
 pub(in crate::desktop) type Index = [Result<Vec<Entry>, String>; 2];
+
+/// All viewports use display slots; only this boundary knows the on-disk FIFO order.
+pub(super) fn displayed<T>(items: &[T], kind: Kind, slot: usize) -> Option<&T> {
+    match kind {
+        Kind::RecycleBin => items.iter().rev().nth(slot),
+        Kind::ReferenceLibrary => items.get(slot),
+    }
+}
 pub(in crate::desktop) struct Job(worker::Job<Index>);
 impl Job {
     pub fn start(
@@ -28,7 +36,8 @@ impl Job {
                 }
                 let library = session_library::decode(&source, kind)?;
                 let mut entries = Vec::with_capacity(library.entries().len());
-                for entry in library.entries() {
+                for slot in 0..library.entries().len() {
+                    let entry = displayed(library.entries(), kind, slot).unwrap();
                     if signal.load(Ordering::Acquire) {
                         return Err("Cancelled".into());
                     }

@@ -107,7 +107,7 @@ unsafe fn start_with(hwnd: HWND, state: &State, window: bool, allow_popup: bool)
                 &HSTRING::from(crate::ui_text::format1(
                     "capture-live-failed",
                     "error",
-                    error.to_string(),
+                    error.message(),
                 )),
                 w!("Otter"),
                 MB_OK | MB_ICONWARNING,

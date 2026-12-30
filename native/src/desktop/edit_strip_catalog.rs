@@ -26,8 +26,10 @@ pub(in crate::desktop) fn items() -> Vec<Item> {
         button(SETTINGS, "edit-pin-settings", 0, false),
         button(MODE, "edit-select", 0x53, false),
         button(RULER, "pin-ruler-toggle", RULER as usize, false),
+        Item::Divider,
         button(0x1007, "common-undo", 0x1007, false),
         button(0x1008, "common-redo", 0x1008, false),
+        Item::Divider,
         button(OCR, "edit-ocr-result", OCR as usize, false),
         button(
             TRANSLATE,
@@ -46,6 +48,7 @@ pub(in crate::desktop) fn items() -> Vec<Item> {
         button(LINE, "edit-line", 0x4c, true),
         button(BRUSH, "edit-pencil", 0x42, true),
         button(LABEL, "edit-text", 0x58, true),
+        Item::Divider,
         button(EFFECT, "edit-mosaic", 0x4d, true),
         button(0x57, "edit-eraser", 0x57, true),
         button(CROP, "edit-crop", CROP as usize, true),

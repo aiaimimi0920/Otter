@@ -97,7 +97,9 @@ fn actual_pin_builder_excludes_migration_and_editing_commands() {
     unsafe {
         let state = State::new(None, true).unwrap();
         let m = pin::build(&state).unwrap();
-        let t = crate::native_menu::snapshot(m.0).unwrap();
+        let mut t = crate::native_menu::snapshot(m.0).unwrap();
+        assert!(!t[3].enabled);
+        assert_eq!(t.remove(3).command, app::SAVE_PNG_DEFAULT);
         assert_eq!(t.len(), 12);
         for (row, id) in [
             (0, copy_job::COMMAND),
@@ -130,8 +132,8 @@ fn actual_pin_builder_excludes_migration_and_editing_commands() {
         assert!(!t[8].checked);
         state.pin_locked.set(true);
         let locked = pin::build(&state).unwrap();
-        assert!(crate::native_menu::snapshot(locked.0).unwrap()[8].checked);
-        let children = [GetSubMenu(m.0, 1), GetSubMenu(m.0, 3)];
+        assert!(crate::native_menu::snapshot(locked.0).unwrap()[9].checked);
+        let children = [GetSubMenu(m.0, 1), GetSubMenu(m.0, 4)];
         drop(m);
         assert!(children.iter().all(|h| !IsMenu(*h).as_bool()));
     }
