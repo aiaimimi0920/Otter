@@ -1,8 +1,8 @@
 //! Stage only the two executable payloads. Never interpret an archive name as a destination.
+use super::publisher::{self, Policy};
 use std::{
     ffi::OsString,
     fs,
-    io::Read,
     os::windows::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -29,7 +29,6 @@ pub(super) fn powershell(script: &str) -> Result<Command, String> {
     Ok(command)
 }
 
-// The fixed helpers emit at most one bounded proxy URI or two SHA-256 digests.
 // Never detach a resolver or extractor when its preferences window goes away.
 pub(super) fn wait_child(
     child: &mut Child,
@@ -111,14 +110,23 @@ impl Staged {
         expected: &str,
         alive: &AtomicBool,
     ) -> Result<Self, String> {
-        Self::prepare_catalog(bytes, expected, alive, "")
+        Self::prepare_inner(bytes, expected, alive, None)
     }
 
     pub(super) fn prepare_catalog(
         bytes: &[u8],
         expected: &str,
         alive: &AtomicBool,
-        version: &str,
+        policy: Policy<'_>,
+    ) -> Result<Self, String> {
+        Self::prepare_inner(bytes, expected, alive, Some(policy))
+    }
+
+    fn prepare_inner(
+        bytes: &[u8],
+        expected: &str,
+        alive: &AtomicBool,
+        policy: Option<Policy<'_>>,
     ) -> Result<Self, String> {
         #[cfg(not(test))]
         let mut stage = {
@@ -130,7 +138,7 @@ impl Staged {
         fs::File::create_new(stage.dir.join("release.zip"))
             .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
             .map_err(|e| e.to_string())?;
-        stage.hashes = Some(stage.extract(expected, alive, version)?);
+        stage.hashes = Some(stage.extract(expected, alive, policy)?);
         Ok(stage)
     }
 
@@ -138,29 +146,20 @@ impl Staged {
         &self,
         expected: &str,
         alive: &AtomicBool,
-        version: &str,
+        policy: Option<Policy<'_>>,
     ) -> Result<(String, String), String> {
         let mut child = powershell(EXTRACT)?
             .stdout(Stdio::piped())
-            .env("OTTER_CATALOG_VERSION", version)
+            .env(
+                "OTTER_CATALOG_VERSION",
+                policy.as_ref().map_or("", |p| p.version),
+            )
             .env("OTTER_ARCHIVE_SHA", expected)
             .env("OTTER_STAGE", &self.dir)
             .spawn()
             .map_err(|e| e.to_string())?;
-        wait_child(&mut child, alive, Duration::from_secs(60))?;
-        // Keep payload identities in memory, outside the writable staging directory.
-        let mut hashes = String::new();
-        child
-            .stdout
-            .take()
-            .ok_or("Missing payload hashes")?
-            .take(129)
-            .read_to_string(&mut hashes)
-            .map_err(|_| "Missing payload hashes")?;
-        if hashes.len() != 128 || !hashes.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Invalid payload hashes".into());
-        }
-        Ok((hashes[..64].into(), hashes[64..].into()))
+        let report = publisher::read_report(&mut child, alive)?;
+        publisher::verify(&report, policy)
     }
 
     pub(crate) fn launch(mut self) -> Result<(), String> {
@@ -446,11 +445,11 @@ mod tests {
             let hash = digest(&fs::read(path.join("release.zip")).unwrap());
             if ok {
                 assert!(stage
-                    .extract(&digest(b"wrong"), &AtomicBool::new(true), "")
+                    .extract(&digest(b"wrong"), &AtomicBool::new(true), None)
                     .is_err());
                 assert!(!path.join(entry).exists());
             }
-            let result = stage.extract(&hash, &AtomicBool::new(true), "");
+            let result = stage.extract(&hash, &AtomicBool::new(true), None);
             assert_eq!(result.is_ok(), ok, "{entry}");
             if ok {
                 let (exe, dll) = result.unwrap();

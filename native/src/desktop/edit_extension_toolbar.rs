@@ -89,6 +89,12 @@ unsafe fn project(
         .into_iter()
         .flat_map(|m| &m.slots)
         .map(|slot| {
+            if !slot.grouped
+                && slot.items[0].command == super::extension_command_route::FORMULA_SCAN
+            {
+                let title = crate::ui_text::text("pin-ocr-scan-formulas");
+                return (model::text(title, 64), model::text(title, 384));
+            }
             let title = if !slot.grouped && !slot.items[0].available {
                 slot.items[0]
                     .disabled_title
@@ -233,7 +239,11 @@ pub(super) unsafe fn execute_with(
         .and_then(|i| slot.items.get(i))
         .filter(|i| i.available && super::extension_commands::command_available(state, &i.command))
     {
-        super::extension_commands::request_command(owner, state, &item.command)?;
+        if item.command == super::extension_command_route::FORMULA_SCAN {
+            super::extension_commands::formula::scan(owner, state)?;
+        } else {
+            super::extension_commands::request_command(owner, state, &item.command)?;
+        }
     }
     Ok(())
 }

@@ -31,6 +31,15 @@ pub(super) fn eligible(state: &State) -> bool {
 }
 
 pub(super) unsafe fn auto_redact(hwnd: HWND, state: &State) -> Result<()> {
+    auto_redact_with(hwnd, state, super::local_ocr_job::start_mask)
+}
+
+// Keep the offline-first decision independent of machine-specific OCR availability.
+pub(super) unsafe fn auto_redact_with(
+    hwnd: HWND,
+    state: &State,
+    start_local: unsafe fn(HWND, &State) -> bool,
+) -> Result<()> {
     if !state.lifetime.owns(hwnd) || !eligible(state) {
         return Ok(());
     }
@@ -46,10 +55,7 @@ pub(super) unsafe fn auto_redact(hwnd: HWND, state: &State) -> Result<()> {
     if let Some(lines) = found {
         return finish(hwnd, state, lines);
     }
-    if super::extension_commands::request_mask(hwnd, state)? {
-        return Ok(());
-    }
-    if super::local_ocr_job::start_mask(hwnd, state) {
+    if start_local(hwnd, state) || super::extension_commands::request_mask(hwnd, state)? {
         return Ok(());
     }
     notice(hwnd, state, tr("review-ocr-offline"))
@@ -91,7 +97,7 @@ unsafe fn notice(hwnd: HWND, state: &State, message: &str) -> Result<()> {
     super::extension_notices::show(hwnd, state, None, tr("tool-auto-redact-sensitive"), message)
 }
 
-unsafe fn finish(hwnd: HWND, state: &State, lines: Vec<(Point, Point)>) -> Result<()> {
+pub(super) unsafe fn finish(hwnd: HWND, state: &State, lines: Vec<(Point, Point)>) -> Result<()> {
     if !state.lifetime.owns(hwnd) || !eligible(state) {
         return Ok(());
     }

@@ -95,6 +95,15 @@ unsafe fn more_copy(state: &State, flags: MENU_ITEM_FLAGS, egress: bool) -> Resu
     use d::{copy_job, pin_egress_shortcuts as out};
     let m = Menu(CreatePopupMenu()?);
     let menu = m.0;
+    if d::display_snapshot::static_pin(state) && state.anim_pin.borrow().is_none() {
+        label(
+            menu,
+            COPY_ALL_OCR_TEXT,
+            &format!("{}\tCtrl+4", tr("pin-ocr-copy-all")),
+            flags,
+        )?;
+        AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+    }
     label(
         menu,
         copy_job::COMMAND_BEAUTIFIED,

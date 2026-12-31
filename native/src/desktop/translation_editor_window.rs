@@ -16,7 +16,11 @@ use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{
         Foundation::*,
-        UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        Graphics::Gdi::{ClientToScreen, ScreenToClient},
+        UI::{
+            Controls::*, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, Shell::*,
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -31,7 +35,6 @@ pub(super) struct Window {
     hwnd: HWND,
     epoch: usize,
     pub(super) repair: std::rc::Rc<Repair>,
-    #[cfg(test)]
     pub(super) view: std::rc::Rc<View>,
 }
 
@@ -48,6 +51,9 @@ impl Window {
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(2))
             .map_err(|_| Error::from(E_FAIL))?;
         bounds[2] += item.glyphs.spare_width() as f32 * scale[0];
+        // Reserve only the verified blank paper. DirectWrite can then wrap a
+        // draft without resizing the native EDIT (which would break IME input).
+        bounds[3] += item.glyphs.spare_height() as f32 * scale[1];
         let (popup, dpi) = popup::Window::new(hwnd, bounds, theme)?;
         let mut client = RECT::default();
         GetClientRect(popup.hwnd(), &mut client)?;
@@ -133,20 +139,21 @@ impl Window {
             selector,
             Some(LPARAM(ime.0 | EIMES_COMPLETECOMPSTRKILLFOCUS as isize)),
         );
-        #[cfg(not(test))]
-        drop(view); // The edit and cover subclasses hold the view until HWND teardown.
         Ok(Self {
             popup,
             hwnd: input,
             epoch,
             repair,
-            #[cfg(test)]
             view,
         })
     }
 
     pub(super) fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    pub(super) unsafe fn enable_ocr_selection(&self) -> Result<()> {
+        SetWindowSubclass(self.hwnd, Some(ocr_pointer), self.epoch, NO_PRESS).ok()
     }
 
     pub(super) fn placement(&self) -> (HWND, POINT) {
@@ -179,6 +186,97 @@ impl Window {
             blur: msg == BLUR,
         })
     }
+}
+
+// Only click-opened OCR rows use this subclass. A translated paragraph or a
+// changed draft keeps the native EDIT's selection, undo, IME and context menu.
+const NO_PRESS: usize = usize::MAX;
+
+unsafe extern "system" fn ocr_pointer(
+    edit: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    epoch: usize,
+    start: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(edit, Some(ocr_pointer), epoch);
+        return DefSubclassProc(edit, msg, wp, lp);
+    }
+    let press = matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK);
+    let drag = start != NO_PRESS && matches!(msg, WM_MOUSEMOVE | WM_LBUTTONUP);
+    if !press && !drag && msg != WM_MOUSEACTIVATE {
+        if start != NO_PRESS && matches!(msg, WM_CAPTURECHANGED | WM_CANCELMODE | WM_KILLFOCUS) {
+            let _ = SetWindowSubclass(edit, Some(ocr_pointer), epoch, NO_PRESS);
+        }
+        return DefSubclassProc(edit, msg, wp, lp);
+    }
+    let mut flags = 0;
+    let eligible = !super::session_end::blocks_input(msg)
+        && !super::translation_gesture::modifiers()
+        && GetWindowSubclass(edit, Some(key), DONE as usize, Some(&mut flags)).as_bool()
+        && flags == epoch
+        && SendMessageW(edit, EM_GETMODIFY, None, None).0 == 0;
+    if msg == WM_MOUSEACTIVATE {
+        // A blur notice may still be queued. Do not reactivate the old EDIT
+        // before the original press can reach its pin (nor eat the press).
+        if eligible
+            && GetFocus() != edit
+            && matches!((lp.0 >> 16) as u32, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+        {
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
+        return DefSubclassProc(edit, msg, wp, lp);
+    }
+    if eligible && msg == WM_LBUTTONDOWN && GetFocus() == edit {
+        // Preserve an ordinary caret click. Only promote an actual drag.
+        let _ = SetWindowSubclass(edit, Some(ocr_pointer), epoch, lp.0 as u32 as usize);
+        return DefSubclassProc(edit, msg, wp, lp);
+    }
+    let origin = if press { lp } else { LPARAM(start as isize) };
+    if eligible && drag && GetCapture() == edit {
+        let dx = (lp.0 as i16 as f32) - (origin.0 as i16 as f32);
+        let dy = ((lp.0 >> 16) as i16 as f32) - ((origin.0 >> 16) as i16 as f32);
+        if dx.hypot(dy) * 96. < 3. * GetDpiForWindow(edit) as f32 {
+            return DefSubclassProc(edit, msg, wp, lp);
+        }
+    }
+    let _ = SetWindowSubclass(edit, Some(ocr_pointer), epoch, NO_PRESS);
+    if eligible && (press || GetCapture() == edit) && forward_ocr_press(edit, origin, msg, wp, lp) {
+        return LRESULT(0);
+    }
+    DefSubclassProc(edit, msg, wp, lp)
+}
+
+unsafe fn forward_ocr_press(edit: HWND, start: LPARAM, msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    let Ok(owner) = GetParent(edit).and_then(|popup| GetWindow(popup, GW_OWNER)) else {
+        return false;
+    };
+    let screen = |p: LPARAM| {
+        let mut pt = POINT {
+            x: p.0 as i16 as i32,
+            y: (p.0 >> 16) as i16 as i32,
+        };
+        ClientToScreen(edit, &mut pt).as_bool().then_some(pt)
+    };
+    let (Some(mut origin), Some(mut current)) = (screen(start), screen(lp)) else {
+        return false;
+    };
+    let packed = |p: POINT| Some(LPARAM(p.x as u16 as isize | ((p.y as u16 as isize) << 16)));
+    // Reject spare paper outside the row. Resolve both points before the
+    // owner's normal press path settles and destroys this owned popup.
+    if SendMessageW(owner, WM_NCHITTEST, None, packed(origin)).0 != HTCLIENT as isize
+        || !ScreenToClient(owner, &mut origin).as_bool()
+        || !ScreenToClient(owner, &mut current).as_bool()
+    {
+        return !IsWindow(Some(edit)).as_bool();
+    }
+    SendMessageW(owner, WM_LBUTTONDOWN, Some(WPARAM(1)), packed(origin));
+    if GetCapture() == owner && matches!(msg, WM_MOUSEMOVE | WM_LBUTTONUP) {
+        SendMessageW(owner, msg, Some(wp), packed(current));
+    }
+    !IsWindow(Some(edit)).as_bool() || GetCapture() == owner
 }
 
 pub(super) struct Notice {

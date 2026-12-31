@@ -99,7 +99,7 @@ pub(super) unsafe fn modifiers() -> bool {
 }
 
 /// The official OCR renderer owns selection but has no translation layer. Prepare
-/// its edit geometry only for a double-click, never on hover or single-click.
+/// its edit geometry only once a completed click is known not to be a drag.
 pub(super) unsafe fn edit_ocr_row(
     hwnd: HWND,
     state: &State,
@@ -109,7 +109,7 @@ pub(super) unsafe fn edit_ocr_row(
     if modifiers() || !super::extension_overlay::current(state) {
         return Ok(false);
     }
-    let Some((p, _)) = point(hwnd, lp, false) else {
+    let Some((p, screen)) = point(hwnd, lp, false) else {
         return Ok(false);
     };
     let mounted = state
@@ -136,7 +136,7 @@ pub(super) unsafe fn edit_ocr_row(
                 .is_some_and(|l| l.blocks.items[i].index == row)
         })
     };
-    let result = target.map_or(Ok(()), |i| edit::begin(hwnd, state, i));
+    let result = target.map_or(Ok(()), |i| edit::begin_at(hwnd, state, i, Some(screen)));
     let mut active = state.translation_input.edit.borrow_mut();
     if let Some(generation) = temporary {
         let mut c = state.canvas.borrow_mut();

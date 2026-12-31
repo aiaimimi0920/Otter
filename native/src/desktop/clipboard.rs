@@ -1,5 +1,10 @@
 //! Respond only to explicit copy commands; complete allocation/encoding first and transfer ownership to the system after SetClipboardData succeeds.
 use super::image::Image;
+#[path = "clipboard_html.rs"]
+mod clipboard_html;
+#[cfg(test)]
+pub(super) use clipboard_html::capture_formula_copy;
+pub(super) use clipboard_html::{copy_formula, formula_sequence};
 #[path = "clipboard_text.rs"]
 mod text;
 #[cfg(test)]

@@ -13,9 +13,18 @@ use std::sync::{
 };
 pub(super) enum Request {
     Input,
-    Toggle { translation: bool },
-    Resources { image: bool, attachments: bool },
-    Apply { command: String, outcome: Outcome },
+    Toggle {
+        translation: bool,
+    },
+    Resources {
+        image: bool,
+        attachments: bool,
+    },
+    Apply {
+        command: String,
+        outcome: Outcome,
+        formula: Option<Box<super::extension_commands::formula::Delivery>>,
+    },
 }
 pub(super) enum Reply {
     Input(Option<Value>),
@@ -25,6 +34,7 @@ pub(super) enum Reply {
         store: Option<Store>,
     },
     MaskBase(Box<super::pin_palette_source::Source>),
+    Formula(Box<super::extension_commands::formula::Upload>),
     Applied(Context),
 }
 pub(super) struct Packet {

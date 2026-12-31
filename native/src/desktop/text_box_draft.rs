@@ -61,6 +61,30 @@ pub(in crate::desktop) struct View {
     composing: Cell<bool>,
 }
 impl View {
+    /// The hidden EDIT uses a different font. Hit the actual laid out UTF-16
+    /// clusters after the popup has its final client origin and DPI.
+    pub(in crate::desktop) unsafe fn place_caret(&self, mut pt: POINT) -> Result<()> {
+        if !self.owns(self.edit) {
+            return Ok(());
+        }
+        windows::Win32::Graphics::Gdi::ScreenToClient(self.edit, &mut pt).ok()?;
+        let m = self
+            .frame
+            .borrow()
+            .clone()
+            .ok_or_else(|| windows::core::Error::from(E_FAIL))?;
+        let [ox, oy] = self.origin();
+        let [sx, sy] = self.scales();
+        let hit = m
+            .layout
+            .hit_text([pt.x as f32 / sx - ox, pt.y as f32 / sy - oy])?;
+        self.preferred.set(None);
+        self.select(&m, hit.position, hit.position);
+        if self.owns(self.edit) {
+            input::caret(self);
+        }
+        Ok(())
+    }
     pub(super) unsafe fn install(
         edit: HWND,
         scale: f32,
@@ -74,7 +98,7 @@ impl View {
         let view = Self::create(edit, 1., 0., false, Some(fixed))?;
         view.sync_fixed(false)?;
         let mut rc = RECT::default();
-        GetClientRect(edit, &mut rc)?;
+        GetClientRect(GetParent(edit)?, &mut rc)?;
         view.place(rc.right, rc.bottom)?;
         Ok(view)
     }
@@ -150,15 +174,52 @@ impl View {
             frame.as_deref().map(|m| (&m.layout, m.lf.as_slice())),
             repair_tick,
         )? {
+            let height = preview.as_ref().map(|p| p.size()[1]);
             *self.frame.borrow_mut() = Some(Rc::new(Model {
                 layout,
                 lf,
                 preview,
             }));
             self.preferred.set(None);
+            if let Some(height) = height.filter(|&h| {
+                frame
+                    .as_ref()
+                    .and_then(|f| f.preview.as_ref())
+                    .is_none_or(|p| p.size()[1] != h)
+            }) {
+                unsafe { self.clip_popup(height)? };
+            }
             return Ok(true);
         }
         Ok(false)
+    }
+
+    // The native EDIT already spans all verified paper, and must stay fixed
+    // during IME composition. Clip its parent and paint cover to *used* rows
+    // so unused vertical space remains clickable on the original pin.
+    unsafe fn clip_popup(&self, rows_height: usize) -> Result<()> {
+        let popup = GetParent(self.edit)?;
+        let mut limit = RECT::default();
+        let mut current = RECT::default();
+        GetClientRect(self.edit, &mut limit)?;
+        GetClientRect(popup, &mut current)?;
+        let bottom = ((self.origin()[1] + rows_height as f32) * self.scales()[1]).round() as i32;
+        let height = bottom.min(limit.bottom).max(1);
+        if current.bottom != height {
+            SetWindowPos(
+                popup,
+                None,
+                0,
+                0,
+                current.right,
+                height,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )?;
+            if self.owns(self.cover) {
+                self.place(current.right, height)?;
+            }
+        }
+        Ok(())
     }
 
     #[cfg(test)]

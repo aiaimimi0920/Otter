@@ -36,6 +36,24 @@ fn while_open<T: Default>(
     let _popup = modals.map(|scope| scope.enter_popup(busy));
     show()
 }
+
+/// Text-selection commands act on a short-lived range, not on the whole pin.
+/// Use the same popup gate, but never attach the two frozen library submenus.
+pub(super) unsafe fn track_commands(
+    hwnd: HWND,
+    state: &State,
+    items: Vec<crate::native_menu::Item>,
+    point: POINT,
+    current: impl FnOnce() -> bool,
+) -> Result<usize> {
+    let command = while_open(&state.file_dialog, Some(&state.modals), || {
+        crate::native_menu::cascade::track(hwnd, items, point)
+    })?;
+    Ok(command
+        .filter(|_| IsWindow(Some(hwnd)).as_bool() && current())
+        .unwrap_or(0))
+}
+
 pub(super) unsafe fn track(
     hwnd: HWND,
     state: &State,

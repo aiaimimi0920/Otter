@@ -86,7 +86,6 @@ fn tool_catalog_keeps_command_groups_and_valid_icons() {
         0x1008,
         0x1022,
         0x1023,
-        catalog::OCR as usize,
         catalog::TRANSLATE as usize,
         catalog::AUTO_REDACT as usize,
     ]

@@ -34,7 +34,8 @@ unsafe fn click(f: &Fixture, id: u16) {
 #[test]
 fn cached_buttons_enqueue_authorized_work_instead_of_mutating_attachments_in_the_button_callback() {
     unsafe {
-        for id in [catalog::OCR, catalog::TRANSLATE] {
+        {
+            let id = catalog::TRANSLATE;
             let f = Fixture::new();
             setup(&f);
             let stamp = f.state.extension_document.borrow().store.stamp();
@@ -43,20 +44,17 @@ fn cached_buttons_enqueue_authorized_work_instead_of_mutating_attachments_in_the
                 .borrow_mut()
                 .select_tool(crate::editor::Tool::Brush);
             click(&f, id);
-            let remote = id == catalog::TRANSLATE;
-            assert_eq!(crate::desktop::extension_commands::busy(&f.state), remote);
+            assert!(GetDlgItem(Some(f.panel.0), 0x6108).is_err());
+            assert!(crate::desktop::extension_commands::busy(&f.state));
             assert_eq!(
                 crate::desktop::extension_commands::requested_command(&f.state).as_deref(),
-                remote.then_some("neuro.official/text-translation.toggle-overlay")
+                Some("neuro.official/text-translation.toggle-overlay")
             );
-            if !remote {
-                assert!(crate::desktop::local_ocr_job::busy());
-                crate::desktop::local_ocr_job::shutdown();
-            }
+            assert!(!crate::desktop::local_ocr_job::busy());
             assert!(stamp.matches(&f.state.extension_document.borrow().store));
             assert_eq!(f.state.canvas.borrow().tool, crate::editor::Tool::Select);
             assert!(f.state.canvas.borrow().selection_enabled);
-            if remote {
+            {
                 assert!(
                     !IsWindowEnabled(GetDlgItem(Some(f.panel.0), id as i32).unwrap()).as_bool()
                 );
@@ -71,7 +69,7 @@ fn stale_busy_actions_are_rejected_and_source_change_invalidates_translation_not
         setup(&f);
         let stamp = f.state.extension_document.borrow().store.stamp();
         f.state.file_dialog.set(true);
-        execute(f.owner.0, &f.state, catalog::OCR as usize, false);
+        execute(f.owner.0, &f.state, catalog::TRANSLATE as usize, false);
         assert!(!crate::desktop::local_ocr_job::busy());
         assert!(!crate::desktop::extension_commands::busy(&f.state));
         assert!(crate::desktop::extension_commands::requested_command(&f.state).is_none());
@@ -104,9 +102,7 @@ fn stale_busy_actions_are_rejected_and_source_change_invalidates_translation_not
             5,
             true
         ));
-        assert!(
-            IsWindowEnabled(GetDlgItem(Some(f.panel.0), catalog::OCR as i32).unwrap()).as_bool()
-        );
+        assert!(GetDlgItem(Some(f.panel.0), 0x6108).is_err());
         assert!(stamp.matches(&f.state.extension_document.borrow().store));
         assert!(!extension_overlay::sync(f.owner.0, &f.state).unwrap());
     }

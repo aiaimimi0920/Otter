@@ -94,8 +94,8 @@ pub(super) unsafe fn deliver_copy_result(
 
 pub(super) unsafe fn show_warning(hwnd: HWND, state: &State, mode: Mode, message: &str) {
     match mode {
-        Mode::Warm => {}
-        Mode::Overlay | Mode::Copy { .. } => {
+        Mode::Idle => {}
+        Mode::Copy { .. } => {
             let _ = silent_capture_toast::show(
                 hwnd,
                 None,

@@ -20,6 +20,7 @@ pub(in crate::desktop) enum Delivery {
         origin: POINT,
         meta: Option<crate::desktop::capture_window_meta::Meta>,
         edit: bool,
+        translate: bool,
         remember_rect: Option<RECT>,
     },
 }
@@ -191,17 +192,16 @@ fn prepare_with(
         y: screen.top,
     };
     match intent {
-        Intent::Pin | Intent::PinAndEdit => {
-            Ok(
-                document(origin)?.map(|(prepared, meta)| Delivery::Prepared {
-                    prepared: Box::new(prepared),
-                    origin,
-                    meta,
-                    edit: intent == Intent::PinAndEdit,
-                    remember_rect: Some(screen),
-                }),
-            )
-        }
+        Intent::Pin | Intent::PinAndEdit | Intent::PinAndTranslate => Ok(document(origin)?.map(
+            |(prepared, meta)| Delivery::Prepared {
+                prepared: Box::new(prepared),
+                origin,
+                meta,
+                edit: intent == Intent::PinAndEdit,
+                translate: intent == Intent::PinAndTranslate,
+                remember_rect: Some(screen),
+            },
+        )),
         Intent::CopyOnly
         | Intent::ExportDialog
         | Intent::SilentOcr

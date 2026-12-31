@@ -432,39 +432,46 @@ unsafe fn run_delivery(
             origin,
             meta,
             edit,
+            translate,
             remember_rect,
         } => {
-            super::open_job::start_capture_destination(hwnd, state, new_pin || edit, || {
-                let captured = super::smoke_timing::run("capture-commit", || {
-                    prepared.commit(&std::sync::atomic::AtomicBool::new(false), || {
-                        IsWindow(Some(hwnd)).as_bool()
-                            && stamp.matches(&state.canvas.borrow().editor)
+            super::open_job::start_capture_destination(
+                hwnd,
+                state,
+                new_pin || edit || translate,
+                || {
+                    let captured = super::smoke_timing::run("capture-commit", || {
+                        prepared.commit(&std::sync::atomic::AtomicBool::new(false), || {
+                            IsWindow(Some(hwnd)).as_bool()
+                                && stamp.matches(&state.canvas.borrow().editor)
+                        })
                     })
-                })
-                .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
-                // Remember the selection, not its optional decorative shadow.
-                let last = remember_rect.and_then(|rect| {
-                    super::capture_monitors::remember(
-                        POINT {
-                            x: rect.left,
-                            y: rect.top,
-                        },
-                        rect.right.abs_diff(rect.left),
-                        rect.bottom.abs_diff(rect.top),
-                    )
-                });
-                Ok(super::open_job::Input::Ordinary(
-                    captured, origin, last, meta,
-                ))
-            })?;
-            if edit {
+                    .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+                    // Remember the selection, not its optional decorative shadow.
+                    let last = remember_rect.and_then(|rect| {
+                        super::capture_monitors::remember(
+                            POINT {
+                                x: rect.left,
+                                y: rect.top,
+                            },
+                            rect.right.abs_diff(rect.left),
+                            rect.bottom.abs_diff(rect.top),
+                        )
+                    });
+                    Ok(super::open_job::Input::Ordinary(
+                        captured, origin, last, meta,
+                    ))
+                },
+            )?;
+            if edit || translate {
                 if let Some(pin) = state
                     .new_pin
                     .borrow_mut()
                     .as_mut()
                     .and_then(|pins| pins.first_mut())
                 {
-                    pin.edit_on_open = true;
+                    pin.edit_on_open = edit;
+                    pin.translate_on_open = translate;
                 }
             }
             Ok(())

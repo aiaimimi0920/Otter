@@ -165,7 +165,7 @@ pub(super) unsafe fn apply(owner: HWND, state: &State, i: usize) -> Result<()> {
     Ok(())
 }
 
-// Plain Alt+4 belongs to pin OCR even while the property strip is visible.
+// Keep the former OCR binding out of property shortcuts.
 fn shortcut(key: usize, shift: bool) -> Option<usize> {
     let i = key.checked_sub(b'1' as usize)?;
     (i < SLOT_COUNT && shift == (i == 3)).then_some(i)

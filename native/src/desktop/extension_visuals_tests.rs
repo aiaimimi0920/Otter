@@ -327,12 +327,14 @@ fn full_unit_percentage_overlay_maps_to_pin_viewport_and_reflows_on_resize() {
         let point = [28., 30.];
         assert_eq!(views.ocr_row(&views.hit(point).unwrap()), Some(0));
         assert!(views.begin(point, false).unwrap());
-        assert!(matches!(views.finish(point, Default::default()).unwrap(),
-            crate::desktop::extension_visuals::Outcome::Copy(text) if text == "G"));
+        assert!(matches!(
+            views.finish(point, Default::default()).unwrap(),
+            crate::desktop::extension_visuals::Outcome::Edit(0)
+        ));
     });
 }
 #[test]
-fn standalone_offline_ocr_scene_renders_in_place_and_copies_block_on_click() {
+fn standalone_offline_ocr_scene_renders_in_place_and_edits_row_on_click() {
     software_tests::fixture_mode(true, |_, hwnd| {
         let mut c = Canvas::new(Some(image())).unwrap();
         c.pinned = true;
@@ -372,7 +374,7 @@ fn standalone_offline_ocr_scene_renders_in_place_and_copies_block_on_click() {
             .unwrap();
         assert!(matches!(
             outcome,
-            crate::desktop::extension_visuals::Outcome::Copy(text) if text == "Invoice 2026"
+            crate::desktop::extension_visuals::Outcome::Edit(0)
         ));
         c.extension_views = Some(bound);
         c.paint(hwnd, 64, 64, 96).unwrap();

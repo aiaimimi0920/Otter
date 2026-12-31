@@ -717,6 +717,7 @@ dependencies = [
  "base64 0.22.1",
  "png",
  "ring",
+ "roxmltree",
  "serde",
  "serde_json",
  "url",

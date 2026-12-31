@@ -2,6 +2,9 @@
 use crate::translation_block_layout::PixelRect;
 use std::sync::LazyLock;
 
+#[path = "translation_ocr_ink_fit.rs"]
+pub mod ocr;
+
 pub type Rgb = [u8; 3];
 pub(crate) const INK_DISTANCE: u16 = 56;
 const RING: usize = 3;

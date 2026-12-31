@@ -55,7 +55,18 @@ DOMAIN_RULES = (
     (("native/src/desktop/sop_",), "sop_|tray|shortcut_|capture_"),
     (("native/src/native_barcode", "native/otter-media/src/native_barcode",
       "native/otter-core/src/native_ocr_codes", "native/src/desktop/local_ocr_",
-      "native/src/desktop/silent_ocr_"), "native_barcode|local_ocr|silent_ocr|otter_cli_"),
+      "native/otter-core/src/local_ocr_scheduler", "native/src/desktop/ocr_selection_",
+      "native/src/desktop/extension_ocr_selection", "native/src/desktop/silent_ocr_"),
+     "native_barcode|local_ocr|ocr_selection|silent_ocr|otter_cli_"),
+    # MathML and formula projection can change without a desktop diff. Select
+    # their host consumers too, not only the foundational crate tests.
+    (("native/otter-core/src/structured_ocr_mathml", "native/otter-core/src/structured_ocr_latex",
+      "native/otter-media/src/extension_visual_formulas", "native/otter-media/src/extension_visual_structured",
+      "native/src/surface_selection_ocr", "native/src/desktop/ocr_selection_formula",
+      "native/src/desktop/clipboard_html", "native/src/desktop/ocr_selection_menu",
+      "native/src/desktop/extension_ocr_selection", "native/src/desktop/extension_visual_input"),
+     "ocr_selection|clipboard_html|extension_commands|extension_input|extension_visuals|extension_structured|"
+     "local_ocr|surface_presentation::selection|native_menu|ui_text|translation_layer_paint"),
     (("native/otter-core/src/shortcut_policy_tests.rs",), "shortcut_|preferences_"),
     (("native/otter-core/src/wave3_prefs", "native/src/desktop/preferences_w36",
       "native/src/app_settings_network"),

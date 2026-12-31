@@ -57,10 +57,10 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
         return None;
     }
     let (p, location) = point(hwnd, lp, msg == WM_NCMOUSEMOVE)?;
-    // The original Surface owns text selection until a replacement retires it.
-    // After that use the same captured press and drag path as translated text.
+    // The Surface owns both original and committed rows. A fast second press
+    // may be WM_LBUTTONDBLCLK; it must still allow a drag before editing.
     if ocr_only && !held {
-        if motion {
+        if motion || matches!(msg, WM_RBUTTONDOWN | WM_RBUTTONUP) {
             return None;
         }
         if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
@@ -78,20 +78,22 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
                 return None;
             }
         }
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+            && (super::super::extension_input::views(state)
+                .is_some_and(|v| v.hit([p.x, p.y]).is_some())
+                // Do not open a direct editor over a row omitted for privacy.
+                || state.canvas.borrow().editor.elements().iter().any(crate::editor::is_privacy_redaction))
+        {
+            state.translation_input.last_click.borrow_mut().take();
+            return None;
+        }
         if msg == WM_LBUTTONDBLCLK {
             state.translation_input.last_click.borrow_mut().take();
             let block = hit(&state.canvas.borrow(), p)?;
             if super::super::procedure::focus_host(hwnd, state) {
-                report(edit::begin(hwnd, state, block));
+                report(edit::begin_at(hwnd, state, block, Some(location)));
             }
             return handled;
-        }
-        if msg == WM_LBUTTONDOWN
-            && super::super::extension_input::views(state)
-                .is_some_and(|v| v.hit([p.x, p.y]).is_some())
-        {
-            state.translation_input.last_click.borrow_mut().take();
-            return None;
         }
     }
     if motion {
@@ -134,8 +136,13 @@ pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, msg: u32, lp: LPARAM) -
                     .is_some_and(|l| Arc::ptr_eq(&l.render.0.identity, &press.generation))
                     && hit(&c, p) == Some(press.block)
             };
-            if same && press.double {
-                report(edit::begin(hwnd, state, press.block));
+            if same && (press.double || ocr_only) {
+                report(edit::begin_at(
+                    hwnd,
+                    state,
+                    press.block,
+                    ocr_only.then_some(location),
+                ));
             } else if same {
                 *state.translation_input.last_click.borrow_mut() =
                     Some((OcrClick::new(press.block, location), press.generation));

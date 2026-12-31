@@ -24,8 +24,8 @@ unsafe fn render(v: &View, dc: HDC) -> Result<()> {
         Some(f) => (f.ink, f.paper),
         None => paint::colors(GetParent(v.edit)?),
     };
-    SetDCBrushColor(dc, bg);
-    FillRect(dc, &rc, HBRUSH(GetStockObject(DC_BRUSH).0));
+    // The DC is already visible. Publish paper, pixels and highlight together
+    // at EndDraw; a GDI pre-clear would flash a blank row on every drag step.
     let Some(m) = v.frame.borrow().clone() else {
         return Err(Error::new(E_FAIL, "No boxed draft layout"));
     };
@@ -119,6 +119,8 @@ pub(super) unsafe fn paint(v: &View, msg: u32, wp: WPARAM) -> LRESULT {
             eprintln!("native-boxed-text-paint: {e}");
             let mut rect = RECT::default();
             if GetClientRect(v.cover, &mut rect).is_ok() {
+                SetDCBrushColor(dc, COLORREF(GetSysColor(COLOR_WINDOW)));
+                FillRect(dc, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
                 let mut text: Vec<_> = crate::ui_text::format1(
                     "action-text-draft-unavailable",
                     "error",

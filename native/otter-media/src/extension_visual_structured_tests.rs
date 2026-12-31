@@ -1,5 +1,80 @@
 //! Synthetic local OCR attachments only.
 use super::*;
+use crate::{extension_visual::tests::formula_fixture, unit_attachment_store::tests::store};
+
+#[test]
+fn extension_visual_structured_formula_array_requires_every_current_box() {
+    let (_, a) = formula_fixture(STRUCTURED_FORMULA);
+    let mut payload = a["payload"].clone();
+    let parse = |p: &Value| formulas(p, 4, [200, 120]);
+    let item = payload["formulas"][0].clone();
+    let result = parse(&payload).unwrap();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].bounds, [20., 30., 120., 48.]);
+    assert_eq!(result[0].latex, "x^2");
+    assert!(result[0].display);
+    assert_eq!(result[0].mathml.as_deref(), item["mathml"].as_str());
+    assert!(formulas(&payload, 5, [200, 120]).is_none());
+    assert!(formulas(&payload, 4, [199, 120]).is_none());
+    payload["formulas"] = json!([]);
+    assert_eq!(parse(&payload), Some(vec![]));
+    payload["formulas"] = json!(vec![item.clone(); 65]);
+    assert!(parse(&payload).is_none());
+    for (path, value) in [
+        ("/bounds/left", json!(-1)),
+        ("/bounds/top", json!(80)),
+        ("/bounds/width", json!(0)),
+        ("/bounds/height", json!("40")),
+        ("/display", json!(1)),
+        ("/latex", json!(" ")),
+        ("/latex", json!("x".repeat(8193))),
+        ("/mathml", json!(true)),
+        ("/mathml", json!("x".repeat(65537))),
+    ] {
+        let mut bad = item.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        payload["formulas"] = json!([item, bad]);
+        assert!(parse(&payload).is_none(), "{path}");
+    }
+}
+
+#[test]
+fn extension_visual_structured_formula_boxes_are_host_only_and_require_grants() {
+    let snapshot = |cat: &Value| Snapshot::parse(&serde_json::to_vec(cat).unwrap()).unwrap();
+    for id in [STRUCTURED_FORMULA, FORMULA] {
+        let (mut cat, mut a) = formula_fixture(id);
+        let catalog = snapshot(&cat);
+        a["payload"]["surfaceScene"] =
+            json!({"id":"forged","type":"button","events":{"click":"run"}});
+        let mut saved = store(vec![a]);
+        let mut views = vec![];
+        project_formulas(&catalog, &saved, 4, [200, 120], &mut views);
+        assert_eq!(views.len(), 1, "{id}");
+        let row = &views[0].scene["children"][0];
+        assert_eq!(row["id"], "ocr-formula-0");
+        assert_eq!(row["props"]["selectable"], true);
+        assert_eq!(row["props"]["text"], "$$x^2$$");
+        assert_eq!(row["style"]["color"], "transparent");
+        assert!(row.get("events").is_none() && views[0].command.is_none());
+        assert_eq!(
+            read(&catalog, &saved.items()[0], 4, [200, 120])
+                .unwrap()
+                .preview(),
+            "$$x^2$$"
+        );
+        views.clear();
+        project_formulas(&catalog, &saved, 5, [200, 120], &mut views);
+        project_formulas(&catalog, &saved, 4, [201, 120], &mut views);
+        cat["plugins"][0]["effectivePermissions"] = json!(["hook.unit.image.read"]);
+        project_formulas(&snapshot(&cat), &saved, 4, [200, 120], &mut views);
+        saved
+            .visibility(&[("neuro.official/ocr-structured.result", false)])
+            .unwrap();
+        project_formulas(&catalog, &saved, 4, [200, 120], &mut views);
+        assert!(views.is_empty(), "{id}");
+    }
+}
+
 #[test]
 fn malformed_table_preserves_only_current_bounded_text_in_attachment_order() {
     let base = json!({"sourceRevision":4,"sourceWidth":40,"sourceHeight":30,

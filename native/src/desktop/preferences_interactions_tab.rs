@@ -98,6 +98,7 @@ pub(super) unsafe fn paint_d2d(
         (Hit::RulerSingleToggle, prefs.rulers.single),
         (Hit::WinCapShadowToggle, extras.window_capture.soft_shadow),
         (Hit::HideDesktopIconsToggle, extras.hide_desktop_icons),
+        (Hit::AutoCopyOcrSelection, extras.auto_copy_ocr_selection),
         (Hit::RedactToggle, prefs.pin_interaction.force_redaction),
     ] {
         if let Some(rc) = lay.rect_of(hit) {
@@ -141,7 +142,7 @@ pub(super) unsafe fn paint_d2d(
 
 pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState) {
     let (dpi, rows, in_r) = (c.dpi, &c.lay.rows, c.in_r);
-    if rows.len() < 11 {
+    if rows.len() < 12 {
         return;
     }
     for (row, key, reserve) in [
@@ -154,6 +155,7 @@ pub(super) unsafe fn paint_text(c: &TabTextCtx<'_>, state: &PrefsState) {
         (8, "preferences-hide-desktop-icons", 160),
         (9, "preferences-force-redaction", 56),
         (10, "preferences-redact-style-title", 320),
+        (11, "preferences-auto-copy-ocr", 56),
     ] {
         c.title(rows[row], text(key), in_r - px(dpi, reserve));
     }
@@ -259,6 +261,9 @@ pub(super) fn handle_hit(state: &mut PrefsState, hit: Hit) -> bool {
             extras.window_capture.soft_shadow = !extras.window_capture.soft_shadow;
         }
         Hit::HideDesktopIconsToggle => extras.hide_desktop_icons = !extras.hide_desktop_icons,
+        Hit::AutoCopyOcrSelection => {
+            extras.auto_copy_ocr_selection = !extras.auto_copy_ocr_selection
+        }
         Hit::RedactStyleAutoFill => extras.redact_style = AutoRedactStyle::AutoMatchFill,
         Hit::RedactStyleMosaic => extras.redact_style = AutoRedactStyle::Mosaic,
         Hit::RedactStyleSolid => extras.redact_style = AutoRedactStyle::SolidBlack,

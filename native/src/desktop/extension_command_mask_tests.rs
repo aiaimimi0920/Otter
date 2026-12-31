@@ -24,7 +24,8 @@ fn auto_redaction_worker_applies_only_to_the_original_base_and_discards_other_ef
             }));
             let hwnd = f.documents[0].window.0;
             let writes = clipboard::capture_extension_copy(|| {
-                sensitive_review::auto_redact(hwnd, f.state()).unwrap();
+                // Exercise the Loom fallback even on machines that can start offline OCR.
+                sensitive_review::auto_redact_with(hwnd, f.state(), |_, _| false).unwrap();
                 assert_eq!(requested_command(f.state()).as_deref(), Some(OCR));
                 f.owner.process_with(&f.documents, &Default::default(), || {
                     Source::Fixed(identity)

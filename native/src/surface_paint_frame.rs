@@ -428,7 +428,11 @@ impl PaintFrame {
                         if let Some(selection) = selection {
                             selection.draw(&text.items()[*index], *index, target, brush)?;
                         }
-                        text.draw_item(*index, target, brush)?;
+                        // Input-only OCR rows need the highlight, never a
+                        // second glyph pass over the captured pixels.
+                        if color[3] != 0. {
+                            text.draw_item(*index, target, brush)?;
+                        }
                     }
                 }
             }

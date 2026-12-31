@@ -21,6 +21,14 @@ pub(super) struct Edit {
 }
 
 pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result<()> {
+    begin_at(hwnd, state, position, None)
+}
+pub(super) unsafe fn begin_at(
+    hwnd: HWND,
+    state: &State,
+    position: usize,
+    click: Option<POINT>,
+) -> Result<()> {
     if state.translation_input.edit.borrow().is_some()
         || !super::translation_gesture::can_interact(state)
         || !super::extension_overlay::current(state)
@@ -51,6 +59,10 @@ pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result
         )
     };
     let window = Window::new(hwnd, bounds, scale, lines, item, theme)?;
+    if click.is_some() {
+        window.enable_ocr_selection()?;
+    }
+    let view = window.view.clone();
     let control = window.hwnd();
     let (popup, _) = window.placement();
     {
@@ -70,7 +82,12 @@ pub(super) unsafe fn begin(hwnd: HWND, state: &State, position: usize) -> Result
         index,
         temporary_ocr: false,
     });
-    if let Err(error) = ui::show(popup, control) {
+    if let Err(error) = ui::show(popup, control, click.is_none()).and_then(|_| {
+        if let Some(point) = click {
+            view.place_caret(point)?;
+        }
+        Ok(())
+    }) {
         let _ = finish(hwnd, state, false);
         return Err(error);
     }
@@ -168,6 +185,7 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, commit: bool) -> Result<(
         let _ = SetFocus(Some(control));
         return result;
     }
+    let mut clipped = false;
     {
         let mut c = state.canvas.borrow_mut();
         if let Some(layer) = c.translation.as_mut() {
@@ -177,10 +195,31 @@ pub(super) unsafe fn finish(hwnd: HWND, state: &State, commit: bool) -> Result<(
                 c.translation = None;
             } else {
                 layer.editing = None;
+                clipped = commit
+                    && result.is_ok()
+                    && layer.render != edit.generation
+                    && layer
+                        .blocks
+                        .items
+                        .iter()
+                        .zip(&layer.render.0.blocks)
+                        .any(|(b, r)| b.index == edit.index && r.glyphs.ocr_overflow());
             }
         }
     }
     drop(edit);
+    if clipped && state.lifetime.owns(hwnd) {
+        use super::silent_capture_toast::{show, Action, Tone};
+        let _ = show(
+            hwnd,
+            None,
+            Tone::Warning,
+            crate::ui_text::text("toast-ocr-edit-clipped"),
+            "",
+            Action::None,
+            Some(2300),
+        );
+    }
     result.and(translation_layer::redraw(hwnd, state))
 }
 

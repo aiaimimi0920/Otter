@@ -8,7 +8,8 @@ pub(super) unsafe fn add(region: &OwnedRegion, state: &State, dpi: u32) -> Resul
         return Ok(());
     };
     let factor = dpi as f32 / 96.;
-    for r in views.rects().iter().filter(|r| !r.empty()) {
+    let extra = views.ocr_hit_boxes();
+    for r in views.rects().iter().chain(&extra).filter(|r| !r.empty()) {
         let part = OwnedRegion::checked(CreateRectRgn(
             (r.left * factor).floor() as i32,
             (r.top * factor).floor() as i32,

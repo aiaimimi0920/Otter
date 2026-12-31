@@ -248,9 +248,12 @@ impl Data {
                 base = image.clone();
             } else if old.repaired {
                 let bytes = writable(&mut base.pixels)?;
+                // A shifted suffix can occupy the verified blank margin. Put
+                // those pixels back before a shorter edit or a row reset.
+                let width = old.glyphs.occupied_rect().width;
                 for y in r.y..r.bottom() {
                     let start = (y * image.width as usize + r.x) * 4;
-                    let span = start..start + r.width * 4;
+                    let span = start..start + width * 4;
                     bytes[span.clone()].copy_from_slice(&image.pixels[span]);
                 }
             }

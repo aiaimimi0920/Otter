@@ -16,6 +16,7 @@ pub(super) struct OverlayRefs<'a> {
     pub image: Option<&'a Image>,
     pub viewport: Viewport,
     pub show_lock_marks: bool,
+    pub formula_pending: bool,
     pub source_link_color: Option<u32>,
     pub marquee: Option<&'a desktop::marquee::Marquee>,
     pub crop_mode: bool,
@@ -39,6 +40,7 @@ macro_rules! from_canvas {
             image: $c.image.as_ref(),
             viewport: $c.viewport,
             show_lock_marks: $c.show_lock_marks,
+            formula_pending: $c.formula_pending,
             source_link_color: $c.source_link_color,
             marquee: $c.marquee.as_ref(),
             crop_mode: $c.crop_mode,
@@ -82,6 +84,28 @@ pub(super) unsafe fn paint_interaction_overlays(
     }
     if let Some(rgb) = refs.source_link_color.filter(|_| !lower_pass) {
         draw_source_link_marks(target, brush, rgb);
+    }
+    if refs.formula_pending && !lower_pass {
+        // A quiet, overlay-only activity marker. No timer, new window or image mutation.
+        let w = target.GetSize().width;
+        let half = (w * 0.28).min(90.);
+        let before = brush.GetColor();
+        brush.SetColor(&D2D1_COLOR_F {
+            r: 0.19,
+            g: 0.67,
+            b: 1.,
+            a: 1.,
+        });
+        target.FillRectangle(
+            &D2D_RECT_F {
+                left: w * 0.5 - half,
+                right: w * 0.5 + half,
+                top: 2.,
+                bottom: 4.5,
+            },
+            brush,
+        );
+        brush.SetColor(&before);
     }
     desktop::marquee::draw(target, brush, refs.marquee, refs.viewport);
     let visible = refs.editor.annotation_frame().or_else(|| {

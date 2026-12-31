@@ -2,6 +2,9 @@
 use super::State;
 use crate::{extension_when, loom_extension_snapshot::Snapshot};
 pub(super) const OCR: &str = "neuro.official/ocr.recognize-selected-unit";
+pub(super) const FORMULA_SELECTION: &str =
+    "neuro.official/ocr-structured.recognize-formula-selection";
+pub(super) const FORMULA_SCAN: &str = "neuro.official/ocr-structured.recognize-formulas";
 pub(super) const TRANSLATE: &str = "neuro.official/text-translation.translate";
 pub(super) const OCR_OVERLAY: &str = "neuro.official/ocr.toggle-overlay";
 pub(super) const TRANSLATION_OVERLAY: &str = "neuro.official/text-translation.toggle-overlay";

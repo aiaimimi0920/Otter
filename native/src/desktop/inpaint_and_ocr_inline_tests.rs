@@ -44,8 +44,8 @@ fn inpaint_and_ocr_inline_edit_strip_placement_and_icons_are_valid() {
             _ => None,
         })
         .collect();
-    // Exact 15 existing primary toolbar buttons preserved (zero button bloat).
-    assert_eq!(buttons.len(), 15);
+    assert_eq!(buttons.len(), 14);
+    assert!(!buttons.iter().any(|b| b.id == 0x6108));
 
     let eraser = buttons.iter().find(|b| b.id == 0x57).unwrap();
     assert!(eraser.dropdown);

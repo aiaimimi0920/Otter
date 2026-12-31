@@ -12,8 +12,8 @@ unsafe fn bounds(hwnd: HWND) -> RECT {
 
 unsafe fn verify(panel: HWND, count: i32, dpi: i32, wrapped: bool) {
     let px = |dip: i32| (dip * dpi + 48) / 96;
-    // Fifteen fixed buttons, four gaps between five groups and two outer margins.
-    let fixed = 15 * 28 + 4 * 8 + 2 * 6;
+    // Fourteen fixed buttons, four gaps between five groups and two outer margins.
+    let fixed = 14 * 28 + 4 * 8 + 2 * 6;
     let max_width = if wrapped { px(fixed) } else { i32::MAX };
     neuro_mini_ui::resize(panel, max_width, dpi as u32).unwrap();
     let root = bounds(panel);

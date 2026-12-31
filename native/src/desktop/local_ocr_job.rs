@@ -16,7 +16,7 @@ use crate::{
     extension_visual::{self, Visual},
 };
 use otter_core::native_ocr_text::OcrDocument;
-use otter_media::native_ocr::{recognize, NativeOcrError};
+use otter_media::native_ocr::NativeOcrError;
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -37,6 +37,8 @@ struct TextCache {
     payload: Value,
     digest: String,
     scene: Value,
+    codes: Vec<otter_core::native_ocr_codes::DecodedCode>,
+    source_size: [u32; 2],
     visible: bool,
     generation: u64,
 }
@@ -50,10 +52,9 @@ pub(super) struct Cached {
 
 #[derive(Clone, Copy)]
 enum Mode {
-    Overlay,
+    Idle,
     Copy { expected_sequence: u32 },
     Mask,
-    Warm,
 }
 
 struct PinOutcome {
@@ -81,6 +82,8 @@ pub(super) use cache::{cached_full_text, copy_generation};
 
 thread_local! {
     static JOBS: RefCell<Jobs<PinOutcome>> = const { RefCell::new(Jobs::independent()) };
+    static IDLE: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+    static RETRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(super) fn cached_payload(state: &State) -> Option<Value> {
@@ -89,7 +92,7 @@ pub(super) fn cached_payload(state: &State) -> Option<Value> {
 }
 
 pub(super) fn cached_payload_for(state: &State, editor: &Editor) -> Option<Value> {
-    cache::current(state, editor).map(|text| text.payload.clone())
+    cache::current(state, editor).and_then(|text| text.full_text().map(|_| text.payload.clone()))
 }
 
 /// Geometry-only text line boxes for `Alt`-drag snapping. Valid across sequential Mosaic/Blur/
@@ -146,10 +149,21 @@ pub(super) fn overlay_token(state: &State) -> Option<u64> {
     current.then_some(text.generation)
 }
 
-/// Return `(sha256_digest, payload)` when the standalone offline OCR overlay is visible & valid.
-pub(super) fn active_inline_payload(state: &State) -> Option<(String, Value)> {
+/// The optional local-only layout shares the same proof as the editable rows.
+pub(super) fn active_inline_payload(
+    state: &State,
+) -> Option<(String, Value, Option<std::sync::Arc<Value>>)> {
     let text = cache::current(state, &state.canvas.borrow().editor).filter(|t| t.visible)?;
-    Some((text.digest.clone(), text.payload.clone()))
+    text.full_text()?;
+    let formulas = text.scene["children"]
+        .as_array()
+        .filter(|nodes| {
+            nodes
+                .iter()
+                .any(|node| node["id"].as_str().is_some_and(|id| id.contains("-local-")))
+        })
+        .map(|_| std::sync::Arc::new(text.scene.clone()));
+    Some((text.digest.clone(), text.payload.clone(), formulas))
 }
 
 /// Build the sanitized declarative Surface `Visual` for the active offline OCR overlay.
@@ -159,6 +173,9 @@ pub(super) fn visible_visual(state: &State) -> Option<Visual> {
 }
 
 pub(super) unsafe fn retire(owner: Option<HWND>) {
+    if owner.is_none() || IDLE.get() == owner {
+        IDLE.set(None);
+    }
     JOBS.with_borrow_mut(|jobs| jobs.retire(owner, TIMER));
 }
 
@@ -169,33 +186,60 @@ pub(super) fn shutdown() {
     }
 }
 
-#[cfg(test)]
 pub(super) fn busy() -> bool {
     JOBS.with_borrow(Jobs::is_active)
 }
 
-/// Static pin `[T]` action: toggles cached in-place OCR text overlay
-/// immediately, or runs offline `Windows.Media.Ocr` and renders selectable text boxes over the pin.
-pub(super) unsafe fn toggle_overlay(hwnd: HWND, state: &State) -> bool {
-    if !state.lifetime.owns(hwnd)
-        || state.modals.blocked()
-        || !display_snapshot::static_pin_ready(state)
-        || state.session_end.paused()
-    {
-        return false;
+pub(super) fn indexing() -> Option<HWND> {
+    IDLE.get()
+}
+
+pub(super) fn idle_interrupted() -> bool {
+    RETRY.replace(false)
+}
+pub(super) fn has_cache(state: &State) -> bool {
+    state
+        .local_ocr
+        .borrow()
+        .as_ref()
+        .is_some_and(|v| v.text.is_some())
+}
+pub(super) fn current(state: &State) -> bool {
+    cache::current(state, &state.canvas.borrow().editor).is_some()
+}
+pub(super) unsafe fn evict(hwnd: HWND, state: &State) {
+    if let Some(cache) = state.local_ocr.borrow_mut().as_mut() {
+        cache.text = None;
     }
-    if cache::toggle_cached(state) {
-        if let Err(error) = super::extension_overlay::sync(hwnd, state) {
-            eprintln!("native-local-ocr-overlay: {error}");
-        }
-        super::tool_panel::refresh(hwnd);
-        return true;
+    if let Err(err) = super::extension_overlay::sync(hwnd, state) {
+        eprintln!("native-ocr-evict: {err}");
+    }
+}
+pub(super) fn code_at(state: &State, p: [f32; 2]) -> Option<(u64, String)> {
+    let c = state.canvas.borrow();
+    let text = cache::current(state, &c.editor)?;
+    let [w, h] = text.source_size;
+    let [x, y] = c.editor.annotation_frame().map_or(p, |f| {
+        [
+            (p[0] - f.x as f32) * w as f32 / f.width as f32,
+            (p[1] - f.y as f32) * h as f32 / f.height as f32,
+        ]
+    });
+    text.codes.iter().find_map(|code| {
+        let [a, b, r, d] = code.bounds?;
+        (x >= a && y >= b && x <= a + r && y <= b + d).then(|| (text.generation, code.text.clone()))
+    })
+}
+
+pub(super) unsafe fn start_idle(hwnd: HWND, state: &State) -> bool {
+    if busy() || !state.lifetime.owns(hwnd) || !display_snapshot::static_pin_ready(state) {
+        return false;
     }
     let Some((source, evidence)) = Source::capture_document(state) else {
         return false;
     };
     let stamp = state.canvas.borrow().editor.document_stamp();
-    launch(hwnd, source, stamp, evidence, Mode::Overlay)
+    launch(hwnd, source, stamp, evidence, Mode::Idle)
 }
 
 pub(super) unsafe fn start_copy(hwnd: HWND, state: &State) -> bool {
@@ -205,6 +249,12 @@ pub(super) unsafe fn start_copy(hwnd: HWND, state: &State) -> bool {
         || state.session_end.paused()
     {
         return false;
+    }
+    let cached = cache::current(state, &state.canvas.borrow().editor)
+        .and_then(|t| Some((t.full_text()?.to_owned(), t.evidence.clone())));
+    if let Some((text, evidence)) = cached {
+        deliver_copy_result(hwnd, state, &evidence, &text, GetClipboardSequenceNumber());
+        return true;
     }
     let Some((source, evidence)) = Source::capture_document(state) else {
         return false;
@@ -233,8 +283,7 @@ pub(super) unsafe fn start_mask(hwnd: HWND, state: &State) -> bool {
     launch(hwnd, source, stamp, evidence, Mode::Mask)
 }
 
-/// Silently populate geometry-only OCR line-box cache in the background when a redaction tool is
-/// selected on an unindexed static pin, enabling immediate `Alt`-drag text line snapping.
+/// Reuse existing geometry immediately; only the idle driver starts speculative recognition.
 pub(super) unsafe fn warm_cache(hwnd: HWND, state: &State) {
     if !state.lifetime.owns(hwnd)
         || state.modals.blocked()
@@ -252,14 +301,8 @@ pub(super) unsafe fn warm_cache(hwnd: HWND, state: &State) {
             &state.extension_document.borrow().store,
         ) {
             remember_snap_geometry(state, &canvas.editor, snap);
-            return;
         }
     }
-    let Some((source, evidence)) = Source::capture_document(state) else {
-        return;
-    };
-    let stamp = state.canvas.borrow().editor.document_stamp();
-    let _ = launch(hwnd, source, stamp, evidence, Mode::Warm);
 }
 
 unsafe fn launch(
@@ -272,19 +315,20 @@ unsafe fn launch(
     let ticket = Ticket::get();
     let prefer_zh = crate::ui_text::current_language() == DisplayLanguage::SimplifiedChinese;
     let started = JOBS.with_borrow_mut(|jobs| {
-        if !matches!(mode, Mode::Warm) {
+        if !matches!(mode, Mode::Idle) {
+            IDLE.set(None);
             jobs.retire(None, TIMER);
+        } else {
+            RETRY.set(false);
         }
         jobs.start(hwnd, ticket, TIMER, "otter-local-ocr", move |stop| {
+            if matches!(mode, Mode::Idle) {
+                use windows::Win32::System::Threading::{
+                    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+                };
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
             let result = match source.compose(&stop.cancel) {
-                Ok(image) if matches!(mode, Mode::Warm) => recognize(
-                    image.width,
-                    image.height,
-                    &image.pixels,
-                    prefer_zh,
-                    &stop.cancel,
-                )
-                .map(|doc| (doc, Value::Null, Vec::new())),
                 Ok(image) => run_unified_offline(
                     image.width,
                     image.height,
@@ -307,7 +351,10 @@ unsafe fn launch(
         eprintln!("native-local-ocr: {error}");
         return false;
     }
-    if matches!(mode, Mode::Overlay | Mode::Copy { .. }) {
+    if matches!(mode, Mode::Idle) {
+        IDLE.set(Some(hwnd));
+    }
+    if matches!(mode, Mode::Copy { .. }) {
         let loading = crate::ui_text::text("toast-ocr-loading");
         let _ = silent_capture_toast::show(
             hwnd,
@@ -326,6 +373,7 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
     let Some((_ticket, result)) = JOBS.with_borrow_mut(|jobs| jobs.take_result(hwnd, TIMER)) else {
         return;
     };
+    IDLE.set(None);
     let Ok(outcome) = result else {
         return;
     };
@@ -340,8 +388,18 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
             outcome.stamp.matches_snap_geometry(&canvas.editor),
         )
     };
-    if !snap_current || (!text_current && !matches!(outcome.mode, Mode::Warm)) {
-        if matches!(outcome.mode, Mode::Overlay | Mode::Copy { .. }) {
+    if !snap_current
+        || !text_current
+        || (matches!(outcome.mode, Mode::Idle)
+            && (state.group_hidden.get()
+                || state.shake.hidden.get()
+                || !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool()
+                || state.drag.is_busy()
+                || state.canvas.borrow().drag.is_some()
+                || !outcome.stamp.matches(&state.canvas.borrow().editor)))
+    {
+        RETRY.set(matches!(outcome.mode, Mode::Idle));
+        if matches!(outcome.mode, Mode::Copy { .. }) {
             let _ = silent_capture_toast::hide_and_clear(false);
         }
         return;
@@ -367,12 +425,6 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
         }
         Ok((mut doc, scene, codes)) => {
             let snap = SnapGeometry::from_document(&doc);
-            if matches!(outcome.mode, Mode::Warm) {
-                if let Some(snap) = snap {
-                    remember_snap_geometry(state, &state.canvas.borrow().editor, snap);
-                }
-                return;
-            }
             let payload = combined_payload(&mut doc, &codes);
             let update = cache::install(
                 state,
@@ -381,35 +433,22 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
                 &payload,
                 scene,
                 snap,
-                matches!(outcome.mode, Mode::Overlay),
+                codes,
+                [doc.source_width, doc.source_height],
             );
-            if let Some(key) = state.history_key.borrow().as_ref() {
+            if let Some(key) = state
+                .history_key
+                .borrow()
+                .as_ref()
+                .filter(|_| !matches!(outcome.mode, Mode::Idle))
+            {
                 state
                     .capture_history
                     .borrow_mut()
                     .apply_ocr(key, doc.full_text.clone());
             }
             match outcome.mode {
-                Mode::Warm => {}
-                Mode::Overlay => {
-                    if !update.visible {
-                        let _ = silent_capture_toast::show(
-                            hwnd,
-                            None,
-                            Tone::Warning,
-                            crate::ui_text::text(if doc.full_text.trim().is_empty() {
-                                "toast-ocr-empty"
-                            } else {
-                                "toast-ocr-no-boxes"
-                            }),
-                            "",
-                            Action::None,
-                            Some(2400),
-                        );
-                    } else {
-                        let _ = silent_capture_toast::hide_and_clear(false);
-                    }
-                }
+                Mode::Idle => {}
                 Mode::Mask => {
                     if sensitive_review::eligible(state) && outcome.evidence.current(state) {
                         if let Err(error) = sensitive_review::received(hwnd, state, &payload) {
@@ -450,6 +489,12 @@ mod feedback;
 pub(super) use feedback::copy_guarded;
 use feedback::{deliver_copy_result, show_warning};
 
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+#[path = "local_ocr_input_tests.rs"]
+mod input_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
+#[path = "local_ocr_reflow_tests.rs"]
+mod reflow_tests;
 #[cfg(test)]
 #[path = "local_ocr_codes_tests.rs"]
 mod tests;

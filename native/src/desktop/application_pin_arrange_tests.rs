@@ -239,11 +239,12 @@ fn pin_context_menu_keeps_stitch_in_image_section_and_layout_after_groups() {
             let n = usize::from(multi);
             assert_eq!(tree.len(), 15 + n);
             let copy = tree[1].children.as_ref().unwrap();
+            assert!(copy[0].label.ends_with("\tCtrl+4") && copy[1].separator);
             assert_eq!(
-                copy[1].command,
+                copy[3].command,
                 crate::desktop::pin_export_zoom::COPY_SCALED_VIEW
             );
-            assert!(copy[1].label.ends_with("\tCtrl+Shift+C"));
+            assert!(copy[3].label.ends_with("\tCtrl+Shift+C"));
             assert_eq!(
                 tree.iter()
                     .enumerate()

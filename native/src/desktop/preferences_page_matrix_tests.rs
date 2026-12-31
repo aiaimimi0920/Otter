@@ -101,6 +101,7 @@ fn expected_rows(page: Page) -> Vec<Vec<Hit>> {
             vec![HideDesktopIconsToggle],
             vec![RedactToggle],
             vec![RedactStyleAutoFill, RedactStyleMosaic, RedactStyleSolid],
+            vec![AutoCopyOcrSelection],
         ],
         Page::Naming => vec![
             vec![NamingPresetSelect, NamingReset],
@@ -257,7 +258,7 @@ fn check_page(page: Page, dpi: u32) {
                 .iter()
                 .all(|&r| contains(first.sheet, r) && r.bottom - r.top == px(dpi, 54)));
         }
-        Page::Interactions => cards(&first, &[4, 5, 2]),
+        Page::Interactions => cards(&first, &[4, 5, 3]),
         Page::Naming => {
             cards(&first, &[7, 2]);
             assert_eq!(first.cards[1].top - first.cards[0].bottom, px(dpi, 12));

@@ -24,6 +24,10 @@ use windows::{
     },
 };
 
+#[path = "native_ocr_mixed.rs"]
+mod mixed;
+pub use mixed::recognize_mixed;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeOcrError {
     Cancelled,
@@ -205,6 +209,17 @@ pub fn recognize(
     prefer_zh: bool,
     cancel: &AtomicBool,
 ) -> Result<OcrDocument, NativeOcrError> {
+    recognize_impl(width, height, pixels, prefer_zh, cancel, false)
+}
+
+fn recognize_impl(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    prefer_zh: bool,
+    cancel: &AtomicBool,
+    mixed: bool,
+) -> Result<OcrDocument, NativeOcrError> {
     if cancel.load(Ordering::Acquire) {
         return Err(NativeOcrError::Cancelled);
     }
@@ -221,6 +236,21 @@ pub fn recognize(
         return Err(NativeOcrError::Engine("OCR requires an MTA worker".into()));
     }
     let engine = select_engine(prefer_zh)?;
+    let scan = |engine: &OcrEngine| read_engine(engine, width, height, pixels, cancel);
+    let mut doc = scan(&engine)?;
+    if mixed {
+        mixed::supplement(&mut doc, &engine, cancel, scan)?;
+    }
+    Ok(doc)
+}
+
+fn read_engine(
+    engine: &OcrEngine,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    cancel: &AtomicBool,
+) -> Result<OcrDocument, NativeOcrError> {
     let max_dim = OcrEngine::MaxImageDimension()
         .unwrap_or(DEFAULT_MAX_DIM)
         .clamp(256, DEFAULT_MAX_DIM);
