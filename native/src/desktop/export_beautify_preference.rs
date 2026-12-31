@@ -78,8 +78,11 @@ impl Choice {
             let first = super::split::write_pages(&self.path, &image, page, &stop)?;
             return Ok(Outcome::Published(first, (image.width, image.height), true));
         }
-        let mut extent = (0,0);
-        let bytes = self.draft.encode_measured(&stop, &mut extent).map_err(|e| e.to_string())?;
+        let mut extent = (0, 0);
+        let bytes = self
+            .draft
+            .encode_measured(&stop, &mut extent)
+            .map_err(|e| e.to_string())?;
         if let Some(replace) = self.replace {
             if let warning @ Outcome::Warning(_) = replace.publish(&self.path, &bytes, &stop)? {
                 return Ok(warning);

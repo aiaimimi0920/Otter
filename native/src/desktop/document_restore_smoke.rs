@@ -1,5 +1,6 @@
 //! Hidden restoration-window verification for startup smoke tests; no user images, clipboard, real sessions, or global hotkeys.
 use super::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_DELETE;
 #[path = "minified_display_region_smoke.rs"]
 mod display_region;
 
@@ -147,8 +148,20 @@ unsafe fn verify_toggle(
             Some(WPARAM(0)),
             Some(LPARAM(4 | (4 << 16))),
         );
-        SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(0x2E)), Some(LPARAM(0)));
-        if document.state.canvas.borrow().editor.draft().is_some()
+        // A fresh Delete closes the pin. A repeat must leave it alive, and the
+        // triangle shortcut must not switch tools while the pin is minified.
+        SendMessageW(
+            hwnd,
+            WM_KEYDOWN,
+            Some(WPARAM(VK_DELETE.0 as usize)),
+            Some(LPARAM(1 << 30)),
+        );
+        if !document.is_alive() {
+            return Err(Error::new(E_FAIL, "Repeated Delete closed a minified pin"));
+        }
+        SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(b'T' as usize)), None);
+        if document.state.canvas.borrow().tool != crate::editor::Tool::Brush
+            || document.state.canvas.borrow().editor.draft().is_some()
             || !stamp.matches(&document.state.canvas.borrow().editor)
             || crate::desktop::display_edit::prepare(&document.state)
             || crate::desktop::display_edit::prepare_content(&document.state)
