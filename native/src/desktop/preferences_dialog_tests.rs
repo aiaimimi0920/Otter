@@ -249,7 +249,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         // Interactions tab: pin double-click and default capture action.
         (*host).switch_page(hwnd, Page::Interactions);
         let ilay = compute_layout(&(*host).state, client, host.dpi);
-        assert_eq!(ilay.rows.len(), 11);
+        assert_eq!(ilay.rows.len(), 12);
         assert!(ilay.rect_of(Hit::QaHoverExpand).is_some());
         assert!(ilay.rect_of(Hit::QaMirrorCaptures).is_some());
         assert!(ilay.rect_of(Hit::DblClickSelect).is_some());
@@ -261,6 +261,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         (*host).handle_hit(hwnd, Hit::QaAfterPin, RECT::default());
         host.state.scroll = ilay.scroll_thumb.unwrap().2;
         let bottom = compute_layout(&host.state, client, host.dpi);
+        assert!(bottom.rect_of(Hit::AutoCopyOcrSelection).is_some());
         host.handle_hit(
             hwnd,
             Hit::RedactToggle,
