@@ -190,14 +190,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload the unsharded inventory
         if: matrix.lane == 'interactive'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: otter-nextest-plan-${{ github.run_attempt }}
           path: ${{ runner.temp }}/otter-nextest-plan
           if-no-files-found: error
           retention-days: 14
       - name: Upload executed test identities
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: otter-nextest-results-${{ matrix.lane }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/otter-nextest-reports/*.xml
@@ -253,7 +253,7 @@ jobs:
         run: .\scripts\ci-windows-internal-package.ps1 -RuntimeOnly
 
       - name: Retain verified product startup evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: otter-windows-product-runtime-${{ github.run_attempt }}
           path: |

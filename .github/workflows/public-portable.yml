@@ -122,7 +122,7 @@ jobs:
           "archive=$name" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Retain verified bytes and startup evidence
         id: evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.validation_only && format('otter-release-validation-{0}', github.run_attempt) || format('otter-public-{0}-{1}', github.ref_name, github.run_attempt) }}
           if-no-files-found: error
