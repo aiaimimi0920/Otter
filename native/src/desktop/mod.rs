@@ -59,10 +59,10 @@ mod capture_monitors;
 mod capture_pixel;
 mod capture_protection;
 mod capture_region;
-mod capture_selection;
+use otter_media::capture_selector_input as capture_selection;
 mod capture_window_clean;
 mod capture_window_meta;
-mod capture_windows;
+use otter_media::capture_windows;
 mod clipboard;
 mod clipboard_bitmap;
 mod clipboard_dib;
@@ -296,7 +296,7 @@ mod parameter_dialog;
 mod parameter_display_value;
 mod parameter_file_input;
 mod parameter_file_job;
-mod parameter_number;
+use otter_interaction::parameter_number;
 mod parameter_slider;
 mod parameter_value;
 mod parameter_view;
@@ -320,7 +320,7 @@ mod pin_node_inspector_model;
 mod pin_node_inspector_paint;
 mod pin_node_inspector_view;
 mod pin_settings;
-mod pin_settings_geometry;
+use otter_core::pin_settings_geometry;
 mod pin_settings_history;
 mod pin_shake_input;
 #[cfg(test)]
@@ -345,7 +345,7 @@ mod rotate_input;
 mod rotation_handle;
 mod scale_handle;
 mod screen_color;
-mod scrollbar_motion;
+use otter_interaction::scrollbar_motion;
 mod selection;
 mod selection_hit;
 mod sensitive_review;
@@ -442,7 +442,21 @@ mod window_priority;
 #[cfg(test)]
 pub(crate) mod workspace_window_fixture;
 
+// Keep the namespace inherited via `use super::*` small. Foundation exports
+// thousands of names; importing all of them here multiplies rustc's visibility
+// work across the desktop tree. Import specialized APIs at their owners.
+mod foundation {
+    #[cfg(test)]
+    pub(super) use windows::Win32::Foundation::WAIT_OBJECT_0;
+    pub(super) use windows::Win32::Foundation::{
+        GetLastError, COLORREF, ERROR_CLASS_ALREADY_EXISTS, E_ABORT, E_ACCESSDENIED, E_FAIL,
+        E_HANDLE, E_INVALIDARG, E_OUTOFMEMORY, E_UNEXPECTED, HANDLE, HINSTANCE, HWND, LPARAM,
+        LRESULT, POINT, RECT, SIZE, S_OK, WPARAM,
+    };
+}
+
 use canvas::Canvas;
+use foundation::*;
 mod startup_entry;
 use host_lifetime::{Apartment, Window};
 use startup_entry::SessionStartup;
@@ -454,7 +468,6 @@ use std::{
 use windows::{
     core::{w, Error, Result},
     Win32::{
-        Foundation::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },

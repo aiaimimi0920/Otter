@@ -37,19 +37,9 @@ pub(super) struct Viewport {
 }
 
 fn frame(anchor: RECT, work: RECT, dpi: u32, center: bool) -> RECT {
-    let px = |n: i32| (n * dpi.max(96) as i32 + 48) / 96;
-    let axis = |start: i32, end: i32, low: i32, high: i32, size: i32| {
-        let size = px(size).min((high - low).max(1));
-        let origin = if center {
-            start + (end - start - size) / 2
-        } else {
-            start
-        };
-        let p = origin.clamp(low, (high - size).max(low));
-        (p, p + size)
-    };
-    let (left, right) = axis(anchor.left, anchor.right, work.left, work.right, 704);
-    let (top, bottom) = axis(anchor.top, anchor.bottom, work.top, work.bottom, 510);
+    let bounds = |r: RECT| [r.left, r.top, r.right, r.bottom];
+    let [left, top, right, bottom] =
+        otter_interaction::export_panel::frame(bounds(anchor), bounds(work), dpi, center);
     RECT {
         left,
         top,

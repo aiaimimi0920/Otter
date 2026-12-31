@@ -3,8 +3,7 @@
 use super::{read_field, Format};
 use crate::{
     desktop::{export, image::Image, Apartment},
-    image_smart_split::{Failure, Page},
-    pixels::Pixels,
+    image_smart_split::{page, Failure, Page},
     ui_text::{format, text},
 };
 use std::{
@@ -54,25 +53,12 @@ pub(super) unsafe fn selection(hwnd: HWND, fmt: Format) -> Result<Option<Page>, 
         return Ok(None);
     }
     let input = read_field(hwnd, CONTROL);
-    let value = input.trim();
-    if value == text("export-split-single") {
-        return Ok(None);
-    }
-    if fmt != Format::Png {
-        return Err(text("export-split-png"));
-    }
-    let page = match value {
-        "16:9" => Page::Wide,
-        "A4" => Page::A4,
-        _ => Page::Pixels(
-            value
-                .parse::<u32>()
-                .ok()
-                .filter(|n| (1..=16384).contains(n))
-                .ok_or_else(|| text("export-split-invalid"))?,
-        ),
-    };
-    Ok(Some(page))
+    page::selection(&input, text("export-split-single"), fmt == Format::Png).map_err(|error| {
+        match error {
+            page::InputError::PngRequired => text("export-split-png"),
+            page::InputError::InvalidSpan => text("export-split-invalid"),
+        }
+    })
 }
 fn check(stopped: &impl Fn() -> bool) -> WinResult<()> {
     if stopped() {
@@ -88,31 +74,25 @@ fn extract(
     stopped: impl Fn() -> bool,
     reserve: impl FnOnce(usize) -> Option<crate::byte_budget::Lease>,
 ) -> WinResult<Image> {
-    check(&stopped)?;
-    let (x, y, w, h) = if horizontal {
-        (range.start, 0, range.len() as u32, image.height)
-    } else {
-        (0, range.start, image.width, range.len() as u32)
-    };
-    let count =
-        crate::viewport::checked_image_bytes(w, h).ok_or_else(|| Error::from(E_INVALIDARG))?;
-    let budget = || Error::from(E_OUTOFMEMORY);
-    let mut lease = reserve(count).ok_or_else(budget)?;
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(count).map_err(|_| budget())?;
-    if !lease.grow_to(bytes.capacity()) {
-        return Err(budget());
-    }
-    for row in y..y + h {
-        check(&stopped)?;
-        let i = ((row * image.width + x) * 4) as usize;
-        bytes.extend_from_slice(&image.pixels[i..i + w as usize * 4]);
-    }
-    check(&stopped)?;
+    let (width, height, pixels) = page::extract(
+        [image.width, image.height],
+        &image.pixels,
+        horizontal,
+        range,
+        stopped,
+        reserve,
+    )
+    .map_err(|error| {
+        Error::from(match error {
+            page::CopyError::Cancelled => E_ABORT,
+            page::CopyError::Dimensions => E_INVALIDARG,
+            page::CopyError::Budget => E_OUTOFMEMORY,
+        })
+    })?;
     Ok(Image {
-        width: w,
-        height: h,
-        pixels: Pixels::from_reserved(bytes, lease),
+        width,
+        height,
+        pixels,
     })
 }
 pub(super) fn write_pages(

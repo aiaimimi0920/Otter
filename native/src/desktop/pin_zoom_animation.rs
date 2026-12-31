@@ -1,5 +1,6 @@
 //! The wheel immediately commits the complete target; the timer only retires previews after idle, without interpolation or queued catch-up.
 use super::{PinRect, State};
+use otter_media::pin_edge_window::window_pin_rect as rect;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -71,16 +72,6 @@ pub(super) unsafe fn defer_opacity_sidebar(hwnd: HWND, state: &State) {
 pub(in crate::desktop) fn moving(state: &State) -> bool {
     state.pin_animation.moving.get()
 }
-unsafe fn rect(hwnd: HWND) -> Option<PinRect> {
-    let mut r = RECT::default();
-    GetWindowRect(hwnd, &mut r).ok()?;
-    Some(PinRect {
-        x: r.left,
-        y: r.top,
-        width: (r.right - r.left).max(1) as u32,
-        height: (r.bottom - r.top).max(1) as u32,
-    })
-}
 pub unsafe fn wheel(hwnd: HWND, state: &State, wp: WPARAM, lp: LPARAM) {
     let delta = (wp.0 >> 16) as i16;
     if delta == 0 || !state.lifetime.owns(hwnd) {
@@ -99,65 +90,21 @@ pub unsafe fn wheel(hwnd: HWND, state: &State, wp: WPARAM, lp: LPARAM) {
     if !super::preview::fresh(state) {
         cancel(hwnd, state);
     }
-    let pointer = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
     let mut zoom = state.pin_zoom.get();
-    let Some(mut target) = zoom.next(current, pointer, f32::from(delta) / 120.0) else {
+    let queue = otter_media::pin_wheel_window::WheelQueue {
+        hwnd,
+        proxy: super::preview::handle(state),
+        owns: &|| state.lifetime.owns(hwnd),
+    };
+    let Some(target) = queue.zoom(
+        &mut zoom,
+        current,
+        wp,
+        lp,
+        crate::desktop::window_geometry_wake::MESSAGE,
+    ) else {
         return;
     };
-    // Coalesce only inputs from the same source with the same modifiers; self-generated geometry acks are not user-input barriers.
-    // Do not cross keyboard, other-window, or mode messages, lose deltas, or render a frame for every obsolete size.
-    let proxy = super::preview::handle(state);
-    for _ in 0..255 {
-        let mut queued = MSG::default();
-        if !PeekMessageW(&mut queued, None, 0, 0, PM_NOREMOVE).as_bool() {
-            break;
-        }
-        if queued.hwnd == hwnd && queued.message == crate::desktop::window_geometry_wake::MESSAGE {
-            // This message only clears the pending flag; the application settles after this wheel handler returns, not at every old size.
-            if PeekMessageW(
-                &mut queued,
-                Some(hwnd),
-                queued.message,
-                queued.message,
-                PM_REMOVE,
-            )
-            .as_bool()
-            {
-                DispatchMessageW(&queued);
-            }
-            continue;
-        }
-        if queued.message != WM_MOUSEWHEEL
-            || (queued.hwnd != hwnd && Some(queued.hwnd) != proxy)
-            || queued.wParam.0 as u16 != wp.0 as u16
-            || !state.lifetime.owns(hwnd)
-        {
-            break;
-        }
-        let destination = queued.hwnd;
-        if !PeekMessageW(
-            &mut queued,
-            Some(destination),
-            WM_MOUSEWHEEL,
-            WM_MOUSEWHEEL,
-            PM_REMOVE,
-        )
-        .as_bool()
-        {
-            break;
-        }
-        let pointer = (
-            queued.lParam.0 as i16 as i32,
-            (queued.lParam.0 >> 16) as i16 as i32,
-        );
-        let delta = (queued.wParam.0 >> 16) as i16;
-        if let Some(next) = zoom.next(target, pointer, f32::from(delta) / 120.0) {
-            target = next;
-        }
-    }
-    if !state.lifetime.owns(hwnd) {
-        return;
-    }
     state.pin_zoom.set(zoom);
     if target == current {
         return;

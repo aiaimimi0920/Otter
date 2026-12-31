@@ -1,10 +1,11 @@
 //! Attached edit strips for pins: Neuro-mini draws baseline grouped layouts; Otter retains commands and host tracking.
 use super::{Availability, State, Window};
+use crate::desktop::foundation::*;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 use windows::core::Error;
 use windows::{
     core::{Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::UI::WindowsAndMessaging::*,
 };
 #[path = "edit_strip_catalog.rs"]
 pub(in crate::desktop) mod catalog;
@@ -18,8 +19,6 @@ pub(in crate::desktop) mod icons;
 pub(in crate::desktop) mod menus;
 #[path = "edit_strip_position.rs"]
 pub(in crate::desktop) mod position;
-#[cfg(test)]
-use position::anchored;
 pub(in crate::desktop) use position::moving_positions;
 pub(super) use position::place;
 #[cfg(test)]

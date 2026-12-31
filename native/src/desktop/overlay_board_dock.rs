@@ -1,5 +1,7 @@
-//! Shared 4-edge snap (`<= 16px`), `420ms` auto-collapse geometry (`EdgeSnapState`),
-//! `neuro_mini_ui` drag subclass, and `#D9FF38` collapsed edge tab window for `OverlayStrip`.
+//! Native drag capture, edge tab painting and HWND lifetime for OverlayStrip.
+use super::tool_panel::strip::position::toolbar_bounds;
+use otter_interaction::toolbar_placement::snap_distance;
+pub(in crate::desktop) use otter_interaction::toolbar_placement::EdgeSnapState;
 use std::{cell::Cell, sync::OnceLock};
 use windows::{
     core::{w, Error, Result},
@@ -16,164 +18,7 @@ use windows::{
     },
 };
 
-pub(in crate::desktop) const COLLAPSE_DELAY_MS: u64 = 420;
-pub(in crate::desktop) const EDGE_SNAP_DIP: i32 = 16;
 pub(in crate::desktop) const DRAG_SUBCLASS: usize = 0x4F53_5452;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::desktop) enum DockEdge {
-    Top,
-    Bottom,
-    Left,
-    Right,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(in crate::desktop) struct EdgeSnapState {
-    pub origin: POINT,
-    pub edge: Option<DockEdge>,
-    pub collapsed: bool,
-    pub leave_since: Option<u64>,
-}
-
-impl Default for EdgeSnapState {
-    fn default() -> Self {
-        Self {
-            origin: POINT { x: 0, y: 0 },
-            edge: Some(DockEdge::Top),
-            collapsed: false,
-            leave_since: None,
-        }
-    }
-}
-
-impl EdgeSnapState {
-    /// An owner-following bar stays at its work-area placement. Only the
-    /// collapsed tab is pinned to the physical monitor edge.
-    pub fn track_anchored(&mut self, monitor: RECT, bounds: RECT, snap_px: i32) {
-        self.snap_in_bounds(
-            monitor,
-            bounds.left,
-            bounds.top,
-            bounds.right - bounds.left,
-            bounds.bottom - bounds.top,
-            snap_px,
-        );
-        self.origin = POINT {
-            x: bounds.left,
-            y: bounds.top,
-        };
-    }
-
-    pub fn snap_in_bounds(
-        &mut self,
-        monitor: RECT,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        snap_px: i32,
-    ) -> POINT {
-        let mut nx = x.clamp(monitor.left, (monitor.right - w).max(monitor.left));
-        let mut ny = y.clamp(monitor.top, (monitor.bottom - h).max(monitor.top));
-        self.edge = if ny <= monitor.top + snap_px {
-            ny = monitor.top;
-            Some(DockEdge::Top)
-        } else if ny + h >= monitor.bottom - snap_px {
-            ny = (monitor.bottom - h).max(monitor.top);
-            Some(DockEdge::Bottom)
-        } else if nx <= monitor.left + snap_px {
-            nx = monitor.left;
-            Some(DockEdge::Left)
-        } else if nx + w >= monitor.right - snap_px {
-            nx = (monitor.right - w).max(monitor.left);
-            Some(DockEdge::Right)
-        } else {
-            None
-        };
-        self.origin = POINT { x: nx, y: ny };
-        self.origin
-    }
-
-    pub fn collapsed_rect(&self, monitor: RECT, bar_w: i32, bar_h: i32, scale: f32) -> RECT {
-        let thick = (10.0 * scale).round().max(8.0) as i32;
-        let long = (92.0 * scale).round().max(64.0) as i32;
-        match self.edge.unwrap_or(DockEdge::Top) {
-            DockEdge::Top => {
-                let cx = (self.origin.x + bar_w / 2).clamp(
-                    monitor.left + long / 2,
-                    (monitor.right - long / 2).max(monitor.left + long / 2),
-                );
-                RECT {
-                    left: cx - long / 2,
-                    top: monitor.top,
-                    right: cx + long / 2,
-                    bottom: monitor.top + thick,
-                }
-            }
-            DockEdge::Bottom => {
-                let cx = (self.origin.x + bar_w / 2).clamp(
-                    monitor.left + long / 2,
-                    (monitor.right - long / 2).max(monitor.left + long / 2),
-                );
-                RECT {
-                    left: cx - long / 2,
-                    top: monitor.bottom - thick,
-                    right: cx + long / 2,
-                    bottom: monitor.bottom,
-                }
-            }
-            DockEdge::Left => {
-                let cy = (self.origin.y + bar_h / 2).clamp(
-                    monitor.top + long / 2,
-                    (monitor.bottom - long / 2).max(monitor.top + long / 2),
-                );
-                RECT {
-                    left: monitor.left,
-                    top: cy - long / 2,
-                    right: monitor.left + thick,
-                    bottom: cy + long / 2,
-                }
-            }
-            DockEdge::Right => {
-                let cy = (self.origin.y + bar_h / 2).clamp(
-                    monitor.top + long / 2,
-                    (monitor.bottom - long / 2).max(monitor.top + long / 2),
-                );
-                RECT {
-                    left: monitor.right - thick,
-                    top: cy - long / 2,
-                    right: monitor.right,
-                    bottom: cy + long / 2,
-                }
-            }
-        }
-    }
-
-    pub fn mark_leave(&mut self, now_ms: u64) {
-        if self.edge.is_some() && !self.collapsed && self.leave_since.is_none() {
-            self.leave_since = Some(now_ms);
-        }
-    }
-
-    pub fn clear_leave(&mut self) {
-        self.leave_since = None;
-    }
-
-    pub fn tick_collapse(&mut self, now_ms: u64) -> bool {
-        if let Some(since) = self.leave_since {
-            if self.edge.is_some()
-                && !self.collapsed
-                && now_ms.saturating_sub(since) >= COLLAPSE_DELAY_MS
-            {
-                self.collapsed = true;
-                self.leave_since = None;
-                return true;
-            }
-        }
-        false
-    }
-}
 
 pub(in crate::desktop) struct DragState {
     pub dragging: Cell<Option<POINT>>,
@@ -331,11 +176,10 @@ pub(in crate::desktop) unsafe extern "system" fn drag_subclass(
                 let mut cur = RECT::default();
                 if GetWindowRect(panel, &mut cur).is_ok() {
                     let (w, h) = (cur.right - cur.left, cur.bottom - cur.top);
-                    let dpi = GetDpiForWindow(panel).max(96) as i32;
-                    let snap_px = (EDGE_SNAP_DIP * dpi + 48) / 96;
+                    let snap_px = snap_distance(GetDpiForWindow(panel));
                     let mut sn = st.snap.get();
                     let pt = sn.snap_in_bounds(
-                        st.monitor.get(),
+                        toolbar_bounds(st.monitor.get()),
                         sp.x - off.x,
                         sp.y - off.y,
                         w,

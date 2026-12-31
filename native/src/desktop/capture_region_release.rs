@@ -294,7 +294,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             .unwrap_or_else(|| DefWindowProcW(hwnd, message, wp, lp));
     }
     let mut model = state.model.get();
-    if model.modifier(message, wp, state.pointer.get()) {
+    if crate::desktop::capture_selection::modifier(&mut model, message, wp, state.pointer.get()) {
         state.model.set(model);
         state.redraw();
         return LRESULT(0);
@@ -363,7 +363,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             }
             if GetCapture() == hwnd && !in_click_deadzone {
                 let mut model = state.model.get();
-                model.mouse(point, wp);
+                crate::desktop::capture_selection::mouse(&mut model, point, wp);
                 state.model.set(model);
             }
             let after = state.preview();
@@ -383,7 +383,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 press.is_some_and(|p| (point.x - p.x).abs().max((point.y - p.y).abs()) <= jitter);
             let mut model = state.model.get();
             if !clicked {
-                model.mouse(point, wp);
+                crate::desktop::capture_selection::mouse(&mut model, point, wp);
             }
             model.release();
             if clicked && model.rect.is_none() && !state.purpose.window_or_region() {

@@ -3,6 +3,7 @@ use super::{
     host::{Host, Presented, Update},
     notification, Texture,
 };
+use crate::desktop::foundation::*;
 use crate::live_frames::Consumer;
 #[path = "composition_live_art.rs"]
 mod art;
@@ -35,7 +36,7 @@ use std::{
 use windows::{
     core::{w, Error, Result, HRESULT},
     Win32::{
-        Foundation::*,
+        Foundation::{SetLastError, ERROR_SUCCESS},
         Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,

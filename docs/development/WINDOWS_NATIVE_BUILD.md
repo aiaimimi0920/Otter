@@ -130,6 +130,11 @@ WIC and does not receive enlarged worker limits.
 
 ```powershell
 npm run check:fast
+npm run test:changed -- -PlanOnly
+npm run test:batch -- -Flow pin -LibrariesOnly
+npm run test:batch -- -Flow annotation
+npm run test:focused -- -Domain interaction
+npm run test:focused -- -Domain ocr-formula
 npm run test:focused -- -Domain updater
 npm run test:focused -- -Domain core -Filter 'test(/long_capture::recording_schedule::/)'
 npm run test:focused -- -Domain live -Filter 'test(/live_hover/)'
@@ -137,6 +142,10 @@ npm run test:focused -- -Domain runtime -Filter 'test(/loom_handshake/)'
 npm run test:effective-lines
 python -m unittest discover -s scripts/tests -p 'test_ci_*.py'
 ```
+
+These are alternatives, not a checklist. For added or relocated host tests,
+use the [single inventory and execution pass](NATIVE_ITERATION.md#one-host-build-for-ci-inventory-and-execution)
+instead of first compiling a scoped host with different features.
 
 ## Compilation-only CI
 

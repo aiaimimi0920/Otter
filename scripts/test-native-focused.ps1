@@ -4,7 +4,10 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('live', 'surface', 'save', 'capture', 'loom', 'canvas', 'ocr', 'export', 'host',
-                 'core', 'media', 'runtime', 'updater', 'prefs-model', 'ocr-scan', 'beautify', 'surface-layout')]
+                 'core', 'media', 'runtime', 'updater', 'interaction', 'prefs-model', 'ocr-scan', 'ocr-formula',
+                 'delay-input', 'export-layout', 'beautify', 'surface-layout', 'menu-layout', 'field-input',
+                 'capture-model', 'capture-native', 'pin-geometry', 'pin-native', 'pin-edge', 'export-split', 'export-naming',
+                 'ui-text', 'session-vectors', 'editor-model', 'annotation-input', 'toolbar-placement', 'changed')]
     [string]$Domain,
     [string]$Filter,
     [switch]$Headless,
@@ -55,18 +58,19 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $name = $Domain.ToLowerInvariant()
 $package = 'otter-native'
 $features = $null
-# Module paths, not filenames. A library slice must never select its host adapter.
-$slices = @{
-    'prefs-model' = @('otter-core', 'preferences_model::')
-    'ocr-scan' = @('otter-core', 'sensitive_patterns::ocr::')
-    'beautify' = @('otter-media', 'export_beautify::')
-    'surface-layout' = @('otter-media', 'surface_(native_measure|text|text_node|text_styles|viewport)::')
-}
-if ($slices.ContainsKey($name)) {
-    $package, $moduleName = $slices[$name]
-    $scope = "test(/^$moduleName/)"
+. (Join-Path $PSScriptRoot 'dev/FocusedDomains.ps1')
+if ($name -eq 'changed' -or $slices.Contains($name)) {
+    $keys = if ($name -eq 'changed') { Get-OtterChangedSlices $repo } else { $name }
+    $package = @()
+    $clauses = foreach ($key in $keys) {
+        $owner, $moduleName, $stem = $slices[$key]
+        if ($owner -notin $package) { $package += $owner }
+        if ($name -eq 'changed') { "(package($owner) & test(/^$moduleName/))" }
+        else { "test(/^$moduleName/)" }
+    }
+    $scope = if ($name -eq 'changed') { '(' + ($clauses -join ' | ') + ')' } else { $clauses }
     $Filter = if ($Filter) { "$scope & ($Filter)" } else { $scope }
-} elseif ($name -in 'core', 'media', 'runtime', 'updater') { $package = "otter-$name" }
+} elseif ($name -in 'core', 'media', 'runtime', 'updater', 'interaction') { $package = "otter-$name" }
 elseif ($name -eq 'export') { $features = 'test-capture,test-save' }
 elseif ($name -eq 'ocr') {
     # Silent/local OCR fixtures use test-loom; capture history and the silent
@@ -78,9 +82,11 @@ $profileName = if ($Headless) { 'headless' } else { 'default' }
 $arguments = @(
     'nextest', 'run', '--locked', '--offline', '--manifest-path', 'native/Cargo.toml',
     '--config-file', 'native/.config/nextest.toml', '--profile', $profileName,
-    '--target-dir', 'native/target', '-p', $package, '--lib', '--no-tests=fail'
+    '--target-dir', 'native/target'
 )
+foreach ($owner in $package) { $arguments += @('-p', $owner) }
+$arguments += @('--lib', '--no-tests=fail')
 if ($features) { $arguments += @('--features', $features) }
 if ($Filter) { $arguments += @('-E', $Filter) }
 if ($Timings) { $arguments += '--timings' }
-Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments -PlanOnly:$PlanOnly -HostTests:($package -eq 'otter-native')
+Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments -PlanOnly:$PlanOnly -HostTests:($package -contains 'otter-native')

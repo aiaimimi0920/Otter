@@ -358,35 +358,6 @@ fn undo_redo_reflect_actual_history_and_busy_stale_click_does_not_mutate() {
         assert_eq!(f.state.canvas.borrow().editor.elements().len(), 1);
     }
 }
-#[test]
-fn anchors_prefer_above_then_below_and_respect_negative_work_area() {
-    let work = RECT {
-        left: -1920,
-        top: -300,
-        right: 0,
-        bottom: 740,
-    };
-    let host = RECT {
-        left: -1800,
-        top: 0,
-        right: -1500,
-        bottom: 200,
-    };
-    let frame = anchored(host, work, 420, 38, 12);
-    assert_eq!((frame.left, frame.bottom), (-1812, 0));
-    let frame = anchored(
-        RECT {
-            top: -300,
-            bottom: -100,
-            ..host
-        },
-        work,
-        420,
-        38,
-        12,
-    );
-    assert_eq!(frame.top, -100);
-}
 
 #[test]
 fn dropdown_modal_refresh_keeps_all_buttons_and_properties_in_their_real_state() {

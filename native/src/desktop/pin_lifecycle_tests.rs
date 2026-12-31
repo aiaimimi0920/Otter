@@ -2,6 +2,7 @@
 use super::*;
 use crate::{editor::Tool, viewport::Point as ImagePoint};
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::ERROR_NO_MORE_FILES;
 use windows::Win32::System::{Diagnostics::ToolHelp::*, Threading::*};
 
 #[path = "pin_repaint_measurements.rs"]

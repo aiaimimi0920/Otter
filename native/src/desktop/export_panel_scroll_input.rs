@@ -35,26 +35,15 @@ impl Viewport {
             return Ok(());
         };
         let y = self.px(self.offset);
-        let low = row.bounds.top - y - self.body.top;
-        let high = row.bounds.bottom - y - self.body.bottom;
-        // A mouse press must not move a partially visible target under the pointer.
-        // A parked control cannot have been clicked: always reveal it on focus,
-        // even if the input queue still reports the left button down.
-        if row.bounds.bottom - y > self.body.top
-            && row.bounds.top - y < self.body.bottom
-            && GetKeyState(VK_LBUTTON.0.into()) < 0
-        {
-            return Ok(());
+        if let Some(step) = otter_interaction::export_panel::reveal_step(
+            [row.bounds.top - y, row.bounds.bottom - y],
+            [self.body.top, self.body.bottom],
+            self.line,
+            GetKeyState(VK_LBUTTON.0.into()) < 0,
+        ) {
+            self.go(hwnd, self.offset + step)?;
         }
-        let shift = if low < 0 {
-            low
-        } else if high > 0 {
-            high
-        } else {
-            return Ok(());
-        };
-        let step = shift.signum() * ((shift.abs() * 8 + self.line - 1) / self.line + 3);
-        self.go(hwnd, self.offset + step)
+        Ok(())
     }
 }
 
@@ -94,9 +83,7 @@ pub(in super::super) unsafe fn message(
             if !ScreenToClient(hwnd, &mut pt).as_bool() || !PtInRect(&v.body, pt).as_bool() {
                 return Ok(false);
             }
-            v.residual -= ((wp.0 >> 16) as i16 as i32) * 22;
-            let step = v.residual / 120;
-            v.residual %= 120;
+            let step = otter_interaction::export_panel::wheel(&mut v.residual, (wp.0 >> 16) as i16);
             v.go(hwnd, v.offset + step)?;
         }
         WM_LBUTTONDOWN if v.limit > 0 && PtInRect(&v.gutter, pt).as_bool() => {

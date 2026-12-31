@@ -66,6 +66,11 @@ and both entry paths have been verified.
 
 ## Verification
 
+Run `npm run test:focused -- -Domain ui-text` for catalogs and source references.
+The `otter-ui-text` build script reads the two existing resource directories;
+tests inspect host Rust call sites at execution time. For language persistence,
+Loom request handling and menu accessibility use `npm run test:batch -- -Flow locale`.
+
 Focused Rust coverage includes `ui_text_tests`, `app_settings_document_tests`,
 `application_locale_tests`, `application_locale_remote_tests`, `loom_locale_protocol_tests` and
 `loom_locale_http_tests`. Final publication guards also have settings-file rollback regression tests.

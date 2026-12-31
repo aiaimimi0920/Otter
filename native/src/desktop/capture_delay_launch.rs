@@ -7,9 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 #[path = "capture_delay_hud.rs"]
 mod paint;
-#[path = "capture_delay_seconds.rs"]
-mod seconds;
-use seconds::Seconds;
+use otter_interaction::capture_delay_seconds::Seconds;
 const BLUR: u32 = WM_APP + 1;
 
 #[derive(Clone, Copy, PartialEq, Debug)]

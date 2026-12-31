@@ -37,13 +37,11 @@ mod spinner;
 mod switch_session;
 #[path = "surface_edit_switches.rs"]
 mod switches;
+use crate::desktop::foundation::*;
 pub(crate) use intents::{Fence, FenceState};
 use windows::{
     core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
-    },
+    Win32::UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
 };
 struct Field {
     spinner: Option<spinner::Spinner>,

@@ -3,9 +3,10 @@ use super::{
     canvas::Canvas, popup_menu::target::MenuTarget, tool_panel_availability::Availability,
     translation_hud, State,
 };
+use crate::desktop::foundation::*;
 use windows::{
     core::Result,
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
+    Win32::{Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
 };
 #[path = "edit_property_align.rs"]
 pub(in crate::desktop) mod align;

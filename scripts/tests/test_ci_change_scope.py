@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -85,6 +86,23 @@ class GitScopeTests(unittest.TestCase):
         if event == 'pull_request':
             data = {'pull_request': {'base': {'sha': base}, 'head': {'sha': head}}}
         return scope.classify(event, data)
+
+    def test_local_paths_join_staged_moves_unstaged_edits_and_untracked_files(self):
+        self.assertEqual(scope.local_paths(), [])
+        self.git('mv', 'src/code.ts', 'README.zh-CN.md')
+        self.write('README.md', '# Updated')
+        self.write('src/new file.rs', '// new module')
+        self.assertEqual(scope.local_paths(), ['README.md', 'README.zh-CN.md', 'src/code.ts', 'src/new file.rs'])
+
+    def test_local_products_do_not_hide_untracked_or_shared_changes(self):
+        self.write('version-state.json', '{}')
+        self.write('README.md', '# Updated')
+        self.write('native/otter-core/src/capture_selection.rs', '// staged')
+        self.git('add', 'native')
+        self.write('scripts/new file.py', '# untracked')
+        output = subprocess.check_output([sys.executable, '-B', scope.__file__, '--local-products'])
+        self.assertEqual(json.loads(output), ['native/otter-core/src/capture_selection.rs', 'scripts/new file.py'])
+        self.assertFalse(Path('.ci-change-scope.json').exists())
 
     def test_readme_push_and_pull_request(self):
         self.write('README.md', '# Updated\n')

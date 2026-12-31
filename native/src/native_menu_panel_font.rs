@@ -12,9 +12,7 @@ pub(super) struct Fonts {
     normal: Font,
     bold: Font,
 }
-pub(super) fn scaled(value: i32, dpi: u32) -> i32 {
-    ((i64::from(value) * i64::from(dpi.clamp(48, 768)) + 48) / 96) as i32
-}
+pub(super) use super::columns::scaled;
 fn create(dpi: u32, weight: FONT_WEIGHT) -> Result<Font> {
     let mut descriptor = LOGFONTW {
         lfHeight: -scaled(13, dpi),
@@ -123,7 +121,7 @@ pub(super) fn width(owner: HWND, rows: &[Row], slim: bool) -> Result<i32> {
             };
             *target = (*target).max(rect.right - rect.left + extra);
         }
-        let metrics = columns::Metrics::new(dpi, slim, thumbnails, row);
+        let metrics = row.metrics(dpi, slim, thumbnails);
         width = width.max(metrics.width(label_width, shortcut_width));
     }
     Ok(width)

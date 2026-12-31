@@ -159,27 +159,68 @@ formal release.
 - Read related Rust modules and build/test scripts in parallel, plan 150-500
   effective-line module splits upfront, and implement each complete vertical
   slice in one coordinated batch so you do not pay a second split-and-relink pass.
-- Preserve core -> media -> runtime -> host and core -> updater -> host.
-  For the inner loop use `npm run test:focused -- -Domain <domain> -Filter 'test(...)'`.
-  Choose the owning library (`core`, `media`, `runtime`, `updater`) before the host.
+- Decide the validation path **before the first build**. Ordinary behavior edits
+  start with one owning test target. Batch cases, and do not chain a typecheck,
+  scoped host, inventory and functional EXE for the same evidence. Build the
+  EXE when manual/runtime behavior needs it; keep all required gates below.
+  For a warm focused edit over 60 s, distinguish admission from Cargo and test
+  execution before repeating it. Keep independent logic below the host instead
+  of adding a new host feature combination to work around slow compilation.
+- Preserve core -> media -> runtime -> host, core -> updater -> host, core -> ui-text -> host and
+  dependency-free interaction -> host (no window handles or drawing there).
+  For recognized library edits use `npm run test:changed`. It unions all mapped
+  local changes against HEAD in one run; unknown or host changes require an
+  explicit choice. Otherwise use `npm run test:focused -- -Domain <domain>`.
+  Choose the owning library (`interaction`, `core`, `media`, `runtime`, `ui-text`, `updater`) first.
+  Use `ui-text` for English/Chinese Fluent edits, formatting and literal references.
+  The library test reads host sources without building the desktop. Check actual
+  language changes, menu accessibility and window refresh separately.
+  Use `capture-model` for pure gestures and `capture-native` for frozen selection
+  messages, window hit testing and invalidation. Use `pin-geometry` for pin sizing,
+  `pin-edge` for drag contacts and monitor thresholds, and `pin-native` for shared
+  static/Live edge motion and the zoom/opacity queue. Test actual host presentation,
+  tray transitions and Live input separately. Use
+  `export-split` for page planning and pixel copies, `export-naming` for filename
+  rules, `field-input` for numbers/keyboard and `editor-model` for annotation history.
+  Use `annotation-input` for pin/board draft tools, image bounds, modifier constraints,
+  brush motion and OCR line snapping. Check the host separately for pointer dispatch,
+  recognition lifetime, rendering and selection after commit.
+  Use `session-vectors` for session annotation import, write-back, layer order
+  and DPI round trips. Keep actual saving, window restore and projection wiring
+  in host checks.
+  Use `toolbar-placement` for pin/board toolbar stacking, screen placement, edge
+  magnets and collapse timing. Use the host for HWND motion, capture and painting.
+  Use `menu-layout` for native menu page budgets, card hits, columns and scroll
+  geometry. Use the host for GDI measurement, UIA and actual message routing.
+  Use `delay-input` for F4 seconds, `export-layout` for export geometry and
+  scrolling, `interaction` for numeric fields and keyboard navigation, and
+  `ocr-formula` for local formula grouping, recovery and selection scenes.
   Use `prefs-model` for wheel/placement/option policy, `ocr-scan` for OCR word
   boxes, `beautify` for frame composition and `surface-layout` for DirectWrite,
   text selection and intrinsic measurement. These are library slices with a
-  default module selector; `-Filter` narrows it. They do not exercise the HWND,
-  settings file or export pipeline. See `docs/development/NATIVE_ITERATION.md`.
+  default module selector; `-Filter` narrows it. `capture-native` and `pin-native` use fixture
+  HWNDs, not the desktop selector loop, pixel output or live clipboard. Use the
+  host for that integration. See `docs/development/NATIVE_ITERATION.md`.
   For the host start with `live`, `surface`, `save`, `capture`, `loom`, `canvas`,
   or the fixed combinations `export` and `ocr`. Keep the domain stable; batch
-  selectors with `|`. Use `host` only when scope cannot cover the cases. A filter
-  alone does not reduce the compiled suite. Check the actual selected names.
+  selectors with `|`. Use `host` for unbounded host work or to reuse a freshly
+  built unscoped host with just `-Filter` changed. Do not switch to a scoped
+  variant just to filter it. Check the actual selected names.
+  For existing cross-package unit regressions use `npm run test:batch -- -Flow annotation`
+  or `-Flow pin`, `-Flow toolbar`, `-Flow locale`, `-Flow menu`. Add `-LibrariesOnly` for just the non-host cases.
+  Use `-Cases` instead for other exact library rows. These fixed selections are
+  not whole domains. Skip Batch when CI inventory is required; the same `-Flow`
+  works with `test:inventory -- -LocalChanges` if it covers every affected case.
   Keep the normal CI inventory unscoped (`npm run test:inventory` for full),
   the single integration target, and all required execution gates above.
   Local workspace test commands prepare library harnesses before the normal
   host build. Do not start a second build while the first stage runs.
-  When a full inventory is mandatory and the host feature gates themselves
-  are unchanged, avoid a second host build: use `npm run test:inventory --
-  -Cases 'binary exact::name,binary other::name'`. This verifies each exact
-  row and runs the batch with the same workspace targets. Still exercise a
-  changed scoped gate separately and prove the real CI selector for slim.
+  When inventory is mandatory and scoped gates are unchanged, go directly to
+  `npm run test:inventory -- -LocalChanges -Cases 'binary exact::name,binary other::name'`.
+  This applies the CI tier to the uncommitted delta vs HEAD and verifies every
+  row before running the batch with those same targets. Omit `-LocalChanges`
+  for an unconditional full list. For already committed changes use the actual
+  event range and tier instead. Still exercise a changed scoped gate separately.
 - Respect unified `CARGO_BUILD_JOBS=6` and `CARGO_INCREMENTAL=1` concurrency
   (`~/.cargo/config.toml` enables `lld-link`, `debug = 0`, `build-override`
   `opt-level = 3`, and heavy image/crypto crate `opt-level = 2`); use

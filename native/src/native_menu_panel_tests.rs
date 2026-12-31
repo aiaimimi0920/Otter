@@ -123,7 +123,7 @@ fn plain_labels_use_only_padding_and_checks_paint_on_the_right() {
     entries[0].checked = false;
     let plain = Panel::preferred_width(owner.0, &entries).unwrap();
     let dpi = p.data.dpi;
-    let metrics = columns::Metrics::new(dpi, false, false, &entries[0]);
+    let metrics = entries[0].metrics(dpi, false, false);
     let col = metrics.columns(
         RECT {
             right: plain,

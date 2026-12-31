@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 & (Join-Path $PSScriptRoot 'Test-LocalFast.ps1') -FixtureRoot $FixtureRoot
 & (Join-Path $PSScriptRoot 'Test-NativeFocused.ps1')
+& (Join-Path $PSScriptRoot 'Test-NativeTestGraph.ps1')
 & (Join-Path $PSScriptRoot 'Test-BuildLane.ps1')
 & (Join-Path $PSScriptRoot 'Test-WorkspaceInventory.ps1')
 & python -B -I (Join-Path $PSScriptRoot 'test_native_iteration.py')

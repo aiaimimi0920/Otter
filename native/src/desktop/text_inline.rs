@@ -1,11 +1,11 @@
 //! In-place pin input sessions; drafts live only in EDIT, reusing Pending identity checks and single-undo transactions on exit.
 use super::{Pending, State};
+use crate::desktop::foundation::*;
 use crate::{desktop, text_annotation::TextAnnotation, viewport::Point};
 use std::rc::Rc;
 use windows::{
     core::*,
     Win32::{
-        Foundation::*,
         Graphics::Gdi::*,
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },

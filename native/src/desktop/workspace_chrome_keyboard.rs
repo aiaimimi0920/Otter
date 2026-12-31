@@ -1,9 +1,8 @@
 //! Thread-local endpoint focus and single-slot keyboard linking; SetFocus only on owned strips, without activating other applications or injecting input.
 use super::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
-#[path = "workspace_chrome_keyboard_model.rs"]
-mod keys;
 use keys::Action;
+use otter_interaction::workspace_chrome_keyboard_model as keys;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 struct Focus {
     port: Port,

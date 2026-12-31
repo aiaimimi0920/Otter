@@ -1,16 +1,5 @@
 //! Joint unit tests across `otter-runtime`/`otter-native` host boundaries, retaining 100% of original assertion coverage.
-use crate::{
-    session_vectors::{restore, Error},
-    stroke_style::{Color, PaintAlpha},
-    viewport::Point,
-    workspace_id::UnitId,
-};
-use serde_json::{value::RawValue, Value};
-
-#[path = "session_vector_alpha_tests.rs"]
-mod session_vector_alpha_tests;
-#[path = "session_vector_path_tests.rs"]
-mod session_vector_path_tests;
+use crate::workspace_id::UnitId;
 
 #[test]
 fn session_old_absence_and_explicit_overrides_restore_but_invalid_candidate_fails() {

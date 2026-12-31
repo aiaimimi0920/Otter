@@ -1,5 +1,6 @@
 //! Session-scoped manual scrolling-capture controls; timers only await in-flight tasks, without idle capture or input injection.
 use crate::desktop::{
+    foundation::*,
     image::Image,
     long_capture_source::{self, Region},
 };
@@ -8,10 +9,7 @@ use crate::ui_text::text as tr;
 use std::cell::{Cell, RefCell};
 use windows::{
     core::{Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
-    },
+    Win32::UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
 };
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_png.rs"]

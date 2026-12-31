@@ -2,6 +2,7 @@
 pub use otter_core::*;
 pub use otter_media::*;
 
+pub mod annotation_input;
 pub mod art_surface_views;
 pub mod blur_job;
 #[cfg(windows)]
@@ -71,6 +72,8 @@ pub mod record_audio_edit;
 pub mod record_session;
 pub mod resize_job;
 pub mod session_parameters;
+pub mod session_placement;
+pub mod session_vector_write;
 pub mod session_vectors;
 #[cfg(windows)]
 pub mod shader_hlsl;

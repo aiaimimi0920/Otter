@@ -1,5 +1,6 @@
 //! Single-task image preparation for explicit copy commands; cancellation/document changes prohibit late results from overwriting the system clipboard.
 use super::{canvas::Canvas, State};
+use crate::desktop::foundation::*;
 use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -7,7 +8,7 @@ use std::sync::{
 };
 use windows::{
     core::{w, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::UI::WindowsAndMessaging::*,
 };
 
 pub(super) const TIMER: usize = 0x4F5C;

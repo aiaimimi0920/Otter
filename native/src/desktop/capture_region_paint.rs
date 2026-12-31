@@ -51,40 +51,7 @@ pub(super) fn placement(
     placement
 }
 
-pub(super) fn decoration_bounds(rect: RECT, dpi: u32) -> RECT {
-    let scale = |value: i32| (value * dpi as i32 + 48) / 96;
-    let pad = scale(6);
-    RECT {
-        left: rect.left.saturating_sub(scale(640)),
-        top: rect.top.saturating_sub(scale(32)),
-        right: rect
-            .right
-            .saturating_add(pad)
-            .max(rect.left.saturating_add(scale(640))),
-        bottom: rect.bottom.saturating_add(scale(32)),
-    }
-}
-
-pub(super) unsafe fn invalidate_selection_change(
-    hwnd: HWND,
-    before: Option<RECT>,
-    after: Option<RECT>,
-    dpi: u32,
-) {
-    match (
-        before.map(|r| decoration_bounds(r, dpi)),
-        after.map(|r| decoration_bounds(r, dpi)),
-    ) {
-        (Some(a), Some(b)) => {
-            let _ = InvalidateRect(Some(hwnd), Some(&a), false);
-            let _ = InvalidateRect(Some(hwnd), Some(&b), false);
-        }
-        (Some(r), None) | (None, Some(r)) => {
-            let _ = InvalidateRect(Some(hwnd), Some(&r), false);
-        }
-        (None, None) => {}
-    }
-}
+pub(super) use otter_media::capture_frozen::invalidate_selection_change;
 
 pub(super) unsafe fn paint(hwnd: HWND, state: &Selection<'_>, dc: HDC, dirty: &RECT) -> Result<()> {
     if dirty.right <= dirty.left || dirty.bottom <= dirty.top {
@@ -107,9 +74,9 @@ pub(super) unsafe fn paint(hwnd: HWND, state: &Selection<'_>, dc: HDC, dirty: &R
         frame.dc,
         state.image,
         Some(*dirty),
-        state.preview_rect(),
+        state.input.preview_rect(),
         GetDpiForWindow(hwnd).clamp(96, 768),
-        state.mode != Mode::Quick,
+        state.input.mode() != Mode::Quick,
         placement(
             RECT {
                 right: state.image.width as i32,
@@ -118,7 +85,7 @@ pub(super) unsafe fn paint(hwnd: HWND, state: &Selection<'_>, dc: HDC, dirty: &R
             },
             state.origin,
             state.hud.get().map_or(&[], |h| h.displays()),
-            state.preview_rect(),
+            state.input.preview_rect(),
         ),
     )?;
     frame.commit()

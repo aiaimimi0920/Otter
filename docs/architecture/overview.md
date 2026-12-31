@@ -55,12 +55,49 @@ Exit codes: `0` success, `1` operation or IPC error, `2` invalid arguments, `3` 
 
 ### Workspace
 
-Otter is a Windows desktop application built from the `native/Cargo.toml` Cargo workspace (`otter-core`,
-`otter-media`, `otter-runtime`, `otter-updater`, `otter-live-hover-hook`, and host crate `otter-native`, with unified process contract tests in
+Otter is a Windows desktop application built from the `native/Cargo.toml` Cargo workspace (`otter-core`, `otter-interaction`,
+`otter-media`, `otter-runtime`, `otter-ui-text`, `otter-updater`, `otter-live-hover-hook`, and host crate `otter-native`, with unified process contract tests in
 `native/tests/integration.rs`). The process uses Win32 windows, WIC image codecs, Direct2D and DirectComposition.
 Rendering uses the available GPU path with bounded fallback and recovery. `neuro-mini-ui` provides shared Win32
 controls from an exact NeuroDesign Git commit. This page describes runtime responsibilities; the
 [ownership map](../development/CODE_ORGANIZATION.md) locates their code.
+
+The UI text library uses the core display-language type. It compiles the two
+Fluent catalogs and resolves labels without the host's Win32 resource compiler
+or JavaScript bootstrap. The desktop still applies language changes to existing
+controls. The library reads host message references only during tests.
+
+On Windows, `otter-media::native_menu_layout` supplies the same pixel rectangles
+to menu painting, hit testing and accessibility. It consumes row flags and
+dimensions, not menu handles or images. The host measures text with the panel's
+fonts and owns navigation, input capture and command dispatch.
+
+The host calls the dependency-free interaction library for F4 draft editing,
+numeric and keyboard decisions, scrollbar motion and export geometry. It also
+uses `toolbar_placement` for pin and board toolbar stacking, docking, tab bounds
+and collapse timing. The host keeps Win32 input, focus, mouse capture, monitor
+queries, actual font measurement and paint. Media builds offline
+formula selection scenes from OCR boxes and pixels; the desktop still owns
+recognition jobs and gestures. Core computes capture selection, pin sizing and
+cancellable split-page copies from supplied inputs. Pin settings use one core
+model for the displayed dimensions, edit limits and unchanged values. Core
+also checks that the panel fits the supplied work area; the desktop reads DPI,
+moves the window and records undo history. Media renders export names
+from a supplied timestamp and naming context. The desktop samples the clock,
+owns the pixel budget, and publishes files. Neither library calls the host.
+
+Runtime owns both directions of the session vector format and the logical to
+physical frame mapping. The session and projection writers share one layer
+order plan. The host supplies text measurements and cancellation, validates
+window metadata and publishes files. Existing host module paths re-export the
+runtime types, including `session_window::Rect`.
+
+Runtime shares annotation draft creation and constrained motion between pins
+and the overlay board. Image presses respect the logical crop; shape drags
+retain their original direction. The board keeps its own arrow, badge fill
+and solid mask rules. Runtime maps bounded OCR boxes without retaining text.
+The desktop selects the current recognition source, dispatches input and
+commits on release. Missing snap geometry leaves manual editing available.
 
 The standalone updater is a separate library, not a new process or shipped file.
 It shares only core's proxy value model with the settings layer. The host owns
@@ -112,13 +149,20 @@ Manual mosaics default to **Pixelate**, a visual effect rather than a privacy gu
 
 The desktop keeps pin activation, inline key cues, crop dimensions and capture labels outside the exported document. Crop dimensions use the clamped preview operation even when there is no room for a thumbnail. Desktop icon restoration retains ownership across bounded retries; Art discovery refreshes the open dialog rather than replacing its selection with an unseen catalog.
 
-- Static and Live pins each own a temporary `otter-core` edge-hide tracker for one drag.
+- Static and Live pins use the same `otter-media::pin_edge_window` controller
+  with independent state, timer IDs and an `otter-core` tracker per drag.
+  The host applies returned positions after releasing controller borrows. Static
+  pins also check the tool panel; Live suspends input before retracting.
   A fast cursor impact is remembered through pauses, but only bypasses the ordinary size
   thresholds if the pin still crosses that monitor edge on release. Cancellation discards it.
   For ordinary drags, a scrolling capture can dock only when the visible span is strictly
   below 10% of the physical monitor's width (left/right) or height (top/bottom). Quick
   Access promotion preserves the capture kind; aspect ratio is not a proxy. The pill
   centers on the visible span and fits inside the work area at the current DPI.
+- `otter-media::pin_wheel_window` coalesces at most 256 packets per dispatch,
+  including the initial packet. Zoom may process its own geometry acknowledgements;
+  opacity keeps them queued and clamps each delta in order. The host still owns
+  proxy lifetime, normal/minified opacity, preview handoff and rendering.
 - Quick Access (Scheme A multi-card stack) presents captured screenshots in non-activating,
   topmost, capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) layered HWNDs anchored to the monitor
   work area alongside a same-spot bidirectional ear handle. In ordinary selection, `Q` toggles
@@ -479,8 +523,12 @@ The desktop keeps pin activation, inline key cues, crop dimensions and capture l
   termination. It retains the cached window hit on denial or a missed 40 ms
   request deadline; the geometry pipe carries no text or image data.
 
-- Both region selectors share the same physical-pixel gesture model. Modifier
-  changes update the preview; only the selector owns capture and submission.
+- Both region selectors share core's physical-pixel gesture model and media's
+  Win32 modifier sampling and bounded Z-order snapshot. Media's `capture_frozen`
+  handles quick release, adjustable confirmation and Live window intent on the
+  owning thread. The host retains HWND lifetime, the message loop, painting,
+  loupe, clipboard and the separate realtime/boolean controller. Window tests
+  in media use their own HWNDs; the product selector still has host tests.
 
 - Pin position locks are workspace state, not group permissions. The canvas
   draws their marks as window chrome. History and favorites search use their

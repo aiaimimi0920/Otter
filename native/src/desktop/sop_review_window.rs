@@ -1,5 +1,6 @@
 //! Lifetime and Win32 routing for the tutorial editor. Never hold REVIEW across modal or EDIT calls.
 use super::{image::Image, sop_review_export as export, sop_review_icons::ReviewAction as Action};
+use crate::desktop::foundation::*;
 use crate::ui_text::text;
 use otter_core::{
     sop_document::{SopDocument, SopRect, SopStep},
@@ -12,7 +13,6 @@ use std::{
 use windows::{
     core::*,
     Win32::{
-        Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{

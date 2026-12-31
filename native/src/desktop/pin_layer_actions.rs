@@ -3,6 +3,7 @@ use super::{Application, DocumentWindow, State};
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_layer_actions_tests.rs"]
 mod tests;
+use crate::desktop::foundation::*;
 use crate::{
     desktop::{
         file_dialog, image::Image, modal_message, pin_egress_shortcuts as egress,
@@ -17,7 +18,7 @@ use otter_core::layer_raster::Plane;
 use otter_runtime::pin_layers::{Edit, Layer, LayerError, LayerStack};
 use windows::{
     core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
+    Win32::{Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
 };
 
 #[path = "pin_layer_history.rs"]

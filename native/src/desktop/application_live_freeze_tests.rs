@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::core::Interface;
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Graphics::{Direct3D::D3D_DRIVER_TYPE_WARP, Direct3D11::*, Dxgi::Common::*};
 use windows::Win32::UI::HiDpi::{

@@ -4,48 +4,6 @@ use super::*;
 use crate::desktop::{modal_bitmap_fixture, Window};
 use windows::core::w;
 
-#[test]
-fn export_save_dialog_fixed_size_fits_work_area_at_96_and_144_dpi() {
-    let work = RECT {
-        left: -1920,
-        top: -80,
-        right: 0,
-        bottom: 920,
-    };
-    let anchor = RECT {
-        left: -130,
-        top: 810,
-        right: 0,
-        bottom: 920,
-    };
-    for (dpi, w, h) in [(96, 704, 510), (144, 1056, 765), (240, 1760, 1000)] {
-        let r = frame(anchor, work, dpi, true);
-        assert_eq!((r.right - r.left, r.bottom - r.top), (w, h), "{dpi} DPI");
-        assert_eq!((r.right, r.bottom), (work.right, work.bottom), "{dpi} DPI");
-    }
-    let base = layout::compute(Default::default());
-    assert_eq!(base.max_scroll, 0);
-    for zoom_height in [0, 40, 58] {
-        for lossy in [false, true] {
-            let expanded = layout::compute(layout::LayoutFlags {
-                zoom_height,
-                lossy,
-                beautify: true,
-                custom_bg: true,
-                long: true,
-                lsb_hint: lossy,
-            });
-            assert_eq!(expanded.cards[3], base.cards[3]);
-            assert_eq!(expanded.footer_y, base.footer_y);
-            assert!(expanded.max_scroll > 0);
-            assert_eq!(
-                expanded.dest_y + layout::DEST_H,
-                base.footer_y - layout::BODY_GAP
-            );
-        }
-    }
-}
-
 unsafe fn rect(h: HWND) -> RECT {
     let mut r = RECT::default();
     GetWindowRect(h, &mut r).unwrap();

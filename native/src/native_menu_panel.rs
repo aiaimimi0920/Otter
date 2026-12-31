@@ -16,8 +16,7 @@ use windows::{
 };
 #[path = "native_menu_panel_uia.rs"]
 mod accessibility;
-#[path = "native_menu_panel_columns.rs"]
-mod columns;
+use super::layout::columns;
 #[path = "native_menu_panel_draw.rs"]
 mod draw;
 #[path = "native_menu_panel_font.rs"]
@@ -53,6 +52,17 @@ pub struct Row {
     pub focused: bool,
     pub radio: bool,
     pub default: bool,
+}
+impl Row {
+    fn metrics(&self, dpi: u32, slim: bool, thumbnails: bool) -> columns::Metrics {
+        columns::Metrics::new(
+            dpi,
+            slim,
+            thumbnails,
+            self.checked && self.thumbnail.is_none(),
+            self.submenu,
+        )
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {

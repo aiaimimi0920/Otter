@@ -113,10 +113,18 @@ pub(in crate::desktop) unsafe fn moving_positions(
     ));
     Ok(result)
 }
-#[cfg(test)]
-pub(super) fn anchored(anchor: RECT, work: RECT, width: i32, height: i32, overhang: i32) -> RECT {
-    anchored_stack(anchor, work, width, height, 0, 0, overhang)
+
+pub(in crate::desktop) fn toolbar_bounds(
+    rect: RECT,
+) -> otter_interaction::toolbar_placement::Bounds {
+    otter_interaction::toolbar_placement::Bounds {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    }
 }
+
 pub(in crate::desktop) fn anchored_stack(
     anchor: RECT,
     work: RECT,
@@ -126,33 +134,19 @@ pub(in crate::desktop) fn anchored_stack(
     margin: i32,
     overhang: i32,
 ) -> RECT {
-    let left = (anchor.left - overhang).clamp(work.left, (work.right - width).max(work.left));
-    let above = anchor.top - height;
-    let top = if secondary > 0 {
-        if above - secondary >= work.top + margin {
-            above
-        } else if anchor.bottom + secondary + height <= work.bottom
-            && anchor.bottom >= work.top + margin
-        {
-            anchor.bottom + secondary
-        } else if above >= work.top {
-            above
-        } else if anchor.bottom + height <= work.bottom {
-            anchor.bottom
-        } else {
-            work.top
-        }
-    } else if above >= work.top {
-        above
-    } else if anchor.bottom + height <= work.bottom {
-        anchor.bottom
-    } else {
-        work.top
-    };
+    let target = otter_interaction::toolbar_placement::anchored_stack(
+        toolbar_bounds(anchor),
+        toolbar_bounds(work),
+        width,
+        height,
+        secondary,
+        margin,
+        overhang,
+    );
     RECT {
-        left,
-        top,
-        right: left + width,
-        bottom: top + height,
+        left: target.left,
+        top: target.top,
+        right: target.right,
+        bottom: target.bottom,
     }
 }

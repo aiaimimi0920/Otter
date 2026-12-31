@@ -16,6 +16,7 @@ mod scrollbar;
 mod test_access;
 #[path = "tile_surface_text_window.rs"]
 mod text;
+use super::foundation::*;
 use crate::tile_shared::diagnostics::Stage;
 use crate::{
     tile_outputs::TileOutput,
@@ -30,8 +31,7 @@ use std::{
 use windows::{
     core::{w, Error, Result, HRESULT},
     Win32::{
-        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
+        Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*,
     },
 };
 struct State {

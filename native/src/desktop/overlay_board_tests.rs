@@ -1,16 +1,14 @@
 //! Comprehensive verification suite for Screen Whiteboard 2.0, Live Pin, and Region Recording 2.0 `OverlayBoard`:
 //! 1. `OverlayStrip` reuses byte-for-byte identical `neuro_mini_ui::Icon` SVG assets from Pin (`edit_strip::icons`)
-//! 2. `EdgeSnapState` snaps to all 4 edges (`<= 16px`) and auto-collapses after `420ms`
-//! 3. Full D2D render & interaction verification across ALL 15 Pin tools (Paintbrush, Brush, Highlighter,
+//! 2. Full D2D render & interaction verification across ALL 15 Pin tools (Paintbrush, Brush, Highlighter,
 //!    Rectangle, RoundedRect, 1:1 Ratio, Ellipse, Triangle, Polygon, Line, Arrow, Bezier + control-handle bending,
 //!    Text, Callout, Serial + Stamps, Solid Redact rect/brush, Spotlight anti-flash threshold, Laser idle-suppression,
 //!    Select + translate + Delete, Eraser idle-suppression, Undo/Redo, Clear, PassThrough)
-//! 4. Live `OverlayWindowSession` + `OverlayStrip` (`neuro_mini_ui` + `edit_properties`) capture-exclusion & 60fps coalescing!
+//! 3. Live `OverlayWindowSession` + `OverlayStrip` (`neuro_mini_ui` + `edit_properties`) capture-exclusion & 60fps coalescing!
 use super::*;
 use crate::{
     desktop::{
         edit_properties::{self as props, ARROW, EFFECT_RECT, GLOW, RADIUS, RATIO, SIDES},
-        overlay_board_dock::{DockEdge, EdgeSnapState},
         overlay_board_strip::{strip_items, STRIP_EXEC_MSG},
         overlay_board_text::build_text_annotation,
         overlay_board_window::OverlayWindowSession,
@@ -81,80 +79,6 @@ fn overlay_strip_reuses_exact_pin_edit_strip_icons() {
     find_icon(crate::desktop::overlay_board_strip::ID_EXIT)
         .validate()
         .unwrap();
-}
-
-#[test]
-fn edge_snap_snaps_four_edges_and_auto_collapses_after_420ms() {
-    let mon = RECT {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1080,
-    };
-    for (edge, (x, y), expected, tab) in [
-        (DockEdge::Top, (300, 12), (300, 0), [410, 0, 502, 10]),
-        (
-            DockEdge::Bottom,
-            (300, 1030),
-            (300, 1042),
-            [410, 1070, 502, 1080],
-        ),
-        (DockEdge::Left, (12, 300), (0, 300), [0, 273, 10, 365]),
-        (
-            DockEdge::Right,
-            (1600, 300),
-            (1608, 300),
-            [1910, 273, 1920, 365],
-        ),
-    ] {
-        let mut snap = EdgeSnapState::default();
-        let pt = snap.snap_in_bounds(mon, x, y, 312, 38, 16);
-        assert_eq!((pt.x, pt.y), expected, "{edge:?}");
-        assert_eq!(snap.edge, Some(edge));
-        snap.mark_leave(1_000);
-        assert!(!snap.tick_collapse(1_419), "{edge:?}");
-        assert!(snap.tick_collapse(1_420), "{edge:?}");
-        assert!(snap.collapsed);
-        assert!(
-            !snap.tick_collapse(1_421),
-            "{edge:?}: collapse must not repeat"
-        );
-        let rect = snap.collapsed_rect(mon, 312, 38, 1.0);
-        assert_eq!(
-            [rect.left, rect.top, rect.right, rect.bottom],
-            tab,
-            "{edge:?}"
-        );
-    }
-    let mut undocked = EdgeSnapState::default();
-    let pt = undocked.snap_in_bounds(mon, 300, 300, 312, 38, 16);
-    assert_eq!((pt.x, pt.y), (300, 300));
-    assert_eq!(undocked.edge, None);
-    undocked.mark_leave(1_000);
-    assert!(!undocked.tick_collapse(1_420));
-}
-
-#[test]
-fn owner_following_toolbar_collapses_to_edge_without_snapping_its_restore_origin() {
-    let monitor = RECT {
-        left: -1920,
-        top: -1080,
-        right: 0,
-        bottom: 0,
-    };
-    let bounds = RECT {
-        left: -600,
-        top: -1068,
-        right: -288,
-        bottom: -1030,
-    };
-    let mut snap = EdgeSnapState::default();
-    snap.track_anchored(monitor, bounds, 16);
-    assert_eq!(snap.edge, Some(DockEdge::Top));
-    snap.mark_leave(1000);
-    assert!(snap.tick_collapse(1420));
-    assert_eq!(snap.collapsed_rect(monitor, 312, 38, 1.0).top, monitor.top);
-    assert_eq!((snap.origin.x, snap.origin.y), (bounds.left, bounds.top));
 }
 
 #[test]

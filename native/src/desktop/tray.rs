@@ -1,12 +1,10 @@
 //! Resident/on-demand tray owner; establish recovery before hiding, and restore hidden windows if Explorer restart installation fails.
 use super::State;
+use crate::desktop::foundation::*;
 use std::cell::Cell;
 use windows::{
     core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        UI::{Shell::*, WindowsAndMessaging::*},
-    },
+    Win32::UI::{Shell::*, WindowsAndMessaging::*},
 };
 
 pub(super) const COMMAND: usize = 0x1047;

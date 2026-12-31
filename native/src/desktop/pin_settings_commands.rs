@@ -48,15 +48,14 @@ pub(super) unsafe fn apply(
             } else {
                 current.height
             };
-            let displayed = pin_settings_geometry::logical(pixels, dpi).clamp(16, 8192);
-            let value = value
-                .as_deref()
-                .and_then(|v| v.parse::<i32>().ok())
-                .filter(|v| (displayed.min(32)..=8192).contains(v))
-                .ok_or_else(|| Error::new(E_INVALIDARG, "Invalid pin settings dimension"))?;
-            if value == displayed {
-                return Ok(());
-            }
+            use pin_settings_geometry::{Dimension, Edit};
+            let value = match Dimension::new(pixels, dpi).edit(value.as_deref()) {
+                Edit::Invalid => {
+                    return Err(Error::new(E_INVALIDARG, "Invalid pin settings dimension"))
+                }
+                Edit::Unchanged => return Ok(()),
+                Edit::Resize(value) => value,
+            };
             let next = if id == WIDTH {
                 pin_settings_geometry::width(current, value, dpi)
             } else {

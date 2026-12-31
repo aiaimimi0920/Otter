@@ -1,4 +1,5 @@
 //! Modeless export draft with a scrolling parameter column and fixed live preview.
+use crate::desktop::foundation::*;
 use crate::desktop::{
     dialog_controls,
     export::codec::{Format, Source},
@@ -14,7 +15,6 @@ use std::{
 use windows::{
     core::{Result, HSTRING},
     Win32::{
-        Foundation::*,
         Graphics::Gdi::InvalidateRect,
         UI::{
             Controls::DRAWITEMSTRUCT, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*,

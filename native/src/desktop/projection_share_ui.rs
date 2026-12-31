@@ -2,6 +2,7 @@
 use super::{Request, State, View};
 use crate::workspace_id::UnitId;
 const MAX_TEXT: usize = 8192;
+use crate::desktop::foundation::*;
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -12,7 +13,7 @@ use std::{
 };
 use windows::{
     core::{Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::UI::WindowsAndMessaging::*,
 };
 #[path = "projection_share_account.rs"]
 mod account;

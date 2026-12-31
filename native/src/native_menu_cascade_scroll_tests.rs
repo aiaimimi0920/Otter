@@ -1,4 +1,4 @@
-//! Real-panel scrolling/click isolation; extreme coordinates verify boundedness when dragging outside windows.
+//! Real-panel scrolling and click isolation. Pixel geometry is tested in media.
 use super::*;
 use windows::core::w;
 struct Owner(HWND);
@@ -82,18 +82,4 @@ fn track_pages_and_keyboard_ends_drag_without_stale_click() {
     assert!(menu.dragging().is_none());
     menu.event(0, Event::Up(5, 5)).unwrap();
     assert!(menu.take_command().is_none());
-}
-#[test]
-fn geometry_is_bounded_for_tiny_viewports_and_extreme_drag() {
-    for width in [1, 10, 320] {
-        for height in [1, 10, 300] {
-            let bar = Bar::new(width, height, 28, 40, 12, 0).unwrap();
-            assert!(bar.thumb.top >= 0 && bar.thumb.bottom <= height && bar.track.left >= 0);
-            // With no thumb travel, preserve the starting row rather than jump.
-            let (forward, backward) = if height <= 14 { (6, 22) } else { (28, 0) };
-            assert_eq!(bar.drag(i32::MIN, 6, i32::MAX), forward);
-            assert_eq!(bar.drag(i32::MAX, 22, i32::MIN), backward);
-        }
-    }
-    assert!(Bar::new(320, 300, 28, 2, 12, 0).is_none());
 }

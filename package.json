@@ -20,6 +20,7 @@
   "scripts": {
     "dev:instant": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\build-native-local-fast.ps1 -Profile dev-instant",
     "test:focused": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\test-native-focused.ps1",
+    "test:changed": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\test-native-focused.ps1 -Domain changed",
     "test:dev-tools": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\tests\\Test-NativeDevTools.ps1",
     "dev": "cargo build --locked --workspace --manifest-path native/Cargo.toml && cargo run --locked --manifest-path native/Cargo.toml --bin otter",
     "build": "cargo build --locked --release --workspace --manifest-path native/Cargo.toml",
@@ -31,6 +32,7 @@
     "test:dependency-security": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\tests\\Test-DependencySecurityContract.ps1",
     "audit:dependencies": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\Invoke-DependencySecurityScan.ps1",
     "check:fast": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\run-native-workspace.ps1 -Action Check",
+    "test:batch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\run-native-workspace.ps1 -Action Batch",
     "test:inventory": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\run-native-workspace.ps1 -Action Inventory",
     "test:nextest": "cargo nextest run --locked --workspace --manifest-path native/Cargo.toml",
     "test:full": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\run-native-workspace.ps1 -Action Full",

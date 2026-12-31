@@ -1,6 +1,9 @@
 //! Bounded mainline naming-placeholder rendering returns safe filename stems only, without file I/O/path-permission resolution.
 #[path = "file_naming_allocate.rs"]
 pub mod allocate;
+#[cfg(windows)]
+#[path = "file_naming_export.rs"]
+pub mod export;
 #[path = "file_naming_sanitize.rs"]
 pub mod sanitize;
 pub const DEFAULT_SAVE_PATTERN: &str = "Otter_{date}_{time}_{width}x{height}";

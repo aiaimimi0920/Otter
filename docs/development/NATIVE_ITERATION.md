@@ -3,11 +3,43 @@
 Use the smallest command that exercises the changed behavior. The package,
 features and Cargo profile select what to **compile**. A Nextest filter selects
 what to **run**. A green filtered run alone does not prove every intended case
-was present. Run from the checkout root:
+was present. Pick **one** first step, not a sequence of builds:
+
+1. Pure logic or calculations: edit the model and its tests together. Start
+   with its library below; do not compile an EXE to validate arithmetic.
+2. Window, input, timer or worker wiring: use a host domain or an existing
+   [cross-package batch](#cross-package-unit-regression-without-product-targets).
+   If host test discovery must also be proven, go straight to
+   [inventory and execution](#one-host-build-for-ci-inventory-and-execution)
+   unless the scoped features themselves changed.
+3. User-visible behavior needing a hand-test: build the functional pair once
+   after the logic is stable. Release, desktop and CI gates are independent.
+
+If a warm edit exceeds 60 seconds, check `Otter admission (ms)` first, then
+Cargo's `Finished` time and the Nextest summary. A long queue, a recompiled
+host and a slow test call for different fixes. Do not change profiles, start
+another writer or narrow the test name to diagnose a cold compile.
+
+Run from the checkout root:
 
 ```powershell
+npm run test:changed -- -PlanOnly
+npm run test:changed
+npm run test:focused -- -Domain capture-model
+npm run test:focused -- -Domain capture-native
+npm run test:focused -- -Domain pin-edge
+npm run test:focused -- -Domain pin-native
+npm run test:focused -- -Domain ui-text
+npm run test:focused -- -Domain menu-layout
+npm run test:focused -- -Domain annotation-input
+npm run test:focused -- -Domain session-vectors
+npm run test:focused -- -Domain editor-model -Filter 'test(undo) | test(redo)'
 npm run test:focused -- -Domain core -Filter 'test(/long_capture::(automatic|stable|recording_schedule)::/)'
 npm run test:focused -- -Domain updater
+npm run test:focused -- -Domain delay-input
+npm run test:focused -- -Domain export-layout
+npm run test:focused -- -Domain interaction
+npm run test:focused -- -Domain ocr-formula
 npm run test:focused -- -Domain prefs-model
 npm run test:focused -- -Domain ocr-scan
 npm run test:focused -- -Domain beautify
@@ -18,7 +50,21 @@ npm run dev:instant
 
 | Owner | `-Domain` | Compilation boundary |
 | --- | --- | --- |
-| Library | `core`, `media`, `runtime`, `updater` | Only that library's test target and its dependencies; no host link |
+| Library | `interaction`, `core`, `media`, `runtime`, `updater` | Only that library's test target and its dependencies; no host link |
+| F4 seconds / export dialog dimensions, wheel, focus reveal and drag math | `delay-input`, `export-layout` | Dependency-free `otter-interaction`; use `interaction` for keyboard and number rules too |
+| Number fields and keyboard traversal | `field-input` | `otter-interaction`; no native controls |
+| Pin and board toolbar stacking, edge snaps and collapse | `toolbar-placement` | `otter-interaction`; no window, monitor query or wall-clock timer |
+| Rectangular and boolean selection, pin sizing and settings panel bounds, image page planning and copying | `capture-model`, `pin-geometry`, `export-split` | `otter-core`; no selector HWND, encoder or disk publication |
+| Edge contacts, threshold, work-area geometry and long-capture policy | `pin-edge` | `otter-core`; for zoom math use `pin-geometry` |
+| Static/Live edge slides, hover grace, restore position, wheel packets and opacity | `pin-native` | Windows `otter-media`; private test HWNDs and a controlled clock, no product window or renderer |
+| Frozen selector input, Z-order hits, redraw decisions | `capture-native` | Windows `otter-media`; real fixture HWNDs, no host link. Use host `capture` for actual selector windows, rendering, clipboard and realtime/boolean flows |
+| Save, clipboard and drag patterns, sanitization and allocation | `export-naming` | `otter-media`; includes file collision fixtures, not desktop state |
+| Pin/board stroke entry, bounds, modifier and OCR snapping | `annotation-input` | `otter-runtime`; includes shape settings, freehand, brush motion, rectangles and numbering. Use `canvas` for desktop dispatch and selection |
+| English and Chinese Fluent resources, message arguments and source references | `ui-text` | `otter-ui-text`; tests read host source but do not compile the host |
+| Native menu page capacity, card hits, column widths and thumb drag | `menu-layout` | Windows `otter-media`; no HWND, GDI measurement or host link |
+| Session vector import, write-back, layer order and DPI | `session-vectors` | `otter-runtime`; use host tests for window metadata, projection merging and file publication |
+| Annotation transactions, styling, undo and redo | `editor-model` | `otter-runtime`; not the overlay or tool panel |
+| Offline formula grouping, recovery and plain-text fallback | `ocr-formula` | `otter-media`; use host `ocr` for actual Surface gestures and native recognition |
 | Preferences policy / OCR masking geometry | `prefs-model`, `ocr-scan` | `otter-core` library, narrowed to the owning module |
 | Template rendering | `beautify` | `otter-media` library, narrowed to `export_beautify` |
 | DirectWrite, text selection, style inheritance, image/grid measurement and reflow | `surface-layout` | `otter-media` library; use host `surface` for presentation, pixel output and window integration |
@@ -26,6 +72,19 @@ npm run dev:instant
 | Host export panel / settings | `export` | `test-capture,test-save` |
 | Host OCR / silent capture | `ocr` | `test-capture,test-loom`; pure text/code algorithms belong to `core` |
 | Unbounded host impact | `host` | Explicit unscoped host library, not integration tests |
+
+`test:changed` reads staged, unstaged and untracked paths against HEAD (both
+sides of moves). It ignores documentation and `version-state.json` only. When
+all other paths match `scripts/dev/FocusedDomains.ps1` it runs the union of
+package-qualified selectors in **one** Nextest invocation. An empty diff,
+unknown path, host adapter or manifest stops before Cargo. Use an explicit
+scope for a known subtask in a mixed checkout. This is not a CI selector,
+commit-range check or proof of downstream coverage. Inspect selected names;
+`--no-tests=fail` catches an empty run, not one empty branch of a union.
+
+If the unscoped host is already warm after inventory, keep `-Domain host` and
+change only `-Filter` unless testing the feature gates themselves. A new scoped
+feature combination can be more expensive than filtering the full binary.
 
 Combine related edits and their tests before compiling. These commands run
 Nextest with `--locked --offline --lib --no-tests=fail`. Keep the same domain
@@ -54,10 +113,66 @@ Inventory is not execution. `npm run test:full` includes workspace Nextest and
 doctests. Neither replaces interactive or release acceptance. See
 [Windows build and CI](WINDOWS_NATIVE_BUILD.md) for the formal gates.
 
-### One host build when a full CI inventory is already required
+### Cross-package unit regression without product targets
+
+Choose **one** route for the current edit, not a sequence of gates:
+
+| What changed | Local command | Scope |
+| --- | --- | --- |
+| Shared draft or snapping logic | `npm run test:batch -- -Flow annotation -LibrariesOnly` | 8 runtime cases, no host |
+| Edge and wheel controllers | `npm run test:batch -- -Flow pin -LibrariesOnly` | 10 core + 7 media cases, no host |
+| Pin settings dimensions, placement, field display and applied edits | `npm run test:batch -- -Flow pin-settings` | two core geometry + ten existing host regressions |
+| Existing pin/board routing, rendering or OCR lifecycle | `npm run test:batch -- -Flow annotation` | Runtime plus 33 host cases |
+| Existing pin/Live wiring and presentation | `npm run test:batch -- -Flow pin` | Core and media plus 28 host cases |
+| Existing toolbar windows, drag cancellation and owner motion | `npm run test:batch -- -Flow toolbar` | 7 interaction + 23 host cases |
+| Existing language changes and menu accessibility | `npm run test:batch -- -Flow locale` | 14 text contracts + 22 host cases |
+| Menu geometry with cascade, accessibility and panel consumers | `npm run test:batch -- -Flow menu` | 7 media + 17 host cases |
+| Mandatory host discovery | `npm run test:inventory -- -LocalChanges -Flow annotation` | CI tier list, then the exact flow; substitute `pin` or `-Cases` as appropriate |
+
+The [annotation](../../scripts/dev/test-flows/annotation.txt),
+[pin](../../scripts/dev/test-flows/pin.txt),
+[pin settings](../../scripts/dev/test-flows/pin-settings.txt),
+[locale](../../scripts/dev/test-flows/locale.txt),
+[menu](../../scripts/dev/test-flows/menu.txt) and
+[toolbar](../../scripts/dev/test-flows/toolbar.txt) lists freeze specific regressions,
+not every future case in a module. Keep one exact Nextest row per line. Update
+names when moving tests. Use `-Cases` instead of `-Flow` for a different exact
+set (same format and limits as below); include **all** newly affected cases.
+Use a focused domain instead when you need the entire module or a scoped gate.
+
+Batch checks each row against a filtered default-profile list before running
+it. A missing or ignored case blocks the run. It selects only the requested
+library packages or, with host tests, the unscoped `--workspace --lib` graph
+used by inventory preparation. It does not request the normal host library for
+product EXE/integration targets. It can still rebuild the large host harness.
+`-LibrariesOnly` is explicit and only valid on named batches. Neither mode is
+CI discovery, an EXE check, or real desktop acceptance. Preview with `-PlanOnly`.
+
+Local warm sample, unchanged Rust inputs: the **same 41** annotation rows took
+10.44 s with full local inventory and 9.00 s with Batch (both timed through
+PowerShell). An earlier runtime/host edit spent 350 s on library preparation
+and another 120 s building the normal host and downstream targets. Batch omits
+the second target set by construction; these are **not** before/after timings
+for that edit. Use the per-step `Otter Batch (ms)` or `Otter Inventory (ms)`
+lines to distinguish list/build and run time from admission. Each Nextest
+step includes Cargo freshness checks; do not sum the nested Cargo times again.
+
+For the existing pin-settings boundary, a prior workspace inventory compiled
+all test harnesses and CI-profile targets before running the exact 12 rows in
+503.61 s. The first warm Batch sample passed all 12 in 37.47 s (27.821 s test
+execution). A later run through the named `pin-settings` flow also passed all
+12: admission mutex/capacity 3/77 ms, filtered list 1.934 s, Nextest run call
+23.619 s, and test execution 21.615 s (28.91 s command wall). These observations
+are not a paired speedup or source-edit benchmark; cache state and outer command
+overhead differ. The flow makes this bounded local route repeatable. Use
+`test:inventory -- -LocalChanges -Flow pin-settings` instead when CI discovery
+or move coverage is required; a changed host test must still be checked against
+the actual CI inventory.
+
+### One host build for CI inventory and execution
 
 For a host test move, do not build a second scoped test binary **just** to
-run the affected cases. With the `full` tier, give `test:inventory` the exact
+run the affected cases. Give `test:inventory` the exact
 rows (binary ID, one space, module-qualified case name) separated by commas:
 
 ```powershell
@@ -65,8 +180,16 @@ $cases = @(
     'otter-core preferences_model::tests::preferences_cache_megabytes_round_trip_every_byte_without_rounding'
     'otter-native desktop::composition::relay::sessions::tests::terminal_classification_keeps_revocation_and_window_failures_visible'
 ) -join ','
-npm run test:inventory -- -Cases $cases
+npm run test:inventory -- -LocalChanges -Cases $cases
 ```
+
+`-LocalChanges` runs the same `ci_test_tier.py` decision on staged and
+unstaged changes against HEAD plus untracked non-ignored files, counting both
+sides of moves. It does not read or overwrite CI scope/output files. A `slim`
+decision passes its filter only to the CI list; `full` omits `-E`. An empty or
+docs-only delta, Git failure or invalid decision stops before Cargo. Omit the
+switch for an unconditional full list. This local delta does not include
+earlier commits: use the actual event scope and tags for a PR or push.
 
 Local `test:inventory` and `test:full` first run `cargo test --workspace --lib
 --no-run` with the same lock, target and offline policy as the next step. This
@@ -76,7 +199,7 @@ the EXE and integration tests. A failed preparation stops the command. This
 is not `cargo check --tests`, a second feature set, or a replacement for any
 Nextest, doctest or CI gate. Focused runs and nightly checks skip this stage.
 
-With `-Cases` the command streams an **unfiltered** workspace list with the CI profile, checks every
+With `-Cases` the command streams the tier's workspace list with the CI profile, checks every
 row case-sensitively and runs only those pairs with the default profile in one
 lease. Both steps use the same Cargo inputs, without scoped features. Cargo
 still checks freshness. Missing rows or a failed list stop execution; check
@@ -84,13 +207,15 @@ the Nextest summary for the actual result. Supply up to 64 distinct rows and
 6,000 characters. Omit `-Cases` for the original list-only command. Pass
 `-PlanOnly` to preview either plan without joining the lane.
 
-This does not validate a changed scoped gate, a `slim` selector, a restricted
+This does not validate a changed scoped gate, a different event range, a restricted
 worker, or a real desktop. Keep those checks separate. Ordinary library edits
 do **not** need this expensive workspace command.
 
 For changes to these local tools, run `npm run test:dev-tools -- -FixtureRoot <directory>`
 with an existing disposable C: directory outside the checkout. The suite uses
-an isolated junction, a private mutex and short child processes, not Cargo.
+an isolated junction, a private mutex and short child processes. On Windows
+it also compares the locked, offline `cargo tree` subgraphs below the hover
+hook in host, media and runtime tests. It does not compile or launch Otter.
 
 ## Concurrent tasks and cache ownership
 
@@ -327,11 +452,307 @@ time including 3.616 s of test execution. No units recompiled. The preparation
 freshness check alone took 6.84 s; do not stage a workspace run for an ordinary
 library edit. Inventory membership is not a full-suite execution result.
 
+### Interaction and local formula models
+
+Windows x64, base `46cc83f9` plus the extraction, rustc 1.95.0 and Nextest
+0.9.152. Single observations from the iteration meter, including shell startup
+but not npm. Both edited-test probes used a warm library target. Neither built
+`otter-native`. These are not paired before/after runs of a whole feature.
+
+| Workload | Wall s | Cargo s | Result |
+| --- | ---: | ---: | --- |
+| Edit F4 and wheel assertions, `interaction` | 3.89 | 0.65 | 8 passed |
+| Add missing-pixels fallback, `ocr-formula` | 13.89 | 9.70 | 14 passed |
+| Multi-file extraction, staged workspace inventory | 492.94 | 361 for preparation alone | 8,391 distinct rows |
+| Reuse that workspace, `-LocalChanges -Cases` | 13.56 | 1.83 across three commands | 41 passed in 5.16 s of execution |
+
+The inventory matched all 8,388 old identities after mapping six host tests to
+interaction and thirteen to media; three new regressions were added. The 41
+cases include 19 host checks. Optional external OCR PNGs were not supplied.
+This does not measure a fresh EXE, the whole suite or a manual desktop session.
+
+### Selection, export and test-graph switching
+
+The hover hook emits both a DLL and an rlib. The rlib does not get a distinct
+filename for every feature combination. Switching between media/runtime tests
+and host tests could therefore replace the hook and rebuild both host targets
+without a Rust edit. Matching only the `windows` feature list still left a
+second binding: `windows-implement` saw different `syn 2/default` settings.
+Windows dev-dependencies now mirror the host's existing features and locked
+`thiserror` macro edge. The normal/build trees were identical before and after
+alignment. When the host changes, rerun `Test-NativeTestGraph.ps1` and remove
+any pins no longer needed; do not add these to production dependencies.
+
+Local probes, same machine. For the switch probe start with a built unscoped
+workspace; use the four-library selector for `capture-model`, `pin-geometry`,
+`export-split`, `export-naming`, `field-input` and `editor-model`. The path
+fixture replaced only Git discovery; Nextest ran real tests. Then list the
+workspace with the slim selector for the four extracted source files, without
+editing in between. Compare exact rows, not just totals.
+
+| Probe | Wall s | Evidence |
+| --- | ---: | --- |
+| Warm unscoped host, filter only, before extraction | 5.20 | 12 passed, Cargo 0.62 s |
+| Selection, sizing and split edits in core | 21.53 | 27 passed |
+| Naming edits in media including lower-level build | 31.59 | 4 passed |
+| Inventory after structural edits | 515.00 | 8,391 → 8,395 distinct; 11 moved, 4 added, none lost |
+| Return to slim inventory, Windows features alone aligned | 199.26 | Hook and host rebuilt; 6,408 rows |
+| First switch after also aligning macro graph | 26.82 | Rebuilt media/runtime tests, not host |
+| Warm four-library run → same slim inventory | 7.43 + 1.95 | 261 passed; identical 6,408 rows, no compilation |
+| Actual mixed changes, full CI inventory plus exact cases | 24.99 | 40 passed across 3 binaries; not a full suite |
+
+These switch timings exclude queue wait and are not cold-build or end-to-end
+task forecasts. Structural changes and host edits still need their own gates.
+
+## Frozen selection: edit-to-test probe
+
+Start with `capture-model` for pure geometry. For a change to frozen input,
+window bounds or key sampling, use `capture-native` first. Shared input changes
+also need the realtime selector at integration time. Do not route a host change
+through the library alone. All three Nextest profiles serialize `capture_` tests.
+
+On this machine, a real edit to the host selector previously cost **199.35 s**
+(193 s Cargo, 22 host tests). After extracting the Win32 controller, changing
+its drag/nudge invalidation logic and running `capture-native -Timings` cost
+**11.22 s** (7.59 s Cargo, 0.45 s Nextest, 5 tests, only `otter-media` rebuilt).
+These are different feedback loops, not identical suites or a prediction for
+an entire task. Reproduce by measuring an actual edit with
+`scripts/measure-native-iteration.py test` and the focused script, not a warm
+filter change. A library edit still invalidates downstream binaries; batch
+changes before the required unscoped workspace inventory and host runs.
+
+## Pin interaction: edit-to-test probe
+
+The first `pin-native` run after extraction took 16.77 s (6 cases). Editing
+production window measurements and wheel ownership handling and adding a
+regression then took **10.72 s** including 6.61 s Cargo and 0.52 s Nextest
+(7 passed; only `otter-media` recompiled). The unchanged `pin-edge` geometry
+suite took 3.77 s (10 passed). These are local warm-cache samples, not a
+same-suite speedup or an estimate for the whole task.
+
+Use `pin-native` for the state transitions and message queue; it does not prove
+window placement, tray restoration, compositor output or Live input suspension.
+Batch those downstream checks on the unscoped host when the shared code is
+stable. Keep the library cases in `win32-serial` via their `_window` module
+names. Do not create a separate host feature for these controllers.
+
+## Annotation input: edit-to-test probe
+
+Use `annotation-input` first for shared drawing logic. On this checkout the first
+run after extraction rebuilt media and runtime (37.69 s wall, 42 passed).
+Moving optional redaction snap startup into runtime and adding regressions
+then took **15.59 s** wall, including 11.11 s Cargo and 0.60 s Nextest
+(44 passed; only runtime recompiled). These are local samples, not estimates
+for the host or the complete suite.
+
+The runtime cases exercise the editor directly without HWNDs. Test actual
+pin and whiteboard routing, OCR cache invalidation and painting in the host.
+For a structural move, verify both migrated cases under
+`otter-runtime annotation_input::{redaction_snap,highlighter_snap}::tests`
+using the exact inventory rows, not the old desktop names.
+
+## Toolbar placement: edit-to-test probe
+
+Use `npm run test:focused -- -Domain toolbar-placement` for placement rules.
+The first extraction ran five cases in 6.70 s. A subsequent production edit
+moving screen placement and DPI conversion into the same model took **5.02 s**
+wall (0.86 s Cargo, 0.059 s execution, seven passed). Only `otter-interaction`
+recompiled. This measures an edit with a warm toolchain, not a host rebuild.
+
+For comparison, the structural move required an unscoped workspace inventory
+and exact execution: 500.96 s wall (357.10 s library preparation, 124.47 s
+list including the normal host build, 15.67 s run including freshness checks).
+All 30 passed. The slim selector for the two placement files also listed all
+30, without the three old host identities. This is a different workload, not
+an A/B speedup; changing host wiring still pays the host compile cost.
+
+The desktop still measures actual panels and monitor work areas, owns capture,
+tracks the Z band and applies HWND moves. For existing integration behavior use
+`-Flow toolbar`; for moved host tests go directly to `test:inventory` with the
+same flow. This does not validate physical multi-monitor or high-DPI behavior.
+
+## Session vectors: edit-to-test probe
+
+Use `npm run test:focused -- -Domain session-vectors` for import, encoding,
+layer order, cancellation and DPI round trips. This also covers the alpha and
+path cases previously under `runtime_host_tests`. `test:changed` maps the 18
+known source files to the same runtime slice; unknown paths require an explicit
+choice. The host-only `save` domain does not run the migrated library cases.
+
+On this Windows checkout, the initial extraction took 27.11 s for 44 cases.
+After changing the writer's font callback boundary and moving the seven extra
+round-trip cases, only `otter-runtime` recompiled: **18.99 s** wall, 13.62 s
+Cargo, 0.97 s execution, 51 passed. The writer shares one implementation across
+font callbacks; the cancellation check remains generic in point loops.
+
+The structural change still required the unscoped CI inventory. That command
+plus 39 migrated cases and 14 host regressions took 530.80 s (391.73 s library
+preparation, 132.45 s list including host build, 3.54 s run). All 53 passed.
+The slim selector for the migrated files also included those 53 and the full
+runtime slice. These workloads are not an A/B comparison. Check real window
+restoration, font measurement and file publication separately when relevant.
+
+## UI text: resource edit probe
+
+Use `npm run test:focused -- -Domain ui-text` for message or formatting changes.
+`test:changed` recognizes the catalog modules, their build script and direct
+`.ftl` files under `native/assets/locales/{en,zh-Hans}`. The library checks the
+actual host source at test time; the host is not a build dependency. Changes
+to shared resources still require full CI. Use `-Flow locale` when checking
+existing host consumers, not as a second step on every translation edit.
+
+On this Windows checkout the first run took 24.39 s. Temporarily changing the
+Chinese save label triggered the expected exact assertion in 6.35 s. Restoring
+the original bytes reran all 14 cases in **6.12 s** (1.39 s Cargo, 0.90 s
+execution). Both edits recompiled only `otter-ui-text`. All six generated files
+matched the previous host outputs byte for byte. The structural move required
+a separate full workspace inventory and 36 exact tests (516.53 s wall); it
+did not run the entire workspace suite or verify real desktop layout.
+
+## Native menus: edit-to-failure probe
+
+Use `npm run test:focused -- -Domain menu-layout` for the three media files
+`native_menu_layout.rs`, `native_menu_panel_columns.rs` and `native_menu_scrollbar.rs`.
+`test:changed` recognizes all three. Keep real panel, GDI measurement, UIA and
+message tests in the host. The slim selector still includes the same host
+`native_menu` cases as before, in addition to the media package.
+
+Windows x64, rustc 1.95.0, six jobs, existing stable cache on `46cc83f9` with
+pending edits. In `Layout::delete_rect` temporarily change the button size from
+`self.row / 4` to `self.row / 5`. Select the two existing layout tests with
+`test(/^native_menu::layout::tests::/)` in `host` before the move, and
+`test(/^native_menu_layout::tests::(delete_button|three_cards)/)` in `menu-layout`
+after it. Both runs failed the button width assertion and passed the card test.
+Restore original bytes and check the hash before running the whole slice.
+
+| Single observation | Admission s | Cargo | Nextest execution s | Wall s |
+| --- | ---: | ---: | ---: | ---: |
+| Instrumented host, two cases, expected failure | 0.134 | 7m 34s | 0.299 | 460.33 |
+| First media run after extraction, seven cases | 0.107 | 21.92 s | 0.788 | 27.95 |
+| Media, same defect and two cases | 0.098 | 7.61 s | 0.254 | 12.24 |
+| Media, restored, seven cases | 0.096 | 8.88 s | 0.897 | 14.96 |
+
+The host measurement used a process-local diagnostic wrapper to add
+`-Ztime-passes` only to `otter_native --test`. No project flags or global
+compiler settings changed. Of 453.22 s in rustc, name resolution took 113.86 s
+(97.84 s computing effective visibility), type checking 68.37 s, MIR borrow
+checking 66.38 s, and `codegen_crate` 121.93 s (including 43.06 s walking
+monomorphizations and 52.27 s generating LLVM IR). `run_linker` took 6.03 s.
+Do not add nested or overlapping timers, including LLVM passes. Available RAM
+fell below 2 GiB during the host run. These are diagnostic observations, not
+a controlled speedup ratio. The faster path avoids building the host entirely;
+it does not make a host edit or workspace inventory a seconds-long operation.
+
+For the move, `npm run test:inventory -- -LocalChanges -Flow menu` selected
+the full CI list and ran all 24 requested cases (7 media, 17 host). The
+603.04 s wall time included 0.106 s admission, 455.46 s preparing library
+harnesses, 139.37 s building downstream targets and listing, and a 4.83 s
+run step (2.79 s test execution). This was not a full test run.
+
+## Desktop imports and host compile time
+
+When a desktop module feeds many `use super::*` children, prefer
+`crate::desktop::foundation::*` for common Win32 types and import specialized
+`windows::Win32::Foundation` names explicitly at their owners. The private
+list in `native/src/desktop/mod.rs` replaces the full Foundation glob at 32
+roots, including `application` and `surface_window`. It does not wrap calls,
+change Windows features or hide tests behind a new build configuration.
+
+To isolate the cost, a temporary metadata-only probe modeled 192 modules
+from the application tree, with the same `HWND` reference and unchanged
+`WindowsAndMessaging::*` in both builds. With rustc 1.95.0 and the same
+windows 0.60.0 metadata, replacing `Foundation::*` with 22 explicit names
+reduced `compute_effective_visibilities` from 2.62 s to 0.43 s. This is a
+synthetic comparison, not a host benchmark. In a separate compile probe,
+omitting `HWND` from a temporary copy of the desktop list failed at the real
+`composition_live_pointer_tracking.rs` parameter (E0425, 0.73 s); the intact
+list passed in 0.26 s. No production source was changed for that negative test.
+
+The first unscoped `npm run test:focused -- -Domain host -Timings` rebuild with
+the narrower imports used the same process-local rustc timer as the menu
+probe above. Results are seconds except for peak job commit:
+
+| Measurement | Earlier menu probe | Desktop import edit |
+| --- | ---: | ---: |
+| Admission (mutex + capacity) | 0.134 | 0.081 |
+| Name resolution | 113.86 | 47.41 |
+| ↳ effective visibility | 97.84 | 41.19 |
+| Type checking | 68.37 | 46.40 |
+| MIR borrow checking | 66.38 | 53.90 |
+| Code generation | 121.93 | 112.80 |
+| ↳ monomorphization graph walk | 43.06 | 32.63 |
+| Linker | 6.03 | 5.62 |
+| rustc total | 453.22 | 323.91 |
+| Peak job commit (GiB) | 13.51 | 11.28 |
+| End to end | 460.33 | 330.81 |
+
+The earlier probe ran two menu tests with an intentional failure; this one
+ran ten desktop tests (all passed, 2.55 s). The source, incremental state and
+memory pressure differed. Do not attribute the entire wall-time difference
+to imports, add nested timers, or use either result as a full-suite gate.
+
+The non-test library build exposed an unused `WAIT_OBJECT_0` import. After
+restricting that re-export to `cfg(test)`, a warm `cargo build -p otter-native
+--lib` took 43.95 s. Switching back to the unscoped host rebuilt three other
+packages as well: 154.17 s end to end (0.12 s admission, 136.91 s host rustc,
+five additional tests passed in 0.65 s). In that small edit, expansion took
+20.34 s and resolution 54.00 s (46.55 s visibility), compared with 0.77 s
+type checking, 0.53 s MIR borrow checking, 11.31 s code generation and 10.06 s
+linking. This is not a sub-minute host test path. Profile the remaining wide
+imports before changing linker settings or splitting another test target.
+
+### Follow-up: choosing the next imports
+
+On a 192-module metadata-only tree with a shared `HWND` reference, replacing
+one Windows glob at a time gave these effective-visibility timings:
+
+| Namespace | Full glob | Explicit subset | Names in subset |
+| --- | ---: | ---: | ---: |
+| WindowsAndMessaging | 0.409 s | 0.034 s | 277 |
+| Gdi | 0.354 s | 0.010 s | 35 |
+| Foundation | 2.475 s | 0.009 s | 22 |
+
+Reuse the small desktop Foundation list instead of maintaining hundreds of
+message names. The next 21 roots each reached at least nine source files via
+parent globs, stopping at a new Foundation glob. Keep specialized constants
+like `E_BOUNDS` local. In a second synthetic probe modeled on these roots
+(278 module instances, same messaging and GDI imports), the visibility pass
+took 6.66–6.93 s with full imports versus 1.54–1.59 s with the desktop list.
+
+The actual unscoped import edit ran 20 host cases in 197.70 s: 0.10 s admission,
+174.75 s host rustc and 16.97 s test execution. Resolution took 54.12 s (43.92 s
+visibility), type checking 6.35 s, MIR borrow checking 2.01 s, code generation
+27.79 s (4.87 s monomorphization walk), linker 12.19 s. This did **not** show
+an end-to-end win over the previous smaller edit. Prefer a library test for
+pure logic rather than extrapolating synthetic gains to the whole host.
+
+### Pin settings: edit and work-area checks
+
+Run `npm run test:focused -- -Domain pin-geometry` for DPI rounding, short-side
+input limits, invalid or unchanged dimensions and panel placement. The numeric
+field and command handler use the same `Dimension`. Keep actual control updates,
+history and window movement in the desktop tests.
+
+Probe `pin_settings_geometry::checked_place` by temporarily rejecting equality
+on width (`>=` instead of `>`). The new exact-fit test failed with `None` on a
+160 × 60 work area; the dimension test passed. That run took 33.39 s with three
+build jobs (1.26 s admission, 26.50 s Cargo). Restoring `>` passed the entire
+11-case domain: 120.45 s wall time, including 102.24 s waiting for the build
+lane and external compiler capacity. The remaining 18.21 s included 11.73 s
+Cargo and 0.77 s test execution. Neither run compiled the desktop.
+
+After wiring the desktop, `test:inventory -- -LocalChanges -Cases ...` used
+the full workspace CI list and verified 12 exact rows (two new core tests,
+ten host tests), all of which passed. Of 503.61 s elapsed, admission was
+0.10 s, library preparation 358.48 s, downstream build/list 113.23 s and the
+run step 28.17 s (25.70 s test execution). Another project started heavy
+compilation after admission. This is not an isolated benchmark or full run.
+
 ## Extraction decisions
 
 Keep the updater separate from host tests, including its embedded scripts and
-publisher checks. Long-capture timing and frame selection reuse core; input and
-HWND lifetime stay on the desktop. Preferences and updater share validated
+publisher checks. Long-capture timing and frame selection reuse core; frozen
+input lives in media and HWND lifetime stays on the desktop. Preferences and updater share validated
 proxy values, not a profile manager. Core owns preferences menu selection,
 scroll policy, placement math and OCR-to-mask geometry. Media owns saved
 template validation and WIC composition under the shared pixel budget. It also

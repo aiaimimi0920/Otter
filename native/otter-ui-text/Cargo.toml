@@ -1,0 +1,16 @@
+[package]
+name = "otter-ui-text"
+version = "0.3.9"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Otter embedded interface messages and Fluent catalog contracts"
+
+[dependencies]
+otter-core = { path = "../otter-core", version = "=0.3.9" }
+fluent-bundle = "=0.16.0"
+fluent-syntax = "=0.12.0"
+
+[build-dependencies]
+# Reuse the locked runtime parser to pack literal labels at build time.
+fluent-syntax = "=0.12.0"

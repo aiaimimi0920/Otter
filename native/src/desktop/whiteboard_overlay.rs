@@ -1,6 +1,7 @@
 //! Explicit modal laser session. The only geometry source is the owner's
 //! monitor; only local vectors, the trail and toolbar enter the surface.
 use super::{composition::Composition, State};
+use crate::desktop::foundation::*;
 use crate::laser_trail::Trail;
 use std::{
     cell::{Cell, RefCell},
@@ -9,7 +10,6 @@ use std::{
 use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{
-        Foundation::*,
         Graphics::{
             Direct2D::{Common::*, *},
             Gdi::*,

@@ -1,10 +1,10 @@
 //! Single-threaded COMBOBOX owner; owns only option HWNDs/indices, not authorization, commits, or form drafts.
+use crate::desktop::foundation::*;
 use crate::surface_select::Options;
 use std::{marker::PhantomData, rc::Rc};
 use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{
-        Foundation::*,
         Graphics::Gdi::*,
         System::Threading::GetCurrentThreadId,
         UI::{

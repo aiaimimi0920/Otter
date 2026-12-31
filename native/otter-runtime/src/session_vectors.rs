@@ -455,5 +455,11 @@ fn apply_group_id(editor: &mut Editor, element: &Value) -> Result<(), Error> {
     Ok(())
 }
 #[cfg(test)]
+#[path = "session_vector_alpha_tests.rs"]
+mod alpha_tests;
+#[cfg(test)]
+#[path = "session_vector_path_tests.rs"]
+mod path_tests;
+#[cfg(test)]
 #[path = "session_vectors_tests.rs"]
 mod tests;

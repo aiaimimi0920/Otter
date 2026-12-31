@@ -1,5 +1,6 @@
 //! The cascade owns mouse capture. Native search owns keyboard focus, while
 //! business intents are published only after the modal guard has been released.
+use crate::desktop::foundation::*;
 use crate::{
     capture_history::Data,
     desktop::{
@@ -22,7 +23,6 @@ use std::sync::Arc;
 use windows::{
     core::{w, Error, Result},
     Win32::{
-        Foundation::*,
         Graphics::Gdi::*,
         UI::{
             Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL},

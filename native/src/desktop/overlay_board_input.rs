@@ -1,9 +1,11 @@
 //! Pointer gesture execution for `OverlayBoard` backed by Pin's `Canvas` (`Editor` + `ToolProfiles` + `path_handles` + `selection_hit`).
 use super::{BoardOutcome, OverlayBoard, OverlaySpecial};
+use crate::annotation_input::{self, Sample, Surface};
+#[cfg(test)]
+use crate::stroke_style::Color;
 use crate::{
     desktop::selection_hit,
     editor::{Stroke, Tool},
-    stroke_style::Color,
     viewport::{Point, Viewport},
 };
 use windows::Win32::{
@@ -251,19 +253,16 @@ impl OverlayBoard {
         match msg {
             WM_LBUTTONDOWN => {
                 self.canvas.editor.cancel();
-                let radius = self.canvas.tool_profiles.serial_radius() as f32;
-                let family = self.canvas.tool_profiles.serial_font_family().to_owned();
-                let fill = self
-                    .canvas
-                    .editor
-                    .style()
-                    .fill()
-                    .or(Some(Color(18, 22, 29)));
-                let stamp = self.canvas.tool_profiles.review_mark;
-                let _ = self
-                    .canvas
-                    .editor
-                    .begin_badge(doc, radius, &family, fill, stamp);
+                if let Err(error) = annotation_input::begin(
+                    &mut self.canvas.editor,
+                    &self.canvas.tool_profiles,
+                    Surface::Board,
+                    Tool::Serial,
+                    doc,
+                    0.,
+                ) {
+                    eprintln!("native-serial: {error:?}");
+                }
                 BoardOutcome::Repaint
             }
             WM_MOUSEMOVE if left_down && self.canvas.editor.draft().is_some() => {
@@ -287,60 +286,6 @@ impl OverlayBoard {
         }
     }
 
-    fn effective_stroke_tool(&self) -> Tool {
-        let base = self.canvas.tool;
-        let style = self.canvas.editor.style();
-        match base {
-            Tool::Line if style.arrow() => Tool::Arrow,
-            Tool::Rectangle if style.corner_radius() > 0.0 => Tool::RoundedRectangle,
-            _ => base,
-        }
-    }
-
-    fn constrained_endpoint(&self, doc: Point, shift: bool, ctrl: bool) -> Point {
-        let Some(draft) = self.canvas.editor.draft() else {
-            return doc;
-        };
-        if matches!(draft.tool, Tool::Line | Tool::Arrow) {
-            return crate::linear_constraint::configured_endpoint(
-                draft.points[0],
-                doc,
-                shift,
-                ctrl,
-                self.canvas.tool_profiles.angle_snap(draft.tool),
-            );
-        }
-        if shift
-            && matches!(
-                draft.tool,
-                Tool::Brush | Tool::Highlighter | Tool::Paintbrush
-            )
-        {
-            return crate::linear_constraint::endpoint(draft.points[0], doc, true, false);
-        }
-        if matches!(
-            draft.tool,
-            Tool::Rectangle
-                | Tool::RoundedRectangle
-                | Tool::Ellipse
-                | Tool::Triangle
-                | Tool::Polygon
-        ) {
-            return self.canvas.tool_profiles.shapes.endpoint(
-                draft.tool,
-                draft.points[0],
-                doc,
-                Point {
-                    x: 16384.0,
-                    y: 16384.0,
-                },
-                shift,
-                ctrl,
-            );
-        }
-        doc
-    }
-
     fn pointer_stroke(
         &mut self,
         msg: u32,
@@ -350,48 +295,51 @@ impl OverlayBoard {
         ctrl: bool,
         now_ms: u64,
     ) -> BoardOutcome {
-        let tool = self.effective_stroke_tool();
+        let tool = self.canvas.tool;
         let t = now_ms as f64;
         match msg {
             WM_LBUTTONDOWN => {
                 self.canvas.editor.cancel();
                 self.canvas.selected = None;
-                if tool == Tool::Mosaic && self.canvas.editor.style().solid_mask().is_none() {
-                    let c = self.canvas.editor.style().color();
-                    let st = self.canvas.editor.style().with_solid_mask(Some(c));
-                    self.canvas.editor.set_style(st);
-                }
-                let started = if tool == Tool::Brush
-                    && self.canvas.tool_profiles.brush_highlighter_enabled()
-                {
-                    self.canvas.editor.begin_brush_highlighter(doc)
-                } else {
-                    self.canvas.editor.begin_timed(tool, doc, t)
-                };
-                if started.unwrap_or(false) {
-                    if tool == Tool::Mosaic && self.canvas.tool_profiles.effect_rect {
-                        let _ = self.canvas.editor.mark_effect_rect();
+                match annotation_input::begin(
+                    &mut self.canvas.editor,
+                    &self.canvas.tool_profiles,
+                    Surface::Board,
+                    tool,
+                    doc,
+                    t,
+                ) {
+                    Ok(true) => BoardOutcome::Repaint,
+                    Ok(false) => BoardOutcome::Idle,
+                    Err(error) => {
+                        eprintln!("native-edit: {error:?}");
+                        BoardOutcome::Idle
                     }
-                    return BoardOutcome::Repaint;
-                }
-                BoardOutcome::Idle
-            }
-            WM_MOUSEMOVE if left_down && self.canvas.editor.draft().is_some() => {
-                let ep = self.constrained_endpoint(doc, shift, ctrl);
-                if self
-                    .canvas
-                    .editor
-                    .extend_timed(ep, shift, t, doc)
-                    .unwrap_or(false)
-                {
-                    BoardOutcome::Repaint
-                } else {
-                    BoardOutcome::Idle
                 }
             }
-            WM_LBUTTONUP if self.canvas.editor.draft().is_some() => {
-                let ep = self.constrained_endpoint(doc, shift, ctrl);
-                let _ = self.canvas.editor.extend_timed(ep, shift, t, doc);
+            WM_MOUSEMOVE | WM_LBUTTONUP
+                if (left_down || msg == WM_LBUTTONUP) && self.canvas.editor.draft().is_some() =>
+            {
+                let changed = match Sample::board(doc).extend(
+                    &mut self.canvas.editor,
+                    &self.canvas.tool_profiles,
+                    shift,
+                    ctrl,
+                    t,
+                ) {
+                    Ok(changed) => changed,
+                    Err(error) => {
+                        eprintln!("native-edit: {error:?}; sample discarded");
+                        false
+                    }
+                };
+                if msg == WM_MOUSEMOVE {
+                    return if changed {
+                        BoardOutcome::Repaint
+                    } else {
+                        BoardOutcome::Idle
+                    };
+                }
                 let smooth = self.canvas.tool_profiles.smoothing(self.canvas.tool) as f32;
                 if self.canvas.editor.commit_smoothed(smooth) && tool == Tool::Bezier {
                     let idx = self.canvas.editor.elements().len() - 1;

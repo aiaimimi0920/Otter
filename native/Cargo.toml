@@ -11,7 +11,7 @@ name = "otter"
 path = "src/main.rs"
 
 [workspace]
-members = ["hover-hook", "otter-core", "otter-media", "otter-runtime", "otter-updater"]
+members = ["hover-hook", "otter-core", "otter-interaction", "otter-media", "otter-runtime", "otter-ui-text", "otter-updater"]
 resolver = "2"
 
 [features]
@@ -33,9 +33,8 @@ smoke-test = []
 otter-core = { path = "otter-core", version = "=0.3.9" }
 otter-media = { path = "otter-media", version = "=0.3.9" }
 otter-runtime = { path = "otter-runtime", version = "=0.3.9" }
+otter-ui-text = { path = "otter-ui-text", version = "=0.3.9" }
 base64 = "=0.22.1"
-fluent-bundle = "=0.16.0"
-fluent-syntax = "=0.12.0"
 png = "=0.18.1"
 image-webp = "=0.2.5"
 tiny-webp = { version = "=0.1.1", default-features = false }
@@ -57,10 +56,6 @@ qrcode = { version = "=0.14.1", default-features = false }
 # Pin the upstream chrono-optional fix until it reaches a registry release.
 rxing = { git = "https://github.com/rxing-core/rxing", rev = "912b1083ffd164b29e6b244e4845de9df06b107a", version = "=0.9.4", default-features = false, features = ["decoders", "qrcode", "encoding_rs"] }
 
-[build-dependencies]
-# Use the same locked parser as the runtime; no build-time download or new package.
-fluent-syntax = "=0.12.0"
-
 [dev-dependencies]
 otter-core = { path = "otter-core", version = "=0.3.9", features = ["test-support"] }
 otter-media = { path = "otter-media", version = "=0.3.9", features = ["test-support"] }
@@ -72,6 +67,7 @@ otter-updater = { path = "otter-updater", version = "=0.3.9", features = ["test-
 windows = { version = "=0.60.0", features = ["Win32_UI_Input_Pointer"] }
 
 [target.'cfg(windows)'.dependencies]
+otter-interaction = { path = "otter-interaction", version = "=0.3.9" }
 otter-updater = { path = "otter-updater", version = "=0.3.9" }
 otter-live-hover-hook = { path = "hover-hook", version = "=0.3.9" }
 neuro-mini-ui = { git = "https://github.com/aiaimimi0920/NeuroDesign", rev = "a7459106da860fc369ceae885dc3dd257e9561b6", version = "=0.1.0" }
@@ -168,6 +164,12 @@ strip = true
 opt-level = "z"
 [profile.release.package.otter-updater]
 # Retain the host's previous size policy after extracting update control flow.
+opt-level = "z"
+[profile.release.package.otter-interaction]
+# Keep the extracted dialog policy on the host's size policy.
+opt-level = "z"
+[profile.release.package.otter-ui-text]
+# Preserve the host's size policy for the embedded catalog and formatters.
 opt-level = "z"
 [profile.release.package.otter-core]
 opt-level = 3

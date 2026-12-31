@@ -2,10 +2,11 @@
 use super::State;
 #[path = "device_live_viewer_ui.rs"]
 pub(super) mod live;
+use crate::desktop::foundation::*;
 use crate::device_authorization_config::Action;
 use windows::{
     core::{w, Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::UI::WindowsAndMessaging::*,
 };
 #[path = "device_account_projection_ui.rs"]
 pub(in crate::desktop) mod account;

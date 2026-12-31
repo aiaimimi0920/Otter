@@ -1,0 +1,12 @@
+otter-core pin_settings_geometry::tests::dimension_edits_use_the_displayed_dpi_value_and_short_side_floor
+otter-core pin_settings_geometry::tests::settings_panel_accepts_exact_work_area_but_not_one_pixel_over
+otter-native desktop::pin_settings::fields::tests::mirror_pressed_is_per_axis_not_a_shared_label_state
+otter-native desktop::pin_settings::fields::tests::opacity_uses_standalone_percent_while_width_and_radius_remain_plain_numbers
+otter-native desktop::surface_window::tests::edit_tests::order::surface_edit_order_change_is_a_coalescing_boundary_and_cancellation_keeps_value
+otter-native desktop::tool_panel::strip::tests::settings::movement::closed_sidebar_is_not_in_the_moving_window_batch
+otter-native desktop::tool_panel::strip::tests::settings::movement::drag_geometry_does_not_refresh_sidebar_fields_but_timer_and_exit_do
+otter-native desktop::tool_panel::strip::tests::settings::movement::sidebar_commits_with_pin_and_toolbar_during_every_drag_step
+otter-native desktop::tool_panel::strip::tests::settings::settings_follow_pin_close_on_tool_change_and_reject_old_edit_without_disabling_other_tools
+otter-native desktop::tool_panel::strip::tests::settings::settings_height_updates_width_and_replays_one_proportional_resize
+otter-native desktop::tool_panel::strip::tests::settings::settings_width_and_opacity_apply_real_geometry_and_undo_with_annotations_in_one_order
+otter-native desktop::tool_panel::strip::tests::settings::stability::translated_connections_preserve_numeric_drafts_and_already_queued_edits

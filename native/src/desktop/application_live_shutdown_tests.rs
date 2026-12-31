@@ -1,4 +1,5 @@
 use super::*;
+use windows::Win32::Foundation::WAIT_TIMEOUT;
 
 #[test]
 fn shutdown_drains_remote_control_owner_and_releases_wait_handles() {

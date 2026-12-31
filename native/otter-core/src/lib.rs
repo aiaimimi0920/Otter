@@ -20,6 +20,8 @@ pub mod capture_commit_intent;
 pub mod capture_drag_gesture;
 pub mod capture_last_region;
 pub mod capture_loupe_layout;
+#[cfg(windows)]
+pub mod capture_selection;
 pub mod channel;
 pub mod cli_protocol;
 pub mod color_format;
@@ -62,6 +64,8 @@ pub mod pin_interaction_policy;
 pub mod pin_lock_policy;
 pub mod pin_palette_layout;
 pub mod pin_pixel_view;
+#[cfg(windows)]
+pub mod pin_settings_geometry;
 pub mod pin_shake_gesture;
 pub mod pixel_alpha;
 pub mod pixel_edge_measure;

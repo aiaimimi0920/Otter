@@ -1,5 +1,6 @@
 //! Remote-viewing HWND; the application waits for frame events and calls refresh, while window callbacks perform neither networking nor thread joins.
 use super::{Host, Update};
+use crate::desktop::foundation::*;
 use crate::live_relay_viewer_session::{Permit, ViewerSession};
 use std::{
     cell::{Cell, RefCell},
@@ -9,7 +10,6 @@ use std::{
 use windows::{
     core::{w, Error, Result, HRESULT},
     Win32::{
-        Foundation::*,
         Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,

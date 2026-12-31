@@ -1,11 +1,16 @@
 //! Window-level UIA provider, revocable Fragment trees, and permission-gated operation patterns.
+use crate::desktop::foundation::*;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
 use windows::{
     core::{Error, Result},
-    Win32::{Foundation::*, System::Com::*, UI::Accessibility::*},
+    Win32::{
+        Foundation::{E_NOINTERFACE, E_POINTER, RPC_E_WRONG_THREAD},
+        System::Com::*,
+        UI::Accessibility::*,
+    },
 };
 #[path = "surface_uia_root_abi.rs"]
 mod abi;

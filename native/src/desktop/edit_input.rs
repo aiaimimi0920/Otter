@@ -1,5 +1,6 @@
 //! Host gesture adapter; editing models receive image coordinates only, and focus/capture loss cancels uncommitted drafts.
 use super::canvas::Canvas;
+use crate::annotation_input::{self, Surface};
 use crate::{editor::Tool, viewport::Point};
 
 #[cfg(test)]
@@ -154,79 +155,14 @@ impl Canvas {
         let Some(image_point) = self.image_point(point, false) else {
             return false;
         };
-        if self.tool == Tool::Blur {
-            let Some((source, ready, frame, base_projection)) = &self.blur_ready else {
-                return false;
-            };
-            if ready.strength() != self.tool_profiles.blur_strength()
-                || *frame != self.editor.annotation_frame()
-                || *base_projection != self.editor.raster_base_projection()
-            {
-                return false;
-            }
-            if !self
-                .editor
-                .layers()
-                .is_some_and(|layers| source.same_storage(layers))
-            {
-                return false;
-            }
-            let started = self.editor.begin_blur(image_point, ready.clone());
-            return match self.effect_shape(started) {
-                Ok(started) => {
-                    if started {
-                        self.draft_pointer = Some(point);
-                    }
-                    started
-                }
-                Err(error) => {
-                    eprintln!("native-blur: {error:?}");
-                    false
-                }
-            };
-        }
-        if self.tool == Tool::Serial {
-            let radius = self.tool_profiles.serial_radius() as f32;
-            let fill = self.editor.style().fill();
-            return match self.editor.begin_badge(
-                image_point,
-                radius,
-                self.tool_profiles.serial_font_family(),
-                fill,
-                self.tool_profiles.review_mark,
-            ) {
-                Ok(true) => {
-                    self.draft_pointer = Some(point);
-                    true
-                }
-                Ok(false) => false,
-                Err(error) => {
-                    eprintln!("native-serial: {error:?}");
-                    false
-                }
-            };
-        }
-        let result = if self.tool == Tool::Brush && self.tool_profiles.brush_highlighter_enabled() {
-            self.editor.begin_brush_highlighter(image_point)
-        } else {
-            // The strip has one rectangle tool; only the rounded geometry consumes a radius.
-            let tool = match self.tool {
-                Tool::Rectangle if self.editor.style().corner_radius() > 0. => {
-                    Tool::RoundedRectangle
-                }
-                tool => tool,
-            };
-            self.editor.begin_timed(tool, image_point, time)
-        };
-        if self.tool == Tool::Magnifier {
-            if let Ok(true) = result {
-                self.editor.set_draft_lens(crate::editor::Lens {
-                    offset: Point::default(),
-                    ..self.tool_profiles.lens
-                });
-            }
-        }
-        match self.effect_shape(result) {
+        match annotation_input::begin(
+            &mut self.editor,
+            &self.tool_profiles,
+            Surface::Image(self.blur_ready.as_ref()),
+            self.tool,
+            image_point,
+            time,
+        ) {
             Ok(started) => {
                 if started {
                     self.draft_pointer = Some(point);
@@ -234,23 +170,15 @@ impl Canvas {
                 started
             }
             Err(error) => {
-                eprintln!("native-edit: {error:?}");
+                let source = match self.tool {
+                    Tool::Blur => "native-blur",
+                    Tool::Serial => "native-serial",
+                    _ => "native-edit",
+                };
+                eprintln!("{source}: {error:?}");
                 false
             }
         }
-    }
-
-    fn effect_shape(
-        &mut self,
-        started: Result<bool, crate::editor::EditError>,
-    ) -> Result<bool, crate::editor::EditError> {
-        if started?
-            && self.tool_profiles.effect_rect
-            && matches!(self.tool, Tool::Blur | Tool::Mosaic)
-        {
-            self.editor.mark_effect_rect()?;
-        }
-        started
     }
 
     #[cfg(test)]
@@ -336,65 +264,21 @@ impl Canvas {
             self.drag = Some(point);
             return point != previous;
         }
-        let Some(mut image_point) = self.image_point(point, true) else {
+        let Some(sample) = self.image_sample(point, true) else {
             return false;
         };
-        let raw_point = image_point;
         if let Some(snap) = self.redaction_snap.as_mut() {
-            return snap.update(&mut self.editor, image_point);
+            return snap.update(&mut self.editor, sample.point());
         }
         if !shift {
             if let Some(snap) = self.highlighter_snap.as_ref() {
-                if let Some(changed) = snap.update(&mut self.editor, image_point) {
+                if let Some(changed) = snap.update(&mut self.editor, sample.point()) {
                     return changed;
                 }
                 self.highlighter_snap = None;
             }
         }
-        if let Some(draft) = self.editor.draft() {
-            if matches!(draft.tool, Tool::Line | Tool::Arrow) {
-                image_point = crate::linear_constraint::configured_endpoint(
-                    draft.points[0],
-                    image_point,
-                    shift,
-                    control,
-                    self.tool_profiles.angle_snap(draft.tool),
-                );
-            } else if shift
-                && matches!(
-                    draft.tool,
-                    Tool::Brush | Tool::Highlighter | Tool::Paintbrush
-                )
-            {
-                image_point =
-                    crate::linear_constraint::endpoint(draft.points[0], image_point, true, false);
-            } else if matches!(
-                draft.tool,
-                Tool::Rectangle
-                    | Tool::RoundedRectangle
-                    | Tool::Ellipse
-                    | Tool::Triangle
-                    | Tool::Polygon
-            ) {
-                if let Some(image) = &self.image {
-                    image_point = self.tool_profiles.shapes.endpoint(
-                        draft.tool,
-                        draft.points[0],
-                        self.viewport.image_point(point),
-                        Point {
-                            x: image.width as f32,
-                            y: image.height as f32,
-                        },
-                        shift,
-                        control,
-                    );
-                }
-            }
-        }
-        match self
-            .editor
-            .extend_timed(image_point, shift, time, raw_point)
-        {
+        match sample.extend(&mut self.editor, &self.tool_profiles, shift, control, time) {
             Ok(changed) => changed,
             Err(error) => {
                 eprintln!("native-edit: {error:?}; draft cancelled");

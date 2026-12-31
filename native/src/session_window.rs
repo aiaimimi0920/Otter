@@ -1,19 +1,5 @@
 //! Mainline window-restore metadata; validate candidates only, without monitor access or HWND creation.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rect {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-otter_core::impl_json_object! {
-    for Rect (allow_unknown) {
-        req "x" => x: f64,
-        req "y" => y: f64,
-        req "w" => w: f64,
-        req "h" => h: f64,
-    }
-}
+pub use crate::session_placement::Rect;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Offset {
     pub x: f64,
@@ -30,20 +16,6 @@ impl Offset {
         [self.x, self.y]
             .iter()
             .all(|value| value.is_finite() && value.abs() <= i32::MAX as f64)
-    }
-}
-impl Rect {
-    pub fn valid(&self) -> bool {
-        [self.x, self.y, self.w, self.h]
-            .iter()
-            .all(|value| value.is_finite())
-            && self.w > 0.0
-            && self.h > 0.0
-            && [self.x, self.y, self.x + self.w, self.y + self.h]
-                .iter()
-                .all(|value| *value >= i32::MIN as f64 && *value <= i32::MAX as f64)
-            && self.w <= i32::MAX as f64
-            && self.h <= i32::MAX as f64
     }
 }
 #[derive(Debug, Clone)]

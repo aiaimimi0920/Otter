@@ -9,40 +9,7 @@ impl Controller {
     }
 }
 
-pub(super) fn hit_outer_handle(b: [i32; 4], pt: POINT, tol: i32) -> Option<usize> {
-    let t2 = i64::from(tol) * i64::from(tol);
-    let r = RECT {
-        left: b[0],
-        top: b[1],
-        right: b[2],
-        bottom: b[3],
-    };
-    crate::desktop::capture_selection::handles(r)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, p)| {
-            let d = i64::from(p.x - pt.x).pow(2) + i64::from(p.y - pt.y).pow(2);
-            (d <= t2).then_some((i, d))
-        })
-        .min_by_key(|&(_, d)| d)
-        .map(|(i, _)| i)
-        .or_else(|| {
-            let ix = pt.x >= b[0] - tol && pt.x <= b[2] + tol;
-            let iy = pt.y >= b[1] - tol && pt.y <= b[3] + tol;
-            [
-                (ix && (pt.y - b[1]).abs() <= tol, 1),
-                (iy && (pt.x - b[2]).abs() <= tol, 3),
-                (ix && (pt.y - b[3]).abs() <= tol, 5),
-                (iy && (pt.x - b[0]).abs() <= tol, 7),
-            ]
-            .into_iter()
-            .find_map(|(hit, idx)| hit.then_some(idx))
-        })
-}
-
-pub(super) fn in_box(b: [i32; 4], p: POINT) -> bool {
-    p.x >= b[0] && p.x < b[2] && p.y >= b[1] && p.y < b[3]
-}
+pub(super) use otter_core::capture_selection::{hit_outer_handle, in_box};
 pub(super) unsafe fn tolerance(state: &Selection) -> i32 {
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(state.outline.get()).clamp(96, 768);
     ((6 * dpi + 48) / 96) as i32
@@ -85,7 +52,7 @@ pub(super) unsafe fn step_drag(state: &Selection, pt: POINT, wp: WPARAM, commit:
         }
         Some(Drag::InitialDrag) => {
             let mut m = state.model.get();
-            m.mouse(pt, wp);
+            m.motion(pt, pan, sq);
             changed = m.rect != state.model.get().rect;
             if commit {
                 m.release();

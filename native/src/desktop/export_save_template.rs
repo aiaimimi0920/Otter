@@ -36,80 +36,11 @@ pub(super) const QUALITY_VALUE: i32 = 354;
 pub(super) const PREVIEW_EXTENT: i32 = 355;
 pub(super) const OVERWRITE_ID: i32 = 356;
 
-pub(super) const MODAL_W: i32 = 384;
-pub(super) const FOOTER_Y: i32 = 227;
-pub(super) const BODY_TOP: i32 = 30;
 pub(super) const ORIGINAL_DRAFT: i32 = 357;
-pub(super) const DEST_H: i32 = 45;
-pub(super) const BODY_GAP: i32 = 6;
-pub(super) const ACTION_H: i32 = 16;
-pub(super) const BEAUTIFY_HEADER_H: i32 = ACTION_H + 2 * 5;
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct LayoutFlags {
-    pub zoom_height: i32,
-    pub lossy: bool,
-    pub beautify: bool,
-    pub custom_bg: bool,
-    pub lsb_hint: bool,
-    pub long: bool,
-}
-
-pub(super) struct CardLayout {
-    pub cards: [[i32; 4]; 5],
-    pub dividers: [[i32; 3]; 2],
-    pub footer_y: i32,
-    pub max_scroll: i32,
-    pub beautify_y: i32,
-    pub wm_y: i32,
-    pub dest_y: i32,
-}
-
-pub(super) fn compute(flags: LayoutFlags) -> CardLayout {
-    compute_at(flags, FOOTER_Y)
-}
-
-pub(super) fn compute_at(flags: LayoutFlags, footer_y: i32) -> CardLayout {
-    let c1_h = (if flags.lossy { 68 } else { 40 }) + flags.zoom_height;
-    let beautify_y = BODY_TOP + c1_h + 5;
-    let c2_h = BEAUTIFY_HEADER_H
-        + if flags.beautify {
-            super::beautify::BODY_H
-        } else {
-            0
-        };
-    let wm_y = beautify_y + c2_h + 5;
-    let c3_h = if flags.lsb_hint { 50 } else { 25 };
-    let dest_y = footer_y - BODY_GAP - DEST_H;
-    let options_h = c3_h + if flags.long { 19 } else { 0 };
-    let preview_h = footer_y - BODY_TOP - BODY_GAP;
-    CardLayout {
-        cards: [
-            [8, BODY_TOP, 204, c1_h],
-            [8, beautify_y, 204, c2_h],
-            [8, wm_y, 204, options_h],
-            [218, BODY_TOP, 158, preview_h],
-            [8, dest_y, 204, DEST_H],
-        ],
-        dividers: [
-            if flags.beautify {
-                [16, beautify_y + BEAUTIFY_HEADER_H, 188]
-            } else {
-                [0, 0, 0]
-            },
-            if flags.long {
-                [16, wm_y + c3_h, 188]
-            } else {
-                [0; 3]
-            },
-        ],
-        footer_y,
-        max_scroll: (wm_y + options_h + BODY_GAP - dest_y).max(0),
-        beautify_y,
-        wm_y,
-        dest_y,
-    }
-}
+pub(super) use otter_interaction::export_panel::{
+    column, compute, compute_at, CardLayout, LayoutFlags, ACTION_H, BEAUTIFY_HEADER_H, BODY_GAP,
+    BODY_TOP, DEST_H, MODAL_W,
+};
 
 pub(super) unsafe fn place_dlu(hwnd: HWND, id: i32, x: i32, y: i32, w: i32, h: i32, vis: bool) {
     let Ok(ctl) = GetDlgItem(Some(hwnd), id) else {
@@ -161,10 +92,6 @@ pub(super) unsafe fn place_hwnd_dlu(
     } else if vis_flag.0 != 0 {
         crate::desktop::modal_shell::set_child_visible_quiet(ctl, vis);
     }
-}
-
-pub(super) fn column(width: i32, x: i32) -> i32 {
-    (width * x + MODAL_W / 2) / MODAL_W
 }
 
 pub(super) unsafe fn apply_accordion(

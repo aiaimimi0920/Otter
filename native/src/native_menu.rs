@@ -8,14 +8,11 @@ use windows::{
 pub mod accessibility;
 #[path = "native_menu_cascade.rs"]
 pub mod cascade;
-#[path = "native_menu_layout.rs"]
-mod layout;
+use otter_media::native_menu_layout::{self as layout, scrollbar};
 #[path = "native_menu_model.rs"]
 mod model;
 #[path = "native_menu_panel.rs"]
 pub mod panel;
-#[path = "native_menu_scrollbar.rs"]
-mod scrollbar;
 #[path = "native_menu_uia.rs"]
 mod uia;
 

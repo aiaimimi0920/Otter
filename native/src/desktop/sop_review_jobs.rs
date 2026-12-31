@@ -3,6 +3,7 @@
 use super::*;
 use crate::desktop::popup_frozen_worker::{Job, Slot};
 use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::ERROR_CANCELLED;
 
 pub(super) struct Work {
     job: Job<Result<export::Prepared>>,

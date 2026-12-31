@@ -30,10 +30,16 @@ pub mod capture_color;
 #[cfg(windows)]
 pub mod capture_display;
 #[cfg(windows)]
+pub mod capture_frozen;
+#[cfg(windows)]
 pub mod capture_platform;
 pub mod capture_png;
 #[cfg(windows)]
 pub mod capture_readback;
+#[cfg(windows)]
+pub mod capture_selector_input;
+#[cfg(windows)]
+pub mod capture_windows;
 #[cfg(windows)]
 pub mod device_identity;
 #[cfg(windows)]
@@ -93,6 +99,8 @@ pub mod live_relay_viewer_identity;
 pub mod live_relay_viewer_trigger_queue;
 pub mod live_viewport;
 #[cfg(windows)]
+pub mod local_ocr_formula;
+#[cfg(windows)]
 pub mod loom_address_resolver;
 pub mod loom_bridge_identity;
 pub mod loom_bridge_stream;
@@ -102,8 +110,14 @@ pub mod loom_http_transport;
 pub mod loom_tls_trust;
 pub mod native_barcode;
 #[cfg(windows)]
+pub mod native_menu_layout;
+#[cfg(windows)]
 pub mod native_ocr;
+#[cfg(windows)]
+pub mod pin_edge_window;
 pub mod pin_frame_style;
+#[cfg(windows)]
+pub mod pin_wheel_window;
 #[cfg(windows)]
 pub mod profile_directory;
 pub mod record_anim_encode;

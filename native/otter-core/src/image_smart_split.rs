@@ -1,6 +1,8 @@
 //! Find contiguous page ranges on the long axis of a flattened PBGRA image.
 //! Only candidate scanlines are examined; the planner never clones the image.
 use std::ops::Range;
+#[path = "image_split_page.rs"]
+pub mod page;
 
 pub const THRESHOLD: u32 = 2400;
 const MAX_PARTS: usize = 512;

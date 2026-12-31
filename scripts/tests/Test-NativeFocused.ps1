@@ -21,7 +21,7 @@ foreach ($kind in 'live', 'surface', 'save', 'capture', 'loom', 'canvas') {
     $plan = (& $entry -Domain $kind -PlanOnly)[1]
     if ($plan -cne $expected) { throw "Wrong scoped plan for ${kind}: $plan" }
 }
-foreach ($kind in 'core', 'media', 'runtime', 'updater', 'host') {
+foreach ($kind in 'core', 'media', 'runtime', 'updater', 'interaction', 'host') {
     $owner = if ($kind -eq 'host') { 'otter-native' } else { "otter-$kind" }
     $expected = $prefix + "$owner --lib --no-tests=fail --build-jobs 6"
     $plan = (& $entry -Domain $kind -PlanOnly)[1]
@@ -32,9 +32,26 @@ $expected = $prefix + "otter-native --lib --no-tests=fail --features 'test-captu
 if ($plan -cne $expected) { throw "Wrong export plan: $plan" }
 # Named slices select a library even if the nearest host workflow uses other features.
 foreach ($case in @(
+    @{ name = 'ui-text'; owner = 'ui-text'; root = 'ui_text::' },
     @{ name = 'prefs-model'; owner = 'core'; root = 'preferences_model::' },
     @{ name = 'ocr-scan'; owner = 'core'; root = 'sensitive_patterns::ocr::' },
+    @{ name = 'ocr-formula'; owner = 'media'; root = 'local_ocr_formula::' },
+    @{ name = 'delay-input'; owner = 'interaction'; root = 'capture_delay_seconds::' },
+    @{ name = 'export-layout'; owner = 'interaction'; root = '(export_panel|scrollbar_motion)::' },
     @{ name = 'beautify'; owner = 'media'; root = 'export_beautify::' },
+    @{ name = 'menu-layout'; owner = 'media'; root = 'native_menu_layout::' },
+    @{ name = 'field-input'; owner = 'interaction'; root = '(parameter_number|workspace_chrome_keyboard_model)::' },
+    @{ name = 'capture-model'; owner = 'core'; root = 'capture_(selection|boolean_region|drag_gesture|commit_intent|last_region|loupe_layout)::' },
+    @{ name = 'capture-native'; owner = 'media'; root = 'capture_(frozen|windows)::' },
+    @{ name = 'pin-geometry'; owner = 'core'; root = 'pin_(geometry|settings_geometry)::' },
+    @{ name = 'pin-edge'; owner = 'core'; root = 'pin_edge_hide::' },
+    @{ name = 'pin-native'; owner = 'media'; root = 'pin_(edge|wheel)_window::' },
+    @{ name = 'export-split'; owner = 'core'; root = 'image_smart_split::' },
+    @{ name = 'export-naming'; owner = 'media'; root = 'file_naming(_settings)?::' },
+    @{ name = 'toolbar-placement'; owner = 'interaction'; root = 'toolbar_placement::' },
+    @{ name = 'session-vectors'; owner = 'runtime'; root = 'session_(placement|vector_write|vectors)::' },
+    @{ name = 'editor-model'; owner = 'runtime'; root = '(editor|edit_history|editor_strip_vectors)::' },
+    @{ name = 'annotation-input'; owner = 'runtime'; root = '(annotation_input|freehand|shape_options|tool_profiles|editor::(brush_motion|effect_rect|serial))::' },
     @{ name = 'surface-layout'; owner = 'media'; root = 'surface_(native_measure|text|text_node|text_styles|viewport)::' }
 )) {
     $base = $prefix + "otter-$($case.owner) --lib --no-tests=fail -E '"
@@ -45,6 +62,88 @@ foreach ($case in @(
     $plan = (& $entry -Domain $case.name -Filter $query -PlanOnly)[1]
     if ($plan -cne ($base + "$scope & ($query)' --build-jobs 6")) { throw "Lost slice: $plan" }
 }
+# Stub only the Git query. The actual entry must deduplicate owners and slices,
+# preserve different Rust paths, and reject the WHOLE plan on unknown impact.
+function python {
+    if (($args -join ' ') -cne '-B scripts/ci_change_scope.py --local-products') { throw 'Wrong Git query' }
+    $global:LASTEXITCODE = $gitResult
+    return $delta
+}
+$gitResult = 0
+$delta = '["native/otter-media/src/native_menu_layout.rs","native/otter-media/src/native_menu_panel_columns.rs","native/otter-media/src/native_menu_scrollbar.rs"]'
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+if ($plan -cne ($prefix + "otter-media --lib --no-tests=fail -E '((package(otter-media) & test(/^native_menu_layout::/)))' --build-jobs 6")) {
+    throw "Menu geometry must share one media harness: $plan"
+}
+$delta = ConvertTo-Json -Compress -InputObject @(
+    'native/assets/locales/en/menus.ftl', 'native/assets/locales/zh-Hans/workspace-menus.ftl',
+    'native/otter-ui-text/build.rs', 'native/otter-ui-text/src/ui_text.rs',
+    'native/otter-ui-text/src/ui_text_catalog.rs', 'native/otter-ui-text/src/ui_text_contract.rs',
+    'native/otter-ui-text/src/ui_text_literals.rs', 'native/otter-ui-text/src/ui_text_source_tests.rs',
+    'native/otter-ui-text/src/ui_text_tests.rs'
+)
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+if ($plan -cne ($prefix + "otter-ui-text --lib --no-tests=fail -E '((package(otter-ui-text) & test(/^ui_text::/)))' --build-jobs 6")) {
+    throw "Locale resources and catalog code must use one library harness: $plan"
+}
+$delta = '["native/otter-interaction/src/toolbar_placement.rs","native/otter-interaction/src/toolbar_placement_tests.rs"]'
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+if ($plan -cne ($prefix + "otter-interaction --lib --no-tests=fail -E '((package(otter-interaction) & test(/^toolbar_placement::/)))' --build-jobs 6")) {
+    throw "Toolbar edits must use one dependency-free library slice: $plan"
+}
+$delta = ConvertTo-Json -Compress -InputObject @(
+    'placement', 'placement_inverse', 'vectors', 'vectors_tests', 'vector_color', 'vector_inpaint', 'vector_text',
+    'vector_alpha_tests', 'vector_path_tests', 'vector_write', 'vector_write_cancel_tests', 'vector_write_frame',
+    'vector_write_frame_tests', 'vector_write_inpaint', 'vector_write_mapping', 'vector_write_mapping_tests',
+    'vector_write_order', 'vector_write_tests' | ForEach-Object { "native/otter-runtime/src/session_$_.rs" }
+)
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+$scope = '((package(otter-runtime) & test(/^session_(placement|vector_write|vectors)::/)))'
+if ($plan -cne ($prefix + "otter-runtime --lib --no-tests=fail -E '$scope' --build-jobs 6")) {
+    throw "Session import, export and geometry must share a single runtime harness: $plan"
+}
+$delta = '["native/otter-core/src/capture_boolean_ops.rs"]'
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+if ($plan -notlike '*-p otter-core --lib*package(otter-core)*capture_(selection|boolean_region|*') {
+    throw "Lost single-file alias: $plan"
+}
+$delta = '["native/otter-media/src/capture_selector_input.rs","native/otter-media/src/capture_frozen_tests.rs","native/otter-media/src/capture_windows.rs"]'
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+if ($plan -cne ($prefix + "otter-media --lib --no-tests=fail -E '((package(otter-media) & test(/^capture_(frozen|windows)::/)))' --build-jobs 6")) {
+    throw "Wrong capture input selection: $plan"
+}
+$delta = '["native/otter-core/src/pin_edge_hide_gesture.rs","native/otter-media/src/pin_edge_window.rs","native/otter-media/src/pin_wheel_window_tests.rs"]'
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+$union = '((package(otter-core) & test(/^pin_edge_hide::/)) | (package(otter-media) & test(/^pin_(edge|wheel)_window::/)))'
+if ($plan -cne ($prefix + "otter-core -p otter-media --lib --no-tests=fail -E '$union' --build-jobs 6")) {
+    throw "Wrong pin controller selection: $plan"
+}
+$delta = '["native/otter-runtime/src/annotation_input.rs","native/otter-runtime/src/annotation_input_tests.rs","native/otter-runtime/src/redaction_ocr_snap.rs","native/otter-runtime/src/highlighter_ocr_snap.rs"]'
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+$scope = '((package(otter-runtime) & test(/^(annotation_input|freehand|shape_options|tool_profiles|editor::(brush_motion|effect_rect|serial))::/)))'
+if ($plan -cne ($prefix + "otter-runtime --lib --no-tests=fail -E '$scope' --build-jobs 6")) {
+    throw "Wrong annotation controller selection: $plan"
+}
+$delta = '["native/otter-media/src/file_naming_export.rs","native/otter-core/src/image_split_page.rs","native/otter-core/src/image_smart_split.rs","native/otter-core/src/pin_wheel_geometry.rs"]'
+$plan = (& $entry -Domain changed -Filter 'test(one) | test(two)' -PlanOnly)[1]
+$union = '((package(otter-core) & test(/^pin_(geometry|settings_geometry)::/)) | ' +
+    '(package(otter-core) & test(/^image_smart_split::/)) | (package(otter-media) & test(/^file_naming(_settings)?::/)))'
+$expected = $prefix + "otter-core -p otter-media --lib --no-tests=fail -E '$union & (test(one) | test(two))' --build-jobs 6"
+if ($plan -cne $expected) { throw "Wrong change selection: $plan" }
+foreach ($other in 'native/otter-core/src/lib.rs', 'native/src/desktop/export_split.rs', 'native/Cargo.toml',
+         'native/src/native_menu_cascade_geometry.rs', 'native/otter-media/src/native_menu_panel.rs',
+         'native/assets/locales/fr/menus.ftl', 'native/assets/locales/en/other/menus.ftl',
+         'native/assets/locales/zh-Hans/menus.ftl.extra', 'native/otter-ui-text/src/lib.rs',
+         'native/otter-runtime/src/session_parameters.rs', 'native/otter-runtime/src/session_vector_write_new.rs',
+         'native/otter-media/src/image_split_page.rs', 'native/otter-core/src/image_split_page.rs.extra') {
+    $delta = ConvertTo-Json -Compress -InputObject @('native/otter-core/src/image_split_page.rs', $other)
+    Assert-Rejected { & $entry -Domain changed -PlanOnly } 'No local slice'
+}
+$delta = '[]'
+Assert-Rejected { & $entry -Domain changed -PlanOnly } 'No uncommitted'
+$gitResult = 1
+Assert-Rejected { & $entry -Domain changed -PlanOnly } 'Cannot determine'
+$global:LASTEXITCODE = 0
 Assert-Rejected { & $entry -PlanOnly } 'Choose a -Domain'
 Assert-Rejected { & $entry -Domain bogus -PlanOnly } 'Domain'
 foreach ($bad in '', ' ', '--ignore-default-filter', 'test(a)" --no-tests=pass', "test(a)`n--profile ci") {

@@ -1,7 +1,13 @@
 //! Exercise the actual sanitized Surface and both ends of a pointer gesture.
 use super::*;
 use crate::desktop::extension_visuals::{Outcome, Views};
-use otter_core::native_ocr_text::{join_line_words_with_spans, to_attachment_payload};
+use otter_core::{
+    native_ocr_scene,
+    native_ocr_text::{
+        join_line_words_with_spans, to_attachment_payload, LineBox, OcrDocument, WordBox,
+    },
+};
+use serde_json::Value;
 
 fn line(tokens: &[(&str, u32, u32, u32, u32)]) -> LineBox {
     let (text, spans) = join_line_words_with_spans(&tokens.iter().map(|t| t.0).collect::<Vec<_>>());
@@ -20,10 +26,7 @@ fn line(tokens: &[(&str, u32, u32, u32, u32)]) -> LineBox {
             }
         })
         .collect();
-    LineBox {
-        words: words.clone(),
-        ..Area::words(&words).line_box(text)
-    }
+    otter_media::local_ocr_formula::fixture_line(text, words)
 }
 
 fn doc(lines: Vec<LineBox>) -> OcrDocument {

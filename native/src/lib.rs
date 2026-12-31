@@ -168,10 +168,8 @@ pub mod session_file_replace;
 pub mod session_file_write;
 pub mod session_library;
 pub mod session_minified;
-pub mod session_placement;
 pub mod session_projection_scope;
 pub mod session_source;
-pub mod session_vector_write;
 pub mod session_window;
 pub mod session_window_write;
 pub mod session_write;
@@ -295,7 +293,7 @@ mod tile_surface_wire;
 mod tile_surface_worker;
 #[cfg(all(windows, test))]
 mod tile_tests;
-pub mod ui_text;
+pub use otter_ui_text::ui_text;
 pub mod unit_node_settings;
 #[cfg(all(test, windows))]
 mod runtime_worker_entries {

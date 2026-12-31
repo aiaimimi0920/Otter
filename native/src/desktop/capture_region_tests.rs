@@ -27,8 +27,8 @@ fn hidden_native_region_selects_synthetic_pixels_and_cancels_without_document() 
                 }
                 SendMessageW(hwnd, WM_LBUTTONUP, None, Some(LPARAM(3 | (3 << 16))));
                 let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
-                assert!(state.done.get());
-                assert_eq!(state.accepted.get(), !cancel);
+                assert!(state.input.done());
+                assert_eq!(state.input.result().is_some(), !cancel);
                 // Extra input after completion must neither adjust nor resubmit the finalized rectangle.
                 SendMessageW(hwnd, WM_LBUTTONDOWN, None, Some(LPARAM(0)));
                 SendMessageW(hwnd, WM_LBUTTONUP, None, Some(LPARAM(1 | (1 << 16))));
@@ -74,7 +74,7 @@ fn hidden_native_region_selects_synthetic_pixels_and_cancels_without_document() 
                 }
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None);
                 let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
-                assert_eq!(state.accepted.get(), click);
+                assert_eq!(state.input.result().is_some(), click);
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
             },
         )
@@ -177,8 +177,8 @@ fn quick_capture_rejects_empty_drags_and_lost_capture_then_accepts_a_fresh_drag(
                 SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(10, 10));
                 SendMessageW(hwnd, WM_MOUSEMOVE, None, at(30, 30));
                 let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
-                assert!(state.model.get().is_dragging());
-                assert!(state.model.get().rect.is_some());
+                assert!(state.input.model().is_dragging());
+                assert!(state.input.model().rect.is_some());
                 if interruption == WM_CAPTURECHANGED {
                     ReleaseCapture().unwrap();
                 } else if interruption != 0 {
@@ -188,17 +188,17 @@ fn quick_capture_rejects_empty_drags_and_lost_capture_then_accepts_a_fresh_drag(
                     // Zero width must not fall back to the whole hovered window.
                     SendMessageW(hwnd, WM_LBUTTONUP, None, at(10, 40));
                 } else {
-                    assert!(!state.model.get().is_dragging());
+                    assert!(!state.input.model().is_dragging());
                     // A nonempty release must be ignored because the old gesture was retired.
                     SendMessageW(hwnd, WM_LBUTTONUP, None, at(30, 40));
                 }
-                assert!(!state.done.get() && !state.accepted.get());
-                assert!(state.model.get().rect.is_none());
+                assert!(!state.input.done() && !state.input.result().is_some());
+                assert!(state.input.model().rect.is_none());
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None);
-                assert!(!state.done.get());
+                assert!(!state.input.done());
                 SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(90, 70));
                 SendMessageW(hwnd, WM_LBUTTONUP, None, at(60, 40));
-                assert!(state.done.get() && state.accepted.get());
+                assert!(state.input.done() && state.input.result().is_some());
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
             },
         )
@@ -248,15 +248,15 @@ fn live_interrupted_drag_never_submits_old_selection_and_can_restart() {
                     SendMessageW(hwnd, interruption, None, None);
                 }
                 let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
-                assert!(!state.accepted.get());
+                assert!(!state.input.result().is_some());
                 if matches!(interruption, WM_CANCELMODE | WM_CAPTURECHANGED) {
                     SendMessageW(hwnd, WM_LBUTTONUP, None, at(30, 30));
-                    assert!(!state.accepted.get() && !state.done.get());
+                    assert!(!state.input.result().is_some() && !state.input.done());
                     SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(60, 40));
                     SendMessageW(hwnd, WM_LBUTTONUP, None, at(90, 70));
-                    assert!(state.accepted.get() && state.done.get());
+                    assert!(state.input.result().is_some() && state.input.done());
                 } else {
-                    assert!(state.done.get(), "termination message {interruption:#x}");
+                    assert!(state.input.done(), "termination message {interruption:#x}");
                 }
                 SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
             },
@@ -294,17 +294,17 @@ fn long_capture_keeps_adjustment_and_confirmation_in_its_own_mode() {
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(10, 10));
             SendMessageW(hwnd, WM_LBUTTONUP, None, at(60, 60));
             let state = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Selection);
-            assert!(!state.done.get());
+            assert!(!state.input.done());
             SendMessageW(hwnd, WM_LBUTTONDOWN, None, at(30, 30));
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None);
             assert!(
-                !state.done.get(),
+                !state.input.done(),
                 "Enter must not accept an active adjustment"
             );
             SendMessageW(hwnd, WM_LBUTTONUP, None, at(40, 40));
-            assert!(!state.done.get());
+            assert!(!state.input.done());
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None);
-            assert!(state.done.get());
+            assert!(state.input.done());
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
         },
     )
@@ -342,7 +342,7 @@ fn clamped_drag_and_nudge_repaint_only_when_the_visible_rectangle_changes() {
             for (x, y) in [(120, 100), (130, 110)] {
                 SendMessageW(hwnd, WM_MOUSEMOVE, None, at(x, y));
                 assert!(!GetUpdateRect(hwnd, None, false).as_bool());
-                assert_eq!(state.model.get().rect.unwrap().right, 100);
+                assert_eq!(state.input.model().rect.unwrap().right, 100);
             }
             SendMessageW(hwnd, WM_MOUSEMOVE, None, at(90, 70));
             assert!(GetUpdateRect(hwnd, None, false).as_bool());

@@ -1,22 +1,17 @@
 //! Live-pin 4-edge auto-hide adapter nested inside `composition_live_pin::Pin`, sharing the
 //! obsidian + `#D9FF38` dock pill (`pin_edge_pill`) and drag velocity tracker with static pins.
 use super::super::{input, State};
-use crate::desktop::{
-    pin_edge_hide::{begin_drag, outer_monitors},
-    pin_edge_pill::{EdgePill, EVENT_CLICK, WM_EDGE_PILL_EVENT},
-};
+use crate::desktop::pin_edge_pill::{EdgePill, EVENT_CLICK, WM_EDGE_PILL_EVENT};
 use otter_core::{
-    pin_edge_hide::{
-        detect_snap_edge, hover_corridor, interpolate, offscreen_rect, peek_rect, pill_rect,
-        point_in_rect, DragTracker, Edge,
-    },
+    pin_edge_hide::{pill_rect, DragTracker},
     pin_geometry::PinRect,
     wave2_prefs::EdgeHidePrefs,
 };
-use std::{
-    cell::RefCell,
-    time::{Duration, Instant},
+use otter_media::pin_edge_window::{
+    begin_drag, cursor_pos, outer_monitors, place_immediate, window_pin_rect, Docked, Motion,
+    LEAVE_POLL_MS,
 };
+use std::{cell::RefCell, time::Instant};
 use windows::Win32::{
     Foundation::*,
     UI::{Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
@@ -24,31 +19,9 @@ use windows::Win32::{
 
 const SLIDE_TIMER: usize = 0x5750;
 const LEAVE_TIMER: usize = 0x5751;
-const SLIDE_TICK_MS: u32 = 16;
-const LEAVE_POLL_MS: u32 = 120;
-const SLIDE_DURATION: Duration = Duration::from_millis(130);
-const REVEAL_GRACE: Duration = Duration::from_millis(320);
-
-#[derive(Clone, Copy)]
-struct Docked {
-    edge: Edge,
-    expanded: PinRect,
-    work: PinRect,
-    peeking: bool,
-    revealed_at: Option<Instant>,
-}
-
-#[derive(Clone, Copy)]
-struct SlideAnim {
-    from: PinRect,
-    to: PinRect,
-    started: Instant,
-    retracting: bool,
-}
 
 struct Inner {
-    docked: Option<Docked>,
-    anim: Option<SlideAnim>,
+    motion: Motion,
     pill: EdgePill,
     accent_rgb: u32,
 }
@@ -56,8 +29,7 @@ struct Inner {
 impl Default for Inner {
     fn default() -> Self {
         Self {
-            docked: None,
-            anim: None,
+            motion: Motion::default(),
             pill: EdgePill::default(),
             accent_rgb: otter_core::group_palette::DEFAULT_ACCENT_RGB,
         }
@@ -76,7 +48,11 @@ impl LiveEdgeHide {
     }
 
     pub(in super::super) fn collapsed(&self) -> bool {
-        self.inner.borrow().docked.is_some_and(|d| !d.peeking)
+        self.inner
+            .borrow()
+            .motion
+            .docked
+            .is_some_and(|d| d.collapsed())
     }
 
     pub(in super::super) unsafe fn stop(&self, hwnd: HWND) {
@@ -85,8 +61,7 @@ impl LiveEdgeHide {
         let _ = KillTimer(Some(hwnd), LEAVE_TIMER);
         let mut inner = self.inner.borrow_mut();
         inner.pill.destroy();
-        inner.anim = None;
-        inner.docked = None;
+        inner.motion.clear();
     }
 
     pub(in super::super) unsafe fn hide_for_group(&self, hwnd: HWND) {
@@ -105,6 +80,7 @@ impl LiveEdgeHide {
         let should_clear = self
             .inner
             .borrow()
+            .motion
             .docked
             .is_some_and(|d| !d.edge.allowed(prefs));
         if !should_clear {
@@ -117,8 +93,7 @@ impl LiveEdgeHide {
         let had = {
             let mut inner = self.inner.borrow_mut();
             inner.pill.destroy();
-            let revealing = inner.anim.take().filter(|a| !a.retracting).map(|a| a.to);
-            inner.docked.take().map(|d| d.expanded).or(revealing)
+            inner.motion.clear()
         };
         let _ = KillTimer(Some(hwnd), SLIDE_TIMER);
         let _ = KillTimer(Some(hwnd), LEAVE_TIMER);
@@ -133,22 +108,6 @@ impl LiveEdgeHide {
     }
 }
 
-unsafe fn window_rect(hwnd: HWND) -> Option<PinRect> {
-    let mut rc = RECT::default();
-    GetWindowRect(hwnd, &mut rc).ok()?;
-    Some(PinRect {
-        x: rc.left,
-        y: rc.top,
-        width: (rc.right - rc.left).max(1) as u32,
-        height: (rc.bottom - rc.top).max(1) as u32,
-    })
-}
-
-unsafe fn cursor_pos() -> Option<POINT> {
-    let mut pt = POINT::default();
-    GetCursorPos(&mut pt).ok().map(|()| pt)
-}
-
 fn eligible(state: &State) -> bool {
     !state.closed.get()
         && !state.popup.get()
@@ -159,26 +118,20 @@ fn eligible(state: &State) -> bool {
 }
 
 unsafe fn start_slide(hwnd: HWND, state: &State, to: PinRect, retracting: bool) {
-    let Some(from) = window_rect(hwnd) else {
+    let Some(from) = window_pin_rect(hwnd) else {
         return;
     };
-    if from.x == to.x && from.y == to.y {
-        state.pin.edge_hide.inner.borrow_mut().anim = None;
-        let _ = KillTimer(Some(hwnd), SLIDE_TIMER);
-        if retracting {
-            finish_retract(hwnd, state);
-        }
-        return;
-    }
-    state.pin.edge_hide.inner.borrow_mut().anim = Some(SlideAnim {
+    let sliding = state.pin.edge_hide.inner.borrow_mut().motion.start(
+        hwnd,
+        SLIDE_TIMER,
         from,
         to,
-        started: Instant::now(),
         retracting,
-    });
-    if SetTimer(Some(hwnd), SLIDE_TIMER, SLIDE_TICK_MS, None) == 0 {
-        state.pin.edge_hide.inner.borrow_mut().anim = None;
-        place_immediate(hwnd, to);
+    );
+    if !sliding {
+        if from.x != to.x || from.y != to.y {
+            place_immediate(hwnd, to);
+        }
         if retracting {
             finish_retract(hwnd, state);
         }
@@ -188,7 +141,7 @@ unsafe fn start_slide(hwnd: HWND, state: &State, to: PinRect, retracting: bool) 
 unsafe fn finish_retract(hwnd: HWND, state: &State) {
     let info = {
         let inner = state.pin.edge_hide.inner.borrow();
-        inner.docked.filter(|d| !d.peeking)
+        inner.motion.docked.filter(Docked::collapsed)
     };
     let Some(d) = info else {
         return;
@@ -206,24 +159,11 @@ unsafe fn finish_retract(hwnd: HWND, state: &State) {
     }
 }
 
-unsafe fn place_immediate(hwnd: HWND, rect: PinRect) {
-    let _ = SetWindowPos(
-        hwnd,
-        None,
-        rect.x,
-        rect.y,
-        0,
-        0,
-        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-    );
-}
-
 pub(in super::super) unsafe fn on_drag_start(hwnd: HWND, state: &State, pointer: (i32, i32)) {
-    let tracker = begin_drag(window_rect(hwnd), Some(pointer));
+    let tracker = begin_drag(window_pin_rect(hwnd), Some(pointer));
     state.pin.edge_hide.tracker.replace(Some(tracker));
     let mut inner = state.pin.edge_hide.inner.borrow_mut();
-    inner.anim = None;
-    inner.docked = None;
+    inner.motion.clear();
     inner.pill.hide();
     let _ = KillTimer(Some(hwnd), SLIDE_TIMER);
     let _ = KillTimer(Some(hwnd), LEAVE_TIMER);
@@ -243,7 +183,7 @@ pub(in super::super) unsafe fn on_drag_end(
     resize: bool,
     prefs: EdgeHidePrefs,
 ) {
-    let Some(rect) = window_rect(hwnd) else {
+    let Some(rect) = window_pin_rect(hwnd) else {
         return;
     };
     let (tracker_moved, signal) = tracker.finish(rect);
@@ -252,20 +192,16 @@ pub(in super::super) unsafe fn on_drag_end(
     }
     let monitors = outer_monitors();
     let dpi = GetDpiForWindow(hwnd).max(96);
-    if let Some((edge, work)) = detect_snap_edge(&monitors, rect, signal, prefs) {
-        let expanded = peek_rect(edge, rect, work, dpi);
-        let off = offscreen_rect(edge, expanded, work);
-        state.pin.edge_hide.inner.borrow_mut().docked = Some(Docked {
-            edge,
-            expanded,
-            work,
-            peeking: false,
-            revealed_at: None,
-        });
+    let off = state
+        .pin
+        .edge_hide
+        .inner
+        .borrow_mut()
+        .motion
+        .snap(&monitors, rect, signal, prefs, dpi, false);
+    if let Some(off) = off {
         input::suspend(hwnd, state);
         start_slide(hwnd, state, off, true);
-    } else {
-        state.pin.edge_hide.inner.borrow_mut().docked = None;
     }
 }
 
@@ -276,18 +212,10 @@ unsafe fn reveal_from_pill(hwnd: HWND, state: &State, undock: bool) {
     let target = {
         let mut inner = state.pin.edge_hide.inner.borrow_mut();
         inner.pill.hide();
-        let Some(d) = inner.docked.as_mut() else {
+        let Some(target) = inner.motion.reveal(undock, Instant::now()) else {
             return;
         };
-        let off = offscreen_rect(d.edge, d.expanded, d.work);
-        let expanded = d.expanded;
-        if undock {
-            inner.docked = None;
-        } else {
-            d.peeking = true;
-            d.revealed_at = Some(Instant::now());
-        }
-        (off, expanded)
+        target
     };
     if !IsWindowVisible(hwnd).as_bool() {
         place_immediate(hwnd, target.0);
@@ -316,25 +244,16 @@ pub(super) unsafe fn handle(hwnd: HWND, state: &State, msg: u32, wp: WPARAM) -> 
             false
         }
         WM_TIMER if wp.0 == SLIDE_TIMER => {
-            let (next, done_retract) = {
-                let mut inner = state.pin.edge_hide.inner.borrow_mut();
-                let Some(anim) = inner.anim else {
-                    let _ = KillTimer(Some(hwnd), SLIDE_TIMER);
-                    return true;
-                };
-                let t = (anim.started.elapsed().as_secs_f32() / SLIDE_DURATION.as_secs_f32())
-                    .clamp(0.0, 1.0);
-                let pos = interpolate(anim.from, anim.to, t);
-                let finished = t >= 1.0;
-                if finished {
-                    inner.anim = None;
-                    let _ = KillTimer(Some(hwnd), SLIDE_TIMER);
+            let step = state.pin.edge_hide.inner.borrow_mut().motion.tick(
+                hwnd,
+                SLIDE_TIMER,
+                Instant::now(),
+            );
+            if let Some((next, done_retract)) = step {
+                place_immediate(hwnd, next);
+                if done_retract {
+                    finish_retract(hwnd, state);
                 }
-                (pos, finished && anim.retracting)
-            };
-            place_immediate(hwnd, next);
-            if done_retract {
-                finish_retract(hwnd, state);
             }
             true
         }
@@ -358,11 +277,7 @@ unsafe fn cursor_inside(hwnd: HWND, docked: Docked) -> bool {
         return false;
     };
     let dpi = GetDpiForWindow(hwnd).max(96);
-    if point_in_rect(
-        hover_corridor(docked.edge, docked.expanded, docked.work, dpi),
-        pt.x,
-        pt.y,
-    ) {
+    if docked.in_corridor(pt, dpi) {
         return true;
     }
     let mut rc = RECT::default();
@@ -379,23 +294,16 @@ unsafe fn maybe_retract(hwnd: HWND, state: &State) {
     }
     let retract = {
         let mut inner = state.pin.edge_hide.inner.borrow_mut();
-        if inner.anim.is_some() {
-            return;
-        }
-        let Some(d) = inner.docked.as_mut() else {
+        if inner.motion.docked.is_none() && !inner.motion.animating() {
             let _ = KillTimer(Some(hwnd), LEAVE_TIMER);
             return;
-        };
-        if !d.peeking
-            || d.revealed_at.is_some_and(|t| t.elapsed() < REVEAL_GRACE)
-            || cursor_inside(hwnd, *d)
-            || !eligible(state)
-        {
-            return;
         }
-        d.peeking = false;
-        d.revealed_at = None;
-        offscreen_rect(d.edge, d.expanded, d.work)
+        let Some(target) = inner.motion.retract(Instant::now(), |d| {
+            cursor_inside(hwnd, d) || !eligible(state)
+        }) else {
+            return;
+        };
+        target
     };
     let _ = KillTimer(Some(hwnd), LEAVE_TIMER);
     input::suspend(hwnd, state);

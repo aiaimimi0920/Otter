@@ -84,6 +84,75 @@ class TierDecisionTests(unittest.TestCase):
         self.assertEqual(tenth["releaseOrdinal"], 10)
         self.assertEqual(tenth["filter"], "")
 
+    def test_portable_models_keep_their_host_consumers(self):
+        for module, dependency in (
+            ("core/src/capture_selection", "capture_"),
+            ("core/src/image_split_page", "export_"),
+            ("media/src/pin_edge_window", "live_"),
+            ("media/src/pin_edge_window_tests", "live_"),
+            ("media/src/pin_wheel_window", "live_"),
+            ("media/src/pin_wheel_window_tests", "live_"),
+            ("core/src/pin_settings_geometry", "desktop::"),
+            ("runtime/src/annotation_input", "desktop::"),
+            ("runtime/src/annotation_input_tests", "desktop::"),
+            ("runtime/src/redaction_ocr_snap", "desktop::"),
+            ("runtime/src/highlighter_ocr_snap", "desktop::"),
+            ("media/src/capture_frozen", "capture_"),
+            ("media/src/capture_frozen_tests", "capture_"),
+            ("media/src/capture_selector_input", "capture_"),
+            ("media/src/capture_windows", "capture_"),
+            ("media/src/file_naming_export", "export_"),
+            ("interaction/src/export_panel", "export_"),
+            ("interaction/src/capture_delay_seconds", "capture_"),
+            ("interaction/src/scrollbar_motion", "native_menu"),
+            ("interaction/src/parameter_number", "desktop::"),
+            ("interaction/src/toolbar_placement", "desktop::"),
+            ("interaction/src/toolbar_placement_tests", "desktop::"),
+            ("interaction/src/workspace_chrome_keyboard_model", "desktop::"),
+            ("media/src/local_ocr_formula", "ocr_selection"),
+            ("media/src/local_ocr_math_regions", "local_ocr"),
+        ):
+            with self.subTest(module=module):
+                filt = TIER.slim_filter_for_paths([f"native/otter-{module}.rs"])
+                self.assertIn(dependency, filt)
+                self.assertIn("package(otter-interaction)", filt)
+                self.assertEqual(filt.count("desktop::"), 1)
+        self.assertIsNone(TIER.slim_filter_for_paths(["native/otter-interaction/src/lib.rs"]))
+
+    def test_menu_geometry_keeps_the_host_cascade_and_media_tests(self):
+        original = TIER.slim_filter_for_paths(["native/src/native_menu_layout.rs"])
+        self.assertIn("package(otter-media)", original)
+        self.assertIn("native_menu", original)
+        for stem in ("layout", "panel_columns", "scrollbar"):
+            path = f"native/otter-media/src/native_menu_{stem}.rs"
+            with self.subTest(path=path):
+                self.assertEqual(TIER.slim_filter_for_paths([path]), original)
+                self.assertIsNone(TIER.slim_filter_for_paths([path + ".extra"]))
+
+    def test_local_selection_uses_ci_decision_without_publishing_ci_outputs(self):
+        version = {"publicVersion": "0.3.9", "internalRevision": 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = Path.cwd()
+            os.chdir(root)
+            try:
+                Path("version-state.json").write_text(json.dumps(version), encoding="utf-8")
+                for paths in ([], ["README.md"], ["native/src/desktop/export_tests.rs"], ["native/Cargo.toml"]):
+                    with self.subTest(paths=paths), patch.object(TIER, "local_paths", return_value=paths), \
+                            patch.object(TIER, "git_public_tags", return_value=[]), \
+                            patch.dict(os.environ, GITHUB_OUTPUT=str(root / "output")), \
+                            patch("sys.stdout", new_callable=io.StringIO) as out, patch("sys.stderr", io.StringIO()):
+                        if not paths or paths == ["README.md"]:
+                            with self.assertRaises(SystemExit):
+                                TIER.main(["--local-changes"])
+                        else:
+                            self.assertEqual(TIER.main(["--local-changes"]), 0)
+                            expected = TIER.decide_tier({"paths": paths, "docs_only": False}, version, [])
+                            self.assertEqual(json.loads(out.getvalue()), expected)
+                        self.assertEqual(list(root.iterdir()), [root / "version-state.json"])
+            finally:
+                os.chdir(old)
+
     def test_side_panels_include_their_non_desktop_contracts(self):
         for module, dependency in (
             ("tray_library_flyout_input", "native_menu"),
@@ -96,6 +165,29 @@ class TierDecisionTests(unittest.TestCase):
                 filt = TIER.slim_filter_for_paths([f"native/src/desktop/{module}.rs"])
                 self.assertIn(dependency, filt)
                 self.assertIn("desktop::", filt)
+
+    def test_locale_checks_keep_the_host_and_the_library(self):
+        # Resource changes affect arbitrary UI. No new slim route for changed catalogs.
+        for path in ("native/assets/locales/en/menus.ftl", "native/assets/locales/zh-Hans/native.ftl",
+                     "native/otter-ui-text/build.rs", "native/otter-ui-text/src/ui_text.rs"):
+            with self.subTest(path=path):
+                self.assertIsNone(TIER.slim_filter_for_paths([path]))
+        filt = TIER.slim_filter_for_paths(["native/src/native_menu_uia.rs"])
+        self.assertIn("package(otter-ui-text)", filt)
+        self.assertIn("native_menu", filt)
+
+    def test_session_writer_selects_its_library_and_host_consumers(self):
+        base = "native/otter-runtime/src/session_"
+        for stem in ("placement", "placement_inverse", "vector_alpha_tests", "vector_path_tests",
+                     "vector_write", "vector_write_cancel_tests", "vector_write_frame", "vector_write_frame_tests",
+                     "vector_write_inpaint", "vector_write_mapping", "vector_write_mapping_tests",
+                     "vector_write_order", "vector_write_tests"):
+            with self.subTest(stem=stem):
+                filt = TIER.slim_filter_for_paths([base + stem + ".rs"])
+                for consumer in ("package(otter-runtime)", "session_", "settings_", "projection_", "capture_history", "desktop::"):
+                    self.assertIn(consumer, filt)
+        for other in ("vector_write_new.rs", "vector_write.rs.extra", "parameters.rs", "vectors.rs"):
+            self.assertIsNone(TIER.slim_filter_for_paths([base + "placement.rs", base + other]))
 
     def test_mixed_domain_mapping_adds_the_broad_desktop_filter_once(self):
         filt = TIER.slim_filter_for_paths([

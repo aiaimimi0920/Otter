@@ -4,6 +4,7 @@ import os
 from pathlib import PurePosixPath, Path
 import re
 import subprocess
+import sys
 
 ROOT_DOCS = {"README.md", "README.zh-CN.md", "CONTRIBUTING.md", "AGENTS.md",
              "docs/architecture/overview.md", "CHANGELOG.md", "GOVERNANCE.md",
@@ -23,6 +24,13 @@ def is_documentation(path):
 
 def git(*args):
     return subprocess.check_output(["git", *args], stderr=subprocess.PIPE, timeout=30)
+
+
+def local_paths():
+    """Uncommitted changes only, including both sides of moves and new files."""
+    tracked = git("--no-optional-locks", "diff", "--name-only", "--no-renames", "-z", "HEAD", "--")
+    new = git("--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z", "--")
+    return sorted({p.decode("utf-8") for p in (tracked + new).split(b"\0") if p})
 
 
 def changed_paths(event_name, event):
@@ -79,4 +87,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--local-products"]:
+        # Local iteration only. CI always uses immutable event commits above.
+        print(json.dumps([p for p in local_paths() if not is_documentation(p) and p != "version-state.json"]))
+    else:
+        main()

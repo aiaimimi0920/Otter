@@ -18,8 +18,7 @@ use windows::{
 #[path = "beautify_panel_fields.rs"]
 mod fields;
 
-/// Expanded content in dialog units, excluding the always-visible card header.
-pub(super) const BODY_H: i32 = 116;
+use otter_interaction::export_panel::BEAUTIFY_BODY_H as BODY_H;
 pub(super) const TOGGLE: i32 = 301;
 #[cfg(test)]
 pub(super) const BACKGROUND: i32 = 302;

@@ -1,15 +1,8 @@
 //! Position left child strips and the image/border together; pure dragging reads existing layout without fields, control relayout, or waiting for host notifications.
 use super::*;
 fn target(anchor: RECT, work: RECT, size: (i32, i32)) -> Result<RECT> {
-    if size.0 > work.right - work.left || size.1 > work.bottom - work.top {
-        return Err(Error::new(
-            E_BOUNDS,
-            "Work area cannot contain pin settings",
-        ));
-    }
-    Ok(super::super::pin_settings_geometry::place(
-        anchor, work, size,
-    ))
+    super::super::pin_settings_geometry::checked_place(anchor, work, size)
+        .ok_or_else(|| Error::new(E_BOUNDS, "Work area cannot contain pin settings"))
 }
 pub(super) unsafe fn place(owner: HWND, state: &State, panel: &PropertyPanel) -> Result<()> {
     let mut anchor = RECT::default();

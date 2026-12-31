@@ -4,6 +4,7 @@ use crate::{
     desktop::{drag_transport, file_drop},
     editor::scene_tree::DropZone,
 };
+use windows::Win32::Foundation::POINTL;
 use windows::Win32::System::{Ole::DROPEFFECT_COPY, SystemServices::MK_SHIFT};
 
 fn pixel(s: &State, x: usize, y: usize) -> [u8; 4] {

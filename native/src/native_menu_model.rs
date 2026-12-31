@@ -1,8 +1,6 @@
 //! Handwritten/asynchronous menu trees share HMENU-snapshot budgets; validate the whole tree before replacing models.
-use super::{invalid, Item};
+use super::{invalid, layout::MAX_GALLERY_ITEMS, Item};
 use windows::core::Result;
-
-pub(super) const MAX_GALLERY_ITEMS: usize = 4096;
 
 /// Gallery logical data is separate from static menu trees; each page still submits at most 15 cards to HWND.
 pub(super) fn validate_gallery(items: &[Item]) -> Result<()> {

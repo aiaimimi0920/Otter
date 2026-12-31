@@ -2,6 +2,7 @@
 //! messages are serviced; do not dispatch application commands recursively inside the transaction.
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0};
 
 pub(super) fn compose(
     stamp: DocumentStamp,

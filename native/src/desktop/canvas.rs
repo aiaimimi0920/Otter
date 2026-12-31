@@ -104,12 +104,7 @@ pub struct Canvas {
         crate::editor::DocumentStamp,
         super::capture_window_meta::Meta,
     )>,
-    pub(super) blur_ready: Option<(
-        crate::erase_layers::Layers,
-        crate::blur_image::BlurImage,
-        Option<crate::crop_geometry::Rect>,
-        Option<crate::image_projection::Projection>,
-    )>,
+    pub(super) blur_ready: Option<crate::annotation_input::PreparedBlur>,
     pub(super) preset_blur: Option<super::edit_properties::preset_selection::Pending>,
     pub viewport: Viewport,
     pub(super) ruler: super::pixel_ruler_hud::Hud,

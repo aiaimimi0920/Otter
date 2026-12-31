@@ -1,8 +1,8 @@
 //! Pin zoom and opacity change only window presentation, without re-decoding source images or writing edit history.
 use super::State;
+use crate::desktop::foundation::*;
 use crate::{pin_geometry::PinRect, viewport::Point};
 use windows::Win32::{
-    Foundation::*,
     Graphics::Gdi::InvalidateRect,
     UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
@@ -113,32 +113,14 @@ fn can_close_idle_pin(state: &State) -> bool {
 }
 
 pub(super) unsafe fn opacity_wheel(hwnd: HWND, state: &State, wp: WPARAM) {
-    let mut deltas = vec![(wp.0 >> 16) as i16];
-    let proxy = preview::handle(state);
-    for _ in 0..255 {
-        let mut queued = MSG::default();
-        if !PeekMessageW(&mut queued, None, 0, 0, PM_NOREMOVE).as_bool()
-            || queued.message != WM_MOUSEWHEEL
-            || (queued.hwnd != hwnd && Some(queued.hwnd) != proxy)
-            || queued.wParam.0 as u16 != wp.0 as u16
-            || !state.lifetime.owns(hwnd)
-        {
-            break;
-        }
-        let destination = queued.hwnd;
-        if !PeekMessageW(
-            &mut queued,
-            Some(destination),
-            WM_MOUSEWHEEL,
-            WM_MOUSEWHEEL,
-            PM_REMOVE,
-        )
-        .as_bool()
-        {
-            break;
-        }
-        deltas.push((queued.wParam.0 >> 16) as i16);
-    }
+    let queue = otter_media::pin_wheel_window::WheelQueue {
+        hwnd,
+        proxy: preview::handle(state),
+        owns: &|| state.lifetime.owns(hwnd),
+    };
+    let Some(burst) = queue.opacity(wp) else {
+        return;
+    };
     if stationary::active(state) {
         animation::stop(hwnd, state);
     }
@@ -152,15 +134,7 @@ pub(super) unsafe fn opacity_wheel(hwnd: HWND, state: &State, wp: WPARAM) {
             &mut canvas.normal_opacity
         };
         let initial = *opacity;
-        let mut current = initial;
-        for delta in deltas {
-            let floor = if locked && delta < 0 {
-                current.min(0.05)
-            } else {
-                0.0
-            };
-            current = (current + f32::from(delta) * 0.001).clamp(floor, 1.0);
-        }
+        let current = burst.apply(initial, locked);
         *opacity = current;
         canvas.window_opacity = current;
         current != initial

@@ -126,7 +126,8 @@ unsafe fn paint_frame(dc: HDC, bounds: RECT, data: &Data) {
                 };
                 fill(dc, &marker, skin::bgr(skin::accent()));
             }
-            let layout = columns::Metrics::new(data.dpi, data.slim.get(), thumbnails, row)
+            let layout = row
+                .metrics(data.dpi, data.slim.get(), thumbnails)
                 .columns(rect, content.width);
             let (label, shortcut) = content.parts();
             SelectObject(dc, data.fonts.object(false));

@@ -1,6 +1,6 @@
 //! A document-owned lazy modeless parameter window. DocumentWindow destroys the stable Rc state before the host.
 use crate::desktop::{
-    self, capability_parameter_menu::Snapshot, configuration_stamp::Stamp,
+    self, capability_parameter_menu::Snapshot, configuration_stamp::Stamp, foundation::*,
     parameter_action::Action, State,
 };
 use std::{
@@ -11,7 +11,6 @@ use std::{
 use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{
-        Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},

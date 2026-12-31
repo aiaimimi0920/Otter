@@ -127,29 +127,35 @@ impl Canvas {
         changed
     }
 
-    pub(in crate::desktop) fn image_point(&self, point: Point, clamp: bool) -> Option<Point> {
+    fn annotation_size(&self) -> Option<Point> {
         let image = self.image.as_ref()?;
-        let point = self.viewport.image_point(point);
-        if !point.x.is_finite() || !point.y.is_finite() {
-            return None;
-        }
-        let (left, top, right, bottom) = self.editor.annotation_frame().map_or(
-            (0.0, 0.0, image.width as f32, image.height as f32),
-            |r| {
-                (
-                    r.x as f32,
-                    r.y as f32,
-                    (r.x + r.width) as f32,
-                    (r.y + r.height) as f32,
-                )
-            },
-        );
-        if !clamp && (point.x < left || point.y < top || point.x > right || point.y > bottom) {
-            return None;
-        }
         Some(Point {
-            x: point.x.clamp(left, right),
-            y: point.y.clamp(top, bottom),
+            x: image.width as f32,
+            y: image.height as f32,
         })
+    }
+
+    pub(in crate::desktop) fn annotation_bounds(&self) -> Option<annotation_input::Bounds> {
+        Some(annotation_input::Bounds::image(
+            &self.editor,
+            self.annotation_size()?,
+        ))
+    }
+
+    pub(super) fn image_sample(
+        &self,
+        point: Point,
+        clamp: bool,
+    ) -> Option<annotation_input::Sample> {
+        annotation_input::Sample::image(
+            &self.editor,
+            self.annotation_size()?,
+            self.viewport.image_point(point),
+            clamp,
+        )
+    }
+
+    pub(in crate::desktop) fn image_point(&self, point: Point, clamp: bool) -> Option<Point> {
+        Some(self.image_sample(point, clamp)?.point())
     }
 }

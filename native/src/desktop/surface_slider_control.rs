@@ -1,10 +1,10 @@
 //! Native owner-drawn Slider child-window owner; no low-precision integer-tick mapping of floats or business-commit authority.
+use crate::desktop::foundation::*;
 use crate::surface_slider::Range;
 use std::{marker::PhantomData, rc::Rc};
 use windows::{
     core::{w, Error, Result},
     Win32::{
-        Foundation::*,
         Graphics::Gdi::*,
         System::Threading::GetCurrentThreadId,
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},

@@ -2,7 +2,7 @@
 //! clipboard/input authority. Display affinity and placement precede readback.
 use super::{
     capture_input, capture_region, capture_windows, desktop_icons::TempHideGuard, file_dialog,
-    State,
+    foundation::*, State,
 };
 use crate::{capture_job::CaptureJob, ui_text};
 use otter_runtime::{
@@ -24,7 +24,7 @@ use std::{
 };
 use windows::{
     core::{w, Error, Result, HSTRING},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+    Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*},
 };
 
 #[path = "record_appearance.rs"]

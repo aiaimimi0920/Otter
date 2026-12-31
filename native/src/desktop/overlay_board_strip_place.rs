@@ -1,9 +1,7 @@
 //! Placement, Live-Pin follow (`anchored_stack`), and `420ms` 4-edge auto-collapse for `OverlayStrip`.
 use super::{OverlayStrip, StripPlacement};
-use crate::desktop::{
-    overlay_board_dock::{DockEdge, EDGE_SNAP_DIP},
-    tool_panel::strip::position::anchored_stack,
-};
+use crate::desktop::tool_panel::strip::position::{anchored_stack, toolbar_bounds};
+use otter_interaction::toolbar_placement::{snap_distance, DockEdge};
 use windows::{
     core::Result,
     Win32::{
@@ -44,23 +42,15 @@ impl OverlayStrip {
                 let mut pr = RECT::default();
                 GetWindowRect(self.panel, &mut pr)?;
                 let (w, h) = (pr.right - pr.left, pr.bottom - pr.top);
-                let x = (bounds.left + (bounds.right - bounds.left - w) / 2)
-                    .clamp(work.left, (work.right - w).max(work.left));
-                let y = bounds.top.max(work.top);
-                let snap_px = ((EDGE_SNAP_DIP * dpi as i32) + 48) / 96;
                 let mut sn = (*self.drag_raw).snap.get();
-                let pt = if self.show_save_pin {
-                    // 14 DIP lies inside the drag magnet: only a real drag should dock this bar.
-                    sn.edge = None;
-                    sn.clear_leave();
-                    sn.origin = POINT {
-                        x,
-                        y: (y + (14 * dpi as i32 + 48) / 96).min((work.bottom - h).max(work.top)),
-                    };
-                    sn.origin
-                } else {
-                    sn.snap_in_bounds(mon, x, y, w, h, snap_px)
-                };
+                let pt = sn.place_screen(
+                    toolbar_bounds(bounds),
+                    toolbar_bounds(work),
+                    toolbar_bounds(mon),
+                    [w, h],
+                    dpi,
+                    self.show_save_pin,
+                );
                 SetWindowPos(
                     self.panel,
                     Some(HWND_TOPMOST),
@@ -134,7 +124,11 @@ impl OverlayStrip {
             (12 * dpi as i32) / 96,
         );
         let mut sn = (*self.drag_raw).snap.get();
-        sn.track_anchored(mon, target, ((EDGE_SNAP_DIP * dpi as i32) + 48) / 96);
+        sn.track_anchored(
+            toolbar_bounds(mon),
+            toolbar_bounds(target),
+            snap_distance(dpi),
+        );
         SetWindowPos(
             self.panel,
             Some(band),
@@ -241,7 +235,7 @@ impl OverlayStrip {
             let _ = GetWindowRect(self.panel, &mut pr);
             let scale = (GetDpiForWindow(self.panel).max(96) as f32 / 96.0).clamp(1.0, 3.0);
             let trc = sn.collapsed_rect(
-                (*self.drag_raw).monitor.get(),
+                toolbar_bounds((*self.drag_raw).monitor.get()),
                 pr.right - pr.left,
                 pr.bottom - pr.top,
                 scale,

@@ -30,7 +30,15 @@ otter-core = { path = "../otter-core", version = "=0.3.9", features = ["test-sup
 rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows = { version = "=0.60.0", features = ["Win32_UI_Input_Pointer"] }
+# Mirror the host's tungstenite -> thiserror-impl -> syn 2/default edge for
+# windows-implement. Drop this test-only pin when the graph probe agrees without it.
+thiserror = "=1.0.69"
+# Match the host test graph: the mixed cdylib/rlib hover hook shares one
+# output filename across packages. Keep this alignment out of shipping builds.
+windows = { version = "=0.60.0", features = [
+    "Win32_UI_Input_Pointer", "Wdk_Foundation", "Win32_Graphics_Printing",
+    "Win32_Storage_Xps", "Win32_System_Time", "Win32_Media_Audio", "Win32_System_Performance",
+] }
 
 [target.'cfg(windows)'.dependencies]
 otter-live-hover-hook = { path = "../hover-hook", version = "=0.3.9" }

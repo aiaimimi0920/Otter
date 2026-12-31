@@ -1,4 +1,5 @@
 //! Independent Tile management/output paths reuse device-pairing/authorization owners; ordinary screenshot workspaces do not initialize them.
+use super::foundation::*;
 use crate::{
     device_authorization_config::{Action, Config},
     device_authorization_owner::{Event, Owner},
@@ -13,7 +14,7 @@ use std::{
 use windows::{
     core::{Error, Result},
     Win32::{
-        Foundation::*,
+        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS},
         System::{Com::*, Threading::*},
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },

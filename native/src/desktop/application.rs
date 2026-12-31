@@ -1,8 +1,8 @@
 //! Single-UI-thread document collection; execute creation requests after callbacks return to avoid reentrant window creation while borrowing the model.
-use super::{document_window::DocumentWindow, State};
+use super::{document_window::DocumentWindow, foundation::*, State};
 use windows::{
     core::{w, Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+    Win32::UI::WindowsAndMessaging::*,
 };
 
 #[path = "application_chrome.rs"]

@@ -35,16 +35,15 @@ pub(super) fn with_pixel_view(
     pixel_view: otter_core::pin_pixel_view::PixelViewConfig,
 ) -> Vec<Field> {
     let dimension = |id, label, name, pixels| {
-        // A proportional resize can leave the short side below the ordinary input floor.
-        let value = crate::desktop::pin_settings_geometry::logical(pixels, dpi).clamp(16, 8192);
+        let field = crate::desktop::pin_settings_geometry::Dimension::new(pixels, dpi);
         Field {
             id,
             label: crate::ui_text::text(label),
             icon: Some(icon(name)),
             kind: Kind::Number {
-                value,
-                min: value.min(32),
-                max: 8192,
+                value: field.value,
+                min: field.min,
+                max: field.max,
                 suffix: "",
             },
         }

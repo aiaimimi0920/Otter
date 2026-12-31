@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from ci_change_scope import is_documentation
+from ci_change_scope import is_documentation, local_paths
 
 SEMVER_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SEMVER_TAG_RE = re.compile("v" + SEMVER_RE.pattern)
@@ -14,8 +14,10 @@ FULL_RELEASE_CADENCE = 5
 
 BASE_SLIM_CLAUSES = (
     "package(otter-core)",
+    "package(otter-interaction)",
     "package(otter-media)",
     "package(otter-runtime)",
+    "package(otter-ui-text)",
     "package(otter-updater)",
     "package(otter-live-hover-hook)",
     "binary(integration)",
@@ -27,7 +29,42 @@ ALWAYS_HOST_SMOKE = (
     "art_issuer_trust",
     "session_file_guard",
 )
+# Files extracted from desktop adapters keep their original host coverage.
+PIN_WINDOW_INPUT = (
+    "native/otter-media/src/pin_edge_window.rs",
+    "native/otter-media/src/pin_edge_window_tests.rs",
+    "native/otter-media/src/pin_wheel_window.rs",
+    "native/otter-media/src/pin_wheel_window_tests.rs",
+)
+DESKTOP_CAPTURE_EXPORT = (
+    "native/otter-core/src/capture_selection.rs",
+    "native/otter-core/src/image_split_page.rs",
+    "native/otter-media/src/capture_frozen.rs",
+    "native/otter-media/src/capture_frozen_tests.rs",
+    "native/otter-media/src/capture_selector_input.rs",
+    "native/otter-media/src/capture_windows.rs",
+    "native/otter-media/src/file_naming_export.rs",
+)
+SESSION_VECTOR_FILES = tuple(
+    f"native/otter-runtime/src/session_{stem}.rs" for stem in (
+        "placement", "placement_inverse", "vector_alpha_tests", "vector_path_tests",
+        "vector_write", "vector_write_cancel_tests", "vector_write_frame", "vector_write_frame_tests",
+        "vector_write_inpaint", "vector_write_mapping", "vector_write_mapping_tests",
+        "vector_write_order", "vector_write_tests",
+    )
+)
 DOMAIN_RULES = (
+    # Session geometry and the writer also feed projection, capture history and desktop saves.
+    (SESSION_VECTOR_FILES, "session_|settings_|projection_|capture_history"),
+    # Edge motion is shared by static and Live pins. Preserve both host consumers.
+    (PIN_WINDOW_INPUT, "live_"),
+    # Changes to portable models still need their desktop consumers on CI.
+    (("native/otter-interaction/src/parameter_number.rs", "native/otter-interaction/src/workspace_chrome_keyboard_model.rs",
+      "native/otter-interaction/src/toolbar_placement.rs", "native/otter-interaction/src/toolbar_placement_tests.rs",
+      "native/otter-core/src/pin_settings_geometry.rs",
+      "native/otter-runtime/src/annotation_input.rs", "native/otter-runtime/src/annotation_input_tests.rs",
+      "native/otter-runtime/src/redaction_ocr_snap.rs", "native/otter-runtime/src/highlighter_ocr_snap.rs"),
+     "desktop::"),
     (("native/src/surface_", "native/src/desktop/surface_", "third_party/resvg", "third_party/usvg",
       "third_party/tiny-skia", "third_party/roxmltree"), "surface_|image_decode::surface::"),
     (("native/src/live_", "native/src/desktop/composition_live", "native/hover-hook/"), "live_"),
@@ -36,13 +73,17 @@ DOMAIN_RULES = (
     (("native/src/projection_", "native/src/device_"), "projection_|device_"),
     (("native/src/session_", "native/src/app_settings", "native/src/settings_"), "session_|settings_"),
     (("native/src/capture_", "native/src/clipboard_", "native/src/desktop/capture_",
-      "native/src/desktop/export_"), "capture_|clipboard_|export_"),
+      "native/src/desktop/export_", "native/otter-interaction/src/export_panel.rs",
+      "native/otter-interaction/src/capture_delay_seconds.rs", *DESKTOP_CAPTURE_EXPORT), "capture_|clipboard_|export_"),
     (("native/src/shader_",), "shader_"),
     (("native/src/tile_", "native/src/desktop/tile_"), "tile_"),
-    (("native/src/native_menu",), "native_menu"),
+    (("native/src/native_menu", "native/otter-media/src/native_menu_layout.rs",
+      "native/otter-media/src/native_menu_panel_columns.rs",
+      "native/otter-media/src/native_menu_scrollbar.rs"), "native_menu"),
     # Side panels share capture/keyboard routing with the native cascade.
     (("native/src/desktop/tray_library_flyout", "native/src/desktop/scrollbar_motion",
-      "native/src/desktop/popup_menu", "native/src/desktop/context_menu"), "native_menu"),
+      "native/src/desktop/popup_menu", "native/src/desktop/context_menu",
+      "native/otter-interaction/src/scrollbar_motion.rs"), "native_menu"),
     (("native/src/desktop/loom_mcp_pointer",), "loom_mcp|mcp_context"),
     (("native/src/desktop/pin_settings_target", "native/src/desktop/pin_targets_"),
      "projection_|device_"),
@@ -55,7 +96,7 @@ DOMAIN_RULES = (
      "inpaint_|magic_inpaint|ui_simplify|translation_|edit_strip|edit_property|local_ocr"),
     (("native/src/desktop/sop_",), "sop_|tray|shortcut_|capture_"),
     (("native/src/native_barcode", "native/otter-media/src/native_barcode",
-      "native/otter-core/src/native_ocr_codes", "native/src/desktop/local_ocr_",
+      "native/otter-core/src/native_ocr_codes", "native/src/desktop/local_ocr_", "native/otter-media/src/local_ocr_",
       "native/otter-core/src/local_ocr_scheduler", "native/src/desktop/ocr_selection_",
       "native/src/desktop/extension_ocr_selection", "native/src/desktop/silent_ocr_"),
      "native_barcode|local_ocr|ocr_selection|silent_ocr|otter_cli_"),
@@ -119,12 +160,15 @@ def slim_filter_for_paths(paths):
             continue
         matched = False
         for prefixes, pattern in DOMAIN_RULES:
-            if any(norm.startswith(prefix) for prefix in prefixes):
+            # An explicit file is not a family: foo.rs.extra must not inherit foo.rs coverage.
+            if any(norm == prefix if prefix.endswith(".rs") else norm.startswith(prefix) for prefix in prefixes):
                 matched = True
                 if pattern not in host_patterns:
                     host_patterns.append(pattern)
         # #[path] and nested module aliases break filename -> test-name inference.
-        if norm.startswith("native/src/desktop/"):
+        portable = norm.startswith(("native/otter-interaction/src/", "native/otter-media/src/local_ocr_",
+                                    *DESKTOP_CAPTURE_EXPORT, *PIN_WINDOW_INPUT, *SESSION_VECTOR_FILES))
+        if norm.startswith("native/src/desktop/") or (portable and matched):
             matched = True
             if "desktop::" not in host_patterns:
                 host_patterns.append("desktop::")
@@ -194,6 +238,7 @@ def main(argv=None):
     parser.add_argument("--force-full", default="")
     parser.add_argument("--check-tag", default="")
     parser.add_argument("--tags-stdin", action="store_true")
+    parser.add_argument("--local-changes", action="store_true")
     args = parser.parse_args(argv)
     repo_root = Path.cwd()
     tags = (
@@ -207,13 +252,22 @@ def main(argv=None):
         ordinal, milestone = release_ordinal(args.check_tag, tags)
         print(json.dumps({"tag": args.check_tag, "ordinal": ordinal, "milestone": milestone}))
         return 0
-    try:
-        scope_data = json.loads(args.scope_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        scope_data = {"docs_only": False, "paths": []}
+    if args.local_changes:
+        paths = local_paths()
+        if not paths or all(map(is_documentation, paths)):
+            parser.error("No uncommitted product changes; omit -LocalChanges for the full inventory.")
+        scope_data = {"docs_only": False, "paths": paths}
+    else:
+        try:
+            scope_data = json.loads(args.scope_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            scope_data = {"docs_only": False, "paths": []}
     version_data = json.loads(args.version_file.read_text(encoding="utf-8-sig"))
     force = str(args.force_full).strip().lower() in {"true", "1", "yes"}
     decision = decide_tier(scope_data, version_data, tags, force_full=force)
+    if args.local_changes:
+        print(json.dumps(decision))
+        return 0
     Path(".ci-test-tier.json").write_text(json.dumps(decision, indent=2) + "\n", encoding="utf-8")
     gh_out = os.environ.get("GITHUB_OUTPUT")
     if gh_out:

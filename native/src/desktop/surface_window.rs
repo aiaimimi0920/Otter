@@ -1,5 +1,5 @@
 //! Window owner for declarative Surfaces; create hidden, paint on demand, and release native presentation resources first on closing.
-use super::surface_host::Host;
+use super::{foundation::*, surface_host::Host};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 #[path = "surface_window_accessibility.rs"]
 mod accessibility_bridge;
@@ -62,7 +62,6 @@ use std::{
 use windows::{
     core::{w, Error, Result, HRESULT},
     Win32::{
-        Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{self as wm, *},

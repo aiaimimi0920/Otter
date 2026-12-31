@@ -1,9 +1,9 @@
 //! Explicit capture entry points; ordinary region captures preserve pins, specialized captures temporarily hide hosts, and both reuse background-load commits.
 use super::{image::Image, State};
+use crate::desktop::foundation::*;
 use windows::{
     core::{w, Error, Result, HSTRING},
     Win32::{
-        Foundation::*,
         Graphics::Dwm::DwmFlush,
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
