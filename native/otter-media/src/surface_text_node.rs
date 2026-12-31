@@ -91,6 +91,6 @@ impl Engine {
         self.layout(text, style, width, height)
     }
 }
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
+#[cfg(test)]
 #[path = "surface_text_node_tests.rs"]
 mod tests;

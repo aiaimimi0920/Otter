@@ -25,7 +25,7 @@ macro_rules! mark {
     };
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[test]
 fn fresh_and_resized_empty_canvas_submit_transparent_pixels() {
     let mut renderer = Renderer::new().unwrap();
@@ -55,7 +55,7 @@ fn fresh_and_resized_empty_canvas_submit_transparent_pixels() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[test]
 fn same_size_reset_clears_all_pixels_and_retires_cached_snapshot() {
     let mut renderer = Renderer::new().unwrap();
@@ -411,7 +411,7 @@ impl Store {
     pub(super) fn diagnostic_failed(&self) -> bool {
         self.failed
     }
-    #[cfg(test)]
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
     pub(super) fn test_budget(&self) -> Arc<crate::byte_budget::Budget> {
         self.renderer.as_ref().unwrap().budget.clone()
     }

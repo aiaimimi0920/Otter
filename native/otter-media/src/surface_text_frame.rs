@@ -46,7 +46,8 @@ impl TextItem {
             .hit_text([point[0] - self.origin[0], point[1] - self.origin[1]])?
             .position)
     }
-    pub(crate) fn selection_caret(&self, point: [f32; 2]) -> Result<[f32; 2]> {
+    /// Map the host pointer into the selectable layout's local caret coordinates.
+    pub fn selection_caret(&self, point: [f32; 2]) -> Result<[f32; 2]> {
         if !self.selectable {
             return Err(invalid());
         }
@@ -101,7 +102,7 @@ pub struct TextFrame {
 }
 impl TextFrame {
     /// Translate measured text layouts and recompute clipping; share COM layout references without remeasuring glyphs.
-    pub(crate) fn reposition(
+    pub fn reposition(
         &mut self,
         tree: &Tree<'_>,
         border: impl Fn(&Node) -> crate::surface_box::Insets,
@@ -140,7 +141,8 @@ impl TextFrame {
         }
         Ok(())
     }
-    pub(crate) fn draw_item(
+    /// Paint a single item in the host's scene stacking order, restoring its clip on error.
+    pub fn draw_item(
         &self,
         index: usize,
         target: &ID2D1RenderTarget,

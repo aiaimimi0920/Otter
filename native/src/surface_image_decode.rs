@@ -226,6 +226,7 @@ pub(super) fn animated_png(bytes: &[u8]) -> Result<bool> {
     }
     Ok(false)
 }
+// Also provides WebP, P3 and oriented JPEG fixtures for sticker and worker tests.
 #[cfg(test)]
 #[path = "surface_image_decode_tests.rs"]
 mod tests;

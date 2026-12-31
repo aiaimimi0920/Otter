@@ -24,14 +24,6 @@ use windows::Win32::{
 };
 
 #[test]
-fn preferences_cache_megabytes_round_trip_every_byte_without_rounding() {
-    for bytes in [0u64, 1, 33_554_433, 256_000_000, 17_179_869_184] {
-        let values = preferences_selects::with_current(&[256 * 1024 * 1024, 0], bytes);
-        assert_eq!(values.iter().filter(|&&v| v == bytes).count(), 1);
-    }
-}
-
-#[test]
 fn local_watermark_write_round_trips_both_visible_and_invisible_config() {
     let dir = std::env::temp_dir().join(format!("otter-wm-local-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -452,18 +444,7 @@ fn preferences_window_keeps_fixed_height_renders_loom_d2d_and_validates_all_ten_
         let alay_fail = compute_layout(&(*host).state, client, host.dpi);
         assert_eq!(alay_fail.rows.len(), 5);
         assert!(alay_fail.rect_of(Hit::AboutRetryUpdate).is_some());
-        (*host).state.update = UpdateUi::Available(ReleaseInfo {
-            tag: "v0.4.0".into(),
-            version: "0.4.0".into(),
-            html_url: "https://github.com/aiaimimi0920/Otter/releases/tag/v0.4.0".into(),
-            asset_name: Some("Otter-native-0.4.0-windows-x64.zip".into()),
-            asset_url: Some(
-                "https://github.com/aiaimimi0920/Otter/releases/download/v0.4.0/Otter-native-0.4.0-windows-x64.zip".into(),
-            ),
-            sha256_url: None,
-            catalog: None,
-            asset_size: 1024,
-        });
+        (*host).state.update = UpdateUi::Available(ReleaseInfo::fixture());
         let alay_avail = compute_layout(&(*host).state, client, host.dpi);
         assert_eq!(alay_avail.rows.len(), 5);
         let chk_rc = alay_avail.rect_of(Hit::AboutCheckUpdate).unwrap();

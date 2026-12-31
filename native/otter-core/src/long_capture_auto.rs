@@ -2,12 +2,12 @@
 use crate::long_capture::{Append, Completion};
 use std::time::{Duration, Instant};
 #[derive(Default)]
-pub(super) struct Auto {
+pub struct Auto {
     started: Option<Instant>,
     steps: u32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Next {
+pub enum Next {
     Stop,
     Preview,
     Scroll,

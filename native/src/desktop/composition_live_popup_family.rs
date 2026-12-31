@@ -1,7 +1,7 @@
 //! Session owns attached popup sessions: bounded discovery, nonactivating menu mirrors, geometry tracking, and close reclamation.
 use super::*;
 use crate::live_hover_owner::Control as ParentControl;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 use crate::live_window_target::popup::OwnedPopup;
 use crate::live_window_target::{popup::Scope, Target};
 use std::{
@@ -507,6 +507,6 @@ fn map_rect(source: RECT, output: RECT, popup: RECT) -> Option<RECT> {
     (rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_live_popup_family_tests.rs"]
 mod tests;

@@ -16,6 +16,7 @@ BASE_SLIM_CLAUSES = (
     "package(otter-core)",
     "package(otter-media)",
     "package(otter-runtime)",
+    "package(otter-updater)",
     "package(otter-live-hover-hook)",
     "binary(integration)",
 )

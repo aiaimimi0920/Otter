@@ -171,6 +171,6 @@ impl Geometry {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_geometry_model_tests.rs"]
 mod tests;

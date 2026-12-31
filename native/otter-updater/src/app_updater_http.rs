@@ -1,6 +1,6 @@
 //! Strict HTTPS transport for `app_updater`: `rustls` + `webpki-roots`, allowlisted GitHub
 //! release hosts, optional HTTP CONNECT / SOCKS5 proxy tunnel, and bounded/chunked body readers.
-use crate::app_settings_document::{ProxyMode, ProxyProtocol, ProxySettings};
+use otter_core::proxy_settings::{ProxyMode, ProxyProtocol, ProxySettings};
 use rustls::{pki_types::ServerName, ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use std::{
     io::{Read, Write},

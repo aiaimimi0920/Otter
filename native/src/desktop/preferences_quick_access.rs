@@ -129,12 +129,11 @@ pub(super) fn prepare_select(state: &PrefsState, hit: Hit) -> Option<Selection> 
             // Older profiles accept up to 20. Keep their actual selection until changed
             // explicitly, without offering other values above the new ten-item limit.
             let current = state.draft.runtime_prefs.quick_access.max_count;
-            let vals = with_current(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], current);
+            let (vals, cur) = with_current(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], current);
             let items: Vec<String> = vals
                 .iter()
                 .map(|n| format1("preferences-qa-max-value", "count", n.to_string()))
                 .collect();
-            let cur = vals.iter().position(|&v| v == current)?;
             Some(Selection {
                 items,
                 current: cur,

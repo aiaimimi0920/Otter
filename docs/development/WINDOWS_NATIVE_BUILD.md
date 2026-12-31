@@ -36,19 +36,24 @@ to avoid zero matches after tests move:
 
 ### Fast local hand-test build (not release evidence)
 
-For everyday functional hand-testing, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native-local-fast.ps1` (pass `-Timings` when recording Cargo HTML timings).
+For everyday functional hand-testing run `npm run dev:instant`. This is the
+`-Profile dev-instant` variant of `scripts/build-native-local-fast.ps1`: an
+unoptimized, incremental host without LTO and with the optimized codec, VM and
+runtime overrides. Running the script directly still defaults to `local-fast`.
+See [native iteration](NATIVE_ITERATION.md) for the domain map, queue and benchmark.
+Pass `-Timings` when recording Cargo HTML timings.
 Use `-PlanOnly` to inspect the explicit Cargo command and output locations first.
 Only the Windows local application data folder's `Otter\DevBuildCache` subtree
 on C: is accepted for `-TargetDirectory`. Repository paths must be absolute on C:.
 Keep it private to this user. Reparse points on the checked paths are rejected;
 the checks do not protect against concurrent replacement by an untrusted writer.
 Automatic jobs fall from six to three with competing compilers, less than 6 GiB
-available memory or an unavailable memory reading. Explicit `-Jobs 1..6` overrides this.
+available memory or an unavailable memory reading. Explicit `-Jobs 1..6` can only lower this limit.
 The local-fast profile uses a separate reusable cache under LOCALAPPDATA, incremental
 compilation, optimized build scripts/proc-macros, `line-tables-only` host panic locations,
 and 16 code generation units, without cross-crate full LTO or symbol stripping. The initial
 cold build can still be expensive; subsequent edits benefit from the warm cache.
-The EXE and companion Live DLL remain together. Exit any previous local-fast instance
+The EXE and companion Live DLL remain together. Exit any previous instance of the selected profile
 before rebuilding. Never run concurrent Cargo builds on the same target cache. This path does not package,
 certify performance or change the existing release and CI quality gates; continue to
 use the documented release candidate path for formal package and runtime verification.
@@ -125,9 +130,10 @@ WIC and does not receive enlarged worker limits.
 
 ```powershell
 npm run check:fast
-cargo nextest run --locked --manifest-path native/Cargo.toml -p otter-core -p otter-media -p otter-runtime
-cargo nextest run --locked --manifest-path native/Cargo.toml -p otter-native --lib --features test-live -E 'test(/live_hover/)'
-cargo nextest run --locked --manifest-path native/Cargo.toml -p otter-runtime --lib -E 'test(/loom_handshake/)'
+npm run test:focused -- -Domain updater
+npm run test:focused -- -Domain core -Filter 'test(/long_capture::recording_schedule::/)'
+npm run test:focused -- -Domain live -Filter 'test(/live_hover/)'
+npm run test:focused -- -Domain runtime -Filter 'test(/loom_handshake/)'
 npm run test:effective-lines
 python -m unittest discover -s scripts/tests -p 'test_ci_*.py'
 ```

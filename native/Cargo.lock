@@ -769,6 +769,7 @@ dependencies = [
  "otter-live-hover-hook",
  "otter-media",
  "otter-runtime",
+ "otter-updater",
  "png",
  "qrcode",
  "rcgen",
@@ -787,7 +788,6 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
- "webpki-roots",
  "windows",
  "windows-core",
  "zeroize",
@@ -810,6 +810,23 @@ dependencies = [
  "windows",
  "windows-core",
  "zeroize",
+]
+
+[[package]]
+name = "otter-updater"
+version = "0.3.9"
+dependencies = [
+ "base64 0.22.1",
+ "otter-core",
+ "rcgen",
+ "ring",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "url",
+ "uuid",
+ "webpki-roots",
+ "windows",
 ]
 
 [[package]]

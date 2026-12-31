@@ -93,7 +93,7 @@ impl Backing {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 mod tests {
     use super::*;
     #[test]

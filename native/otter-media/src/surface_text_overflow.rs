@@ -116,3 +116,54 @@ impl Layout {
         Ok(Some(hit.textPosition..end))
     }
 }
+
+// Presentation tests inspect native results without exposing a mutable COM layout.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+impl Layout {
+    pub fn trimmed_hit_for_test(&self, point: [f32; 2]) -> Result<(bool, f32, f32)> {
+        let mut hit = DWRITE_HIT_TEST_METRICS::default();
+        let (mut trailing, mut inside) = (Default::default(), Default::default());
+        unsafe {
+            self.native
+                .HitTestPoint(point[0], point[1], &mut trailing, &mut inside, &mut hit)?;
+        }
+        let trimmed = hit.isTrimmed.as_bool();
+        self.normalize_trimmed_hit(&mut hit)?;
+        Ok((trimmed, hit.top, hit.height))
+    }
+
+    pub fn line_trim_for_test(&self) -> Result<(u32, bool)> {
+        let mut lines = [DWRITE_LINE_METRICS::default()];
+        let mut count = 0;
+        unsafe { self.native.GetLineMetrics(Some(&mut lines), &mut count)? };
+        Ok((count, lines[0].isTrimmed.as_bool()))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+impl Engine {
+    /// Independent pixel reference: apply DirectWrite trimming to a fresh layout,
+    /// without the final-frame policy or mutating another owner's shared layout.
+    pub fn ellipsis_reference_for_test(
+        &self,
+        text: &str,
+        style: Style<'_>,
+        width: f32,
+        height: f32,
+    ) -> Result<Layout> {
+        let reference = self.layout(text, style, width, height)?;
+        unsafe {
+            let sign = self.factory.CreateEllipsisTrimmingSign(&reference.native)?;
+            reference.native.SetTrimming(
+                &DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                },
+                &sign,
+            )?;
+        }
+        Ok(reference)
+    }
+}

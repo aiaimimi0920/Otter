@@ -1,7 +1,8 @@
 //! Background capture for explicit selections; manual capture and bound-target single-step scrolling have separate admission, without focus control.
 use crate::{
     long_capture::{
-        Axis, CaptureMode, CaptureSource, Frame, MatchOptions, OutputTarget, Session, SessionJob,
+        stable, Axis, CaptureMode, CaptureSource, Frame, MatchOptions, OutputTarget, Session,
+        SessionJob,
     },
     pixels::Pixels,
 };
@@ -10,8 +11,6 @@ use std::sync::atomic::Ordering;
 mod owner;
 #[path = "long_capture_scroll.rs"]
 pub mod scroll;
-#[path = "long_capture_stable.rs"]
-mod stable;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Region {

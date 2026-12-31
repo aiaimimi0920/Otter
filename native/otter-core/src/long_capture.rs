@@ -3,6 +3,8 @@ use crate::pixels::Pixels;
 use std::sync::atomic::AtomicBool;
 #[path = "long_capture_archive.rs"]
 mod archive;
+#[path = "long_capture_auto.rs"]
+pub mod automatic;
 #[path = "long_capture_carousel.rs"]
 mod carousel;
 #[path = "long_capture_compose.rs"]
@@ -11,6 +13,10 @@ pub mod compose;
 mod exposure;
 #[path = "long_capture_match.rs"]
 pub mod matching;
+#[path = "long_capture_recording_schedule.rs"]
+pub mod recording_schedule;
+#[path = "long_capture_stable.rs"]
+pub mod stable;
 #[path = "long_capture_view.rs"]
 pub mod view;
 pub use matching::{match_exact, Match};

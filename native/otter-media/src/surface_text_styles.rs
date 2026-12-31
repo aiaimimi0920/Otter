@@ -116,6 +116,6 @@ impl<'scene, 'font> Styles<'scene, 'font> {
         engine.layout(text, style, width, height)
     }
 }
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
+#[cfg(test)]
 #[path = "surface_text_styles_tests.rs"]
 mod tests;

@@ -3,10 +3,10 @@ use super::*;
 #[path = "surface_text_word_icu.rs"]
 mod icu;
 impl Layout {
-    pub(crate) fn word_boundaries(&self) -> Result<Vec<u32>> {
+    pub fn word_boundaries(&self) -> Result<Vec<u32>> {
         icu::boundaries(&self.text)
     }
-    pub(crate) fn word_range(&self, position: u32, boundaries: &[u32]) -> Result<Range<u32>> {
+    pub fn word_range(&self, position: u32, boundaries: &[u32]) -> Result<Range<u32>> {
         let range = self.word_segment(position, boundaries)?;
         let start = range.start;
         let mut end = range.end;
@@ -21,7 +21,7 @@ impl Layout {
         }
         Ok(start..end)
     }
-    pub(crate) fn word_segment(&self, position: u32, boundaries: &[u32]) -> Result<Range<u32>> {
+    pub fn word_segment(&self, position: u32, boundaries: &[u32]) -> Result<Range<u32>> {
         self.validate_range(position..position)?;
         if self.text.is_empty() {
             return Ok(0..0);

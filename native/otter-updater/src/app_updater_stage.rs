@@ -55,7 +55,7 @@ pub(super) fn wait_child(
     Err(error.into())
 }
 
-pub(crate) struct Staged {
+pub struct Staged {
     dir: PathBuf,
     handed_off: bool,
     hashes: Option<(String, String)>,
@@ -97,8 +97,8 @@ impl Staged {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn fixture() -> (Self, PathBuf) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture() -> (Self, PathBuf) {
         let stage = Self::create(&std::env::temp_dir()).unwrap();
         let path = stage.dir.clone();
         (stage, path)
@@ -162,7 +162,7 @@ impl Staged {
         publisher::verify(&report, policy)
     }
 
-    pub(crate) fn launch(mut self) -> Result<(), String> {
+    pub fn launch(mut self) -> Result<(), String> {
         if self.guard.is_none() {
             return Err("Missing Otter update lock".into());
         }

@@ -1,7 +1,9 @@
 //! Match baseline beautification presets/layout; unknown backgrounds default to sunset, and pixel budgets still constrain output dimensions.
-use super::*;
+use super::{Error, Header, Result, E_INVALIDARG};
+use crate::beautify_template::{BeautifySavedTemplate, SavedHeader, SavedRatio};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::desktop) struct Settings {
+pub struct Settings {
     pub ratio: otter_core::beautify_layout::Ratio,
     pub header: Header,
     pub transparent: bool,
@@ -16,11 +18,7 @@ pub(in crate::desktop) struct Settings {
     pub colors: ([u8; 3], [u8; 3]),
 }
 impl Settings {
-    pub(in crate::desktop) fn from_template(
-        t: &crate::app_settings_document::BeautifySavedTemplate,
-        auto_balance: bool,
-    ) -> Self {
-        use crate::app_settings_document::{SavedHeader, SavedRatio};
+    pub fn from_template(t: &BeautifySavedTemplate, auto_balance: bool) -> Self {
         use otter_core::beautify_layout::Ratio;
         let raw_padding = f64::from(t.padding);
         let id = t.background.as_str();
@@ -55,7 +53,7 @@ impl Settings {
         }
     }
 
-    pub(in crate::desktop) fn read(edit: &serde_json::Value) -> Result<Option<Self>> {
+    pub fn read(edit: &serde_json::Value) -> Result<Option<Self>> {
         let value = &edit["beautify"];
         if value["enabled"].as_bool() != Some(true) {
             return Ok(None);
@@ -86,7 +84,7 @@ impl Settings {
         }))
     }
 
-    pub(in crate::desktop) fn preset_colors(id: &str) -> ([u8; 3], [u8; 3]) {
+    pub fn preset_colors(id: &str) -> ([u8; 3], [u8; 3]) {
         match id {
             "ocean" => ([33, 147, 176], [109, 213, 237]),
             "violet" => ([142, 45, 226], [74, 0, 224]),

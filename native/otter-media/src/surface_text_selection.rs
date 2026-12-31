@@ -39,7 +39,7 @@ impl Layout {
         self.text.len() as u32
     }
     /// Query the complete cluster containing this UTF-16 unit; probing surrogate tails is allowed, but split ranges are never returned.
-    pub(crate) fn cluster_rect(&self, index: u32) -> Result<crate::surface_clip::Rect> {
+    pub fn cluster_rect(&self, index: u32) -> Result<crate::surface_clip::Rect> {
         if index >= self.text_len() {
             return Err(invalid());
         }
@@ -110,7 +110,7 @@ impl Layout {
         })
     }
 
-    pub(crate) fn validate_range(&self, range: Range<u32>) -> Result<()> {
+    pub fn validate_range(&self, range: Range<u32>) -> Result<()> {
         if range.start > range.end || range.end > self.text_len() {
             return Err(invalid());
         }
@@ -199,6 +199,6 @@ impl Layout {
     }
 }
 
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
+#[cfg(test)]
 #[path = "surface_text_selection_tests.rs"]
 mod tests;

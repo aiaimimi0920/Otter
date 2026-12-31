@@ -19,46 +19,50 @@ function filesUnder(root, relative, output) {
   }
 }
 
+// An unreviewed Cargo path dependency must never gain the product's sources or MIT license.
+// Keep the host separate: recursively scanning native/ would include Cargo's target directories.
+function workspaceInputs(root, metadata, identities) {
+  const subcrates = JSON.parse(fs.readFileSync(checkedPath(root, 'scripts/native-candidate/workspace-subcrates.json'), 'utf8'));
+  const manifests = new Map([['otter-native', 'native/Cargo.toml']]);
+  for (const [name, relative] of Object.entries(subcrates)) {
+    if (!/^otter-[a-z0-9-]+$/.test(name) || manifests.has(name) ||
+        !/^native\/[a-z0-9-]+\/Cargo\.toml$/.test(relative) || [...manifests.values()].includes(relative)) {
+      throw new Error(`Invalid native subcrate mapping: ${name}`);
+    }
+    manifests.set(name, relative);
+  }
+  if (metadata.packages.some(p => p.source == null && !manifests.has(p.name) &&
+      !identities.some(entry => entry.name === p.name && entry.version === p.version))) {
+    throw new Error('Uninventoried local Cargo dependency');
+  }
+  const { version } = JSON.parse(fs.readFileSync(checkedPath(root, 'package.json'), 'utf8'));
+  for (const [name, relative] of manifests) {
+    const matches = metadata.packages.filter(p => p.name === name);
+    const pkg = matches[0];
+    const expected = checkedPath(root, relative);
+    if (matches.length !== 1 || pkg.source !== null || pkg.version !== version || pkg.license !== 'MIT' ||
+        !metadata.workspace_members.includes(pkg.id) || !metadata.resolve.nodes.some(n => n.id === pkg.id) ||
+        !path.isAbsolute(pkg.manifest_path) || path.relative(expected, pkg.manifest_path) !== '' ||
+        fs.realpathSync(pkg.manifest_path) !== fs.realpathSync(expected)) {
+      throw new Error(`Native package resolution mismatch: ${name}`);
+    }
+  }
+  return { version, manifests };
+}
+
 function snapshot(root, metadata, channel = 'internal') {
   if (!['internal', 'public'].includes(channel)) throw new Error('Invalid build channel');
   root = fs.realpathSync(root);
   const identities = verifiedSources(root);
   verifyResolution(root, identities, metadata);
+  const workspace = workspaceInputs(root, metadata, identities);
   const designFiles = design.sourceFiles(root, metadata);
   const rxingFiles = rxing.sourceFiles(root, metadata);
   if (metadata.packages.some(p => p.source?.startsWith('git+') && ![design.NAME, rxing.NAME].includes(p.name))) {
     throw new Error('Uninventoried Git Cargo dependency');
   }
-  const allowedLocal = new Set(['otter-native', 'otter-core', 'otter-media', 'otter-runtime', 'otter-live-hover-hook', ...identities.map(p => p.name)]);
-  if (metadata.packages.some(p => p.source == null && !allowedLocal.has(p.name))) {
-    throw new Error('Uninventoried local Cargo dependency');
-  }
-  const native = metadata.packages.filter(p => p.name === 'otter-native');
-  const core = metadata.packages.filter(p => p.name === 'otter-core');
-  const media = metadata.packages.filter(p => p.name === 'otter-media');
-  const runtime = metadata.packages.filter(p => p.name === 'otter-runtime');
-  const hook = metadata.packages.filter(p => p.name === 'otter-live-hover-hook');
-  if (hook.length !== 1 || fs.realpathSync(hook[0].manifest_path) !== path.join(root, 'native', 'hover-hook', 'Cargo.toml')) {
-    throw new Error('Native hover package resolution mismatch');
-  }
-  if (core.length !== 1 || fs.realpathSync(core[0].manifest_path) !== path.join(root, 'native', 'otter-core', 'Cargo.toml')) {
-    throw new Error('Native core package resolution mismatch');
-  }
-  if (media.length !== 1 || fs.realpathSync(media[0].manifest_path) !== path.join(root, 'native', 'otter-media', 'Cargo.toml')) {
-    throw new Error('Native media package resolution mismatch');
-  }
-  if (runtime.length !== 1 || fs.realpathSync(runtime[0].manifest_path) !== path.join(root, 'native', 'otter-runtime', 'Cargo.toml')) {
-    throw new Error('Native runtime package resolution mismatch');
-  }
-  if (native.length !== 1 || fs.realpathSync(native[0].manifest_path) !== path.join(root, 'native', 'Cargo.toml')) {
-    throw new Error('Native package resolution mismatch');
-  }
   const version = JSON.parse(fs.readFileSync(checkedPath(root, 'version-state.json'), 'utf8'));
-  const pkg = JSON.parse(fs.readFileSync(checkedPath(root, 'package.json'), 'utf8'));
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version.publicVersion) || version.publicVersion !== pkg.version ||
-      version.publicVersion !== native[0].version || version.publicVersion !== core[0].version ||
-      version.publicVersion !== media[0].version || version.publicVersion !== runtime[0].version ||
-      version.publicVersion !== hook[0].version ||
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version.publicVersion) || version.publicVersion !== workspace.version ||
       !Number.isInteger(version.internalRevision) ||
       version.internalRevision < 0 || version.internalRevision > 65535 ||
       (channel === 'public' && version.internalRevision !== 0)) throw new Error('Invalid native build version');
@@ -67,7 +71,10 @@ function snapshot(root, metadata, channel = 'internal') {
     'scripts/build-native-candidate.ps1', 'scripts/package-native-candidate.ps1', 'scripts/verify-native-package.ps1',
     'scripts/version-identity.ps1', 'scripts/file-hash.ps1', 'THIRD_PARTY_NOTICES.md',
     'scripts/release/PathSafety.ps1', 'scripts/release/third-party-sources.cjs']);
-  for (const directory of ['native/src', 'native/otter-core', 'native/otter-media', 'native/otter-runtime', 'native/hover-hook', 'native/assets', 'native/tests', 'native/build_support', 'scripts/native-candidate']) {
+  for (const [name, manifest] of workspace.manifests) {
+    if (name !== 'otter-native') filesUnder(root, path.posix.dirname(manifest), names);
+  }
+  for (const directory of ['native/src', 'native/assets', 'native/tests', 'native/build_support', 'scripts/native-candidate']) {
     filesUnder(root, directory, names);
   }
   for (const directory of ['.cargo', 'native/.cargo']) {
@@ -101,4 +108,4 @@ if (require.main === module) {
   const result = snapshot(root, JSON.parse(fs.readFileSync(metadataFile, 'utf8')), channel);
   fs.writeFileSync(output, JSON.stringify(result, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
 }
-module.exports = { snapshot, assertUnchanged, hash };
+module.exports = { snapshot, assertUnchanged, hash, workspaceInputs };

@@ -137,6 +137,6 @@ impl Families {
     }
 }
 
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
+#[cfg(test)]
 #[path = "surface_text_families_tests.rs"]
 mod tests;

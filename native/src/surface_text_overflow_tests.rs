@@ -12,21 +12,10 @@ fn text_overflow_trimmed_inline_hit_has_real_line_height_and_strict_pointer_boun
     let layout = prepared.text().items()[0].layout();
     let sign = layout.cluster_rect(layout.text_len() - 1).unwrap();
     let point = [(sign.left + sign.right) / 2., (sign.top + sign.bottom) / 2.];
-    let mut hit = DWRITE_HIT_TEST_METRICS::default();
-    let (mut trailing, mut inside) = (
-        windows::core::BOOL::default(),
-        windows::core::BOOL::default(),
-    );
-    unsafe {
-        layout
-            .native
-            .HitTestPoint(point[0], point[1], &mut trailing, &mut inside, &mut hit)
-            .unwrap();
-    }
-    assert!(hit.isTrimmed.as_bool());
-    layout.normalize_trimmed_hit(&mut hit).unwrap();
-    assert_eq!(hit.top, sign.top);
-    assert_eq!(hit.height, sign.bottom - sign.top);
+    let (trimmed, top, height) = layout.trimmed_hit_for_test(point).unwrap();
+    assert!(trimmed);
+    assert_eq!(top, sign.top);
+    assert_eq!(height, sign.bottom - sign.top);
     assert!(layout.hit_text(point).unwrap().inside);
     assert!(!layout.hit_text([sign.right + 4., point[1]]).unwrap().inside);
     let caret = layout.point_caret(point).unwrap();
@@ -67,16 +56,9 @@ fn context() -> crate::surface_length::Context {
     }
 }
 fn trimmed(layout: &Layout) -> bool {
-    let mut lines = vec![DWRITE_LINE_METRICS::default(); layout.line_count() as usize];
-    let mut count = 0;
-    unsafe {
-        layout
-            .native
-            .GetLineMetrics(Some(&mut lines), &mut count)
-            .unwrap()
-    };
+    let (count, trimmed) = layout.line_trim_for_test().unwrap();
     assert_eq!(count, 1);
-    lines[0].isTrimmed.as_bool()
+    trimmed
 }
 #[test]
 fn text_overflow_final_frame_trims_without_changing_intrinsic_geometry_or_full_text() {

@@ -1,6 +1,6 @@
 //! Decorative chrome has fixed geometry and no API for window titles or other metadata.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
-pub(in crate::desktop) enum Header {
+pub enum Header {
     #[default]
     None,
     Mac,
@@ -15,15 +15,15 @@ otter_core::impl_json_enum! {
 }
 
 impl Header {
-    pub(in crate::desktop) fn height(self) -> u32 {
+    pub fn height(self) -> u32 {
         match self {
             Self::None => 0,
             _ => 24,
         }
     }
 
-    #[cfg(test)]
-    pub(in crate::desktop) fn next(self) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn next(self) -> Self {
         match self {
             Self::None => Self::Mac,
             Self::Mac => Self::Windows,

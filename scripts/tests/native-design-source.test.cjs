@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const design = require('../native-candidate/design-source.cjs');
-const { snapshot } = require('../native-candidate/source.cjs');
+const { hash, snapshot } = require('../native-candidate/source.cjs');
+const subcrates = require('../native-candidate/workspace-subcrates.json');
 const { collect } = require('../native-candidate/licenses.cjs');
 const base = process.env.OTTER_NATIVE_CANDIDATE_TEST_ROOT;
 if (!base || !path.isAbsolute(base)) throw new Error('Set absolute OTTER_NATIVE_CANDIDATE_TEST_ROOT');
@@ -29,7 +30,27 @@ test('only the locked first-party Git commit and Cargo checkout can provide the 
   assert.throws(() => design.sourceFiles(repo, { packages: [] }), /Missing/);
 });
 
-test('actual product source and license inventory include the locked theme', () => {
+// Reuse this product snapshot and the real materialized license inventory: independently
+// traversing Cargo's Git checkouts for each workspace contract duplicates expensive I/O.
+function assertWorkspaceInventory(source, inventory, output) {
+  const files = new Map(source.files.map(file => [file.path, file.sha256]));
+  const inputs = ['scripts/native-candidate/workspace-subcrates.json', 'native/otter-updater/src/app_updater.rs',
+    'native/otter-updater/src/app_updater_catalog.ps1', 'native/otter-updater/src/app_updater_owner.ps1'];
+  for (const manifest of Object.values(subcrates)) {
+    inputs.push(manifest, `${path.posix.dirname(manifest)}/src/lib.rs`);
+  }
+  for (const input of inputs) assert.equal(files.get(input), hash(fs.readFileSync(path.join(repo, input))), input);
+  const license = fs.readFileSync(path.join(repo, 'LICENSE'));
+  for (const name of Object.keys(subcrates)) {
+    const pkg = inventory.packages.find(p => p.name === name);
+    assert.equal(pkg?.expression, 'MIT', name);
+    const relative = `${name}-${source.productVersion}/LICENSE`;
+    assert.equal(pkg.files.find(f => f.path === relative)?.sha256, hash(license), name);
+    assert.deepEqual(fs.readFileSync(path.join(output, relative)), license, name);
+  }
+}
+
+test('actual product source and license inventory include the locked theme and workspace', () => {
   const source = snapshot(repo, metadata);
   const designFiles = design.sourceFiles(repo, metadata);
   assert.ok(designFiles.some(row => row.path === 'design-system/neuro-mini-ui/src/lib.rs'));
@@ -44,8 +65,10 @@ test('actual product source and license inventory include the locked theme', () 
   assert.throws(() => snapshot(repo, unknown), /Uninventoried local/);
   const registry = path.join(process.env.CARGO_HOME || path.join(process.env.USERPROFILE, '.cargo'), 'registry/src');
   const parent = fs.mkdtempSync(path.join(base, 'theme-license-'));
-  const inventory = collect(repo, metadata, path.join(parent, 'materials'), registry);
+  const output = path.join(parent, 'materials');
+  const inventory = collect(repo, metadata, output, registry);
   const theme = inventory.packages.find(pkg => pkg.name === design.NAME);
   assert.equal(theme.expression, 'MIT');
   assert.ok(theme.files.some(file => file.path === 'neuro-mini-ui-0.1.0/LICENSE'));
+  assertWorkspaceInventory(source, inventory, output);
 });

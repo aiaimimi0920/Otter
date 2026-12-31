@@ -6,7 +6,7 @@ fn settings(value: serde_json::Value) -> Settings {
 }
 #[test]
 fn padding_white_card_and_premultiplied_content_match_compositing_order() {
-    let inner = Image {
+    let inner = SdrFrame {
         width: 2,
         height: 1,
         pixels: vec![0, 0, 0, 0, 0, 0, 128, 128].into(),
@@ -21,7 +21,7 @@ fn padding_white_card_and_premultiplied_content_match_compositing_order() {
 }
 #[test]
 fn rounded_corners_reveal_background_and_gradient_is_diagonal() {
-    let inner = Image {
+    let inner = SdrFrame {
         width: 20,
         height: 10,
         pixels: [0, 0, 255, 255].repeat(200).into(),
@@ -40,7 +40,7 @@ fn rounded_corners_reveal_background_and_gradient_is_diagonal() {
 }
 #[test]
 fn shadow_has_downward_offset_and_does_not_change_inner_content() {
-    let inner = Image {
+    let inner = SdrFrame {
         width: 16,
         height: 16,
         pixels: [0, 0, 255, 255].repeat(256).into(),
@@ -62,7 +62,7 @@ fn shadow_has_downward_offset_and_does_not_change_inner_content() {
 fn disabled_cancelled_and_oversized_styles_do_not_produce_candidates() {
     assert!(Settings::read(&json!({})).unwrap().is_none());
     assert!(Settings::read(&json!({"beautify":{"enabled":true,"padding":9000}})).is_err());
-    let inner = Image {
+    let inner = SdrFrame {
         width: 2,
         height: 2,
         pixels: vec![255; 16].into(),
@@ -79,7 +79,7 @@ fn transparent_frame_keeps_premultiplied_source_and_header_outside_its_coordinat
     let mut style = settings(json!({"enabled":true,"padding":2,"shadow":false}));
     style.header = Header::Mac;
     style.transparent = true;
-    let inner = Image {
+    let inner = SdrFrame {
         width: 32,
         height: 4,
         pixels: [0, 32, 64, 128].repeat(128).into(),

@@ -119,7 +119,7 @@ fn push_nonwheel(events: &mut VecDeque<Event>, event: Event) -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 mod tests {
     use super::*;
     fn push(events: &mut VecDeque<Event>, event: Event) -> bool {

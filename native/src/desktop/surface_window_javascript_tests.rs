@@ -2,44 +2,99 @@
 //! Owned hidden windows and targeted messages, without foreground stealing/global input; not user-visible product or actual Loom acceptance.
 use super::super::*;
 use crate::surface_javascript::{fixture, Session};
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_animation_tests.rs"]
 mod animation_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_border_tests.rs"]
 mod border_tests;
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_window_javascript_canvas_tests.rs"]
 mod canvas_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_css_hover_tests.rs"]
 mod css_hover_tests;
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_window_javascript_css_tests.rs"]
 mod css_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_event_tests.rs"]
 mod event_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_focus_tests.rs"]
 mod focus_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_geometry_tests.rs"]
 mod geometry_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_grid_tests.rs"]
 mod grid_tests;
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_window_javascript_hover_tests.rs"]
 mod hover_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_keyboard_tests.rs"]
 mod keyboard_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_nth_tests.rs"]
 mod nth_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_padding_tests.rs"]
 mod padding_tests;
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_window_javascript_pointer_tests.rs"]
 mod pointer_tests;
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_window_javascript_resize_tests.rs"]
 mod resize_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_spatial_tests.rs"]
 mod spatial_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_text_overflow_tests.rs"]
 mod text_overflow_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_text_tests.rs"]
 mod text_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_timer_tests.rs"]
 mod timer_tests;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_javascript_typography_tests.rs"]
 mod typography_tests;
 #[test]

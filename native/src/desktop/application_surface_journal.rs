@@ -159,7 +159,14 @@ fn save(
         .map_err(|error| Error::new(E_FAIL, error.to_string()))
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 mod tests {
     use super::*;
     fn event_records() -> Vec<crate::surface_event_record::Record> {

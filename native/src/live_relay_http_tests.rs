@@ -5,20 +5,32 @@ use crate::{
     live_relay_http::{Attach, Control, Error as LiveError},
     live_relay_viewer_identity::ControlCursor,
 };
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-loom",
+    feature = "test-surface",
+    feature = "test-live"
+))]
 #[path = "art_prepare_http_tests.rs"]
 mod art_prepare;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_catalog_http_tests.rs"]
 mod catalog_http;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_catalog_runtime_tests.rs"]
 mod catalog_runtime;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_control_http_tests.rs"]
 mod control_http;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_control_runtime_tests.rs"]
 mod control_runtime;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_join_http_tests.rs"]
 mod join_http;
 #[path = "device_authorization_lease_http_tests.rs"]
 mod lease_http;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_locale_http_tests.rs"]
 mod locale_http;
 #[path = "projection_delivery_http_tests.rs"]
@@ -27,16 +39,26 @@ mod projection_delivery;
 mod projection_edit;
 #[path = "projection_edit_view_http_tests.rs"]
 mod projection_edit_view;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_source_http_tests.rs"]
 mod source_http;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_source_observation_http_tests.rs"]
 mod source_observation;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_source_runtime_tests.rs"]
 mod source_runtime;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-surface",
+    feature = "test-live"
+))]
 #[path = "surface_binding_http_tests.rs"]
 mod surface_binding;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_viewer_input_http_tests.rs"]
 mod viewer_input;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_viewer_trigger_http_tests.rs"]
 mod viewer_trigger;
 

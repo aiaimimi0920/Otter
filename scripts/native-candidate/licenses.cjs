@@ -1,7 +1,7 @@
 // Collect actual license text for non-dev dependencies in the resolved graph; complete materials do not imply legal or security approval.
 const fs = require('node:fs');
 const path = require('node:path');
-const { hash } = require('./source.cjs');
+const { hash, workspaceInputs } = require('./source.cjs');
 const { checkedPath } = require('../release/third-party-sources.cjs');
 const { readBytes } = require('./input-bytes.cjs');
 const { javascriptLicenses } = require('./javascript_licenses.cjs');
@@ -54,6 +54,7 @@ function collect(repo, metadata, output, registryRoot) {
   if (fs.existsSync(output)) throw new Error('License output already exists');
   const sources = require('../release/third-party-sources.cjs').verifiedSources(repo);
   require('../release/third-party-sources.cjs').verifyResolution(repo, sources, metadata);
+  const { manifests } = workspaceInputs(repo, metadata, sources);
   rxing.selectedPackage(metadata);
   const records = [];
   let total = 0;
@@ -67,29 +68,15 @@ function collect(repo, metadata, output, registryRoot) {
     if (keys.has(key.toLowerCase())) throw new Error('Duplicate native license package');
     keys.add(key.toLowerCase());
     let directory = path.dirname(pkg.manifest_path);
-    if (pkg.id === metadata.resolve.root) {
-      if (fs.realpathSync(pkg.manifest_path) !== fs.realpathSync(path.join(repo, 'native/Cargo.toml'))) throw new Error('Invalid project license root');
+    if (manifests.has(pkg.name)) {
       directory = repo;
     } else if (pkg.name === design.NAME) {
       directory = design.directory(repo, pkg);
     } else if (pkg.name === rxing.NAME) {
       directory = rxing.directory(repo, pkg);
     } else if (pkg.source == null) {
-      const workspaceDirs = {
-        'otter-live-hover-hook': 'native/hover-hook/Cargo.toml',
-        'otter-core': 'native/otter-core/Cargo.toml',
-        'otter-media': 'native/otter-media/Cargo.toml',
-        'otter-runtime': 'native/otter-runtime/Cargo.toml',
-      };
-      if (workspaceDirs[pkg.name]) {
-        if (fs.realpathSync(pkg.manifest_path) !== fs.realpathSync(path.join(repo, workspaceDirs[pkg.name]))) {
-          throw new Error(`Invalid workspace license root: ${pkg.name}`);
-        }
-        directory = repo;
-      } else {
-        const local = sources.find(s => s.name === pkg.name && s.version === pkg.version);
-        if (!local || fs.realpathSync(directory) !== fs.realpathSync(path.join(repo, local.directory))) throw new Error('Unknown local license source');
-      }
+      const local = sources.find(s => s.name === pkg.name && s.version === pkg.version);
+      if (!local || fs.realpathSync(directory) !== fs.realpathSync(path.join(repo, local.directory))) throw new Error('Unknown local license source');
     } else {
       if (!pkg.source.startsWith('registry+')) throw new Error('Unsupported registry license source');
       const relative = path.relative(registryRoot, directory).split(path.sep).join('/');

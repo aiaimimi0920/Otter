@@ -1,10 +1,9 @@
 //! UI owner for user drag/scroll recording; original SessionJob retains exclusive pixels, periodic capture, and stitching.
 use super::*;
+use otter_core::long_capture::recording_schedule as schedule;
 use std::time::Instant;
 #[path = "long_capture_recording_hook.rs"]
 mod hook;
-#[path = "long_capture_recording_schedule.rs"]
-mod schedule;
 use schedule::{Action, Phase, Recovery, Schedule};
 
 pub(super) struct State {

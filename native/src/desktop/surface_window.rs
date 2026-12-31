@@ -43,7 +43,7 @@ mod state_lifetime;
 mod structure_notifications;
 #[path = "surface_window_switch.rs"]
 mod switch;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_switch_window_tests.rs"]
 mod switch_tests;
 #[path = "surface_uia_root.rs"]
@@ -499,9 +499,10 @@ unsafe fn paint_surface_window(hwnd: HWND, state: &State) {
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_accessibility_tests.rs"]
 mod accessibility_tests;
+// Local Art and Application tests also use the HWND/JavaScript fixture impls.
 #[cfg(test)]
 #[path = "surface_window_tests.rs"]
 mod tests;

@@ -1,7 +1,7 @@
 //! Sample at most five frames after scrolling; accept only two consecutive identical frames, retaining previous/current frames without sample history.
 use crate::long_capture::Frame;
 use std::sync::atomic::{AtomicBool, Ordering};
-pub(super) fn sample(
+pub fn sample(
     cancel: &AtomicBool,
     mut capture: impl FnMut() -> Result<Frame, String>,
     mut wait: impl FnMut() -> Result<(), String>,

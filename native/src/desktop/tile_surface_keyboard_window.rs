@@ -392,6 +392,6 @@ pub(super) unsafe fn message(
 #[cfg(test)]
 #[path = "tile_surface_keyboard_joint_access.rs"]
 pub(super) mod joint_access;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_keyboard_tests.rs"]
 mod tests;

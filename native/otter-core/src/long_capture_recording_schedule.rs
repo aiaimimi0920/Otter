@@ -9,7 +9,7 @@ const COVER_CHECK: Duration = Duration::from_millis(200);
 const WARN_AFTER: u8 = 6;
 const FINAL_RETRIES: u8 = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Phase {
+pub enum Phase {
     Recording,
     Stopped,
     Draining,
@@ -17,19 +17,19 @@ pub(super) enum Phase {
     Cancelled,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Action {
+pub enum Action {
     Idle,
     Capture,
     Compose,
     Limit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Recovery {
+pub enum Recovery {
     Quiet,
     Retrying,
     Waiting,
 }
-pub(super) struct Schedule {
+pub struct Schedule {
     phase: Phase,
     started: Option<Instant>,
     latest: Option<Instant>,
@@ -271,7 +271,7 @@ impl Schedule {
         }
         None
     }
-    pub(super) fn limited(&self, now: Instant) -> bool {
+    pub fn limited(&self, now: Instant) -> bool {
         // SessionJob owns frame/pixel limits; duplicate periodic frames must not exhaust retained-frame quotas.
         self.started
             .is_some_and(|start| now.saturating_duration_since(start) >= Duration::from_secs(300))
@@ -286,6 +286,6 @@ impl Schedule {
     }
 }
 
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[cfg(test)]
 #[path = "long_capture_recording_schedule_tests.rs"]
 mod tests;

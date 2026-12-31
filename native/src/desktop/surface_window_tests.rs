@@ -15,6 +15,7 @@ fn surface_icon_creates_and_closes_real_native_window() {
     window.close().unwrap();
     assert!(window.take_error().is_none());
 }
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_edit_tests.rs"]
 mod edit_tests;
 #[path = "surface_window_pointer_tests.rs"]

@@ -1,4 +1,9 @@
 use super::*;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-surface",
+    feature = "test-live"
+))]
 #[path = "surface_mount_admission_tests.rs"]
 mod mount_admission;
 #[path = "device_authorization_watch_tests.rs"]

@@ -1,14 +1,15 @@
 //! Inline Images without current pixels use independent replacement content, not fabricated natural image dimensions or failure events.
 use super::*;
-pub(crate) const ICON: f32 = 16.;
-pub(crate) const TEXT_OFFSET: f32 = 20.;
-pub(crate) fn alt(node: &Node) -> &str {
+/// The host paints the icon at the same size reserved by measurement.
+pub const ICON: f32 = 16.;
+pub(super) const TEXT_OFFSET: f32 = 20.;
+pub(super) fn alt(node: &Node) -> &str {
     node.props()
         .get("alt")
         .and_then(|v| v.as_str())
         .unwrap_or_default()
 }
-pub(crate) fn layout(
+pub(super) fn layout(
     engine: &Engine,
     node: &Node,
     mut style: Style<'_>,

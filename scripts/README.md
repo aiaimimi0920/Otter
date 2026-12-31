@@ -2,6 +2,11 @@
 
 Run from the repository root. See [build and package verification](../docs/development/WINDOWS_NATIVE_BUILD.md)
 for the current PowerShell entry points (`build-native-local-fast.ps1` with `local-fast-cargo.toml` is for local hand-testing only, never formal candidate/release receipts). `native-candidate/` handles exact inputs, license materials and package checks.
+For [local iteration](../docs/development/NATIVE_ITERATION.md), `test-native-focused.ps1` selects one domain,
+including `surface-layout` for media-only DirectWrite and measurement tests.
+`run-native-workspace.ps1` stages library harnesses before local workspace discovery or execution
+(optional `-Cases` executes exact inventory rows on the same targets). `dev/BuildLane.ps1` coordinates the two with local
+hand-test builds. `measure-native-iteration.py` measures one process tree without editing the checkout.
 `tests/` holds reproducible package, [Live](../docs/features/LIVE_JOINT_TESTING.md) and
 [projection](../docs/development/JOINT_TESTING.md#account-png-joint-testing) verification.
 `tests/first-recognition.py`, `tests/live-hook-package.py` and `tests/joint-peer.py`

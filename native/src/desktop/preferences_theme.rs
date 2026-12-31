@@ -68,10 +68,7 @@ pub(super) enum BtnKind {
     Chip,
 }
 
-pub(super) fn px(dpi: u32, dip: i32) -> i32 {
-    let d = dpi.max(48) as i32;
-    (dip * d + 48) / 96
-}
+pub(super) use otter_core::preferences_model::px;
 
 pub(super) fn pxf(dpi: u32, dip: f32) -> f32 {
     dip * (dpi.max(48) as f32 / 96.0)

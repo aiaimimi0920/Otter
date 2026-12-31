@@ -5,20 +5,20 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DownloadBytes {
-    pub(crate) received: usize,
-    pub(crate) total: Option<usize>,
+pub struct DownloadBytes {
+    pub received: usize,
+    pub total: Option<usize>,
 }
 
 /// One writer per ZIP, one timer-driven UI reader. No per-chunk event backlog.
 #[derive(Default)]
-pub(crate) struct DownloadProgress {
+pub struct DownloadProgress {
     received: AtomicUsize,
     total: AtomicUsize,
 }
 
 impl DownloadProgress {
-    pub(crate) fn snapshot(&self) -> DownloadBytes {
+    pub fn snapshot(&self) -> DownloadBytes {
         // The immutable length is published before the first payload store.
         let received = self.received.load(Ordering::Acquire);
         let total = self.total.load(Ordering::Acquire);

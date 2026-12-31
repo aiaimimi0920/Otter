@@ -5,7 +5,7 @@ mod pages;
 #[path = "preferences_result_tests.rs"]
 mod results;
 use super::{
-    preferences_layout::{place_near_anchor, Hit, WIN_H, WIN_W},
+    preferences_layout::{Hit, WIN_H, WIN_W},
     preferences_theme::px,
     *,
 };
@@ -19,25 +19,6 @@ use windows::Win32::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
     },
 };
-
-#[test]
-fn preferences_anchor_places_dialog_near_tray_inside_work_area() {
-    let work = RECT {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1040,
-    };
-    let (w, h, m) = (860, 580, 12);
-    let (x, y) = place_near_anchor(POINT { x: 1840, y: 1030 }, work, w, h, m);
-    assert!(x >= work.left + m && x + w <= work.right - m);
-    assert!(y >= work.top + m && y + h <= work.bottom - m);
-    assert!(x > 900 && y > 350, "unexpected tray position: ({x}, {y})");
-    let (tx, ty) = place_near_anchor(POINT { x: 40, y: 20 }, work, w, h, m);
-    assert_eq!((tx, ty), (16, 20 + m));
-    let (cx, cy) = place_near_anchor(POINT { x: 5, y: 5 }, work, w, h, m);
-    assert_eq!((cx, cy), (work.left + m, 5 + m));
-}
 
 fn draft() -> Draft {
     let mut draft = Draft {

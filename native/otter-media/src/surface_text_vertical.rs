@@ -1,7 +1,7 @@
 //! Vertical line hits reuse actual DirectWrite layout, preserving column coordinates rather than guessing the next line from character counts.
 use super::*;
 impl Layout {
-    pub(crate) fn point_caret(&self, point: [f32; 2]) -> Result<[f32; 2]> {
+    pub fn point_caret(&self, point: [f32; 2]) -> Result<[f32; 2]> {
         if point
             .iter()
             .any(|v| !v.is_finite() || v.abs() > 16_777_216.)
@@ -22,7 +22,7 @@ impl Layout {
             hit.top + hit.height / 2.,
         ])
     }
-    pub(crate) fn point_cluster_rect(&self, point: [f32; 2]) -> Result<crate::surface_clip::Rect> {
+    pub fn point_cluster_rect(&self, point: [f32; 2]) -> Result<crate::surface_clip::Rect> {
         if point
             .iter()
             .any(|v| !v.is_finite() || v.abs() > 16_777_216.)
@@ -48,7 +48,7 @@ impl Layout {
             .map(|(position, point, _)| (position, point))
     }
     /// moved means entering an adjacent laid-out line; soft wraps may change lines without changing UTF-16 offsets.
-    pub(crate) fn vertical_text_step(
+    pub fn vertical_text_step(
         &self,
         position: u32,
         down: bool,

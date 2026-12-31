@@ -3,7 +3,7 @@ use crate::desktop::{
     image::Image,
     long_capture_source::{self, Region},
 };
-use crate::long_capture::{Append, Axis, Completion, MatchOptions, SessionJob};
+use crate::long_capture::{automatic, Append, Axis, Completion, MatchOptions, SessionJob};
 use crate::ui_text::text as tr;
 use std::cell::{Cell, RefCell};
 use windows::{
@@ -13,8 +13,6 @@ use windows::{
         UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
     },
 };
-#[path = "long_capture_auto.rs"]
-mod automatic;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_png.rs"]
 mod direct_png;

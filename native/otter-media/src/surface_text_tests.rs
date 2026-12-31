@@ -12,9 +12,19 @@ fn zero_layout_extent_can_be_measured_without_faking_a_positive_width() {
             .all(|value| value.is_finite() && *value >= 0.));
         assert!(layout.baseline().is_finite());
     }
-    assert!(engine
-        .layout("A", style(Whitespace::Normal), -1., 100.)
-        .is_err());
+    for (case, width, height) in [
+        ("negative width", -1., 100.),
+        ("negative height", 100., -1.),
+        ("non-finite width", f32::NAN, 0.),
+        ("oversized height", 0., 32769.),
+    ] {
+        assert!(
+            engine
+                .layout("A", style(Whitespace::Normal), width, height)
+                .is_err(),
+            "{case}"
+        );
+    }
 }
 #[test]
 fn fractional_positive_layout_and_font_sizes_are_not_rounded_to_zero() {

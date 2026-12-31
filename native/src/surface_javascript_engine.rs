@@ -29,7 +29,7 @@ const BOOTSTRAP: &str = include_str!(concat!(env!("OUT_DIR"), "/surface_javascri
 // A self-renewing Promise chain can exhaust the heap before the clock expires,
 // leaving only a detached rejection and an apparently successful empty queue.
 const MAX_PROMISES: usize = 16_384;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 const RAW_BOOTSTRAP: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/surface_javascript_bootstrap_raw.js"
@@ -136,7 +136,7 @@ impl Engine {
         }
         self.canvas.borrow_mut().install_images(headers, reader)
     }
-    #[cfg(test)]
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
     pub(super) fn apply(
         &mut self,
         command: Command,
@@ -355,96 +355,96 @@ impl Engine {
         Ok(())
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_animation_model_tests.rs"]
 mod animation_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_border_model_tests.rs"]
 mod border_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_canvas_image_tests.rs"]
 mod canvas_image_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_canvas_model_tests.rs"]
 mod canvas_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_canvas_service_model_tests.rs"]
 mod canvas_service_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_cascade_record_tests.rs"]
 mod cascade_record_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_css_budget_tests.rs"]
 mod css_budget_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_css_hover_model_tests.rs"]
 mod css_hover_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_css_model_tests.rs"]
 mod css_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_css_phase_tests.rs"]
 mod css_phase_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_css_projection_tests.rs"]
 mod css_projection_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_diagnostic_tests.rs"]
 mod diagnostic_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_document_model_tests.rs"]
 mod document_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_event_model_tests.rs"]
 mod event_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_form_budget_tests.rs"]
 mod form_budget_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_form_value_model_tests.rs"]
 mod form_value_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_geometry_projection_tests.rs"]
 mod geometry_projection_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_geometry_engine_tests.rs"]
 mod geometry_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_grid_model_tests.rs"]
 mod grid_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_json_model_tests.rs"]
 mod json_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_nth_model_tests.rs"]
 mod nth_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_padding_model_tests.rs"]
 mod padding_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_pointer_model_tests.rs"]
 mod pointer_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_resize_model_tests.rs"]
 mod resize_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_result_model_tests.rs"]
 mod result_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_service_image_model_tests.rs"]
 mod service_image_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_engine_service_tests.rs"]
 mod service_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_spatial_model_tests.rs"]
 mod spatial_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_text_overflow_model_tests.rs"]
 mod text_overflow_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_timer_model_tests.rs"]
 mod timer_model_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_typography_model_tests.rs"]
 mod typography_model_tests;

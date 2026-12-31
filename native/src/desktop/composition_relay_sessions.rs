@@ -292,6 +292,13 @@ impl Drop for Sessions {
         self.close();
     }
 }
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "composition_relay_sessions_tests.rs"]
 mod tests;

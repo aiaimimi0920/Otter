@@ -70,6 +70,6 @@ impl Layout {
         Err(invalid())
     }
 }
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
+#[cfg(test)]
 #[path = "surface_text_line_edge_tests.rs"]
 mod tests;

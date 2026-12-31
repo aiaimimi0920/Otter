@@ -77,6 +77,13 @@ impl Application {
         Ok(())
     }
 }
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "application_surface_resources_tests.rs"]
 mod tests;
