@@ -15,7 +15,7 @@ base64 = "=0.22.1"
 image-webp = "=0.2.5"
 png = "=0.18.1"
 sha2 = "=0.10.9"
-uuid = { version = "=1.29.3", default-features = false }
+uuid = { version = "=1.30.0", default-features = false }
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"] }
 webpki-roots = "=1.0.12"
 ring = "=0.17.14"
