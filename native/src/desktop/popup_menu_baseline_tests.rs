@@ -22,7 +22,10 @@ fn final_pin_tree_retains_favorite_binding_without_tray_or_clipboard_roots() {
         assert!(contents.history.is_none() && contents.frozen.is_some());
         let mut t = contents.tree;
         assert!(t[3].enabled);
-        assert_eq!(t.remove(3).command, crate::desktop::application::SAVE_PNG_DEFAULT);
+        assert_eq!(
+            t.remove(3).command,
+            crate::desktop::application::SAVE_PNG_DEFAULT
+        );
         assert_eq!(t.len(), 13);
         for (i, id) in [
             (0, copy_job::COMMAND),
@@ -73,7 +76,10 @@ fn final_pin_tree_retains_favorite_binding_without_tray_or_clipboard_roots() {
         state.group_locked.set(true);
         let locked = context_menu::build(&state).unwrap();
         let mut tree = crate::native_menu::snapshot(locked.0).unwrap();
-        assert_eq!(tree.remove(3).command, crate::desktop::application::SAVE_PNG_DEFAULT);
+        assert_eq!(
+            tree.remove(3).command,
+            crate::desktop::application::SAVE_PNG_DEFAULT
+        );
         assert!(tree[0].enabled && tree[2].enabled);
         for i in [1, 3] {
             assert!(t[i].children.as_ref().unwrap()[0].enabled);
@@ -95,7 +101,10 @@ fn final_pin_tree_retains_favorite_binding_without_tray_or_clipboard_roots() {
         }
         let updated = context_menu::build(&state).unwrap();
         let mut tree = crate::native_menu::snapshot(updated.0).unwrap();
-        assert_eq!(tree.remove(3).command, crate::desktop::application::SAVE_PNG_DEFAULT);
+        assert_eq!(
+            tree.remove(3).command,
+            crate::desktop::application::SAVE_PNG_DEFAULT
+        );
         let copy = tree[1].children.as_ref().unwrap();
         assert_eq!(copy[2].label, crate::ui_text::text("ai-bundle-private"));
         assert!(copy[3].label.ends_with("\tCtrl+Shift+K"));

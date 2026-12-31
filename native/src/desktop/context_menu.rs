@@ -184,7 +184,14 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         let last = state.last_export.borrow().clone();
         if let Some(path) = last {
             if let Err(error) = super::silent_quick_save::reveal_export(&path) {
-                super::extension_notices::show_kind(hwnd,state,None,crate::ui_text::text("pin-export-missing"),&error,super::extension_notices::Kind::Error)?;
+                super::extension_notices::show_kind(
+                    hwnd,
+                    state,
+                    None,
+                    crate::ui_text::text("pin-export-missing"),
+                    &error,
+                    super::extension_notices::Kind::Error,
+                )?;
             }
         }
         return Ok(());

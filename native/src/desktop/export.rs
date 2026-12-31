@@ -70,7 +70,7 @@ fn save_allocated(
     decoration: Option<&style::Snapshot>,
     mark: &watermark::Settings,
     allocate: impl FnOnce() -> std::io::Result<(std::fs::File, std::path::PathBuf)>,
-) -> std::result::Result<(std::path::PathBuf,(u32,u32)), String> {
+) -> std::result::Result<(std::path::PathBuf, (u32, u32)), String> {
     let _apartment = Apartment::new().map_err(|error| error.to_string())?;
     let wic: IWICImagingFactory =
         unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
@@ -86,7 +86,7 @@ fn save_allocated(
     )
     .map_err(|e| e.to_string())?;
     let (stream, size) = encode_bitmap(&wic, &bitmap.bitmap).map_err(|error| error.to_string())?;
-    let mut extent = (0,0);
+    let mut extent = (0, 0);
     unsafe { bitmap.bitmap.GetSize(&mut extent.0, &mut extent.1) }.map_err(|e| e.to_string())?;
     drop(bitmap);
     // create_new atomically rejects existing files; never truncate targets first or delete existing user content on failure.
