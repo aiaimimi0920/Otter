@@ -115,6 +115,11 @@ impl Views {
 }
 impl Bound {
     pub(super) fn is_empty(&self) -> bool {
+        self.views.items.is_empty()
+    }
+    // Pixel tools can ignore local OCR hit targets. A leased clipboard path
+    // still requires a genuinely empty view set, even at publication time.
+    pub(super) fn is_empty_or_local_ocr(&self) -> bool {
         self.views
             .items
             .iter()

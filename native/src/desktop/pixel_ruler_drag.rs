@@ -7,7 +7,9 @@ fn local_pin(c: &Canvas) -> bool {
     c.pinned
         && !c.live_pin
         && c.minified.is_none()
-        && !c.extension_views.as_ref().is_some_and(|v| !v.is_empty())
+        && c.extension_views
+            .as_ref()
+            .is_none_or(|v| v.is_empty_or_local_ocr())
 }
 unsafe fn geometry(hwnd: HWND, c: &Canvas) -> Option<Geometry> {
     let mut r = RECT::default();

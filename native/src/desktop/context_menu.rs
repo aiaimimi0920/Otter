@@ -8,7 +8,7 @@ use windows::core::w;
 mod pin;
 #[path = "ocr_selection_menu.rs"]
 pub(super) mod selection;
-const COPY_ALL_OCR_TEXT: usize = 0x10b0;
+const COPY_ALL_OCR_TEXT: usize = 0x2363;
 #[path = "context_menu_shapes.rs"]
 mod shapes;
 use windows::{

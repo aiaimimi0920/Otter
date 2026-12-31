@@ -127,6 +127,7 @@ fn actual_pin_builder_excludes_migration_and_editing_commands() {
             let sub = t[i].children.as_ref().unwrap();
             let rest = if i == 1 {
                 assert_eq!(sub[0].command, COPY_ALL_OCR_TEXT);
+                assert_ne!(sub[0].command, crate::desktop::reference_ui::SET);
                 assert!(sub[0].label.ends_with("\tCtrl+4"));
                 assert!(!sub[0].enabled && sub[1].separator);
                 &sub[2..]
