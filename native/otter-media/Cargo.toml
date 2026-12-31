@@ -15,7 +15,7 @@ base64 = "=0.22.1"
 image-webp = "=0.2.5"
 png = "=0.18.1"
 sha2 = "=0.10.9"
-uuid = { version = "=1.29.3", default-features = false }
+uuid = { version = "=1.30.0", default-features = false }
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"] }
 webpki-roots = "=1.0.12"
 ring = "=0.17.14"
@@ -23,7 +23,7 @@ zeroize = "=1.9.2"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["raw_value", "float_roundtrip"] }
 url = "=2.5.9"
-ureq = { version = "=3.6.0", default-features = false }
+ureq = { version = "=3.6.1", default-features = false }
 
 [dev-dependencies]
 otter-core = { path = "../otter-core", version = "=0.3.9", features = ["test-support"] }
