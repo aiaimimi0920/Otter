@@ -28,15 +28,35 @@ mod control_runtime;
 #[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "live_relay_join_http_tests.rs"]
 mod join_http;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "device_authorization_lease_http_tests.rs"]
 mod lease_http;
 #[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_locale_http_tests.rs"]
 mod locale_http;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_delivery_http_tests.rs"]
 mod projection_delivery;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_edit_http_tests.rs"]
 mod projection_edit;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_edit_view_http_tests.rs"]
 mod projection_edit_view;
 #[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]

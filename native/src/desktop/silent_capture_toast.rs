@@ -5,9 +5,11 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, Graphics::Gdi::PtInRect, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::PtInRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, IsWindow, ShowWindow, SW_SHOWNOACTIVATE, WM_APP,
 };
 
 #[path = "silent_capture_toast_paint.rs"]

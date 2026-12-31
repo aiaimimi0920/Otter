@@ -1,7 +1,8 @@
 //! Monitor work area shared by anchored pin controls.
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::RECT, Graphics::Gdi::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 pub(in crate::desktop) unsafe fn work_area(rect: &RECT) -> Result<RECT> {
     let monitor = MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST);

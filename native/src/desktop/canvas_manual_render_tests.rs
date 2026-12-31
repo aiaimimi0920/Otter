@@ -1,9 +1,11 @@
 //! Real menu command to retirement timer to first CPU frame; failure/reentrancy must not use manual actions to clear association gates.
 use super::*;
 use crate::desktop::{context_menu, render_commands};
-use windows::{
-    core::Error,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Error;
+use windows::Win32::Foundation::{E_FAIL, HWND};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, DestroyWindow, DispatchMessageW, GetMenuState, PeekMessageW,
+    SendMessageW, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MSG, PM_REMOVE, WM_PAINT, WM_TIMER,
 };
 
 unsafe fn finish(state: &crate::desktop::State, hwnd: HWND) {

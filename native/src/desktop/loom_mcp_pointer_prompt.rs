@@ -13,12 +13,10 @@ use crate::{
 };
 use otter_core::mcp_context_policy::{clean_note, ContextLeaseTtl};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*, System::DataExchange::GetClipboardSequenceNumber, UI::WindowsAndMessaging::*,
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, HWND, LPARAM, WPARAM};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::UI::WindowsAndMessaging::{IsIconic, PostMessageW, WM_NULL};
 use zeroize::Zeroizing;
 
 type Receipts = Vec<(String, [u32; 2])>;

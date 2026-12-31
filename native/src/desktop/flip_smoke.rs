@@ -1,12 +1,14 @@
 //! Hidden-window flip-chain verification: real timer messages, pixels, undo, and Esc, without system input injection.
 use super::{flip_input, State};
 use crate::{erase_layers::Layers, raster_flip::Axis};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_LCONTROL, VK_RCONTROL,
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, IsWindow, PeekMessageW, SendMessageW, TranslateMessage, MSG, PM_REMOVE,
+    WM_KEYDOWN, WM_PAINT,
 };
 
 // Change only this test thread's input-state table, producing no system input; restore the original table on every early return.

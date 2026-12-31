@@ -8,17 +8,14 @@ use crate::desktop::{
         LOOM_STATE_MASK, RECEIPT_PENDING, RECEIVE_MODE,
     },
 };
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Gdi::*,
-        },
-        UI::{Controls::DRAWITEMSTRUCT, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::gdi::*;
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 
 const WELL_BG: u32 = 0x0d1218;
 

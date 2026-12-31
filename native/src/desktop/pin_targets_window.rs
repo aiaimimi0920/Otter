@@ -6,22 +6,21 @@ mod layout;
 mod scroll;
 #[cfg(test)]
 use layout::draw;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_targets_window_tests.rs"]
 mod tests;
+use crate::win_prelude::gdi::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Graphics::Gdi::*,
-        UI::{
-            Controls::*, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::EnableWindow, Shell::*,
-        },
-    },
-};
+use windows::core::HSTRING;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+#[cfg(test)]
+use windows::Win32::UI::Controls::{ODA_DRAWENTIRE, ODT_LISTBOX};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[derive(Clone)]
 pub(super) enum Event {
     All,

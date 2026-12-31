@@ -2,10 +2,11 @@
 use super::{context_menu as menu, State};
 #[path = "pin_lock_input.rs"]
 pub(super) mod pin;
-use windows::Win32::{
-    Foundation::*,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use crate::win_prelude::windowsandmessaging::*;
+#[cfg(test)]
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub(super) fn editing_busy(state: &State) -> bool {
     state.open_job.borrow().is_some()
         || state.inline_text.borrow().is_some()

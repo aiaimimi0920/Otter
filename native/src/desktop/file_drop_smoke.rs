@@ -1,13 +1,13 @@
 //! Hidden-window file-drop verification; message only this process's HWNDs, without Explorer, clipboard, or system mouse operations.
 use super::State;
 use std::{os::windows::ffi::OsStrExt, path::Path};
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        System::Memory::*,
-        UI::{Shell::*, WindowsAndMessaging::*},
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{GlobalFree, E_FAIL, HWND, WPARAM};
+use windows::Win32::System::Memory::*;
+use windows::Win32::UI::Shell::DROPFILES;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetWindowLongPtrW, IsWindow, PeekMessageW, SendMessageW, TranslateMessage,
+    GWL_EXSTYLE, MSG, PM_REMOVE, WM_DROPFILES, WS_EX_ACCEPTFILES,
 };
 
 fn require(ok: bool, message: &'static str) -> Result<()> {

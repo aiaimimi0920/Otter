@@ -1,14 +1,11 @@
 //! Dynamic DPI-aware layout and painting for decision and details windows.
 use super::{State, BODY_EDIT_ID};
 use crate::desktop::modal_shell::{self, aa, px};
-use windows::{
-    core::{w, Result, HSTRING, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Controls::EM_SETLIMITTEXT, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{w, Result, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
 
 pub(super) fn zero_child_template() -> [u32; 7] {
     [

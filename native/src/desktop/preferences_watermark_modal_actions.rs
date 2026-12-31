@@ -4,20 +4,17 @@ use super::{
     preferences_watermark_modal::{ModalHost, DETECTOR_TIMER, PREVIEW_TIMER},
     preferences_watermark_modal_layout::{WHit, WSlot, COLOR_PRESETS, INV_CHIPS, VIS_CHIPS},
 };
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::{color_dialog, export::watermark::Settings as Mark, watermark_detector},
     stroke_style::Color,
     ui_text::{format as tr_fmt, text},
 };
 use otter_core::invisible_watermark::{Algorithm, Strength};
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::InvalidateRect,
-        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 
 fn key_style(slot: WSlot) -> u32 {
     if matches!(slot, WSlot::InvKey | WSlot::DetKey) {

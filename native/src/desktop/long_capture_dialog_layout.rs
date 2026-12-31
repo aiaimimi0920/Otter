@@ -4,10 +4,12 @@ use crate::desktop::{
     modal_shell::{self, aa, controls::Style},
 };
 use crate::ui_text::text as tr;
-use windows::Win32::{
-    Foundation::*,
-    System::SystemServices::SS_OWNERDRAW,
-    UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::SystemServices::SS_OWNERDRAW;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    BS_OWNERDRAW, DS_MODALFRAME, DS_SETFONT, WM_DRAWITEM, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST,
+    WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
 
 const CARDS_DLU: [[i32; 4]; 2] = [[6, 28, 368, 146], [6, 178, 368, 182]];

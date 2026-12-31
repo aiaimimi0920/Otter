@@ -1,5 +1,7 @@
 //! Standalone `OverlayWindowSession` (`InkCanvas` + real `neuro_mini_ui` Pin Edit-Strip `OverlayStrip`)
 //! shared by Screen Whiteboard 2.0 and Region Recording 2.0 live in-region annotation!
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::{
         composition::Composition,
@@ -19,18 +21,11 @@ use std::{
     sync::OnceLock,
     time::Instant,
 };
-use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::Common::*,
-            Gdi::{BeginPaint, EndPaint, PAINTSTRUCT},
-        },
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, Result};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[path = "overlay_board_window_pointer.rs"]
 mod pointer;
@@ -525,6 +520,6 @@ impl Drop for OverlayWindowSession {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "overlay_board_window_tests.rs"]
 mod tests;

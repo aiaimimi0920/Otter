@@ -10,9 +10,9 @@ use super::{
 use crate::{display_language::DisplayLanguage, loom_extension_session::Target};
 use otter_media::native_ocr::NativeOcrError;
 use std::{cell::RefCell, sync::atomic::AtomicBool};
-use windows::Win32::{
-    Foundation::*, System::DataExchange::GetClipboardSequenceNumber, UI::WindowsAndMessaging::*,
-};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 #[path = "silent_ocr_client.rs"]
 mod client;

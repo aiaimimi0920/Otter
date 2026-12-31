@@ -262,6 +262,6 @@ pub(super) unsafe fn deliver(
     Ok(p.response)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "otter_cli_output_tests.rs"]
 mod tests;

@@ -1,5 +1,7 @@
 //! Single background decoding task; COM stays thread-local, result commits validate document identity/revision, and idle periods do not poll.
 use super::{open_image::PreparedDocument, Apartment, State};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::{
     path::PathBuf,
@@ -8,10 +10,9 @@ use std::{
         Arc,
     },
 };
-use windows::{
-    core::{w, Error, Result, HSTRING, PCWSTR},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
-};
+use windows::core::{w, Error, Result, HSTRING, PCWSTR};
+use windows::Win32::Foundation::WAIT_FAILED;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 
 pub(super) const OPEN_TIMER: usize = 0x4F55;
 #[path = "open_batch.rs"]
@@ -494,6 +495,6 @@ unsafe fn report(hwnd: HWND, message: &str) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "open_job_tests.rs"]
 mod tests;

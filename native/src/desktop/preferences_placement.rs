@@ -1,12 +1,13 @@
 //! Tray-adjacent placement and work-area DPI fitting for the fixed-size Preferences window.
 use super::preferences_theme::px;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{
-        HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetSystemMetrics, GetWindowRect, IsIconic, IsWindowVisible, SM_CXSCREEN,
+    SM_CYSCREEN,
 };
 
 pub(super) use otter_core::preferences_model::placement::fit_dpi;

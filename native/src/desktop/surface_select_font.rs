@@ -1,7 +1,12 @@
 //! DPI font owner shared by EDIT/Select; callers release after default NCDESTROY finishes.
-use windows::{
-    core::{w, Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, DeleteObject, GetObjectW, GetStockObject, DEFAULT_GUI_FONT, HFONT,
+    HGDIOBJ, LOGFONTW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetPropW, RemovePropW, SendMessageW, SetPropW, WM_SETFONT,
 };
 fn invalid(message: &str) -> Error {
     Error::new(E_INVALIDARG, message)

@@ -4,7 +4,11 @@ use std::{
     collections::{HashMap, HashSet},
     sync::OnceLock,
 };
-use windows::Win32::{Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, EqualRgn, GetWindowRgn, InvalidateRect, SetRectRgn,
+    SetWindowRgn, ValidateRect, HGDIOBJ, HRGN, RGN_COMBINE_MODE, RGN_DIFF, RGN_ERROR, RGN_OR,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 pub(super) const CLASS: windows::core::PCWSTR = w!("Otter.Native.WorkspaceChrome");
 pub(super) const MAX_PIXELS: i64 = 33_554_432;
 #[path = "workspace_chrome_order.rs"]

@@ -163,6 +163,6 @@ impl Drop for Worker {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_worker_tests.rs"]
 mod tests;

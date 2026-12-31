@@ -128,6 +128,6 @@ impl Band {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "preferences_update_tests.rs"]
 mod tests;

@@ -1,7 +1,9 @@
 //! HWND-private recovery timer: poll only the existing retired owner; before completion, do not paint, rebuild, or queue window closure.
 use super::super::State;
 use crate::desktop::composition_retirement::Status;
-use windows::Win32::{Foundation::HWND, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 pub(super) const TIMER: usize = 0x4F63;
 

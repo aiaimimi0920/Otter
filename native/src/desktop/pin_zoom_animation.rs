@@ -6,7 +6,15 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, MSG, PM_REMOVE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible, KillTimer, SetTimer, WM_CANCELMODE, WM_CONTEXTMENU, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_POWERBROADCAST, WM_SHOWWINDOW,
+    WM_SIZE, WM_THEMECHANGED, WM_TIMER,
+};
 const TIMER: usize = 0x4f5d;
 const OPACITY_TIMER: usize = 0x4f5e;
 const IDLE: Duration = Duration::from_millis(180);

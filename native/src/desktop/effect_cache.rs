@@ -125,7 +125,7 @@ impl Cache {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "annotation_cache_preview_tests.rs"]
 mod preview_tests;
 #[cfg(test)]

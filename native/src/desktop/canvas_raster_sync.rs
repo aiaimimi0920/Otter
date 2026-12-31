@@ -1,6 +1,6 @@
 //! Transactional static uploads; only animation presentation opts into in-place texture updates.
 use super::*;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "animated_pin_render_tests.rs"]
 mod tests;
 

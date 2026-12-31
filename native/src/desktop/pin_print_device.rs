@@ -1,12 +1,14 @@
 //! Winspool discovery and actual device geometry; no printer API runs on the UI thread.
 use otter_core::print_page_plan::{Device, Orientation, PaperKind, Rect, Settings};
-use windows::{
-    core::{w, Error, Result, PCWSTR},
-    Win32::{
-        Foundation::{E_FAIL, E_INVALIDARG},
-        Graphics::{Gdi::*, Printing::*},
-    },
+use windows::core::{w, Error, Result, PCWSTR};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG};
+use windows::Win32::Graphics::Gdi::{
+    CreateDCW, DeleteDC, GetDeviceCaps, DEVMODEW, DMPAPER_A4, DMPAPER_LETTER, DM_FORMNAME,
+    DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH,
+    GET_DEVICE_CAPS_INDEX, HDC, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX,
+    PHYSICALOFFSETY, PHYSICALWIDTH, VERTRES,
 };
+use windows::Win32::Graphics::Printing::*;
 
 #[derive(Clone)]
 pub(super) struct Printer {

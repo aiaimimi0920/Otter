@@ -14,19 +14,16 @@ use super::{
     pin_node_inspector_layout::{compute_layout, px, row_rect, trigger_layout, HitPart},
     pin_node_inspector_model::{NodeSnapshot, RowControl, TopSlot},
 };
+use crate::win_prelude::gdi::*;
 use icons::{draw_eye_icon, draw_top_icon};
 use neuro_mini_ui::theme::Interaction;
 use text::paint_row_text;
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Gdi::*,
-        },
-    },
-};
+use windows::core::w;
+#[cfg(test)]
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
 
 pub(super) fn field_rgb() -> u32 {
     skin::field()

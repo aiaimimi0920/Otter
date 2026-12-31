@@ -11,7 +11,10 @@ use crate::{
     },
     ui_text::text,
 };
-use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, IntersectRect, MonitorFromPoint, MonitorFromRect, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
+};
 
 pub(in crate::desktop) const SCREEN: usize = 0x2376;
 pub(in crate::desktop) const WINDOW: usize = 0x2377;

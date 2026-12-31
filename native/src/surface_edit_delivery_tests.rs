@@ -6,12 +6,12 @@ use crate::{
     live_relay_http::{BatchStop, BatchSubmission},
     surface_event_batch_runtime::{Input, Observation, ObservedItem, Outcome},
 };
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        UI::{Controls::*, WindowsAndMessaging::*},
-    },
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindow, GetWindowTextW, IsWindow, SendMessageW, EN_KILLFOCUS, GW_CHILD,
+    WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
 };
 fn form(value: &str) -> Scene {
     Scene::parse(serde_json::json!({"id":"field","type":"input","props":{"value":value},"events":{"input":"typing","change":"commit"}}).to_string().as_bytes()).unwrap()

@@ -70,7 +70,7 @@ function Get-LocalBuildArguments {
     return $arguments
 }
 
-$lease = if (-not $PlanOnly) { Enter-OtterBuildLane }
+$lease = if (-not $PlanOnly) { Enter-OtterBuildLane -Tier Medium }
 $cacheLock = $null
 try {
     $arguments = Get-LocalBuildArguments

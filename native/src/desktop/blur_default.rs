@@ -1,7 +1,8 @@
 //! Precise intensity for newly selected blur tools; change only defaults and preparation caches, not committed annotations.
 use super::{canvas::Canvas, numeric_style::Kind, State};
 use crate::editor::{DocumentStamp, Tool};
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 pub(super) const COMMAND: usize = 0x104a;
 struct Pending {
     stamp: DocumentStamp,

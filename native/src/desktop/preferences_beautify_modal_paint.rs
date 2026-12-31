@@ -14,12 +14,12 @@ use crate::{
     app_settings_document::{BeautifyPresets, BeautifySavedTemplate, BACKGROUNDS},
     ui_text::text,
 };
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::{
-        Direct2D::{Common::*, *},
-        Gdi::*,
-    },
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject,
+    DT_CENTER, DT_LEFT, DT_RIGHT, HDC, HGDIOBJ, SRCCOPY,
 };
 
 fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {

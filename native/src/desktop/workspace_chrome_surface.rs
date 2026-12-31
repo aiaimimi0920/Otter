@@ -1,9 +1,12 @@
 //! After fully drawing shared line layers, ULW commits position/size/color-key pixels together; never move old borders first.
 use super::super::{window::MAX_PIXELS, Rect};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{COLORREF, E_OUTOFMEMORY, HWND, POINT, SIZE};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
+use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_COLORKEY};
 
 pub(in crate::desktop::application::chrome) struct Surface {
     dc: HDC,

@@ -1,18 +1,13 @@
 //! Offscreen Direct2D + DIB shell, gradient, and slider-thumb rendering for the modern color inspector.
 use super::layout::{px, Layout};
 use super::Data;
+use crate::win_prelude::gdi::*;
 use neuro_mini_ui::Rgba;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::*,
-        },
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{COLORREF, E_FAIL, HWND, POINT, RECT, SIZE};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 #[path = "color_picker_paint_controls.rs"]
 pub(super) mod controls_paint;

@@ -335,6 +335,6 @@ fn validate(grant: &Grant, expected: &Expected<'_>, source: &[u8], now: u64) -> 
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "art_execution_grant_tests.rs"]
 mod tests;

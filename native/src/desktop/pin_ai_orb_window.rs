@@ -7,27 +7,21 @@ use super::{
     WM_AI_ORB_CLICKED,
 };
 use crate::desktop::{chrome_skin as skin, strip_theme};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::Cell,
     rc::Rc,
     sync::OnceLock,
     time::{Duration, Instant},
 };
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::WM_MOUSELEAVE,
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{
-                GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-            },
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 
 const TIMER_FADE: usize = 0x51a1;

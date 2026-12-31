@@ -9,7 +9,13 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use windows::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::PostMessageW};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC,
+    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
+    HGDIOBJ, SRCCOPY,
+};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 pub(super) const READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x664;
 

@@ -1,11 +1,10 @@
 //! Source-bound catalog selection for Shift+1; enqueue one creation intent, without creating windows, networking, or changing sources inside the dialog.
 use crate::desktop::foundation::*;
 use crate::desktop::{self, capability_job::Loaded, State};
+use crate::win_prelude::windowsandmessaging::*;
 use std::rc::Rc;
-use windows::{
-    core::Result,
-    Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use windows::core::Result;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "art_picker_dialog.rs"]
 pub(in crate::desktop) mod dialog;
 #[path = "art_picker_model.rs"]

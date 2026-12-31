@@ -1,6 +1,9 @@
 //! Local expansion/F2 and Tab share actual inline owners; no hotkey registration or synthetic global input.
 use super::*;
-use windows::Win32::{Graphics::Gdi::*, UI::Input::KeyboardAndMouse::*};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion, ScreenToClient, HGDIOBJ, RGN_ERROR,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "workspace_chrome_capsule_reentry_tests.rs"]
 mod reentry;
 

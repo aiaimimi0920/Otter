@@ -15,14 +15,16 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Gdi::{
+    CreateFontW, DeleteObject, GetMonitorInfoW, MonitorFromWindow, SelectObject, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_LEFT, DT_RIGHT, FW_NORMAL, HDC, HFONT,
+    HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 const WIDTH: i32 = 768;
 const BANNER: [i32; 4] = [24, 64, WIDTH - 24, 196];

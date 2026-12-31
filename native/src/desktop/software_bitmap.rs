@@ -1,11 +1,11 @@
 //! Top-down BGRA DIB for software presentation; restore the DC's previous selected object before releasing bitmap/DC/pixel budgets.
 use std::{marker::PhantomData, ptr::NonNull, rc::Rc};
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
 
 pub(super) struct Bitmap {

@@ -1,10 +1,9 @@
 //! Clipboard placement uses unit identity, physical geometry and commit-only cascade anchors.
 use crate::{pin_geometry::PinRect, workspace_id::UnitId};
 use std::sync::Arc;
-use windows::Win32::{
-    Foundation::*,
-    UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
 
 #[derive(Clone)]
 pub(super) struct Origin {

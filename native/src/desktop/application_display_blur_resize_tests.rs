@@ -1,7 +1,8 @@
 //! External-display group resizing for blur and ordinary annotations; verify real worker settlement, selection, and cancellation identity.
 use super::Application;
 use crate::{desktop::image::Image, editor::Tool, viewport::Point};
-use windows::Win32::{Foundation::WPARAM, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::WPARAM;
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_KEYDOWN, WM_TIMER};
 
 pub(super) unsafe fn verify(app: &mut Application) {
     {

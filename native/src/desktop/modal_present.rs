@@ -1,18 +1,17 @@
 //! Atomic offscreen `WM_PRINT` modal presentation, `SWP_NOREDRAW` child visibility updates,
 //! and `#32770` `BS_OWNERDRAW` button style locking to prevent Windows 11 UxTheme scale jitter.
+use crate::win_prelude::windowsandmessaging::*;
 use std::cell::Cell;
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Input::KeyboardAndMouse::GetFocus,
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+    GetWindowDC, InvalidateRect, RedrawWindow, ReleaseDC, SelectObject, UpdateWindow, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
+    RDW_VALIDATE, SRCCOPY,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 const BTN_LOCK_SUBCLASS: usize = 0x4F54_424C;
 const BM_SETSTYLE_MSG: u32 = 0x00F4;

@@ -1,8 +1,10 @@
 //! Hidden-HWND runtime tests; no displayed windows, hotkeys, or user-configuration reads.
 use super::*;
-use windows::{
-    core::w,
-    Win32::UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+use windows::core::w;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, IsWindowVisible, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 struct Window(HWND);
 #[test]

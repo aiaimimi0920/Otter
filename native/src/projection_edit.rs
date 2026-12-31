@@ -176,9 +176,24 @@ impl Code {
 #[cfg(test)]
 #[path = "projection_edit_test_fixture.rs"]
 pub(crate) mod fixture;
-#[cfg(all(test, windows))]
+#[cfg(all(
+    test,
+    windows,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "projection_edit_joint_tests.rs"]
 mod joint;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "projection_edit_tests.rs"]
 mod tests;

@@ -1,18 +1,14 @@
 //! Bounded CF_HDROP and logical-operation receipts for standard Shell IDataObject; no access to disk content referenced by paths.
 use std::path::PathBuf;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        System::{
-            Com::*,
-            DataExchange::RegisterClipboardFormatW,
-            Memory::*,
-            Ole::{ReleaseStgMedium, DROPEFFECT},
-        },
-        UI::Shell::{SHCreateDataObject, CFSTR_LOGICALPERFORMEDDROPEFFECT},
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{
+    GlobalFree, DV_E_FORMATETC, E_INVALIDARG, E_OUTOFMEMORY, HGLOBAL,
 };
+use windows::Win32::System::Com::*;
+use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Ole::{ReleaseStgMedium, DROPEFFECT};
+use windows::Win32::UI::Shell::{SHCreateDataObject, CFSTR_LOGICALPERFORMEDDROPEFFECT};
 
 pub(in crate::desktop) struct Payload {
     pub object: IDataObject,

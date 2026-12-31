@@ -5,9 +5,19 @@ use crate::desktop::{
     strip_theme::modeless,
 };
 use crate::session_placement::Space;
-use windows::Win32::{
-    Foundation::*,
-    UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+#[cfg(test)]
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateDialogIndirectParamW, GetWindowRect, GetWindowTextLengthW, IsWindow, SetDlgItemTextW,
+    ShowWindow, SW_SHOW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetDlgItemTextW, GetWindowLongPtrW,
+    SendMessageW, SetWindowLongPtrW, DM_SETDEFID, EN_CHANGE, IDCANCEL, IDOK, WINDOW_LONG_PTR_INDEX,
+    WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_NCDESTROY,
 };
 
 const USER: i32 = (2 * std::mem::size_of::<isize>()) as i32;
@@ -140,6 +150,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     1
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "session_coordinate_dialog_tests.rs"]
 mod tests;

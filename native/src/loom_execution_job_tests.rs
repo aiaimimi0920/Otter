@@ -11,8 +11,10 @@ use crate::{
 };
 use serde_json::json;
 pub(crate) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_execution_delivery_tests.rs"]
 mod delivery;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_execution_reap_tests.rs"]
 mod reap;
 #[path = "loom_shader_fetch_tests.rs"]

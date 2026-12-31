@@ -2,9 +2,11 @@
 //! viewport, owns the primary node, range anchor and collapsed state.
 use super::{actions, menu, paint, rename, TreeHost};
 use crate::editor::scene_tree::{FlatSceneRow, SceneNodeId};
-use windows::Win32::{
-    Foundation::*,
-    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, IsWindowVisible, SendMessageW, WM_KEYDOWN,
 };
 
 enum Navigation {

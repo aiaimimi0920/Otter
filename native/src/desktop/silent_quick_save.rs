@@ -17,14 +17,11 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
-        UI::Shell::{Common::ITEMIDLIST, ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems},
-    },
-};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "silent_quick_save_toast_tests.rs"]

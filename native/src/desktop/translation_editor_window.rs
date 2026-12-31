@@ -7,21 +7,22 @@ use super::{
 };
 #[path = "translation_editor_popup.rs"]
 mod popup;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 pub(super) use popup::show;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::{ClientToScreen, ScreenToClient},
-        UI::{
-            Controls::*, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, Shell::*,
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::UI::Controls::{
+    EM_GETIMESTATUS, EM_GETMODIFY, EM_SETIMESTATUS, EM_SETLIMITTEXT,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 
 pub(super) const DONE: u32 = WM_APP + 0x5E0;

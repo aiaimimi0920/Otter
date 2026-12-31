@@ -2,19 +2,16 @@
 use super::{Host, Update};
 use crate::desktop::foundation::*;
 use crate::live_relay_viewer_session::{Permit, ViewerSession};
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     os::windows::io::BorrowedHandle,
     sync::{Arc, OnceLock},
 };
-use windows::{
-    core::{w, Error, Result, HRESULT},
-    Win32::{
-        Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
-        System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
-    },
-};
+use windows::core::{w, Error, Result, HRESULT};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 #[path = "composition_relay_window_input.rs"]
 pub(crate) mod input;
 #[path = "composition_relay_window_local_trigger.rs"]
@@ -312,6 +309,6 @@ unsafe fn paint(hwnd: HWND, state: &State) -> Result<()> {
     result.and_then(|update| apply_update(hwnd, state, update))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_relay_window_tests.rs"]
 mod tests;

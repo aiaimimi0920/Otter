@@ -5,10 +5,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use windows::Win32::{
-    Foundation::{LPARAM, WPARAM},
-    System::Threading::GetCurrentThreadId,
-    UI::WindowsAndMessaging::*,
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::PM_REMOVE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_NULL,
 };
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Action {

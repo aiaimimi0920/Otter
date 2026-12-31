@@ -2,6 +2,7 @@
 #[path = "otter_cli_identity.rs"]
 mod identity;
 use super::otter_cli_dispatch::{self as dispatch, Action, Answer};
+use crate::win_prelude::foundation::*;
 use identity::current_identity;
 pub(crate) use identity::verify_server;
 use otter_core::cli_protocol::{
@@ -18,26 +19,20 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        Security::{
-            Authorization::{
-                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-            },
-            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
-        },
-        Storage::FileSystem::{
-            FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
-        },
-        System::{
-            Pipes::*,
-            Threading::{CreateEventW, SetEvent, WaitForMultipleObjects},
-            IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
-        },
-    },
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{
+    LocalFree, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, HLOCAL, WAIT_OBJECT_0,
 };
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::Storage::FileSystem::{
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
+};
+use windows::Win32::System::Pipes::*;
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) fn default_pipe_name() -> Result<String, String> {
@@ -288,6 +283,6 @@ fn serve(
     let _ = output.read(&mut [0]);
     Ok(())
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "otter_cli_ipc_tests.rs"]
 mod tests;

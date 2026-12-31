@@ -1,6 +1,15 @@
 //! Thumbnails composite against current background using fixed stack buffers; no decoding, HBITMAP, or cross-frame DC ownership.
 use crate::image_thumbnail::Thumbnail;
-use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
+use windows::Win32::Foundation::RECT;
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, FillRect, GdiFlush, GetClipBox,
+    GetPixel, GetStockObject, SelectObject, SetDCBrushColor, DC_BRUSH, HBITMAP, HBRUSH, HGDIOBJ,
+};
+use windows::Win32::Graphics::Gdi::{
+    IntersectClipRect, RestoreDC, SaveDC, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, HDC, SRCCOPY,
+};
 
 fn composite(source: &[u8], background: u32, output: &mut [u8]) {
     let bg = [

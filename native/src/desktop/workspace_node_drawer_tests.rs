@@ -2,13 +2,14 @@
 //! verifies `3 × 2` `[Relay, Endpoints, Notify]` / `[Upstream, Parameter, Run]` actions, single-row parameter editing,
 //! and front-eye `portVisibility` toggling on real Application HWNDs.
 use super::*;
+use crate::win_prelude::gdi::*;
 use desktop::{
     pin_layer_tree_view::find_ctrl,
     pin_node_inspector_layout::{compute_layout, row_rect},
     pin_node_inspector_view::node_window,
     pin_settings as settings,
 };
-use windows::Win32::{Graphics::Gdi::*, UI::Input::KeyboardAndMouse::*};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[path = "workspace_pin_settings_disclosure_tests.rs"]
 mod pin_settings;

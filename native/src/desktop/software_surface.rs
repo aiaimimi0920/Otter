@@ -7,17 +7,14 @@ pub(super) use submission::validate as validate_presentation;
 pub use submission::Submission;
 #[path = "software_window_style.rs"]
 pub mod window_style;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::*,
-        },
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY, HWND, RECT};
+#[cfg(test)]
+use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::GdiFlush;
 
 pub struct SoftwareSurface {
     // Destroy target before its bound DC/DIB.
@@ -220,6 +217,6 @@ fn rect(size: D2D_SIZE_U, padding: u32) -> RECT {
         bottom: (padding + size.height) as i32,
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "software_surface_tests.rs"]
 mod tests;

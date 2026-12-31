@@ -5,13 +5,15 @@ use std::{
     rc::Rc,
     sync::atomic::{AtomicUsize, Ordering},
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, PeekMessageW, MSG, PM_REMOVE, WINDOW_EX_STYLE, WS_POPUP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowThreadProcessId, IsWindow, PostMessageW, WM_APP,
 };
 pub const MESSAGE: u32 = WM_APP + 0x350;
 static NEXT: AtomicUsize = AtomicUsize::new(1);

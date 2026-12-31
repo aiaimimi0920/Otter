@@ -1,9 +1,8 @@
 //! Node-setting actions reuse existing execution/relay owners; window notifications submit local policy only, without network execution.
 use super::{execution_settings, State};
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_NULL};
 
 #[derive(Clone, Copy)]
 pub(super) enum Action {

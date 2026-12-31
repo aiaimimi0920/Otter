@@ -1,9 +1,7 @@
 //! HWND override ABI identity, empty results, current mounts, and replacement revocation; reject external/unmounted HWNDs.
 use super::*;
-use windows::{
-    core::{IUnknown, Interface},
-    Win32::UI::WindowsAndMessaging::*,
-};
+use windows::core::{IUnknown, Interface};
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETOBJECT};
 fn scene() -> crate::surface_scene::Scene {
     crate::surface_scene::Scene::parse(br#"{"id":"group","type":"column","children":[{"id":"input","type":"input","props":{"value":"hello"}}]}"#).unwrap()
 }

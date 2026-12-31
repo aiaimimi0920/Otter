@@ -28,10 +28,9 @@ fn javascript_native_enter_message_identity_does_not_alias_surface_notifications
         ids.len()
     );
 }
-use windows::{
-    core::HSTRING,
-    Win32::UI::{Controls::*, Input::KeyboardAndMouse::*},
-};
+use windows::core::HSTRING;
+use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 fn edit(window: &SurfaceWindow, node: &str) -> HWND {
     window
         .state

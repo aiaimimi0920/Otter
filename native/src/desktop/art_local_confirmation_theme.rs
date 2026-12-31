@@ -3,16 +3,14 @@
 use super::State;
 use crate::desktop::modal_shell::{self, aa, controls::Style};
 use crate::ui_text::{self, DisplayLanguage};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        System::SystemServices::{SS_CENTER, SS_OWNERDRAW},
-        UI::{
-            Controls::{SetWindowTheme, DRAWITEMSTRUCT},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::SystemServices::{SS_CENTER, SS_OWNERDRAW};
+use windows::Win32::UI::Controls::{SetWindowTheme, DRAWITEMSTRUCT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, BS_OWNERDRAW, DS_MODALFRAME, DS_SETFONT, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY,
+    WM_COMMAND, WM_DRAWITEM, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
 };
 
 fn footer_y(has_images: bool) -> i32 {

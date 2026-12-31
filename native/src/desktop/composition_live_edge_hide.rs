@@ -12,9 +12,12 @@ use otter_media::pin_edge_window::{
     LEAVE_POLL_MS,
 };
 use std::{cell::RefCell, time::Instant};
-use windows::Win32::{
-    Foundation::*,
-    UI::{Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, RECT, WPARAM};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, IsWindow, IsWindowVisible, KillTimer, SetTimer, ShowWindow, SW_HIDE,
+    SW_SHOWNOACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_TIMER,
 };
 
 const SLIDE_TIMER: usize = 0x5750;

@@ -1,10 +1,10 @@
 //! Pin settings and annotations share an undo cursor; record only successful actual-HWND transactions without changing wheel/move history semantics.
 use super::State;
 use crate::{editor::PinValue, pin_geometry::PinRect};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND, RECT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 pub(super) unsafe fn frame(hwnd: HWND) -> Result<PinRect> {
     let mut r = RECT::default();

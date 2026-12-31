@@ -2,15 +2,11 @@
 //! Holds an isolated draft only; neither borrows Application nor mutates Workspace inside callbacks.
 use super::*;
 use crate::desktop::modal_shell::{self, controls::Style};
+use crate::win_prelude::gdi::*;
 use std::cell::{Cell, RefCell};
-use windows::Win32::{
-    Graphics::Gdi::*,
-    UI::{
-        Controls::*,
-        Input::KeyboardAndMouse::{SetFocus, VK_LEFT, VK_RIGHT},
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-    },
-};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_SELECTED};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_LEFT, VK_RIGHT};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 #[path = "port_visibility_model.rs"]
 mod model;

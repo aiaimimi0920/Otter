@@ -1,16 +1,19 @@
 //! Paint only empty-field hints without writing EDIT text; support classic EDIT and multiline fields without requiring a v6 manifest.
+use crate::win_prelude::foundation::*;
 use std::{cell::Cell, rc::Rc};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Controls::{EM_GETRECT, EM_REPLACESEL},
-            Shell::*,
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::Graphics::Gdi::{
+    DrawTextW, GetDC, IntersectClipRect, InvalidateRect, ReleaseDC, RestoreDC, SaveDC,
+    SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
+    DT_SINGLELINE, DT_WORDBREAK, HDC, HGDIOBJ, TRANSPARENT,
+};
+use windows::Win32::UI::Controls::{EM_GETRECT, EM_REPLACESEL};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetPropW, GetWindowLongPtrW, GetWindowTextLengthW, RemovePropW, SendMessageW, SetPropW,
+    ES_CENTER, ES_RIGHT, GWL_STYLE, WM_CHAR, WM_CLEAR, WM_CUT, WM_ENABLE, WM_GETFONT,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KILLFOCUS, WM_NCDESTROY,
+    WM_PAINT, WM_PASTE, WM_PRINTCLIENT, WM_SETFOCUS, WM_SETTEXT, WM_UNDO,
 };
 const ID: usize = 0x4f545450;
 const OWNER: windows::core::PCWSTR = w!("Otter.Surface.Edit.Placeholder.Owner");

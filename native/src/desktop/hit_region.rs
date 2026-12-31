@@ -1,5 +1,8 @@
 //! Use window regions to constrain cross-process mouse hits, not HTTRANSPARENT's same-thread forwarding semantics.
 use super::State;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     alpha_region::{self, AlphaRegion},
     editor::Tool,
@@ -7,14 +10,8 @@ use crate::{
     pixels::Pixels,
 };
 use std::{collections::HashMap, sync::Arc};
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 #[path = "hit_region_minified.rs"]
 mod minified;
 
@@ -472,6 +469,6 @@ unsafe fn region_from_rects(
 mod annotations;
 use annotations::add_annotations;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "hit_region_tests.rs"]
 mod tests;

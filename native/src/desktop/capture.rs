@@ -10,9 +10,19 @@ pub use wait_dialog::show as wait_dynamic;
 pub(super) use wait_dialog::show_quick as wait_quick;
 pub(super) use wait_dialog::{publish_video_near, stage_video_near};
 pub use wait_dialog::{show_cached as wait_cached, CachedRequest};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+#[cfg(test)]
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY, POINT};
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::SetPixelV;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC,
+    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP,
+    HDC, HGDIOBJ, SRCCOPY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 struct Screen(HDC);

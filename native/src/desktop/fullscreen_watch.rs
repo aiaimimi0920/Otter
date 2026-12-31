@@ -1,14 +1,18 @@
 //! An opt-in, event-driven foreground classification. Never infer a game from geometry alone.
 use crate::shortcut_policy::Scope;
 use std::cell::Cell;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::Threading::GetCurrentProcessId,
-        UI::{Accessibility::*, Shell::*, WindowsAndMessaging::*},
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_UNEXPECTED, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, PostMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
+    OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WM_APP,
 };
 
 pub(super) const MESSAGE: u32 = WM_APP + 0x342;

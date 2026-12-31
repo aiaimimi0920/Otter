@@ -253,12 +253,12 @@ impl Drop for Tasks {
         self.shutdown();
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "art_local_description_tasks_tests.rs"]
 mod description_tests;
 #[cfg(test)]
 #[path = "art_local_reap_tests.rs"]
 mod reap_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "art_local_tasks_tests.rs"]
 mod tests;

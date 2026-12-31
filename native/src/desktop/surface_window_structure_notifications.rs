@@ -1,6 +1,11 @@
 //! Scene replacement invalidates the entire declarative subtree; coalesce ChildrenInvalidated reports at the stable HWND root.
 use super::*;
-use windows::Win32::UI::Accessibility::*;
+#[cfg(test)]
+use windows::Win32::UI::Accessibility::{IRawElementProviderHwndOverride, UiaRootObjectId};
+use windows::Win32::UI::Accessibility::{
+    IRawElementProviderSimple, StructureChangeType_ChildrenInvalidated, UiaClientsAreListening,
+    UiaRaiseStructureChangedEvent,
+};
 pub(super) const MESSAGE: u32 = WM_APP + 0x55c;
 #[derive(Default)]
 pub(super) struct Pending {

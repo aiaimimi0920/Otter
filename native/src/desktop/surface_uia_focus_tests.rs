@@ -1,6 +1,9 @@
 //! Actual HWND/COM focus regressions, without injected keystrokes or business actions.
 use super::*;
-use windows::{core::Interface, Win32::UI::WindowsAndMessaging::*};
+use windows::core::Interface;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendMessageW, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, WM_GETOBJECT,
+};
 
 fn scene(disabled: bool) -> crate::surface_scene::Scene {
     crate::surface_scene::Scene::parse(

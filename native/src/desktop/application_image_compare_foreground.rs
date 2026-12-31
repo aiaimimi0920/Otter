@@ -4,7 +4,9 @@ use crate::desktop::image::Image;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetCapture;
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindow, PeekMessageW, ShowWindow, MSG, PM_REMOVE, SW_SHOWNOACTIVATE, WM_QUIT,
+};
 
 pub(super) unsafe fn observe(
     app: &mut Application,

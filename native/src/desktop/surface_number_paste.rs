@@ -1,12 +1,13 @@
 //! Number paste transaction: pass the same snapshot to EM_REPLACESEL; invalidate if delayed-rendering reentrancy changes the target.
 #[path = "surface_number_clipboard.rs"]
 mod clipboard;
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        UI::{Controls::*, Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
-    },
+use windows::core::w;
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Controls::EM_REPLACESEL;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetParent, GetPropW, GetWindowLongW, RemovePropW, SendMessageW, SetPropW, ES_READONLY,
+    GWL_STYLE,
 };
 const OWNER: windows::core::PCWSTR = w!("Otter.Surface.Number.Paste.Owner");
 struct Guard {

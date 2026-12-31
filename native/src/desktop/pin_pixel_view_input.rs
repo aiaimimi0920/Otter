@@ -1,10 +1,9 @@
 //! Presentation-only pixel toggles. Window ownership and settled-edit admission stay intact.
 use super::{pin_settings, State};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::InvalidateRect,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, MSG, WM_SYSKEYDOWN};
 
 fn key(code: usize, alt: bool, ctrl: bool, shift: bool) -> Option<u16> {
     match (code, alt, ctrl, shift) {

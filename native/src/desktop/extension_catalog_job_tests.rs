@@ -28,6 +28,7 @@ fn snapshot(event: Event) -> Arc<Snapshot> {
         Event::Stopped(error) => panic!("unexpected terminal: {error:?}"),
     }
 }
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "extension_catalog_reap_tests.rs"]
 mod reap;
 pub(in crate::desktop) fn data(generation: u64) -> serde_json::Value {

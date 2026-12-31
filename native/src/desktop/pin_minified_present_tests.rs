@@ -1,7 +1,8 @@
 //! Double-click form changes already have a complete proxy and masked host at geometry changes; restore the original backend before returning.
 use super::*;
 use std::cell::Cell;
-use windows::Win32::{Graphics::Gdi::*, UI::Shell::*};
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, NULLREGION};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 #[test]
 fn failed_preview_allocation_rolls_back_viewport_geometry_and_presentation() {

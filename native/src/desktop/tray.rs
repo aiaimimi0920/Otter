@@ -1,10 +1,13 @@
 //! Resident/on-demand tray owner; establish recovery before hiding, and restore hidden windows if Explorer restart installation fails.
 use super::State;
 use crate::desktop::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::cell::Cell;
-use windows::{
-    core::{w, Error, Result},
-    Win32::UI::{Shell::*, WindowsAndMessaging::*},
+use windows::core::{w, Error, Result};
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIM_SETFOCUS, NIM_SETVERSION, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+    NOTIFY_ICON_MESSAGE,
 };
 
 pub(super) const COMMAND: usize = 0x1047;
@@ -302,7 +305,7 @@ fn restarted_with(state: &State, install: impl FnOnce() -> Result<()>, recover: 
 }
 
 struct Menu(HMENU);
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "tray_history.rs"]
 mod history;
 impl Drop for Menu {
@@ -508,9 +511,9 @@ pub(super) unsafe fn dispatch(
     Some(LRESULT(0))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "tray_resident_tests.rs"]
 mod resident_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "tray_menu_tests.rs"]
 mod tests;

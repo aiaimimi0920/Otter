@@ -1,5 +1,10 @@
 //! Ordinary Surface and Tile share system wheel preferences and screen-to-client decoding; no listener registration or input injection.
-use windows::Win32::{Foundation::*, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SystemParametersInfoW, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+};
 pub(super) struct Wheel {
     pub pixel: [i32; 2],
     pub axis: usize,

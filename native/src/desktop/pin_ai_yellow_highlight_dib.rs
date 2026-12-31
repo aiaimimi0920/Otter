@@ -2,9 +2,12 @@
 //! thumbnail blitter, and `@rXXXX` badge painter for `YellowHighlightOverlay`.
 use super::super::target::{dip_px, sync_popup_z_above_owner};
 use crate::desktop::{image::Image, pin_layer_tree_paint::gdi_rgb};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+use crate::win_prelude::gdi::*;
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetWindowDisplayAffinity, SetWindowPos, UpdateLayeredWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+    SWP_SHOWWINDOW, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE,
 };
 
 pub(super) const YELLOW_RGB: [u8; 3] = [0x38, 0xd4, 0xff]; // #ffd438 in BGR

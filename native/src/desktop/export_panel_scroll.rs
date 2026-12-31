@@ -1,14 +1,12 @@
 //! One scroll origin for left-hand HWNDs, their clipped parent tracks and the scrollbar.
 //! Keep the controls as direct dialog children for GetDlgItem, IME and native Tab routing.
 use super::{layout, modal_shell, Panel};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::Result;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[path = "export_panel_scroll_children.rs"]
 mod children;

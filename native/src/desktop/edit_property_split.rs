@@ -1,14 +1,16 @@
 //! Reusable split-button subclass for 28x28 secondary-bar controls: main click cycles immediately, while the 12x12 bottom-right caret (or 450 ms hold) requests a compact popup menu.
 use std::cell::Cell;
-use windows::Win32::{
-    Foundation::*,
-    UI::{
-        Controls::WM_MOUSELEAVE,
-        HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::*,
-        Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetDlgCtrlID, GetDlgItem, GetParent, KillTimer, PostMessageW, SendMessageW,
+    SetTimer, BM_SETSTATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_COMMAND, WM_ENABLE, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_TIMER,
 };
 
 const SUBCLASS_BASE: usize = 0x4f54_5300;

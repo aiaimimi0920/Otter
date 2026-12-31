@@ -4,12 +4,10 @@ use crate::{
     projection_delivery::targets::{Directory, Route},
 };
 use std::sync::Arc;
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::{HWND, POINT},
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, MF_STRING,
 };
 
 struct Menu(HMENU);

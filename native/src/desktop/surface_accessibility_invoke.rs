@@ -1,7 +1,10 @@
 //! UIA Invoke submits only bounded candidates, retaining form snapshots/FIFO fences without network calls or focus stealing.
 use super::*;
 use crate::surface_scene::Kind;
-use windows::Win32::UI::{Accessibility::*, Input::KeyboardAndMouse::IsWindowEnabled};
+use windows::Win32::UI::Accessibility::{
+    UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
 fn allowed(hwnd: HWND, state: &State, node: &Handle) -> Result<()> {
     if !current(state, node) {

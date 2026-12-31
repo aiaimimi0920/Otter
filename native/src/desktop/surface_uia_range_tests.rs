@@ -1,8 +1,8 @@
 //! Actual Slider-HWND COM identity, live values, dual-edge admission, and revocation.
 use super::*;
-use windows::{
-    core::{IUnknown, Interface},
-    Win32::UI::WindowsAndMessaging::*,
+use windows::core::{IUnknown, Interface};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, SendMessageW, ShowWindow, SW_SHOWNOACTIVATE, WM_GETOBJECT,
 };
 pub(super) fn binding() -> crate::surface_live_binding::Binding {
     crate::surface_live_binding::Binding::from_mount(br#"{"instance":{"descriptor":{"instanceId":"instance:test","generation":1},"attachments":{"attachment:test":{"descriptor":{"attachmentId":"attachment:test","instanceId":"instance:test","hookNodeId":"node:test","deviceId":"viewer:test"},"lifecycle":"active","lifecycleRevision":1}}}}"#, "https://localhost:1234", "viewer:test", "node:test").unwrap()

@@ -4,6 +4,7 @@ use super::{
     silent_capture_job::{Jobs, Ticket},
     State,
 };
+use crate::win_prelude::foundation::*;
 use crate::{
     editor::{inpaint::InpaintLayer, DocumentStamp, Tool},
     tool_profiles::inpaint::{MagicEraserMode, MagicEraserProfile, SimplifyProfile},
@@ -16,8 +17,8 @@ use otter_core::{
     ui_simplify::{simplify, OcrWordBox},
 };
 use std::{cell::RefCell, collections::VecDeque, sync::atomic::Ordering};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-use windows::Win32::{Foundation::*, Graphics::Gdi::InvalidateRect};
 
 pub(super) const TIMER: usize = 0x4F70;
 

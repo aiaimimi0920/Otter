@@ -6,12 +6,14 @@ use super::{
 };
 use crate::shortcut_policy::{Chord, ALT, CTRL, SHIFT};
 use crate::ui_text::text as tr;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::{E_FAIL, HWND, LPARAM},
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, EnumThreadWindows, GetDlgItem, GetWindow, IsWindowVisible, KillTimer,
+    PostMessageW, SendMessageW, SetTimer, ShowWindow, GW_OWNER, MSG, SW_SHOW, WM_CLOSE, WM_KEYDOWN,
 };
 
 pub(super) const PRINT: usize = 0x2360;

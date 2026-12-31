@@ -2,6 +2,8 @@
 use super::{image::Image, sop_review_export as export, sop_review_icons::ReviewAction as Action};
 use crate::desktop::foundation::*;
 use crate::ui_text::text;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::{
     sop_document::{SopDocument, SopRect, SopStep},
     wave3_prefs::StepCropMode,
@@ -10,19 +12,11 @@ use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
 };
-use windows::{
-    core::*,
-    Win32::{
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::WM_MOUSELEAVE,
-            HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
-            Input::KeyboardAndMouse::*,
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[path = "sop_review_fields.rs"]
 mod fields;

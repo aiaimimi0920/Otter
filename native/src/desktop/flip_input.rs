@@ -5,9 +5,11 @@ use crate::{
     flip_job::Error,
     raster_flip::Axis,
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, PostMessageW, SetTimer, MB_ICONERROR, MB_OK, WM_CLOSE,
 };
 
 pub(super) const HORIZONTAL: usize = 0x1030;
@@ -136,7 +138,7 @@ unsafe fn report(hwnd: HWND, error: &str) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "flip_input_schedule_tests.rs"]
 mod schedule_tests;
 #[cfg(test)]

@@ -1,18 +1,17 @@
 //! Menu-specific COM owner; STA callbacks read revocable snapshots or enqueue only, without menu/business-model borrows.
 use super::accessibility::{Action, Node, Rejected, View};
+use crate::win_prelude::accessibility::*;
+use crate::win_prelude::foundation::*;
 use std::{
     ffi::c_void,
     ptr,
     sync::atomic::{fence, AtomicU32, Ordering},
 };
-use windows::{
-    core::{Error, IUnknown, IUnknown_Vtbl, Interface, Result, GUID, HRESULT},
-    Win32::{
-        Foundation::*,
-        System::{Com::*, Threading::GetCurrentThreadId, Variant::VARIANT},
-        UI::Accessibility::*,
-    },
-};
+use windows::core::{Error, IUnknown, IUnknown_Vtbl, Interface, Result, GUID, HRESULT};
+use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, RPC_E_WRONG_THREAD};
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Variant::VARIANT;
 #[path = "native_menu_uia_events.rs"]
 mod events;
 #[path = "native_menu_uia_expand.rs"]

@@ -11,19 +11,14 @@ pub(super) use layout::{compute_layout, hit_test, px, HitPart, Layout, Snapshot}
 
 use super::button_visual_scheme::SIGNAL;
 use super::chrome_skin as skin;
+use crate::win_prelude::gdi::*;
 use icons::d2d_color;
 use std::cell::RefCell;
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::*,
-        },
-    },
-};
+use windows::core::w;
+use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 // Legacy PropertyPanel fallbacks only. Resolve roles on every paint: the same
 // child HWND and D2D target survive a live appearance switch.

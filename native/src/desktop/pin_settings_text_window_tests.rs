@@ -5,7 +5,11 @@ use crate::desktop::{local_ocr_job as offline, pin_settings::text as cached};
 use crate::ui_text::{self, DisplayLanguage};
 use crate::unit_attachment_store::tests as store_fixture;
 use std::cell::Cell;
-use windows::Win32::{Graphics::Gdi::*, UI::Controls::*};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODA_DRAWENTIRE, ODT_BUTTON};
 struct Dib {
     dc: HDC,
     bitmap: HBITMAP,

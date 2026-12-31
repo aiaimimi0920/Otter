@@ -10,8 +10,9 @@ mod status;
 #[path = "native_menu_uia_tree_client_tests.rs"]
 mod tree;
 use super::*;
+use crate::win_prelude::accessibility::*;
 use std::time::{Duration, Instant};
-use windows::Win32::{System::Com::*, UI::Accessibility::*};
+use windows::Win32::System::Com::*;
 struct Apartment;
 impl Drop for Apartment {
     fn drop(&mut self) {

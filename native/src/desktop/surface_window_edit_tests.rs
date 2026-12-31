@@ -25,10 +25,12 @@ mod textarea_box;
 #[path = "surface_edit_values_tests.rs"]
 mod values;
 use crate::surface_live_binding::Binding;
-use windows::{
-    core::HSTRING,
-    Win32::UI::{Controls::*, Input::KeyboardAndMouse::*},
+use windows::core::HSTRING;
+use windows::Win32::UI::Controls::{
+    EM_CANUNDO, EM_GETRECT, EM_GETSEL, EM_REPLACESEL, EM_SETREADONLY, EM_SETSEL, NMHDR, NMUPDOWN,
+    UDM_GETPOS32, UDN_DELTAPOS, UPDOWN_CLASSW,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 fn binding() -> Binding {
     Binding::from_mount(br#"{"instance":{"descriptor":{"instanceId":"instance:test","generation":1},"attachments":{"attachment:test":{"descriptor":{"attachmentId":"attachment:test","instanceId":"instance:test","hookNodeId":"node:test","deviceId":"viewer:test"},"lifecycle":"active","lifecycleRevision":1}}}}"#, "https://localhost:1234", "viewer:test", "node:test").unwrap()
 }

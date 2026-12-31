@@ -1,7 +1,8 @@
 //! Passive foreground-event proof limited to this test process: users may switch to other programs, but the receiver must never have activated.
 use super::*;
 use std::{cell::Cell, marker::PhantomData, rc::Rc};
-use windows::Win32::{System::Threading::GetCurrentProcessId, UI::Accessibility::*};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 thread_local! {
     static OBSERVED: Cell<(isize, bool)> = const { Cell::new((0, false)) };
 }

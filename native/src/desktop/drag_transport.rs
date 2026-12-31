@@ -6,13 +6,14 @@ use std::{
         Arc,
     },
 };
-use windows::{
-    core::{implement, Error, Result, BOOL, HRESULT},
-    Win32::{
-        Foundation::*,
-        System::{Ole::*, SystemServices::*},
-    },
+use windows::core::{implement, Error, Result, BOOL, HRESULT};
+use windows::Win32::Foundation::{
+    DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, E_FAIL, S_OK,
 };
+#[cfg(test)]
+use windows::Win32::Foundation::{E_ACCESSDENIED, POINTL};
+use windows::Win32::System::Ole::*;
+use windows::Win32::System::SystemServices::*;
 
 #[path = "drag_transport_data.rs"]
 pub(super) mod data;

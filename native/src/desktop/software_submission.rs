@@ -1,12 +1,25 @@
 //! Immutable software frames on the UI thread: own DIB/pixel budgets without borrowing Canvas, D2D targets, or window state.
 use super::bitmap::Bitmap;
 use std::rc::Rc;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*, Graphics::Gdi::*, System::Threading::GetCurrentThreadId,
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{COLORREF, E_FAIL, E_INVALIDARG, HWND, POINT, SIZE};
+#[cfg(test)]
+use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, RECT, WPARAM};
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::GetPixel;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, GdiFlush, GetDC, ReleaseDC, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, HDC,
+    NOMIRRORBITMAP, SRCCOPY,
+};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, GetWindowRect, IsWindowVisible, RegisterClassW,
+    UnregisterClassW, WM_STYLECHANGING, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, UpdateLayeredWindow, GWL_EXSTYLE,
+    ULW_ALPHA, WINDOW_EX_STYLE, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
 };
 
 /// A single-consumption submission credential. Rc confines it to the UI thread and extends DC/DIB lifetime; no pixel copies or background queue.

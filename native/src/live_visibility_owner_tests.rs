@@ -4,9 +4,13 @@ use std::{
     os::windows::io::AsRawHandle,
     time::{Duration, Instant},
 };
-use windows::{
-    core::w,
-    Win32::{Foundation::*, System::Threading::WaitForSingleObject, UI::WindowsAndMessaging::*},
+use windows::core::w;
+use windows::Win32::Foundation::{HANDLE, HWND, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, ShowWindow,
+    GWL_EXSTYLE, SW_HIDE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 
 struct Window(HWND);

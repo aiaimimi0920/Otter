@@ -326,6 +326,6 @@ pub(super) fn test_choice(hwnd: HWND, state: &State, choice: Option<Choice>) -> 
     choose(hwnd, state, command, |_, _| Ok(choice));
     true
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_action_window_tests.rs"]
 mod tests;

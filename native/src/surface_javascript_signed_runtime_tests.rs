@@ -6,14 +6,18 @@ use windows::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0},
     System::Threading::WaitForMultipleObjects,
 };
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_javascript_signed_interaction_tests.rs"]
 mod interaction;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_javascript_signed_runtime_lifecycle_tests.rs"]
 mod lifecycle;
 #[path = "surface_javascript_signed_live_trigger_tests.rs"]
 mod live_trigger;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_javascript_signed_result_lifecycle_tests.rs"]
 mod result_lifecycle;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_javascript_signed_view_tests.rs"]
 mod view;
 pub(crate) fn start(

@@ -10,15 +10,15 @@ use std::{
     },
     path::{Path, PathBuf},
 };
-use windows::{
-    core::PCWSTR,
-    Win32::{
-        Foundation::HANDLE,
-        Globalization::{CompareStringOrdinal, CSTR_EQUAL},
-        Storage::FileSystem::*,
-        System::SystemInformation::GetWindowsDirectoryW,
-    },
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
+use windows::Win32::Storage::FileSystem::{
+    GetDriveTypeW, GetFileType, GetFinalPathNameByHandleW, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
+    FILE_SHARE_READ, FILE_TYPE_DISK, GETFINALPATHNAMEBYHANDLE_FLAGS, VOLUME_NAME_DOS,
 };
+use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 
 pub(super) const MAX_FILE: usize = 24 * 1024 * 1024;
 pub(super) fn invalid() -> io::Error {

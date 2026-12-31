@@ -1,14 +1,19 @@
 //! Actual hidden-HWND scroll messages and child-EDIT geometry synchronization; no system input injection or preference changes.
 use super::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_gesture_tests.rs"]
 mod gesture_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_scroll_key_tests.rs"]
 mod key_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_repeat_tests.rs"]
 mod repeat_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_scrollbar_tests.rs"]
 mod scrollbar_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_select_scroll_tests.rs"]
 mod select_tests;
 #[path = "surface_slider_scroll_probe_fixture.rs"]

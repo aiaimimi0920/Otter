@@ -1,8 +1,18 @@
 //! Sender write-ahead chains use isolated identity/PNG/directories only; no real profiles, network, or foreground takeover.
 use super::*;
 use serde_json::{json, Value};
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_sender_lifetime_tests.rs"]
 mod lifetime;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_sender_storage_tests.rs"]
 mod storage;
 fn root_dir() -> PathBuf {

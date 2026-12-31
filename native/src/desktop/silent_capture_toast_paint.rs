@@ -1,15 +1,10 @@
 //! Offscreen 32-bit premultiplied Direct2D/DirectWrite card renderer and layered presentation for `SilentToast`.
 use super::Tone;
-use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            DirectWrite::*,
-        },
-    },
-};
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{RECT, SIZE};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
 
 pub(super) struct DrawSpec<'a> {
     pub tone: Tone,

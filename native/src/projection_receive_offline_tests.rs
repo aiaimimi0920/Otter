@@ -3,8 +3,18 @@ use super::*;
 pub(crate) const SOURCE: &str = "https://source-loom.example";
 pub(crate) const PEER: &str =
     "loom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_receive_offline_read_tests.rs"]
 mod read;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_receive_offline_state_tests.rs"]
 mod state;
 pub(crate) fn entry(accepted: bool) -> Value {

@@ -1,11 +1,13 @@
 //! Nonmodal trusted confirmation: the window procedure only records the choice; the original Window transfers approval after revalidating the host.
 use crate::live_relay_http::art_prepare::service::confirmation::Ticket;
 use crate::ui_text::{self, DisplayLanguage};
+use crate::win_prelude::windowsandmessaging::*;
 use std::{cell::Cell, sync::Arc};
-use windows::{
-    core::HSTRING,
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
-};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{E_HANDLE, HWND, LPARAM, WPARAM};
+#[cfg(test)]
+use windows::Win32::Foundation::{LRESULT, RECT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 #[path = "art_local_confirmation_theme.rs"]
 mod theme;
 const USER: WINDOW_LONG_PTR_INDEX =
@@ -203,7 +205,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "art_local_confirmation_language_tests.rs"]
 mod language_tests;
 

@@ -8,7 +8,7 @@ $name = 'Local\Otter.LaneFixture.' + [guid]::NewGuid().ToString('N')
 function Get-OtterBuildLaneName { return $name }
 $script:free = 5MB
 $script:heavy = $null
-function Get-Process { if ($script:heavy -and -not $script:heavy.HasExited) { $script:heavy } }
+function Get-Process { @($script:heavy | Where-Object { $_ -and -not $_.HasExited }) }
 function Get-CimInstance { [pscustomobject]@{ FreePhysicalMemory = $script:free } }
 $script:admissions = [Collections.Generic.List[string]]::new()
 function Write-Host([string]$Object) {
@@ -83,6 +83,28 @@ try {
         @($script:admissions | Where-Object { $_ -notmatch '^Otter admission \(ms\): mutex=\d+ capacity=\d+$' }).Count) {
         throw 'Expected one split wait receipt for each successful admission only'
     }
+    Exit-OtterBuildLane $first
+    $first = $null
+    # Multi-process aggregate memory: two 2.5 GiB compilers sum to 5 GiB (>= 4 GiB)
+    # and must block Medium/default builds while still admitting Light library builds at >= 3 GiB.
+    $p1 = [pscustomobject]@{ Name = 'rustc'; PrivateMemorySize64 = 2560MB; HasExited = $false; Disposals = 0 }
+    $p2 = [pscustomobject]@{ Name = 'rustc'; PrivateMemorySize64 = 2560MB; HasExited = $false; Disposals = 0 }
+    foreach ($p in $p1, $p2) {
+        $p | Add-Member ScriptMethod Dispose { $this.Disposals++ }
+        $p | Add-Member ScriptMethod WaitForExit { param($ms) return $false }
+    }
+    $script:heavy = @($p1, $p2)
+    $script:free = 4MB
+    try { $first = Enter-OtterBuildLane -Tier Medium -TimeoutSeconds 0; throw 'Aggregate compilers did not block Medium' }
+    catch { if ($_.Exception.Message -notmatch 'capacity timed out') { throw } }
+    $first = Enter-OtterBuildLane -Tier Light -TimeoutSeconds 0
+    Exit-OtterBuildLane $first
+    $first = $null
+    $script:free = 8MB
+    $first = Enter-OtterBuildLane -Tier Medium -TimeoutSeconds 0
+    Exit-OtterBuildLane $first
+    $first = $null
+    if ($p1.Disposals -lt 3 -or $p2.Disposals -lt 3) { throw 'Multi-compiler handles were not all disposed' }
 } finally {
     if ($null -ne $first) { Exit-OtterBuildLane $first }
     $worker.Dispose()

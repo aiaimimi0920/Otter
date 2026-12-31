@@ -1,6 +1,6 @@
 //! Test only the previous physical buffer after successful Present; neither the next empty buffer nor rerasterized source images represent submitted output.
 use super::*;
-use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Direct3D11::{ID3D11Resource, ID3D11Texture2D};
 struct Acquired<'a>(&'a State, &'a ID3D11Resource);
 impl Drop for Acquired<'_> {
     fn drop(&mut self) {

@@ -1,6 +1,6 @@
 //! Send value-change edges only to the actual parent; hold no State reference across Win32/parent notifications, so reentrant destruction cannot invalidate a live borrow.
 use super::*;
-use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 const ID: usize = 0x4f545352;
 /// Distinguish only sources of system-compatible mouse messages, not input authorization; pen and actual mouse retain original behavior.
 pub(super) fn is_touch_promotion(extra: usize) -> bool {

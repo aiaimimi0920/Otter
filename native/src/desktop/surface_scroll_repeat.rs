@@ -3,10 +3,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 const DELAY_MS: u32 = 400;
 const INTERVAL_MS: u32 = 50;
 // All Surface gesture timers share increasing identities, avoiding late WM_TIMER collisions across gesture types.

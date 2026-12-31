@@ -1,4 +1,5 @@
 //! Modal capture waiting UI; set capture exclusion before starting workers, and keep pumping after cancellation until background resources are released.
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     capture_dynamic::{Mode, Outcome},
     capture_job::{CaptureJob, PreparedCapture, RawCaptureJob},
@@ -9,15 +10,12 @@ use crate::{
 };
 use otter_core::unwind::AnyResult;
 use std::cell::{Cell, RefCell};
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        UI::{
-            Controls::DRAWITEMSTRUCT, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::HSTRING;
+#[cfg(test)]
+use windows::Win32::Foundation::LRESULT;
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WAIT_FAILED, WPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 #[path = "capture_wait_hidden.rs"]
 mod hidden;
 #[path = "capture_wait_layout.rs"]

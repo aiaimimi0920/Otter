@@ -2,7 +2,10 @@
 //! primary/ghost CTA buttons, color swatch, and variable insertion chip) for modals.
 use super::*;
 use neuro_mini_ui::theme::{Face, Interaction, Style as FaceStyle, SIGNAL};
-use windows::{core::w, Win32::UI::Controls::*};
+use windows::core::w;
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_HOTLIGHT, ODS_SELECTED,
+};
 #[path = "modal_swatch.rs"]
 mod swatch;
 use swatch::{paint_adaptive_swatch, paint_algorithm, paint_swatch};

@@ -1,8 +1,10 @@
 //! Real messages/close isolation between two hidden hosts; no global input registration or desktop/user-data access.
 use super::{document_window::DocumentWindow, State};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HINSTANCE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, IsWindow, PeekMessageW, SendMessageW, MSG, PM_REMOVE, WM_CLOSE, WM_NULL,
+    WM_PAINT, WM_QUIT,
 };
 
 pub(super) unsafe fn run(instance: HINSTANCE, first: &DocumentWindow) -> Result<()> {

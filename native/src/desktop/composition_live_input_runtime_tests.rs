@@ -1,5 +1,6 @@
 //! Full window-input-chain gate; capture only owned sources and message only owned Live HWNDs.
 use super::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::Apartment,
     live_visibility_owner::Owner,
@@ -9,15 +10,20 @@ use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
+use windows::core::w;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, ClientToScreen, EndPaint, FillRect, GetStockObject, InvalidateRect, UpdateWindow,
+    BLACK_BRUSH, HBRUSH, PAINTSTRUCT, WHITE_BRUSH,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct3D11::*, Gdi::*},
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 thread_local! {
     static BLACK: Cell<bool> = const { Cell::new(false) };

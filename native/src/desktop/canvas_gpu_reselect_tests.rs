@@ -1,11 +1,10 @@
 //! GPU recovery and cross-backend selection through real production menus/WM_PAINT; no input injection, and hidden HWNDs preserve documents.
 use super::*;
 use crate::desktop::{context_menu, render_commands, State};
+use crate::win_prelude::windowsandmessaging::*;
 use std::cell::Cell;
-use windows::{
-    core::Error,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::Error;
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
 
 unsafe fn finish(state: &State, hwnd: HWND) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);

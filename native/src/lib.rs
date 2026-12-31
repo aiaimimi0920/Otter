@@ -146,7 +146,7 @@ pub mod projection_delivery_runtime;
 pub mod projection_edit;
 #[cfg(all(test, windows))]
 mod projection_joint_input;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 mod runtime_host_tests;
 pub mod session_append;
 pub mod session_art;
@@ -295,6 +295,8 @@ mod tile_surface_worker;
 mod tile_tests;
 pub use otter_ui_text::ui_text;
 pub mod unit_node_settings;
+#[cfg(windows)]
+pub(crate) mod win_prelude;
 #[cfg(all(test, windows))]
 mod runtime_worker_entries {
     #[test]

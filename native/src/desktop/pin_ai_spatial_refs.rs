@@ -15,18 +15,17 @@ use crate::{
     workspace_id::UnitId,
 };
 use std::{os::windows::ffi::OsStringExt, path::PathBuf, sync::atomic::AtomicBool};
-use windows::{
-    core::{w, HSTRING, PWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::ClientToScreen,
-        System::Com::*,
-        UI::{
-            HiDpi::GetDpiForWindow, Shell::Common::COMDLG_FILTERSPEC, Shell::*,
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, HSTRING, PWSTR};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::Com::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{
+    FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST,
+    FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, IsWindowVisible};
 
 #[derive(Clone, Debug)]
 pub(in crate::desktop) enum RefSource {

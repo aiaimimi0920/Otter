@@ -2,18 +2,14 @@
 //! until after the tooltip is destroyed, including while changing language.
 use super::{paint, TreeHost};
 use crate::ui_text::{self, DisplayLanguage};
-use windows::{
-    core::{w, Error, Result, HSTRING, PWSTR},
-    Win32::{
-        Foundation::*,
-        UI::{
-            Controls::{
-                TOOLTIPS_CLASSW, TTF_SUBCLASS, TTM_ADDTOOLW, TTS_ALWAYSTIP, TTS_NOPREFIX,
-                TTTOOLINFOW,
-            },
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, HSTRING, PWSTR};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, RECT};
+use windows::Win32::UI::Controls::{
+    TOOLTIPS_CLASSW, TTF_SUBCLASS, TTM_ADDTOOLW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetClientRect, GetWindow, GetWindowLongW, SendMessageW,
+    GWL_EXSTYLE, GW_OWNER, WINDOW_EX_STYLE, WINDOW_STYLE, WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub(super) struct Tips {

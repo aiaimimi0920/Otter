@@ -1,6 +1,6 @@
 //! Shared parent-side receive gate: validate child dimensions before claiming Pixels, then publish only after full exit/EOF/revocation checks.
 use super::*;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_svg_wire_tests.rs"]
 mod tests;
 use crate::{

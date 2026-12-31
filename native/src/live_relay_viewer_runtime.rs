@@ -340,6 +340,6 @@ fn service(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "live_relay_viewer_runtime_tests.rs"]
 mod tests;

@@ -13,7 +13,9 @@ use std::borrow::Cow;
 use std::rc::Rc;
 use windows::core::Result;
 #[cfg(test)]
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_NULL};
 #[path = "link_port_presentation.rs"]
 mod presentation;
 use super::composition::live::session::Session;

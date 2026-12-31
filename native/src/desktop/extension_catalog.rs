@@ -6,10 +6,9 @@ use super::{
 };
 use crate::loom_extension_snapshot::Snapshot;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_NULL};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Phase {

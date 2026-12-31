@@ -52,7 +52,11 @@ foreach ($case in @(
     @{ name = 'session-vectors'; owner = 'runtime'; root = 'session_(placement|vector_write|vectors)::' },
     @{ name = 'editor-model'; owner = 'runtime'; root = '(editor|edit_history|editor_strip_vectors)::' },
     @{ name = 'annotation-input'; owner = 'runtime'; root = '(annotation_input|freehand|shape_options|tool_profiles|editor::(brush_motion|effect_rect|serial))::' },
-    @{ name = 'surface-layout'; owner = 'media'; root = 'surface_(native_measure|text|text_node|text_styles|viewport)::' }
+    @{ name = 'surface-layout'; owner = 'media'; root = 'surface_(native_measure|text|text_node|text_styles|viewport)::' },
+    @{ name = 'updater-client'; owner = 'updater'; root = 'app_updater' },
+    @{ name = 'long-capture'; owner = 'core'; root = 'long_capture' },
+    @{ name = 'record-model'; owner = 'core'; root = 'record_' },
+    @{ name = 'pin-layers'; owner = 'runtime'; root = '(pin_layer|editor_pin_layers|editor_scene)' }
 )) {
     $base = $prefix + "otter-$($case.owner) --lib --no-tests=fail -E '"
     $scope = "test(/^$($case.root)/)"
@@ -130,6 +134,12 @@ $union = '((package(otter-core) & test(/^pin_(geometry|settings_geometry)::/)) |
     '(package(otter-core) & test(/^image_smart_split::/)) | (package(otter-media) & test(/^file_naming(_settings)?::/)))'
 $expected = $prefix + "otter-core -p otter-media --lib --no-tests=fail -E '$union & (test(one) | test(two))' --build-jobs 6"
 if ($plan -cne $expected) { throw "Wrong change selection: $plan" }
+$delta = '["native/otter-updater/src/app_updater_http.rs","native/otter-core/src/long_capture_session.rs"]'
+$plan = (& $entry -Domain changed -PlanOnly)[1]
+$union = '((package(otter-updater) & test(/^app_updater/)) | (package(otter-core) & test(/^long_capture/)))'
+if ($plan -cne ($prefix + "otter-updater -p otter-core --lib --no-tests=fail -E '$union' --build-jobs 6")) {
+    throw "Wrong updater/long-capture selection: $plan"
+}
 foreach ($other in 'native/otter-core/src/lib.rs', 'native/src/desktop/export_split.rs', 'native/Cargo.toml',
          'native/src/native_menu_cascade_geometry.rs', 'native/otter-media/src/native_menu_panel.rs',
          'native/assets/locales/fr/menus.ftl', 'native/assets/locales/en/other/menus.ftl',
@@ -158,9 +168,10 @@ if ($plan -cne $expected) { throw "Wrong OCR plan: $plan" }
 
 . $entry -Domain ocr -Filter $query -Headless -Timings -PlanOnly | Out-Null
 $script:events = [Collections.Generic.List[string]]::new()
-function Enter-OtterBuildLane([switch]$HostTests) {
+function Enter-OtterBuildLane([switch]$HostTests, [string]$Tier = '') {
     $script:events.Add('enter')
     $script:hostReservation = $HostTests.IsPresent
+    $script:tierReservation = $Tier
     return 'fixture'
 }
 function Get-OtterBuildJobs { $script:events.Add('jobs'); return 3 }
@@ -193,6 +204,8 @@ try {
         $index = [array]::IndexOf($script:argv, '-E')
         if ($index -lt 0 -or $script:argv[$index + 1] -cne $query) { throw 'Filter not preserved as one argument' }
     }
+    Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments -Tier Light | Out-Null
+    if ($script:hostReservation -or $script:tierReservation -ne 'Light') { throw 'Light library run did not forward Light tier' }
     Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments | Out-Null
     if ($script:hostReservation) { throw 'Default library run reserved host memory' }
 } finally {

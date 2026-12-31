@@ -7,9 +7,11 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
-use windows::{
-    core::w,
-    Win32::Graphics::{Dwm::DwmFlush, Gdi::*},
+use windows::core::w;
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, InvalidateRect, SetDIBitsToDevice, UpdateWindow, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT,
 };
 const CHILD: &str = "desktop::capture_input::long_capture_dialog::recording::runtime_tests::fixture::recording_window_child";
 pub(super) struct Fixture {

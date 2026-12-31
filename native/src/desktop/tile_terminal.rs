@@ -1,5 +1,6 @@
 //! Independent Tile management/output paths reuse device-pairing/authorization owners; ordinary screenshot workspaces do not initialize them.
 use super::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     device_authorization_config::{Action, Config},
     device_authorization_owner::{Event, Owner},
@@ -11,13 +12,13 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS},
-        System::{Com::*, Threading::*},
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS};
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 #[path = "tile_terminal_chrome.rs"]
 mod chrome;

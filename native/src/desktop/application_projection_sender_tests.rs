@@ -13,28 +13,88 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::System::{LibraryLoader::GetModuleHandleW, Threading::WaitForSingleObject};
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_edit_source_tests.rs"]
 mod collaboration;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_geometry_tests.rs"]
 mod geometry;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_group_tests.rs"]
 mod groups;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_guard_tests.rs"]
 mod guard;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_joint_tests.rs"]
 mod joint;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_loom_connection_tests.rs"]
 mod local_connection;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_offline_tests.rs"]
 mod offline;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_source_tests.rs"]
 mod source;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_stop_tests.rs"]
 mod stop;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_target_tests.rs"]
 mod target;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_tls_tests.rs"]
 mod tls;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "application_projection_sender_continuous_tests.rs"]
 mod updates;
 unsafe fn drain_messages() {

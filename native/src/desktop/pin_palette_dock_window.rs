@@ -1,16 +1,21 @@
 //! Owned, nonactivating palette popup. The owner is looked up only for a synchronous message.
 use super::{input, session};
 use crate::desktop::{buffered_paint, modal_shell, pin_palette_dock_paint, strip_theme, State};
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::{capture_loupe_layout::scale, pin_palette_layout::place_dock};
 use std::{cell::Cell, rc::Rc};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{HiDpi::GetDpiForWindow, Shell::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateFontW, DeleteObject, EndPaint, GetMonitorInfoW, InvalidateRect,
+    MonitorFromWindow, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, FF_SWISS, HFONT,
+    HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
+    VARIABLE_PITCH,
 };
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::{GdiFlush, GetPixel, GetUpdateRect, UpdateWindow};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 const ID: usize = 0x2d60;
 pub(super) struct Window {

@@ -1,5 +1,6 @@
 //! Shift drag-out gestures and single-slot preparation tasks; completion timers run only during active preparation, with no UI borrows across OLE.
 use super::{drag_prepare, State};
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -8,10 +9,8 @@ use std::{
         Arc,
     },
 };
-use windows::Win32::{
-    Foundation::*,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[path = "drag_input_finish.rs"]
 mod finish;

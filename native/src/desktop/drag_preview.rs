@@ -1,8 +1,7 @@
 //! Drag-out thumbnails: scale composed WIC bitmaps in background into nonpremultiplied BGRA, with a 256-pixel longest edge.
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Imaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, E_OUTOFMEMORY};
+use windows::Win32::Graphics::Imaging::*;
 pub const MAX_EDGE: u32 = 256;
 #[derive(Clone)]
 pub struct Preview {

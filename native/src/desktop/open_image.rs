@@ -3,13 +3,13 @@ use super::{hit_region::HitRegion, image::Image, State};
 use std::path::Path;
 #[path = "open_paths.rs"]
 mod paths;
-use windows::{
-    core::{w, Result, HSTRING, PCWSTR, PWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::InvalidateRect,
-        UI::{Controls::Dialogs::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Result, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, E_INVALIDARG, HWND, POINT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::Dialogs::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindow, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_YESNO,
 };
 
 pub(super) struct PreparedDocument {
@@ -32,7 +32,7 @@ pub(super) struct PreparedDocument {
     pub(super) placement: Option<super::clipboard_placement::Request>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "open_image_tests.rs"]
 mod tests;
 impl PreparedDocument {

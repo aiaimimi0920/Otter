@@ -2,10 +2,17 @@
 use super::{modal_shell::bgr, strip_theme};
 use neuro_mini_ui::theme::Graphite;
 use windows::core::w;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{Accessibility::*, WindowsAndMessaging::*},
+#[cfg(test)]
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{COLORREF, HWND, LRESULT};
+use windows::Win32::Graphics::Gdi::{
+    GetStockObject, SetBkColor, SetDCBrushColor, SetTextColor, DC_BRUSH, HDC,
+};
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 // Classic parameter-panel COMBOBOX fallback; live Surface controls always pass Graphite.
 pub(super) const TEXT: COLORREF = COLORREF(0xeff8f7);

@@ -1,9 +1,12 @@
 //! Local pointer feedback is not a draft: hovering must never block zoom, export or undo.
 use super::{Canvas, MagicEraserMode, Point, State, Tool};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::InvalidateRect,
-    UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_KILLFOCUS, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_NCMOUSEMOVE,
 };
 
 #[derive(Clone, Debug)]

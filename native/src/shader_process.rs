@@ -108,9 +108,9 @@ pub fn render(invocation: Invocation<'_>, stopped: &impl Fn() -> bool) -> Result
         },
     )
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "shader_process_runtime_tests.rs"]
 mod runtime_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "shader_process_tests.rs"]
 mod tests;

@@ -1,7 +1,8 @@
 //! Modern-inspector (Scheme C) logical DIP geometry, pointer-anchored placement, and Z-order topmost detection.
-use windows::Win32::{
-    Foundation::{HWND, POINT, RECT},
-    UI::WindowsAndMessaging::*,
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, GetParent, GetWindow, GetWindowDisplayAffinity, GetWindowLongPtrW, GA_ROOTOWNER,
+    GWL_EXSTYLE, GW_OWNER, WS_EX_TOPMOST,
 };
 
 pub(super) const WIDTH: i32 = 248;

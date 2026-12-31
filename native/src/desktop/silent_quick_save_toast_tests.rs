@@ -11,12 +11,14 @@ use super::super::{
 use super::{shutdown as save_shutdown, start, test_wait_finished};
 use otter_core::capture_commit_intent::Intent;
 use std::{ffi::OsString, fs, path::PathBuf};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetPropW, GetWindowDisplayAffinity, GetWindowLongW, IsWindowVisible, SendMessageW, GWL_EXSTYLE,
+    MA_NOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 
 struct Cleanup;

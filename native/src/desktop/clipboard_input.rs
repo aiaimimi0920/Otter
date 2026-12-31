@@ -1,10 +1,11 @@
 //! Canvas clipboard shortcuts and copy-timer routing; do not accumulate codecs or lifecycle logic in the main message entry point.
 use super::State;
 use crate::editor::Tool;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::InvalidateRect,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, SendMessageW, MSG, WM_APP, WM_KEYDOWN, WM_TIMER,
 };
 
 /// Rewritten by the thread-local `WH_GETMESSAGE` filter when `Ctrl+C` is pressed inside USER32's modal `MoveSize` loop.

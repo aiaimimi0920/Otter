@@ -1,6 +1,8 @@
 //! Coalescing, busy deferral, identity revocation, and notification-callback reentrancy, independent of system-listener presence.
 use super::*;
-use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Accessibility::{
+    IRawElementProviderSimple, UIA_AutomationIdPropertyId, UiaRootObjectId,
+};
 fn scene(value: bool) -> Scene {
     Scene::parse(
         serde_json::json!({"id":"root","type":"column","children":[

@@ -1,6 +1,7 @@
 //! System moves use the original host input loop, with only a complete visible image/border-frame proxy; no second mouse capture.
 use super::{PinRect, State};
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible};
 
 pub(super) unsafe fn begin(hwnd: HWND, state: &State) {
     let eligible = {

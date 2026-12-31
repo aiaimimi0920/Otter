@@ -1,9 +1,8 @@
 //! Read Unicode text once only for explicit Number paste; copy bounded content while locked without retaining system handles.
 use super::super::super::surface_edit_control::MAX_UNITS;
-use windows::Win32::{
-    Foundation::*,
-    System::{DataExchange::*, Memory::*},
-};
+use windows::Win32::Foundation::{HGLOBAL, HWND};
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
 struct Clipboard;
 impl Drop for Clipboard {
     fn drop(&mut self) {

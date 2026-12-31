@@ -1,10 +1,11 @@
 //! Outlined `WM_KEYDOWN` shortcut dispatch for `procedure::dispatch` to keep high-frequency
 //! pointer and paint message stack frames compact without changing key handling semantics.
 use super::{tasks, State};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::InvalidateRect,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, IsWindowVisible, PostMessageW, WM_CLOSE,
 };
 
 #[inline(never)]

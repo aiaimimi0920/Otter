@@ -4,7 +4,10 @@ use crate::desktop::{
     modal_shell::{bgr, px},
     strip_theme, surface_control_colors,
 };
-use windows::Win32::{Graphics::Gdi::*, UI::Controls::*};
+use crate::win_prelude::gdi::*;
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_HOTLIGHT, ODS_SELECTED, WM_MOUSELEAVE,
+};
 #[path = "art_picker_paint.rs"]
 mod appearance;
 

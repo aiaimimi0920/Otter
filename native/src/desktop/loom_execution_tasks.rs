@@ -14,7 +14,7 @@ pub use commit::CommitError;
 #[cfg(test)]
 #[path = "loom_execution_reap_fixture.rs"]
 pub(crate) mod reap_fixture;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "shader_execution_reap_tests.rs"]
 mod reap_tests;
 #[cfg(test)]

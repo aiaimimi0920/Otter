@@ -1,5 +1,7 @@
 //! Single-task delivery for crop/blur and StripCut/StripInsert; retain old views while active and synchronize windows on completion.
 use super::{canvas::Canvas, State};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     blur::BlurError,
     crop_geometry::Rect,
@@ -13,10 +15,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
-};
+use windows::core::{w, HSTRING};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 
 pub(super) const TIMER: usize = 0x4F5B;
 

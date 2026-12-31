@@ -12,13 +12,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*, System::LibraryLoader::GetModuleHandleW,
-        UI::Input::KeyboardAndMouse::IsWindowEnabled,
-    },
-};
+use windows::core::w;
+use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
 struct Controls {
     hwnd: HWND,

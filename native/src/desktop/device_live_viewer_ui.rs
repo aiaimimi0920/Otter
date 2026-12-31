@@ -5,9 +5,11 @@ use crate::{
     live_relay_viewer_identity::Identity,
 };
 use std::sync::Arc;
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_ABORT, HWND, POINT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, MF_ENABLED, MF_GRAYED,
+    MF_STRING,
 };
 pub(in crate::desktop) const WATCH: usize = 0x2000;
 const STOP_BASE: usize = WATCH + 1;

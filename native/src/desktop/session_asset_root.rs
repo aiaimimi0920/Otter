@@ -14,12 +14,12 @@ use std::{
     },
     path::{Path, PathBuf},
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::{E_ACCESSDENIED, E_FAIL, E_INVALIDARG, HANDLE},
-        Storage::FileSystem::*,
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, E_INVALIDARG, HANDLE};
+use windows::Win32::Storage::FileSystem::{
+    GetFinalPathNameByHandleW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    GETFINALPATHNAMEBYHANDLE_FLAGS, VOLUME_NAME_DOS,
 };
 
 pub struct Root {

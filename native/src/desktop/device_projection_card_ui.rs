@@ -10,12 +10,10 @@ use crate::{
     ui_text::text as tr,
 };
 use std::sync::{Arc, Weak};
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{
-        Foundation::*, System::DataExchange::GetClipboardSequenceNumber, UI::WindowsAndMessaging::*,
-    },
-};
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_ABORT, HWND, POINT};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, HMENU, MF_STRING};
 
 pub(in crate::desktop) const COPY: usize = 0x2367;
 

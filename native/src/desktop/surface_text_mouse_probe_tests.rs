@@ -1,7 +1,10 @@
 //! Explicit system-mouse probes: hit protection, tagged input, and complete down/up batches; no clipboard publication.
 use super::*;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::{HiDpi::*, Shell::*};
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 const MARKER: usize = 0x4f545458;
 #[path = "surface_text_double_click_probe_tests.rs"]
 mod double_click;

@@ -9,10 +9,8 @@ use crate::{
     image_stitch::Flat,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::{
-    core::{Error, Result},
-    Win32::Foundation::*,
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY};
 
 pub(super) const COMPARE: &str = "otter.bundled.pixel-compare.v1";
 pub(super) struct Definition {

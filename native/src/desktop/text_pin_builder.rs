@@ -9,10 +9,8 @@ use crate::{
     text_annotation::{TextAnnotation, TextBox},
     viewport::Point,
 };
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::Foundation::*,
-};
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_ABORT, E_INVALIDARG};
 
 fn failure() -> Error {
     Error::new(E_INVALIDARG, crate::ui_text::text("paste-card-budget"))

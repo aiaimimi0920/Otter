@@ -1,9 +1,8 @@
 //! PNG and DIBV5 representations of the same composition; DIB uses nonpremultiplied BGRA to avoid darkening translucent colors again.
 use crate::pixels::Pixels;
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Imaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, E_OUTOFMEMORY};
+use windows::Win32::Graphics::Imaging::*;
 
 pub(super) struct Payload {
     pub png: Pixels,

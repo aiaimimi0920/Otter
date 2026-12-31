@@ -1,7 +1,9 @@
 //! Application-to-actual-right-strip/candidate-child integration, reusing original candidate commits/configuration credentials.
 use super::*;
 use serde_json::json;
-use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion, HGDIOBJ, RGN_ERROR,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetFocus, VK_ESCAPE};
 unsafe fn app(count: usize, empty: bool) -> Application {
     let mut app = super::super::tests::app();

@@ -14,13 +14,10 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
 };
-use windows::{
-    core::{Error, Result as WinResult},
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{Error, Result as WinResult};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, KillTimer, SetTimer, MSG};
 
 pub(super) const POLL: usize = 0x574f;
 type Publication = JoinHandle<Result<Mark, String>>;

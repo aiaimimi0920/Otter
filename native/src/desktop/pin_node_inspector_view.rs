@@ -7,26 +7,20 @@ use super::{
     pin_node_inspector_model::{capture, NodeSnapshot},
     State,
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::{CreateFontW, InvalidateRect, ScreenToClient, HFONT},
-        UI::{
-            Controls::{
-                TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
-            },
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture},
-            Shell::{GetWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Graphics::Gdi::{CreateFontW, InvalidateRect, ScreenToClient, HFONT};
+use windows::Win32::UI::Controls::{
+    TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
+use windows::Win32::UI::Shell::{GetWindowSubclass, SetWindowSubclass};
 
 #[path = "pin_node_inspector_proc.rs"]
 mod proc;

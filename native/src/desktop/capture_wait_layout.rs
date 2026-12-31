@@ -3,14 +3,17 @@ use crate::desktop::{
     modal_shell::{self, aa},
     strip_theme,
 };
-use windows::Win32::{
-    Foundation::{HWND, POINT, RECT},
-    Graphics::Gdi::{
-        DrawTextW, GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, SelectObject, SetBkMode,
-        SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HGDIOBJ,
-        MONITORINFO, MONITOR_DEFAULTTONEAREST, TRANSPARENT,
-    },
-    UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    DrawTextW, GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, SelectObject, SetBkMode,
+    SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HGDIOBJ,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, TRANSPARENT,
+};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowRect, GetWindowTextW, SendMessageW, SetWindowPos, BS_OWNERDRAW,
+    DS_SETFONT, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, WM_GETFONT, WS_CHILD, WS_CLIPCHILDREN,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
 
 const SS_OWNERDRAW_STYLE: u32 = 0x0000_000D;

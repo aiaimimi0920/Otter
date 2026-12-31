@@ -3,7 +3,7 @@ use crate::surface_image_worker_host::{self as host, Decoded};
 use std::{ffi::OsString, io};
 #[path = "surface_svg_filter_budget.rs"]
 pub mod filter_budget;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_svg_filter_reference_tests.rs"]
 mod filter_references;
 #[path = "surface_svg_fonts.rs"]
@@ -22,7 +22,7 @@ pub const FLAG: &str = "--native-svg-worker";
 pub const SESSION_FLAG: &str = "--native-svg-session-worker";
 // Cumulative filter-policy cost points, not timing or peak-memory promises; no replacement for Job and XML admission limits.
 const MAX_FILTER_WORK: u64 = 4_000_000_000;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_svg_work_resource_tests.rs"]
 mod work_resources;
 fn invalid() -> io::Error {

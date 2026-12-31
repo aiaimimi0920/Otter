@@ -5,14 +5,11 @@ use super::{
     quick_access_icons as icons,
     quick_access_input::{self as input, CardButton, CardHit},
 };
+use crate::win_prelude::foundation::*;
 use otter_core::quick_access_model::scale_dip;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::{
-        Direct2D::{Common::*, *},
-        DirectWrite::*,
-    },
-};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
 
 use neuro_mini_ui::theme::{Face, Feedback, Interaction};
 

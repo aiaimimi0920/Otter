@@ -1,13 +1,11 @@
 //! Authenticate pipe peers with their tokens, never with user-controlled names or JSON fields.
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
-use windows::{
-    core::{Error, Result, PWSTR},
-    Win32::{
-        Foundation::*,
-        Security::{Authorization::ConvertSidToStringSidW, *},
-        System::{Pipes::*, Threading::*},
-    },
-};
+use windows::core::{Error, Result, PWSTR};
+use windows::Win32::Foundation::{LocalFree, E_ACCESSDENIED, E_INVALIDARG, HANDLE, HLOCAL};
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::*;
+use windows::Win32::System::Pipes::*;
+use windows::Win32::System::Threading::*;
 pub(super) type Identity = (String, String, u32);
 
 unsafe fn sid_string(sid: PSID) -> Result<String> {

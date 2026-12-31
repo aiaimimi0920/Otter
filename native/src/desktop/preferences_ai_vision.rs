@@ -7,10 +7,9 @@ use super::{
 };
 use crate::ui_text::text;
 use otter_core::wave3_prefs::AiMaxLongEdge;
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::{Direct2D::ID2D1DCRenderTarget, Gdi::*},
-};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget;
+use windows::Win32::Graphics::Gdi::DT_RIGHT;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn layout_rows(

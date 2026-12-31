@@ -16,6 +16,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::atomic::AtomicBool,
 };
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_shader_fetch_cleanup_tests.rs"]
 mod cleanup;
 

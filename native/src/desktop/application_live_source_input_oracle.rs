@@ -1,8 +1,14 @@
 //! Dedicated offscreen windows independently record actual Win32 messages; no cursor movement, foreground switching, or user-application access.
 use std::sync::Mutex;
-use windows::{
-    core::w,
-    Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, RegisterClassW,
+    SetWindowLongPtrW, ShowWindow, UnregisterClassW, CREATESTRUCTW, GWLP_USERDATA,
+    SW_SHOWNOACTIVATE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 pub(in crate::desktop) struct Window {
     pub hwnd: HWND,

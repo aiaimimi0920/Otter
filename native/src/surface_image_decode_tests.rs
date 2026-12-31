@@ -1,9 +1,11 @@
 //! Real WIC pixels, dimension admission, and RGBA premultiplication; memory-only fixtures without reading user images.
 use super::*;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_image_format_tests.rs"]
 mod format;
 #[path = "surface_image_orientation_tests.rs"]
 mod orientation;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_svg_tests.rs"]
 mod svg;
 #[path = "surface_webp_tests.rs"]

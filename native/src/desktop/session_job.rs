@@ -139,9 +139,9 @@ impl Drop for Job {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "session_file_tests.rs"]
 mod file_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "session_job_tests.rs"]
 mod tests;

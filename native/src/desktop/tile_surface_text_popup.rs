@@ -1,15 +1,14 @@
 //! Tile native edit layer: owned popup above DComp, forwarding only owned EDIT notifications without raw Rust-session pointers.
 use super::DISMISS;
 use crate::desktop::{modal_shell, strip_theme, surface_control_color, surface_control_colors};
-use windows::{
-    core::{w, Error, Result, HRESULT},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{Shell::*, WindowsAndMessaging::*},
-    },
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{w, Error, Result, HRESULT};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, FillRect, GetSysColorBrush, COLOR_WINDOW, HDC,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 const MARKER: windows::core::PCWSTR = w!("Otter.Tile.Text.Owner");
 const EPOCH: windows::core::PCWSTR = w!("Otter.Tile.Text.Epoch");
 

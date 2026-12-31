@@ -2,9 +2,9 @@
 use super::Application;
 use crate::editor::Tool;
 use std::time::{Duration, Instant};
-use windows::Win32::{
-    Foundation::{LPARAM, RECT, WPARAM},
-    UI::WindowsAndMessaging::*,
+use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, SendMessageW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_TIMER,
 };
 
 pub(super) unsafe fn verify(app: &mut Application) {

@@ -1,15 +1,24 @@
 //! Shell file drops create new pins; copy bounded paths and release HDROP before starting background decoding.
 use super::pin_layer_tree_actions::{enqueue, DeferredLayerCommand as Cmd};
 use super::State;
+use crate::win_prelude::foundation::*;
 use crate::workspace_id::UnitId;
 use std::{cell::RefCell, time::Instant};
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_POINTER, POINTL};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+#[cfg(test)]
+use windows::Win32::UI::Shell::DROPFILES;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint,
+    RemoveWindowSubclass, SetWindowSubclass, HDROP,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetPropW, GetWindowLongPtrW, IsWindow, KillTimer, RemovePropW, SetPropW, SetTimer,
+    GWLP_USERDATA, MB_ICONWARNING, MB_OK, WM_DROPFILES, WM_NCDESTROY,
 };
 
 #[path = "file_drop_target.rs"]

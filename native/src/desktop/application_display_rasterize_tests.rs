@@ -1,7 +1,11 @@
 //! Full rasterization of source annotations: real background rendering, window timers, staged settlement, and cancellation.
 use super::Application;
 use crate::{editor::Tool, viewport::Point};
-use windows::Win32::{Foundation::WPARAM, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::WPARAM;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, GetMenuState, SendMessageW, MF_BYCOMMAND, MF_GRAYED, WM_KEYDOWN,
+    WM_TIMER,
+};
 
 pub(super) unsafe fn verify(app: &mut Application) {
     {

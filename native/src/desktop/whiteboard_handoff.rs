@@ -181,6 +181,6 @@ pub(super) fn transfer(
         p.until,
     ))
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "whiteboard_handoff_tests.rs"]
 mod tests;

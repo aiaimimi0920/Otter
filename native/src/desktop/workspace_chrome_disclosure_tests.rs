@@ -1,6 +1,7 @@
 //! Mainline per-row expansion/Tab edges and anchor gestures; only test-owned HWNDs and original transactions.
 use super::*;
-use windows::Win32::{Graphics::Gdi::*, UI::Input::KeyboardAndMouse::*};
+use windows::Win32::Graphics::Gdi::{ScreenToClient, UpdateWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 unsafe fn app() -> Application {
     let mut app = super::super::tests::app();

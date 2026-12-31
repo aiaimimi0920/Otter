@@ -1,12 +1,16 @@
 //! Compact dialogs share Neuro rendering; preserve system editing, IME, keyboard, and accessibility, taking over appearance only.
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
-    },
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::Result;
+use windows::Win32::UI::Controls::{
+    GetComboBoxInfo, COMBOBOXINFO, DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED,
+    ODT_COMBOBOX,
 };
+#[cfg(test)]
+use windows::Win32::UI::Controls::{ODS_FLAGS, ODS_HOTLIGHT, ODT_BUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[path = "export_dialog_skin.rs"]
 pub(super) mod skin;
 

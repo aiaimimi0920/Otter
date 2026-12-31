@@ -6,7 +6,10 @@ use otter_live_hover_hook::{
     native_popup_layer::{MANAGED, TEMPORARY},
     native_protocol::value,
 };
-use windows::{core::Result, Win32::UI::WindowsAndMessaging::*};
+use windows::core::Result;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+};
 
 struct Entry {
     lease: PopupLease,

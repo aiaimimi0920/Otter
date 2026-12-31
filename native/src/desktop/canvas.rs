@@ -11,7 +11,7 @@ mod creation_admission;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_d3d12_tests.rs"]
 mod d3d12_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_gpu_reselect_tests.rs"]
 mod gpu_reselect_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
@@ -36,7 +36,7 @@ mod target;
 #[path = "canvas_zoom_snapshot.rs"]
 mod zoom_snapshot;
 pub(in crate::desktop) use submission::Pending;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_software_tests.rs"]
 mod software_tests;
 use windows::{
@@ -52,7 +52,7 @@ mod capture;
 mod display;
 #[path = "canvas_image_wipe.rs"]
 mod image_wipe;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_long_raster_tests.rs"]
 mod long_raster_tests;
 #[path = "canvas_minified.rs"]

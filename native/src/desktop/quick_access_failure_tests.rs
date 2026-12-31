@@ -6,9 +6,10 @@ use crate::desktop::{
     workspace_window_fixture::with_private_input_desktop,
     State,
 };
-use windows::Win32::{
-    Foundation::*,
-    UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, HWND, POINT, RECT, WPARAM};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetForegroundWindow, GetWindowTextW, IsWindowVisible,
 };
 
 #[test]

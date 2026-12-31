@@ -1,6 +1,9 @@
 //! Actual captionless input-layer/document-transaction regressions; create only synthetic pins on an isolated desktop, without user instances.
 use super::*;
-use windows::Win32::{System::LibraryLoader::GetModuleHandleW, UI::Controls::*};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{
+    EM_GETIMESTATUS, EM_GETLIMITTEXT, EM_GETSEL, EM_REPLACESEL, EM_UNDO,
+};
 struct Fixture {
     hwnd: HWND,
     state: Box<State>,

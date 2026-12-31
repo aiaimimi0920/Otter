@@ -1,7 +1,9 @@
 //! Real menu requests for hidden workspace chains: stale rejection, application-level disconnection, and display fallback.
 use super::Application;
 use crate::desktop::link_menu;
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetSubMenu,
+};
 pub(super) fn verify(app: &mut Application) {
     let incoming = app.workspace.links()[0].clone();
     let outgoing = app.workspace.links()[1].clone();

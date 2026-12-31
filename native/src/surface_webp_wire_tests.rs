@@ -1,7 +1,8 @@
 //! Actual Job-child fault responses pass through the production receive chain without user-configuration reads or fabricated success.
 use super::*;
 use std::os::windows::io::{AsHandle, AsRawHandle};
-use windows::Win32::{Foundation::*, System::Threading::WaitForSingleObject};
+use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::WaitForSingleObject;
 
 #[test]
 fn surface_webp_bad_wire_and_failed_child_never_publish_and_always_reap() {

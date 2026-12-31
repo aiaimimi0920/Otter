@@ -388,16 +388,16 @@ impl Canvas {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_crisp_pixel_tests.rs"]
 mod crisp_pixel_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_raster_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_raster_bounded_tests.rs"]
 mod bounded_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "erase_blend_tests.rs"]
 mod erase_blend_tests;

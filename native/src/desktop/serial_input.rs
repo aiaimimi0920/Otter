@@ -1,10 +1,9 @@
 //! Native entry for the radius of subsequently created serial markers; change only session tool configuration without creating edit history.
 use super::State;
 use crate::editor::Tool;
-use windows::{
-    core::w,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::w;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, MB_ICONERROR, MB_OK};
 pub(super) const COMMAND: usize = 0x1020;
 pub(super) unsafe fn show(hwnd: HWND, state: &State) {
     if state.canvas.borrow().minified.is_some() {

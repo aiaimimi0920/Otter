@@ -4,9 +4,11 @@ use super::{canvas::Canvas, State};
 use crate::{
     editor::EditError, editor_rotate90::Rotate90Plan, flip_job::Error, raster_rotate90::Turn90,
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, PostMessageW, SetTimer, MB_ICONERROR, MB_OK, WM_CLOSE,
 };
 
 pub(super) const CCW: usize = 0x1034;

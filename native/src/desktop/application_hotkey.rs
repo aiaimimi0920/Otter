@@ -5,10 +5,15 @@ use super::{document_window::DocumentWindow, State};
 mod smoke;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 pub(super) use smoke::run as smoke;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
+use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, GetMenuState, MF_BYCOMMAND, MF_CHECKED, WM_DESTROY,
 };
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_NULL};
 
 pub(super) unsafe fn request(hwnd: HWND, state: &State) -> Result<()> {
     if state.file_dialog.get() || state.hotkey_toggle.replace(true) {

@@ -4,13 +4,12 @@ use super::{
     translation_export_bake::Frozen,
     translation_layer, State,
 };
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::ClientToScreen,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
 };
 
 pub(super) struct Edit {

@@ -2,10 +2,8 @@
 use super::Application;
 use crate::{desktop::link_catalog::Catalog, workspace_id::UnitId};
 use std::{cell::Cell, rc::Rc};
-use windows::{
-    core::{Error, Result},
-    Win32::Foundation::*,
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, E_INVALIDARG, HWND};
 impl Application {
     pub(in crate::desktop::application) unsafe fn process_live_link_requests(&mut self) {
         if self.modals.blocked() {

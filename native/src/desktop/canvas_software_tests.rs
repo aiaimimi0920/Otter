@@ -1,9 +1,14 @@
 //! Real Canvas/production WM_PAINT software path; explicitly select CPU internally without pretending the current machine lacks hardware.
 use super::*;
 use crate::desktop::{Apartment, State, Window};
-use windows::{
-    core::{w, Error},
-    Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
+use windows::core::{w, Error};
+use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, IsWindow, IsWindowVisible, PeekMessageW, RegisterClassW, SendMessageW,
+    ShowWindow, UnregisterClassW, MSG, PM_NOREMOVE, PM_REMOVE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE,
+    WM_CLOSE, WM_PAINT, WM_QUIT, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
+    WS_POPUP,
 };
 
 struct Class(HINSTANCE);

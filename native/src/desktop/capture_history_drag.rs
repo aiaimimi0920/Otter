@@ -8,10 +8,11 @@ use std::{
         Arc,
     },
 };
-use windows::Win32::{
-    Foundation::*,
-    System::DataExchange::GetClipboardSequenceNumber,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, WPARAM};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongPtrW, IsWindow, KillTimer, SetTimer, GWLP_USERDATA, MSG,
 };
 
 pub(super) const DRAG_TIMER: usize = 0x4F71;

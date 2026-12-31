@@ -2,7 +2,8 @@
 use super::State;
 use std::cell::Cell;
 use windows::core::Result;
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, HMENU};
 #[path = "popup_history_deliver.rs"]
 mod delivery;
 #[path = "popup_frozen.rs"]
@@ -289,6 +290,6 @@ mod tests {
         assert_eq!(while_open(&busy, None, || Ok(7)).unwrap(), 7);
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "popup_menu_baseline_tests.rs"]
 mod baseline_tests;

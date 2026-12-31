@@ -1,21 +1,19 @@
 //! Independent opacity-floor toggle; keep its lifetime tied to the native opacity editor.
 use super::{OPACITY, OPACITY_LOCK};
+use crate::win_prelude::windowsandmessaging::*;
 use std::cell::Cell;
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::InvalidateRect,
-        UI::{
-            Controls::{
-                DRAWITEMSTRUCT, TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX,
-                TTTOOLINFOW, WM_MOUSELEAVE,
-            },
-            Input::KeyboardAndMouse::{EnableWindow, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
-            Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
+    WM_MOUSELEAVE,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 #[path = "pin_settings_opacity_lock_layout.rs"]
 mod layout;

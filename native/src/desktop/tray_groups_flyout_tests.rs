@@ -1,6 +1,8 @@
 use super::*;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+};
 
 fn sample_snapshot() -> GroupSnapshot {
     let g1 = UnitId::parse("g1").unwrap();

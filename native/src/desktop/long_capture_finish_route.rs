@@ -3,9 +3,15 @@ use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
-use windows::{
-    core::{w, Error, Result},
-    Win32::{Foundation::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::*},
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, PeekMessageW, MSG, PM_REMOVE, WINDOW_EX_STYLE, WS_OVERLAPPED,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetPropW, GetWindowThreadProcessId, IsWindow, PostMessageW, RemovePropW, SetPropW, WM_APP,
 };
 
 pub(super) const MESSAGE: u32 = WM_APP + 0x5c1;

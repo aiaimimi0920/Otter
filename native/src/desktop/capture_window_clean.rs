@@ -1,5 +1,7 @@
 //! Clean transparent rounded window capture: isolated WGC / PrintWindow acquisition, Win11 DWM
 //! rounded-corner AA alpha cutout, and optional transparent soft drop-shadow wrapping.
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     capture_color::SdrFrame,
     capture_dynamic::{Backend, Frame, Outcome},
@@ -12,16 +14,11 @@ use crate::{
 };
 use otter_core::{beautify_layout::Ratio, window_corner_mask::apply_rounded_corner_alpha};
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::{
-        Dwm::{DwmGetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE},
-        Gdi::*,
-    },
-    Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
-    System::Threading::GetCurrentProcessId,
-    UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
+use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
 pub(in crate::desktop) const SHADOW_PADDING: i32 = 28;
 

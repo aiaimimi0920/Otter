@@ -307,9 +307,9 @@ pub(super) unsafe fn prepare(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "presentation_input_hud_tests.rs"]
 mod hint_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "record_hud_tests.rs"]
 mod tests;

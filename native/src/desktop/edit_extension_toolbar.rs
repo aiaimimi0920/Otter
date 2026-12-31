@@ -5,10 +5,9 @@ use super::{
 };
 use crate::loom_extension_snapshot::Snapshot;
 use std::{rc::Rc, sync::Arc};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_BOUNDS, HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindowRect};
 #[path = "edit_extension_toolbar_model.rs"]
 mod model;
 use model::Model;

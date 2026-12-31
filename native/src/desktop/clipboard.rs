@@ -7,6 +7,7 @@ pub(super) use clipboard_html::capture_formula_copy;
 pub(super) use clipboard_html::{copy_formula, formula_sequence};
 #[path = "clipboard_text.rs"]
 mod text;
+use crate::win_prelude::foundation::*;
 #[cfg(test)]
 pub(super) use text::capture_extension_copy;
 pub(super) use text::copy_checked as copy_text_checked;
@@ -14,13 +15,10 @@ pub(super) use text::copy_extension_checked as copy_extension_text_checked;
 pub(super) use text::copy_extension_guarded as copy_extension_text_guarded;
 pub(super) use text::copy_full_checked as copy_full_text_checked;
 pub(super) use text::copy_palette_checked;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        System::{DataExchange::*, Memory::*},
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{GlobalFree, HGLOBAL};
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
 
 struct Clipboard;
 impl Clipboard {
@@ -466,6 +464,6 @@ pub(super) unsafe fn copy_color(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "clipboard_tests.rs"]
 mod tests;

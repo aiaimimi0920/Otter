@@ -1,21 +1,18 @@
 //! Non-activating, capture-excluded tutorial strip. One live HWND and surface per UI thread.
 use super::sop_capture_icons::HudButton;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::wave3_prefs::{StepCaptureScope, StepCropMode};
 use std::cell::{Cell, RefCell};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct2D::Common::D2D_RECT_F, Gdi::*},
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::WM_MOUSELEAVE,
-            HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            Input::KeyboardAndMouse::*,
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "sop_capture_hud_paint.rs"]
 mod paint;
 #[path = "sop_capture_hud_state.rs"]

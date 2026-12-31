@@ -498,12 +498,12 @@ pub(in crate::desktop::capture_input::long_capture_dialog) unsafe fn handle_draw
     0
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_panoramic_ui_tests.rs"]
 mod panoramic_ui_tests;
 #[cfg(test)]
 #[path = "long_capture_sidecar_samples.rs"]
 pub(in crate::desktop::capture_input::long_capture_dialog) mod samples;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_trim_tests.rs"]
 mod trim_tests;

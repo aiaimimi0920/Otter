@@ -1,7 +1,12 @@
 //! Low-resolution physical-sheet offscreen rendering and preview guide overlay.
 use super::{image::Image, modal_shell, pin_print_raster};
 use otter_core::print_page_plan::{Device, Plan, Rect};
-use windows::Win32::{Foundation::RECT, Graphics::Gdi::*, UI::Controls::DRAWITEMSTRUCT};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{
+    CreatePen, DeleteObject, IntersectClipRect, Polyline, RestoreDC, SaveDC, SelectObject,
+    SetBkMode, BACKGROUND_MODE, HDC, PS_DOT, TRANSPARENT,
+};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 pub(super) struct Sheets {
     pub device: Device,

@@ -249,6 +249,6 @@ impl Canvas {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_render_recovery_tests.rs"]
 mod tests;

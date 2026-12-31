@@ -1,18 +1,18 @@
 //! Owned style bits for whole-pin input transparency. Mutating styles can
 //! reenter the window procedure; verify identity before every further write.
 use super::State;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use windows::Win32::{
-    Graphics::{Dwm::DwmFlush, Gdi::*},
-    UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture},
-};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{SetLastError, WIN32_ERROR};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{InvalidateRect, SetWindowRgn};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
 
 #[path = "pin_click_panels.rs"]
 pub(super) mod panels;

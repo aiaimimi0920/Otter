@@ -5,18 +5,21 @@ mod dib;
 
 use super::target::{dip_px, topmost_ex_style};
 use crate::desktop::image::Image;
+use crate::win_prelude::foundation::*;
 use dib::{
     blit_thumbnail_opaque, draw_uid_badge, fill_alpha_rect, present_dib, stroke_alpha_rect,
     YELLOW_RGB,
 };
 use std::{cell::Cell, rc::Rc, sync::OnceLock};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, IsWindowVisible,
+    RegisterClassW, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, GWLP_USERDATA,
+    HTTRANSPARENT, MA_NOACTIVATE, SW_HIDE, WDA_EXCLUDEFROMCAPTURE, WM_MOUSEACTIVATE, WM_NCDESTROY,
+    WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 
 struct HighlightRoute {

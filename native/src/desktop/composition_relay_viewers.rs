@@ -268,6 +268,6 @@ fn read_only(events: &[ControlEvent]) -> Result<(), ()> {
         Err(())
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_relay_viewers_tests.rs"]
 mod tests;

@@ -1,8 +1,18 @@
 //! Rebuild visibility from CPU layered content to GPU; temporary hiding preserves activation, position, and Z-order, and all writes require a stable host.
 use std::{marker::PhantomData, rc::Rc};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, HWND};
+#[cfg(test)]
+use windows::Win32::Foundation::{E_FAIL, RECT};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetForegroundWindow, GetWindowRect, IsIconic, IsWindow,
+    ShowWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_CHILD, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible, SetWindowPos, SET_WINDOW_POS_FLAGS, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
 };
 
 pub(super) struct Reset<'a> {
@@ -78,6 +88,6 @@ impl Drop for Reset<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "render_window_visibility_tests.rs"]
 mod tests;

@@ -3,12 +3,15 @@ use super::{
     capability_job::{Job, Loaded, Source},
     State,
 };
+use windows::core::Result;
 #[cfg(test)]
 use windows::core::HSTRING;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, HMENU, MF_ENABLED, MF_GRAYED, MF_STRING,
 };
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, PostThreadMessageW, WM_NULL};
 pub(super) const COMMAND: usize = 0x1081;
 #[derive(Default)]
 pub(super) struct Catalog {

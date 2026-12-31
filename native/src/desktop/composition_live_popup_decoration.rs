@@ -1,6 +1,11 @@
 //! Exclude only confirmed menu-decoration windows; class names classify presentation, never replace source-window authorization.
 use crate::live_window_target::{popup::Scope, Target};
-use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowLongPtrW,
+    GWLP_HWNDPARENT, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindow, GW_OWNER};
 
 pub(super) fn is_decoration(
     root: &Target,

@@ -447,7 +447,9 @@ fn owned_target_move_is_rejected_without_publishing_new_pixels() {
     }
 }
 
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-capture"))]
 #[path = "long_capture_first_frame_runtime_tests.rs"]
 mod first_frame;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-capture"))]
 #[path = "long_capture_panoramic_runtime_tests.rs"]
 mod panoramic;

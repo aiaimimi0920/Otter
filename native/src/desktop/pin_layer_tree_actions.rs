@@ -8,9 +8,9 @@ use crate::{
     ui_text::text as tr,
 };
 use otter_runtime::pin_layers::Edit as LayerEdit;
-use windows::Win32::{
-    Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::PostMessageW,
-};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 #[derive(Clone, Debug)]
 pub(in crate::desktop) enum DeferredLayerCommand {

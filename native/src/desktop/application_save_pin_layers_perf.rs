@@ -20,10 +20,12 @@ use std::{
     sync::{atomic::AtomicBool, Weak},
     time::Instant,
 };
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, RECT, WPARAM},
-    System::SystemServices::MK_CONTROL,
-    UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::System::SystemServices::MK_CONTROL;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, IsWindow, SendMessageW, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, WM_CLOSE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
 };
 
 const SIZE: (u32, u32) = (3840, 2160);

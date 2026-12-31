@@ -1,16 +1,15 @@
 //! Inspect only visible, currently declared attachments on a settled static pin.
 //! Never start recognition, open a URL, or derive an export path from OCR text.
 use super::{export_image_autosave, extension_document, State};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     extension_visual::structured::{self, Block},
     structured_ocr_export::Format,
     ui_text::text,
 };
 use std::{path::Path, sync::Arc};
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result, HSTRING};
 #[path = "extension_structured_dialog.rs"]
 mod dialog;
 pub(super) const COMMAND: usize = 0x230d;

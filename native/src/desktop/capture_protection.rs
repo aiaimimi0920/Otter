@@ -1,9 +1,11 @@
 //! Capture exclusion for documents and attached panels; roll back failures while retaining accurate state, and inherit requests when lazy panels are created.
 use super::State;
 use std::cell::Cell;
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, HWND};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowDisplayAffinity, IsWindow, SetWindowDisplayAffinity, MB_ICONWARNING, MB_OK,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY,
 };
 
 pub(super) const COMMAND: usize = 0x1046;

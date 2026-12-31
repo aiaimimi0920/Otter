@@ -6,10 +6,20 @@ use std::{
     sync::{mpsc, Arc},
     thread::JoinHandle,
 };
-use windows::Win32::{
-    Foundation::*,
-    System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64},
-    UI::WindowsAndMessaging::*,
+#[cfg(test)]
+use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetAncestor, GetWindowThreadProcessId, SetWindowsHookExW, UnhookWindowsHookEx,
+    WindowFromPoint, GA_ROOT, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, SendMessageW, PRF_CLIENT, WM_PRINTCLIENT, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
 #[derive(Clone, Copy)]

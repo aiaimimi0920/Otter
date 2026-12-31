@@ -10,20 +10,15 @@ use crate::desktop::{
     pin_node_inspector_view::{self, NodeHost},
     tool_panel, State,
 };
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Controls::WM_MOUSELEAVE,
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::*,
-            Shell::{DefSubclassProc, RemoveWindowSubclass},
-            WindowsAndMessaging::{self as wm, *},
-        },
-    },
-};
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging as wm;
 
 pub(in crate::desktop) const EDIT_SUBCLASS: usize = 0x4f54_4e45;
 

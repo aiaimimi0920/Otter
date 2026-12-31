@@ -5,10 +5,9 @@ use crate::desktop::{
     strip_theme,
 };
 use neuro_mini_ui::theme::{Graphite, Preference};
-use windows::Win32::{
-    Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
-    UI::Controls::{TTM_GETTEXTW, TTM_GETTOOLINFOW, TTTOOLINFOW},
-};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Gdi::GetPixel;
+use windows::Win32::UI::Controls::{TTM_GETTEXTW, TTM_GETTOOLINFOW, TTTOOLINFOW};
 
 unsafe fn bounds(hwnd: HWND) -> RECT {
     let mut r = RECT::default();

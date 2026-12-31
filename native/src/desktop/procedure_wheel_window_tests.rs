@@ -4,9 +4,11 @@ use crate::editor::Tool;
 use desktop::Window;
 #[path = "resize_wheel_window_tests.rs"]
 mod queued;
-use windows::{
-    core::w,
-    Win32::{System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
+use windows::core::w;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, GetWindowRect, IsWindow, RegisterClassW, SendMessageW, WM_KEYDOWN,
+    WM_MOUSEWHEEL, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 struct Keys([u8; 256]);

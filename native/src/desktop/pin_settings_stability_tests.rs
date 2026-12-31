@@ -1,7 +1,7 @@
 //! Idle refreshes must neither repeatedly toggle unavailable fields nor relayout or clear user drafts.
 use super::*;
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
-use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 struct LanguageReset(crate::ui_text::DisplayLanguage);
 impl Drop for LanguageReset {
     fn drop(&mut self) {

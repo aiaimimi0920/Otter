@@ -2,9 +2,11 @@
 use super::{Request as AuthorizationRequest, View as AuthorizationView};
 use crate::projection_delivery::{Invitation, MAX_INVITATIONS};
 use std::sync::Arc;
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{Foundation::E_ABORT, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::E_ABORT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, GetWindowLongPtrW, IsWindow, GWLP_USERDATA, HMENU, IDYES, MB_DEFBUTTON2,
+    MB_ICONQUESTION, MB_ICONWARNING, MB_YESNO, MF_ENABLED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
 };
 pub(in crate::desktop) const REFRESH: usize = 0x1300;
 pub(in crate::desktop) const REJECT_BASE: usize = 0x1340;

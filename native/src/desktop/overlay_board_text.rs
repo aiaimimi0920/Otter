@@ -3,6 +3,9 @@
 //! preserves full Chinese IME composition, and commits on click-outside / `Ctrl+Enter` (or cancels on `Esc`).
 #[cfg(test)]
 use crate::text_annotation::{TextAlignV, TextAnnotation, TextBox, TextFont};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::overlay_board_callout::InlineDraftSpec,
     stroke_style::Color,
@@ -10,20 +13,13 @@ use crate::{
     viewport::{Point, Viewport},
 };
 use std::{cell::Cell, sync::OnceLock};
-use windows::{
-    core::{w, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::{EM_SETLIMITTEXT, EM_SETRECT, EM_SETSEL},
-            Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN},
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Result, HSTRING};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETRECT, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 pub(in crate::desktop) const INLINE_EDIT_MSG: u32 = WM_APP + 0x5F;
 pub(in crate::desktop) const INLINE_RESIZE: usize = 1;

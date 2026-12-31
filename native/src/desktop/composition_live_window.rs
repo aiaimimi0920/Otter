@@ -29,19 +29,16 @@ pub(in crate::desktop) mod publication;
 pub(super) mod watch;
 #[path = "composition_live_wheel.rs"]
 mod wheel;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     sync::OnceLock,
 };
-use windows::{
-    core::{w, Error, Result, HRESULT},
-    Win32::{
-        Foundation::{SetLastError, ERROR_SUCCESS},
-        Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
-        System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
-    },
-};
+use windows::core::{w, Error, Result, HRESULT};
+use windows::Win32::Foundation::{SetLastError, ERROR_SUCCESS};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
 struct State {
     watch: watch::Control,

@@ -4,12 +4,12 @@ use super::*;
 #[path = "surface_form_attach_peer.rs"]
 mod peer;
 use crate::desktop::surface_authorized_window::AuthorizedWindow;
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, IsWindow, SendMessageW, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
 };
 struct Apartment;
 impl Apartment {

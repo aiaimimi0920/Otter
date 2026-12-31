@@ -1,7 +1,8 @@
 //! Freeze document and physical presentation geometry without sampling or flattening pixels.
 use super::{display_snapshot, export, State};
 use otter_core::export_zoom_policy::{ExportScaleMode, PinZoomSnapshot};
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, HMENU, MF_STRING};
 pub(super) const COPY_SCALED_VIEW: usize = 0x1059;
 pub(super) fn snapshot(state: &State) -> Option<PinZoomSnapshot> {
     let canvas = state.canvas.borrow();

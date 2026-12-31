@@ -7,13 +7,11 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     sync::atomic::Ordering,
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        UI::WindowsAndMessaging::{KillTimer, SetTimer},
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, E_INVALIDARG, E_OUTOFMEMORY, HWND};
+#[cfg(test)]
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 pub(in crate::desktop) const TIMER: usize = 0x4f545250;
 

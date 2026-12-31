@@ -160,6 +160,6 @@ pub(in crate::desktop) unsafe fn dispatch(
     locks(state).intercepts(intent).then_some(LRESULT(0))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_lock_input_tests.rs"]
 mod tests;

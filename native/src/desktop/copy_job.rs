@@ -1,15 +1,13 @@
 //! Single-task image preparation for explicit copy commands; cancellation/document changes prohibit late results from overwriting the system clipboard.
 use super::{canvas::Canvas, State};
 use crate::desktop::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::UI::WindowsAndMessaging::*,
-};
+use windows::core::{w, HSTRING};
 
 pub(super) const TIMER: usize = 0x4F5C;
 pub(super) const COMMAND: usize = 0x1040;
@@ -487,9 +485,9 @@ unsafe fn report(hwnd: HWND, message: &str) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "copy_file_tests.rs"]
 mod file_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "copy_job_tests.rs"]
 mod tests;

@@ -77,7 +77,7 @@ pub mod composition_d3d12;
 mod composition_lifetime;
 mod composition_present_status;
 mod composition_retirement;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 mod composition_software_transition_tests;
 mod configuration_stamp;
 mod context_menu;
@@ -103,7 +103,7 @@ mod document_window;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 mod document_window_smoke;
 mod drag_input;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 mod inpaint_and_ocr_inline_tests;
 mod layered_popup_surface;
 mod loom_mcp_pointer_prompt;
@@ -132,7 +132,7 @@ mod pin_egress_dialog_state;
 mod pin_egress_ocr;
 mod pin_egress_shortcuts;
 mod pin_export_zoom;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 mod pin_layer_panel;
 mod pin_palette_card;
 mod pin_palette_dock;
@@ -172,7 +172,7 @@ mod sop_capture_worker;
 mod sop_review_export;
 mod sop_review_icons;
 mod sop_review_window;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 mod sop_tests;
 mod spotlight_blur_input;
 mod tray_groups_flyout;
@@ -193,7 +193,7 @@ mod drag_stacked_preview;
 pub mod drag_transport;
 mod edit_extension_toolbar;
 mod edit_input;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 mod edit_input_tests;
 mod edit_mode;
 mod edit_palette;
@@ -369,7 +369,7 @@ pub mod shader_image;
 mod shader_invocation;
 mod shader_native_image;
 mod shader_native_invocation;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 mod shader_native_route_tests;
 pub mod shader_parameters;
 mod shader_payload;
@@ -458,6 +458,7 @@ mod foundation {
 use canvas::Canvas;
 use foundation::*;
 mod startup_entry;
+use crate::win_prelude::wm_desktop::*;
 use host_lifetime::{Apartment, Window};
 use startup_entry::SessionStartup;
 pub use startup_entry::{run, run_capture, run_session, Startup};
@@ -465,12 +466,10 @@ use std::{
     cell::{Cell, RefCell},
     path::Path,
 };
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 
 mod capture_history_ui;

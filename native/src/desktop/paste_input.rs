@@ -5,14 +5,12 @@ pub(super) mod file;
 #[path = "clipboard_text_paste.rs"]
 pub(super) mod text;
 use crate::pixels::Pixels;
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        System::{DataExchange::*, Memory::*},
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_INVALIDARG, E_OUTOFMEMORY, HGLOBAL, HWND, POINT};
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, IsWindow, MB_ICONWARNING, MB_OK};
 pub(super) const COMMAND: usize = 0x1041;
 pub(super) const REPLACE: usize = 0x1050;
 pub(super) struct Clipboard;

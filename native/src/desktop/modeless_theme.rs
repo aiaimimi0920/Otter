@@ -2,19 +2,15 @@
 //! Layered surfaces which require UpdateLayeredWindow repaint separately.
 use crate::desktop::modal_shell;
 use std::cell::RefCell;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::{
-                GetDlgItem, GetWindowLongW, ES_MULTILINE, GWL_STYLE, WM_NCDESTROY,
-                WM_SETTINGCHANGE, WM_THEMECHANGED,
-            },
-        },
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    RedrawWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, GetWindowLongW, ES_MULTILINE, GWL_STYLE, WM_NCDESTROY, WM_SETTINGCHANGE,
+    WM_THEMECHANGED,
 };
 
 type Refresh = unsafe fn(HWND);

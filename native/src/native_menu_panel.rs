@@ -1,18 +1,17 @@
 //! Owned Win32 menu panels only draw/collect bounded input, never execute business commands.
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     marker::PhantomData,
     rc::Rc,
 };
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::Threading::GetCurrentThreadId,
-        UI::{Shell::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 #[path = "native_menu_panel_uia.rs"]
 mod accessibility;
@@ -417,6 +416,6 @@ fn invalid() -> Error {
     Error::new(E_INVALIDARG, "Invalid native menu panel")
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "native_menu_panel_tests.rs"]
 mod tests;

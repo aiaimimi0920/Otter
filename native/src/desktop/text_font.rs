@@ -1,14 +1,11 @@
 //! Native font selection; separate default configuration from selected-text transactions, borrowing no canvas during modal dialogs.
 use super::{text_input::Pending, State};
 use crate::{editor::Tool, text_annotation::TextFont};
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HWND};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, LOGFONTW};
+use windows::Win32::UI::Controls::Dialogs::*;
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, MB_ICONERROR, MB_OK};
 pub(super) const COMMAND: usize = 0x101F;
 pub(super) unsafe fn show(hwnd: HWND, state: &State) {
     if state.canvas.borrow().minified.is_some() {

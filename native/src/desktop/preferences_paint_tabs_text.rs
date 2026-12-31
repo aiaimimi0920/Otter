@@ -7,7 +7,10 @@ use super::{
     preferences_theme::*,
 };
 use crate::{display_language::DisplayLanguage, ui_text::text};
-use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, SelectClipRgn, DT_CENTER, DT_LEFT, DT_RIGHT, HDC, HGDIOBJ,
+};
 
 pub(super) const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {

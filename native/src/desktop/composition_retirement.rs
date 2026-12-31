@@ -106,7 +106,7 @@ impl Graph {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_retirement_tests.rs"]
 mod tests;
 

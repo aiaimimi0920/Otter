@@ -1,8 +1,8 @@
 //! COMBOBOX Tab seam; no raw session pointers, collapse before Surface navigation, and leave other keys to the system.
 use super::*;
-use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT, VK_TAB},
-    Shell::*,
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT, VK_TAB};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 const ID: usize = 0x4f545453;
 pub(super) unsafe fn hovered(hwnd: HWND) -> bool {

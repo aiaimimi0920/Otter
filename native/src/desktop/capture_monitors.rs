@@ -1,10 +1,12 @@
 //! Physical rectangles only, including anonymous monitors; never enumerate window titles or devices.
 use crate::capture_loupe_layout::Bounds;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::{
-    core::{Error, Result, BOOL},
-    Win32::{Foundation::*, Graphics::Gdi::*},
+use windows::core::{Error, Result, BOOL};
+use windows::Win32::Foundation::{E_FAIL, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONULL,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 pub(super) unsafe fn remember(
     origin: POINT,
     width: u32,

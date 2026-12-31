@@ -2,7 +2,7 @@
 use super::{beautify, layout::*};
 use crate::desktop::modal_shell;
 use crate::ui_text::text as tr;
-use windows::Win32::UI::WindowsAndMessaging::*;
+use crate::win_prelude::windowsandmessaging::*;
 
 pub(super) fn template(long: bool, expanded: bool) -> Vec<u32> {
     let mut v = Vec::<u16>::new();

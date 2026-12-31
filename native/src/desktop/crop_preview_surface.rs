@@ -12,12 +12,14 @@ use crate::{
 use std::mem::size_of;
 use windows::core::{Error, Result};
 use windows::Win32::Foundation::E_FAIL;
-use windows::Win32::Graphics::{
-    Direct2D::{Common::*, *},
-    Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-    Gdi::*,
-    Imaging::*,
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
+use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
 
 pub(super) const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;

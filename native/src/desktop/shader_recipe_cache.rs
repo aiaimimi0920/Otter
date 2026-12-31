@@ -170,6 +170,6 @@ fn resident_bytes(payload: &Payload) -> Option<usize> {
     }
     Some(bytes)
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "shader_recipe_cache_tests.rs"]
 mod tests;

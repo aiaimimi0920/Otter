@@ -1,13 +1,13 @@
 //! Preview stage and footer template controls, independent of export draft state.
 use super::*;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{
-        Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled},
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-    },
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreatePen, DeleteObject, DrawTextW, EndPaint, InvalidateRect, LineTo, MoveToEx,
+    SelectObject, SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+    HDC, HGDIOBJ, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 pub(super) fn header() -> Vec<(u16, u16, u32, u16, u16, u16, u16, &'static str)> {
     let btn = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
     vec![

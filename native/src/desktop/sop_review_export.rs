@@ -23,18 +23,20 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
-use windows::{
-    core::*,
-    Win32::{
-        Foundation::*,
-        Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT},
-        System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER},
-        UI::{
-            Shell::{Common::COMDLG_FILTERSPEC, *},
-            WindowsAndMessaging::IsWindow,
-        },
-    },
+use windows::core::*;
+use windows::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, ERROR_CANCELLED, E_FAIL, E_INVALIDARG, E_OUTOFMEMORY, HWND,
 };
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{
+    FileSaveDialog, IFileSaveDialog, FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
+    FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
+};
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 #[path = "sop_export_canvas.rs"]
 mod canvas;

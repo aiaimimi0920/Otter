@@ -1,17 +1,20 @@
 //! System trackbar and bounded position mapping; the dialog destroys child windows, with no threads or timers.
 use crate::desktop::modal_shell;
-use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Controls::*,
-            Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled},
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::UI::Controls::{
+    InitCommonControlsEx, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, TBM_SETPOS, TBM_SETRANGEMAX,
+    TBM_SETRANGEMIN, TBS_AUTOTICKS,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, GetClientRect, IsWindow, SendMessageW, HMENU, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_NCDESTROY, WM_PAINT, WM_PRINTCLIENT, WM_SETFOCUS, WM_USER, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 const TICKS: i32 = 10000;
 // Windows SDK defines TBM_GETPOS = WM_USER; windows 0.60 does not generate this alias.

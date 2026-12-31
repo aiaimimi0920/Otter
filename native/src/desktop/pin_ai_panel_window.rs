@@ -10,21 +10,21 @@ use super::{
     panel_paint::chrome,
     target::{dip_px, sync_popup_z_above_owner, topmost_ex_style},
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{desktop::State, ui_text::text as tr};
 use proc::{inline_edit_proc, panel_proc};
 use std::{cell::Cell, rc::Rc, sync::OnceLock};
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::EM_SETCUEBANNER, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus,
-            Shell::SetWindowSubclass, WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontW, DeleteObject, InvalidateRect, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, FW_NORMAL, HFONT, OUT_DEFAULT_PRECIS,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::EM_SETCUEBANNER;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Shell::SetWindowSubclass;
 
 pub(super) struct PanelRoute {
     pub hwnd: Cell<HWND>,

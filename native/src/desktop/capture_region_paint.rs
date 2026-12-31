@@ -1,10 +1,10 @@
 //! Complete frozen-image and selection-decoration drawing offscreen before submission; reuse main's signal-yellow outer stroke and size label.
 use super::{Mode, Selection};
 use crate::desktop::{buffered_paint, image::Image};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::HiDpi::GetDpiForWindow},
-};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use windows::core::{w, Error, Result};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
 const SIGNAL: COLORREF = COLORREF(0x38ffd9); // main: #d9ff38
 const PANEL: COLORREF = COLORREF(0x18120e); // main: #0e1218

@@ -1,13 +1,19 @@
 //! Actual cross-process UIA: parent MTA clients read an independent STA child without accessing its internal State.
 use super::*;
 use std::time::{Duration, Instant};
-use windows::Win32::{System::Variant::VARIANT, UI::WindowsAndMessaging::*};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, DispatchMessageW, GetForegroundWindow, GetWindowThreadProcessId,
+    PeekMessageW, SetForegroundWindow, SetWindowPos, TranslateMessage, MSG, PM_REMOVE,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+};
 #[path = "surface_uia_process_events.rs"]
 mod events;
 #[path = "surface_uia_process_fixture.rs"]
 pub(super) mod fixture;
 #[path = "surface_uia_process_focus.rs"]
 mod focus;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_process_range.rs"]
 mod range;
 #[path = "surface_uia_process_structure.rs"]

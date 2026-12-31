@@ -14,13 +14,13 @@ use std::{
     rc::Rc,
     time::Instant,
 };
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
-    Graphics::{
-        Direct2D::{Common::*, *},
-        Gdi::{ClientToScreen, InvalidateRect},
-    },
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, InvalidateRect};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, SetTimer, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN,
 };
 
 pub(in crate::desktop) const LIVE_BOARD_CMD: usize = 0x1f60;

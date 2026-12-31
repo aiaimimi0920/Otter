@@ -4,7 +4,7 @@ use super::*;
 use preferences_dialog::preferences_storage::{CacheCleanup, Clear, Feedback, Request};
 use std::path::PathBuf;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "application_preferences_storage_tests.rs"]
 mod tests;
 

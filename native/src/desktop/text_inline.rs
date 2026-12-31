@@ -1,15 +1,13 @@
 //! In-place pin input sessions; drafts live only in EDIT, reusing Pending identity checks and single-undo transactions on exit.
 use super::{Pending, State};
 use crate::desktop::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{desktop, text_annotation::TextAnnotation, viewport::Point};
 use std::rc::Rc;
-use windows::{
-    core::*,
-    Win32::{
-        Graphics::Gdi::*,
-        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "text_box_draft.rs"]
 pub(in crate::desktop) mod boxed;
 #[path = "text_inline_keycap.rs"]

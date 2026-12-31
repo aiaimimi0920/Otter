@@ -11,12 +11,14 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*, System::DataExchange::GetClipboardSequenceNumber, UI::WindowsAndMessaging::*,
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, HWND};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMenuState, GetMenuStringW, MF_BYCOMMAND, MF_STRING,
 };
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 #[path = "ai_context_bundle.rs"]
 mod bundle;
 

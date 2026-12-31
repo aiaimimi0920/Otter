@@ -1,22 +1,19 @@
 //! Native drag capture, edge tab painting and HWND lifetime for OverlayStrip.
 use super::tool_panel::strip::position::toolbar_bounds;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_interaction::toolbar_placement::snap_distance;
 pub(in crate::desktop) use otter_interaction::toolbar_placement::EdgeSnapState;
 use std::{cell::Cell, sync::OnceLock};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
-            Shell::{DefSubclassProc, RemoveWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, ClientToScreen, EndPaint, FillRect, GetStockObject, RoundRect, SelectObject,
+    SetDCBrushColor, DC_BRUSH, HBRUSH, NULL_PEN, PAINTSTRUCT,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 
 pub(in crate::desktop) const DRAG_SUBCLASS: usize = 0x4F53_5452;
 

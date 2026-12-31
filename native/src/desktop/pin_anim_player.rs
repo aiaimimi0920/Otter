@@ -3,7 +3,12 @@ pub(super) use super::pin_anim_replay::Session;
 use super::{pin_anim_replay::Replay, State};
 use otter_core::anim_playback_model::Speed;
 use std::time::Instant;
-use windows::Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsIconic, IsWindowVisible, SetTimer, SIZE_MINIMIZED, WM_APP, WM_DESTROY, WM_NCDESTROY,
+    WM_SHOWWINDOW, WM_SIZE, WM_TIMER,
+};
 
 pub(super) const COMPLETE: u32 = WM_APP + 0x701;
 pub(super) const TIMER: usize = 0x701;

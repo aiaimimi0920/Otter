@@ -1,12 +1,11 @@
 //! Clean input when yielding; change Z-order after the model borrow ends to prevent synchronous-message reentrancy.
 use super::{window_priority, State};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::InvalidateRect,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
 
 pub(super) unsafe fn refresh(hwnd: HWND, state: &State, claim: bool) -> Result<()> {

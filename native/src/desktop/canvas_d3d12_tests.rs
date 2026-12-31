@@ -1,9 +1,12 @@
 //! Hidden Canvas HWNDs: shared D3D11 selection and sticky WARP recovery after confirmed retirement.
 use super::*;
 use crate::desktop::{Apartment, Window};
-use windows::{
-    core::w,
-    Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
+use windows::core::w;
+use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, RegisterClassW, UnregisterClassW, WINDOW_EX_STYLE, WNDCLASSW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

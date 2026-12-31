@@ -1,6 +1,8 @@
 //! The cascade owns mouse capture. Native search owns keyboard focus, while
 //! business intents are published only after the modal guard has been released.
 use crate::desktop::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     capture_history::Data,
     desktop::{
@@ -20,16 +22,8 @@ use crate::{
     session_source::Source,
 };
 use std::sync::Arc;
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Graphics::Gdi::*,
-        UI::{
-            Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL},
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::{w, Error, Result};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
 #[path = "tray_library_flyout_actions.rs"]
 mod actions;
 #[path = "tray_library_flyout_input.rs"]
@@ -395,9 +389,9 @@ impl Panel {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "tray_library_flyout_search_tests.rs"]
 mod search_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "tray_library_flyout_tests.rs"]
 mod tests;

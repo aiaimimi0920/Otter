@@ -196,6 +196,6 @@ fn native(rect: Rect) -> D2D_RECT_F {
         bottom: rect.bottom,
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_image_paint_tests.rs"]
 mod tests;

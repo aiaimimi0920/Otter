@@ -8,12 +8,13 @@ use super::{
 };
 use crate::{desktop::export::watermark::Settings as Mark, ui_text::text};
 use otter_core::invisible_watermark::{Algorithm, Strength};
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::{
-        Direct2D::{Common::D2D_RECT_F, D2D1_ANTIALIAS_MODE_ALIASED},
-        Gdi::*,
-    },
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, RestoreDC, SaveDC,
+    SelectObject, SetBrushOrgEx, SetStretchBltMode, DT_CENTER, DT_LEFT, HALFTONE, HDC, HGDIOBJ,
+    SRCCOPY,
 };
 
 fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {

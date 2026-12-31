@@ -10,10 +10,14 @@ use std::{
     os::windows::io::{FromRawHandle, OwnedHandle},
     time::{Duration, Instant},
 };
-use windows::{
-    core::HSTRING,
-    Win32::{Foundation::*, Storage::FileSystem::*, System::Pipes::WaitNamedPipeW},
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, HANDLE};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, GetFileType, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    FILE_SHARE_NONE, FILE_TYPE_DISK, FILE_TYPE_PIPE, OPEN_EXISTING, SECURITY_IDENTIFICATION,
+    SECURITY_SQOS_PRESENT,
 };
+use windows::Win32::System::Pipes::WaitNamedPipeW;
 #[link(name = "kernel32")]
 extern "system" {
     fn AttachConsole(dw_process_id: u32) -> i32;

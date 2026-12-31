@@ -3,7 +3,11 @@ use crate::{
     desktop::{Apartment, Window},
     live_frames::Source,
 };
-use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, PeekMessageW, ShowWindow, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
+};
 
 unsafe fn window() -> Window {
     Window(

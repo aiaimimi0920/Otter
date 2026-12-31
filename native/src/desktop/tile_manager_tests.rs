@@ -4,7 +4,10 @@ use crate::desktop::{
     modal_bitmap_fixture as fixture, modal_shell, strip_theme, workspace_window_fixture,
 };
 use neuro_mini_ui::theme::{Face, Graphite, Interaction, Preference};
-use windows::Win32::{Graphics::Direct2D::Common::D2D_SIZE_U, UI::Controls::*};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODA_DRAWENTIRE, ODS_FLAGS, ODS_SELECTED, ODT_MENU,
+};
 #[test]
 fn queued_output_command_is_not_consumed_after_manager_close() {
     let output = crate::tile_tests::output();

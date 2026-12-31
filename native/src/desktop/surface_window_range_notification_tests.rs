@@ -1,6 +1,6 @@
 //! Value-notification coalescing, busy rescheduling, replacement, and closing, independent of system listeners.
 use super::*;
-use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Accessibility::{IRawElementProviderSimple, UiaRootObjectId};
 fn mount() -> SurfaceWindow {
     let window = super::super::uia::range_tests::mount();
     unsafe {

@@ -1,12 +1,12 @@
 //! One-step wheel transport bound to selection targets; no pointer movement, focus stealing, broadcast, or assumption that message success means scrolling.
 use super::Region;
 use crate::long_capture::Axis;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Win32::{
-    Foundation::*,
-    System::Threading::*,
-    UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
-};
+use windows::Win32::Foundation::{SetLastError, ERROR_SUCCESS};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
 const OVERLAY: windows::core::PCWSTR = windows::core::w!("Otter.LongCapture.Excluded");
 pub(in crate::desktop) unsafe fn mark_overlay(hwnd: HWND) -> windows::core::Result<()> {

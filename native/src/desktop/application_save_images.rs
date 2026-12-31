@@ -180,7 +180,7 @@ fn png((width, height): (u32, u32), pixels: &Pixels, cancel: &AtomicBool) -> Res
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "application_save_flip_tests.rs"]
 mod flip_tests;
 

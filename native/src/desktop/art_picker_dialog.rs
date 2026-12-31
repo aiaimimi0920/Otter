@@ -4,14 +4,10 @@ use super::*;
 mod loading;
 pub(in crate::desktop) use loading::Frame;
 use std::cell::{Cell, RefCell};
-use windows::{
-    core::{w, Error, HSTRING},
-    Win32::UI::{
-        Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT},
-        HiDpi::*,
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-    },
-};
+use windows::core::{w, Error, HSTRING};
+use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[path = "art_picker_template.rs"]
 mod template;
 #[cfg(test)]

@@ -1,9 +1,8 @@
 //! Focus mode of the original TLS/Grant harness; real blur produces change, still emitted explicitly by listeners only.
 use super::*;
-use windows::{
-    core::HSTRING,
-    Win32::UI::{Controls::*, Input::KeyboardAndMouse::GetFocus},
-};
+use windows::core::HSTRING;
+use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 pub(super) unsafe fn prepare(
     app: &mut Application,
     root: &std::path::Path,

@@ -11,10 +11,12 @@ pub(super) mod selection;
 const COPY_ALL_OCR_TEXT: usize = 0x2363;
 #[path = "context_menu_shapes.rs"]
 mod shapes;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
-};
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::Result;
+#[cfg(test)]
+use windows::Win32::Foundation::HINSTANCE;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 
 pub(super) struct Menu(pub(super) HMENU);
 impl Drop for Menu {
@@ -456,6 +458,6 @@ unsafe fn label(menu: HMENU, id: usize, text: &str, flags: MENU_ITEM_FLAGS) -> R
     AppendMenuW(menu, flags, id, windows::core::PCWSTR(text.as_ptr()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "context_menu_tests.rs"]
 mod tests;

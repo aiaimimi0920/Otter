@@ -8,17 +8,17 @@ use neuro_mini_ui::{
     form::Button,
     theme::{Graphite, Preference},
 };
-use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{Dwm::*, Gdi::*},
-        System::Registry::*,
-        UI::{
-            Input::KeyboardAndMouse::{GetFocus, SetFocus},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, RedrawWindow, SetWindowRgn, RDW_ALLCHILDREN, RDW_INVALIDATE,
+};
+use windows::Win32::System::Registry::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendMessageW, SetWindowPos, ShowWindow, BM_SETCHECK, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE,
 };
 
 const FIRST: u16 = 580;

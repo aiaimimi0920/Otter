@@ -2,10 +2,13 @@
 use super::modal_shell::{self, controls::Style};
 use super::pin_egress_dialog::{enable, Panel, ACCEPT, PREVIEW};
 use super::pin_egress_dialog_state::{Header, Slot};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::InvalidateRect,
-    UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EndDialog, GetDlgItem, GetWindowLongPtrW, KillTimer, SetTimer, SetWindowLongPtrW, ShowWindow,
+    BN_CLICKED, IDCANCEL, IDOK, SW_SHOW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_INITDIALOG, WM_NCDESTROY, WM_TIMER,
 };
 
 pub(super) const USER: WINDOW_LONG_PTR_INDEX =

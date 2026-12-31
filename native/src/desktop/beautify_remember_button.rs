@@ -12,14 +12,11 @@ use crate::{
     ui_text::text,
 };
 use otter_core::beautify_layout::Ratio;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::InvalidateRect,
-        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
-    },
-};
+use windows::core::Result;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::WindowsAndMessaging::GetDlgItem;
 
 pub(super) const ID: i32 = 317;
 

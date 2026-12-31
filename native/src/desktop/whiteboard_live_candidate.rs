@@ -255,6 +255,6 @@ impl MemoryReceiver {
         self.latest.as_ref()
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "whiteboard_live_candidate_tests.rs"]
 mod tests;

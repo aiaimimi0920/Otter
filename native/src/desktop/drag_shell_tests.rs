@@ -6,10 +6,10 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     time::{Duration, Instant},
 };
-use windows::{
-    core::HSTRING,
-    Win32::{Storage::FileSystem::*, System::Com::CoCreateGuid, UI::Shell::*},
-};
+use windows::core::HSTRING;
+use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+use windows::Win32::System::Com::CoCreateGuid;
+use windows::Win32::UI::Shell::{BHID_SFUIObject, IShellItem, SHCreateItemFromParsingName};
 
 #[test]
 fn shift_drop_moves_only_the_export_copy_and_retains_original_and_cache_lease() {

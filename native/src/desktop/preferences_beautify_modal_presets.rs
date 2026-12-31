@@ -9,13 +9,14 @@ use crate::{
     },
     desktop::export::source_resolution::beautify::Settings as BeautifyStyle,
 };
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, RECT, WPARAM},
-    Graphics::{
-        Direct2D::{Common::*, *},
-        Gdi::{DT_CENTER, HDC},
-    },
-    UI::WindowsAndMessaging::*,
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Gdi::{DT_CENTER, HDC};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, GetWindowTextW, SendMessageW, SetWindowPos, SetWindowTextW, ES_AUTOHSCROLL,
+    ES_CENTER, HMENU, SWP_NOACTIVATE, SWP_NOZORDER, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT,
+    WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 
 pub(super) unsafe fn create_edits(

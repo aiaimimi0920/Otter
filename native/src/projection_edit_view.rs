@@ -207,15 +207,37 @@ fn serialized_bound(value: &impl serde::Serialize, limit: usize) -> Result<(), E
         .map_err(|_| Error::Limit)
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(
+    test,
+    windows,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "projection_edit_view_journal_tests.rs"]
 mod journal_tests;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "projection_edit_view_merge_tests.rs"]
 mod merge_tests;
 #[cfg(test)]
 #[path = "projection_edit_view_test_fixture.rs"]
 mod test_fixture;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "projection_edit_view_tests.rs"]
 mod tests;

@@ -401,6 +401,6 @@ impl Application {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "application_tray_tests.rs"]
 mod tray_tests;

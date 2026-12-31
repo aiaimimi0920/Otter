@@ -2,7 +2,8 @@
 use super::*;
 use crate::desktop::{chrome_skin, strip_theme};
 use neuro_mini_ui::theme::Preference;
-use windows::Win32::Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Gdi::GetPixel;
 
 unsafe fn bounds(hwnd: HWND) -> RECT {
     let mut rect = RECT::default();

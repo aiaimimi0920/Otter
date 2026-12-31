@@ -2,13 +2,14 @@
 use super::{canvas::Canvas, edit_properties::crop::Mode};
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 use crate::editor::Tool;
+#[cfg(test)]
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     crop_geometry::Rect,
     editor_strip::StripOp,
     raster_strip::{clamp_cut_range, clamp_insert_range, Axis},
     viewport::Point,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_MENU, VK_SHIFT};
 #[cfg(all(
     test,
     any(
@@ -17,13 +18,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_MENU, VK_SHIFT
         feature = "test-capture"
     )
 ))]
-use windows::Win32::{
-    Foundation::*,
-    UI::{
-        Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, VK_ESCAPE},
-        WindowsAndMessaging::*,
-    },
-};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+#[cfg(test)]
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_MENU, VK_SHIFT};
 
 #[path = "crop_dimensions.rs"]
 pub(super) mod dimensions;

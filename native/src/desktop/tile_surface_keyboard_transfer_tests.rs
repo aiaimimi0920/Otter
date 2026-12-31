@@ -1,6 +1,7 @@
 //! Owned-HWND regressions for retaining original owners on focus-transfer failure, IME/reentrancy, and mouse dragging inside keyboard controls.
 use super::*;
-use windows::Win32::UI::{Input::KeyboardAndMouse::GetCapture, Shell::*};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetCapture;
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 fn value_scene(kind: &str) -> Value {
     json!({"id":"value","type":kind,"layout":{"width":64,"height":64},
         "props":{"value":if kind=="select" {json!("a")} else {json!(2)},

@@ -187,6 +187,6 @@ unsafe fn capture_prepared(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "clipboard_html_tests.rs"]
 mod tests;

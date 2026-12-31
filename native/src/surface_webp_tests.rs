@@ -1,9 +1,11 @@
 //! Real short-lived children and premultiplied pixels; small in-memory fixtures without user-image reads.
 use super::*;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_webp_browser_tests.rs"]
 mod browser;
 #[path = "surface_webp_color_tests.rs"]
 mod color;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_webp_exif_tests.rs"]
 mod exif;
 impl Image {

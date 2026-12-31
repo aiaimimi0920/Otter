@@ -1,10 +1,8 @@
 //! Real WinEvent hooks verify tray-root menu lifecycles; owned HWNDs are not Explorer acceptance.
 use super::*;
 use std::cell::{Cell, RefCell};
-use windows::Win32::{
-    System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
-    UI::Accessibility::*,
-};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Observed {

@@ -22,7 +22,7 @@ use windows::{
 
 #[path = "overlay_board_input.rs"]
 mod input;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "overlay_board_tests.rs"]
 mod tests;
 

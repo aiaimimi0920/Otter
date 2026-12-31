@@ -1,13 +1,12 @@
 //! File parameters enqueue only paths/configuration evidence; system file dialogs neither borrow parameters nor read files.
 use super::{configuration_stamp::Stamp, State};
 use std::{path::PathBuf, sync::Arc};
-use windows::{
-    core::{Result, PCWSTR, PWSTR},
-    Win32::{
-        Foundation::*,
-        UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{Result, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Controls::Dialogs::*;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_POPUP};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_NULL};
 
 #[derive(Clone)]
 pub(super) enum Target {

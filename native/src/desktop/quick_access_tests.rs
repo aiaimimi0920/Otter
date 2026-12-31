@@ -8,14 +8,13 @@ use super::{
     workspace_window_fixture::with_private_input_desktop,
     State,
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::wave3_prefs::{AfterCaptureAction, AutoFoldTimeout, QuickAccessPrefs};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        UI::{Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
-};
+use windows::core::w;
+use windows::Win32::Foundation::ERROR_BUSY;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
 struct DockReset;
 impl Drop for DockReset {

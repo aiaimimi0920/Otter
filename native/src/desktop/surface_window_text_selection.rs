@@ -153,6 +153,6 @@ pub(super) unsafe fn message(hwnd: HWND, state: &State, message: u32, lp: LPARAM
         _ => false,
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_text_selection_tests.rs"]
 mod tests;

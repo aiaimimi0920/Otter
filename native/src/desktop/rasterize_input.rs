@@ -10,9 +10,15 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, HMENU, MF_ENABLED, MF_GRAYED, MF_STRING,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, PostMessageW, SetTimer, MB_ICONERROR, MB_OK, WM_CLOSE,
 };
 pub(super) const TIMER: usize = 0x4F58;
 pub(super) const SELECTED: usize = 0x1022;
@@ -262,10 +268,10 @@ unsafe fn report(hwnd: HWND, error: &str) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "rasterize_input_schedule_tests.rs"]
 mod schedule_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "rasterize_input_tests.rs"]
 mod tests;
 

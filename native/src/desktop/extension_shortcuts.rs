@@ -5,12 +5,13 @@ use crate::{
     workspace_id::UnitId,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::Result;
+#[cfg(test)]
+use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    WA_INACTIVE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCLBUTTONDOWN,
 };
 pub(super) type Target = Rc<RefCell<Option<UnitId>>>;
 struct Registered {

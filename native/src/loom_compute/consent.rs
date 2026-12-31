@@ -9,7 +9,10 @@ use std::{
     path::{Component, Path, PathBuf, Prefix},
     sync::{atomic::AtomicBool, Arc},
 };
-use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::*};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Storage::FileSystem::{
+    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
+};
 
 const FILE: &str = "loom-compute.json";
 const LIMIT: usize = 64 * 1024;

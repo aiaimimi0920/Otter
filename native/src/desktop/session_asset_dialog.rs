@@ -1,9 +1,13 @@
 //! Explicit session-image-directory selection; this dialog's owner reclaims both system path strings and COM objects.
 use super::session_asset_root::Root;
 use std::{os::windows::ffi::OsStringExt, path::PathBuf};
-use windows::{
-    core::{Result, HSTRING, PWSTR},
-    Win32::{Foundation::*, System::Com::*, UI::Shell::*},
+use windows::core::{Result, HSTRING, PWSTR};
+use windows::Win32::Foundation::{ERROR_CANCELLED, E_INVALIDARG, HWND};
+use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::{
+    FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog,
+    FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
+    FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 struct Name(PWSTR);
 impl Drop for Name {

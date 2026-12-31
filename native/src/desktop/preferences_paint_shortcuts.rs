@@ -8,13 +8,10 @@ use super::{
     preferences_theme::*,
 };
 use crate::ui_text::text;
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::{
-        Direct2D::{Common::D2D_RECT_F, ID2D1DCRenderTarget, D2D1_ANTIALIAS_MODE_ALIASED},
-        Gdi::*,
-    },
-};
+use crate::win_prelude::gdi::*;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::{ID2D1DCRenderTarget, D2D1_ANTIALIAS_MODE_ALIASED};
 
 const CAT_KEYS: [&str; 6] = [
     "preferences-shortcut-cat-all",

@@ -1,9 +1,8 @@
 //! HWND copy-task verification; no system-message pumping, direct shared polling, and the sole publication callback never accesses the clipboard.
 use super::{copy_job, State};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_KEYDOWN};
 
 fn require(ok: bool, message: &'static str) -> Result<()> {
     if ok {

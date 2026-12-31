@@ -3,13 +3,9 @@
 use super::*;
 use crate::native_menu::cascade::{side_edit, SidePanel};
 use std::cell::Cell;
-use windows::{
-    core::HSTRING,
-    Win32::UI::{
-        Controls::*,
-        Input::KeyboardAndMouse::{GetFocus, SetFocus},
-    },
-};
+use windows::core::HSTRING;
+use windows::Win32::UI::Controls::{EM_CHARFROMPOS, EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 
 pub(super) const ID: usize = 404;
 

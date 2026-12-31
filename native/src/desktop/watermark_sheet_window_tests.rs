@@ -5,6 +5,7 @@ use super::{
     preferences_watermark_modal::ModalHost,
     preferences_watermark_modal_layout::{WHit, WLayout, WSlot},
 };
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::{modal_bitmap_fixture::print_with_surface, pin_layer_tree_paint::gdi_rgb},
     software_dib::Bitmap,
@@ -12,15 +13,13 @@ use crate::{
 };
 use neuro_mini_ui::theme::Graphite;
 use std::path::PathBuf;
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
-        System::Threading::GetCurrentThreadId,
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GdiFlush, GetBkColor, GetPixel, GetTextColor};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[path = "watermark_sheet_detection_tests.rs"]
 mod detection;

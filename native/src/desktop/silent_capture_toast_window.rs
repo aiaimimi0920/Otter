@@ -2,15 +2,11 @@
 use super::super::silent_capture_job::{self, Ticket};
 use super::super::State;
 use super::{hide_and_clear, paint_current, pin_staged, Action, PIN_REQUEST, TOAST};
-use windows::{
-    core::{w, Error, Result, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::{PtInRect, ScreenToClient},
-        System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
-    },
-};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{w, Error, Result, PCWSTR};
+use windows::Win32::Graphics::Gdi::{PtInRect, ScreenToClient};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
 const CLASS_NAME: PCWSTR = w!("Otter.Native.SilentToast");
 const NON_RUDE: PCWSTR = w!("NonRudeHWND");

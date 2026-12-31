@@ -125,6 +125,6 @@ impl Drop for Job {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "extension_command_reap_tests.rs"]
 mod reap_tests;

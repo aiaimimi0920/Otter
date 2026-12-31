@@ -1,8 +1,18 @@
 //! Software-presentation style transactions for owned HWNDs; hold no state that window-procedure reentrancy might borrow during calls.
+use crate::win_prelude::foundation::*;
 use std::{marker::PhantomData, rc::Rc};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{SetLastError, WIN32_ERROR};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetWindowRect, IsWindowVisible, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_POPUP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, SetWindowLongPtrW, SetWindowPos,
+    GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
 };
 
 const MASK: u32 = WS_EX_LAYERED.0;

@@ -12,13 +12,15 @@ use crate::{
     loom_mcp_context_protocol::Push, ui_text::text as tr,
 };
 use std::{path::PathBuf, sync::Arc};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::{E_FAIL, HWND},
-        System::DataExchange::GetClipboardSequenceNumber,
-        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{E_FAIL, HWND};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, EndDialog, GetDlgItem, IsWindow, PostMessageW,
+    RegisterClassW, SetWindowLongPtrW, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST,
+    ES_AUTOHSCROLL, HMENU, IDCANCEL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND, WNDCLASSW,
+    WS_CHILD, WS_POPUP,
 };
 use zeroize::Zeroizing;
 

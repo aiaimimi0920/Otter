@@ -19,9 +19,9 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
-use windows::Win32::{
-    Foundation::*, System::DataExchange::GetClipboardSequenceNumber, UI::WindowsAndMessaging::*,
-};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 pub(super) const COMMAND: usize = 0x2373;
 pub(super) const TIMER: usize = 0x4F65;
@@ -422,6 +422,6 @@ pub(super) unsafe fn poll(hwnd: HWND, state: &State) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "vault_export_tests.rs"]
 mod tests;

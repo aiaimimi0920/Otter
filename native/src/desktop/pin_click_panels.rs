@@ -2,7 +2,10 @@
 //! from capture cleanup). The subclass keeps no borrowed Rust pointer.
 use super::*;
 use std::{collections::HashMap, rc::Weak};
-use windows::Win32::UI::{Input::KeyboardAndMouse::GetFocus, Shell::*};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+};
 const SUBCLASS: usize = 0x21e3;
 
 #[derive(Clone)]

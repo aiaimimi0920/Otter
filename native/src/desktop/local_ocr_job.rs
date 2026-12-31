@@ -10,6 +10,7 @@ use super::{
     silent_capture_toast::{self, Action, Tone},
     State,
 };
+use crate::win_prelude::foundation::*;
 use crate::{
     display_language::DisplayLanguage,
     editor::{DocumentStamp, Editor},
@@ -22,7 +23,7 @@ use std::{
     cell::RefCell,
     sync::atomic::{AtomicU64, Ordering},
 };
-use windows::Win32::{Foundation::*, System::DataExchange::GetClipboardSequenceNumber};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 
 pub(super) const TIMER: usize = 0x4F6B;
 static NEXT_GEN: AtomicU64 = AtomicU64::new(1);
@@ -495,6 +496,6 @@ mod input_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "local_ocr_reflow_tests.rs"]
 mod reflow_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "local_ocr_codes_tests.rs"]
 mod tests;

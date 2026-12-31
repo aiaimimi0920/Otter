@@ -225,7 +225,7 @@ fn check(cancel: &AtomicBool) -> io::Result<()> {
         Ok(())
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "session_file_crash_tests.rs"]
 mod crash_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]

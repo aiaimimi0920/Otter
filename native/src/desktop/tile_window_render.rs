@@ -11,13 +11,12 @@ pub(super) mod identification;
 #[path = "tile_bitmap_uploads.rs"]
 mod uploads;
 use geometry::Geometry;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Direct2D::{Common::*, *},
-    },
-};
+use windows::core::{Error, Result};
+#[cfg(test)]
+use windows::Win32::Foundation::E_OUTOFMEMORY;
+use windows::Win32::Foundation::{E_INVALIDARG, HWND};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
 pub(super) struct Renderer {
     surface: RenderSurface,
     bitmaps: uploads::Cache,
@@ -418,15 +417,15 @@ unsafe fn draw_grid(target: &ID2D1RenderTarget, f: &Frame, tile: usize) -> Resul
     );
     Ok(())
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_pixel_tests.rs"]
 mod art_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_local_pixel_tests.rs"]
 mod local_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_presented_pixel_tests.rs"]
 mod presented_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_pixel_tests.rs"]
 mod tests;

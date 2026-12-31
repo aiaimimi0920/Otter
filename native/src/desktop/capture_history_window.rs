@@ -1,18 +1,18 @@
 //! Application-level modeless history window: single search EDIT child + offscreen double-buffered virtual grid.
 use crate::desktop::capture_history_ui::{Action, Origin, Page, Shared};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     sync::Arc,
 };
-use windows::{
-    core::{w, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, Result, HSTRING};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(test)]
+use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "capture_history_card_paint.rs"]
 mod card_paint;
 #[path = "capture_history_chrome_paint.rs"]

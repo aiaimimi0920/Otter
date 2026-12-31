@@ -2,13 +2,15 @@
 use super::State;
 #[cfg(test)]
 use windows::core::w;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow, GetMenuState, HMENU,
+    MF_BYCOMMAND, MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_STRING, MF_UNCHECKED, WINDOW_EX_STYLE,
+    WINDOW_STYLE,
 };
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_NULL};
 pub(super) const COMMAND: usize = 0x1084;
 pub(super) unsafe fn toggle(hwnd: HWND, state: &State) -> Result<()> {
     if !IsWindow(Some(hwnd)).as_bool() || state.group_locked.get() || state.is_art() {

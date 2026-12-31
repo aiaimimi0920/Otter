@@ -1,7 +1,8 @@
 //! Prepare wheel frames before HWND geometry commits; afterward retain default size notifications for viewport/shared-chrome adaptation.
 use super::State;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus};
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
 /// Focus restoration must recheck lifetime after synchronous native notifications.
 pub(in crate::desktop) unsafe fn focus_host(hwnd: HWND, state: &State) -> bool {

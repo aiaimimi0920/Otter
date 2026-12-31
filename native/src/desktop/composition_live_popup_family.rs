@@ -4,11 +4,14 @@ use crate::live_hover_owner::Control as ParentControl;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 use crate::live_window_target::popup::OwnedPopup;
 use crate::live_window_target::{popup::Scope, Target};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+#[cfg(test)]
+use windows::Win32::Foundation::WAIT_TIMEOUT;
 
 const LIMIT: usize = 4;
 const SCAN_LIMIT: usize = 128;

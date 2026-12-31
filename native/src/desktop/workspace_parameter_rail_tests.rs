@@ -1,6 +1,10 @@
 //! Actual Application -> attached multiline controls -> local scrolling; owned-message tests are not ordinary-desktop appearance acceptance.
 use super::*;
-use windows::Win32::{Graphics::Gdi::*, UI::Input::KeyboardAndMouse::*};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, GdiFlush, GetPixel, GetWindowRgn, PtInRegion, ScreenToClient,
+    HGDIOBJ, RGN_ERROR,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "workspace_chrome_backdrop_tests.rs"]
 mod backdrops;
 unsafe fn app() -> Application {

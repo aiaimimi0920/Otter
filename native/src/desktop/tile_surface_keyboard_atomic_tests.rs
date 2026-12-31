@@ -1,6 +1,6 @@
 //! Native destruction/scroll-paint reentrancy must not restore old Tab candidates; run on an independent desktop never switched to.
 use super::*;
-use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 fn controls(kind: &str) -> Value {
     json!({"id":"root","type":"column","layout":{"width":64,"height":64},"children":[

@@ -3,13 +3,11 @@
 pub(super) mod number_paste;
 #[path = "surface_number_preflight.rs"]
 mod number_preflight;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 pub const COMPOSITION_START: u32 = WM_APP + 0x551;
 pub const COMPOSITION_END: u32 = WM_APP + 0x552;
 pub const NAVIGATE: u32 = WM_APP + 0x553;

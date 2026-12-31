@@ -7,10 +7,9 @@ use super::{
 };
 use crate::ui_text::text;
 use otter_core::wave3_prefs::{VaultImageFormat, VAULT_PRESET_MARKDOWN, VAULT_PRESET_OBSIDIAN};
-use windows::Win32::{
-    Foundation::{HWND, RECT},
-    Graphics::{Direct2D::ID2D1DCRenderTarget, Gdi::*},
-};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget;
+use windows::Win32::Graphics::Gdi::DT_CENTER;
 
 fn edit_inset(box_rc: RECT, dpi: u32) -> RECT {
     let pad = px(dpi, 8);

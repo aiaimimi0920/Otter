@@ -337,10 +337,10 @@ impl Drop for CompositionD3d12 {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_d3d12_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_d3d12_creation_tests.rs"]
 mod creation_tests;

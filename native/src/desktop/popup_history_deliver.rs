@@ -5,10 +5,9 @@ use crate::{
     text_annotation::{TextAnnotation, TextFont},
     viewport::Point,
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HWND};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 
 pub(in crate::desktop) unsafe fn deliver(hwnd: HWND, state: &State, entry: Entry) -> Result<()> {
     match entry.content {
@@ -179,6 +178,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "popup_history_adoption_tests.rs"]
 mod adoption_tests;

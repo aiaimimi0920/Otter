@@ -1,16 +1,12 @@
 //! Win32 message and command adapter for unified Region crop/expand, StripCut, and StripInsert.
 use super::{mode_for_command, region_box, Canvas, Mode, RESET};
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{desktop::State, editor::Tool};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::{InvalidateRect, ScreenToClient, UpdateWindow},
-    UI::{
-        HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{
-            GetCapture, GetKeyState, ReleaseCapture, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT,
-        },
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient, UpdateWindow};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, GetKeyState, ReleaseCapture, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT,
 };
 
 /// Intercept active crop drag and handle-cursor messages from `procedure_geometry::before_dispatch`.

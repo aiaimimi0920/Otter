@@ -9,7 +9,8 @@ use crate::{
     app_settings_document::{LogLevel, ProxyMode, ProxyProtocol},
     ui_text::{format1, text},
 };
-use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT};
 
 pub(super) unsafe fn paint_cache(c: &TabTextCtx<'_>, state: &PrefsState) {
     let (dpi, rows, in_r) = (c.dpi, &c.lay.rows, c.in_r);

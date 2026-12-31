@@ -12,10 +12,16 @@ use std::{
         Arc,
     },
 };
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+#[cfg(test)]
+use windows::Win32::Foundation::WPARAM;
+use windows::Win32::Foundation::{E_HANDLE, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 pub(super) enum DockAction {
     PinText {

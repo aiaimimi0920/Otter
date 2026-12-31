@@ -1,7 +1,11 @@
 //! Synchronous modal regressions; visible rendering tests run on a private desktop only.
 use super::*;
 use std::any::Any;
-use windows::{core::w, Win32::Graphics::Gdi::*};
+use windows::core::w;
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, CreateRoundRectRgn, DeleteObject, EqualRgn, GetObjectW, GetWindowRgn,
+    MapWindowPoints, LOGFONTW, RGN_ERROR,
+};
 #[path = "art_picker_graphite_tests.rs"]
 mod graphite;
 type Initialize = Box<dyn FnOnce(HWND)>;

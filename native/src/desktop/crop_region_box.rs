@@ -6,7 +6,8 @@ use crate::{
     raster_reframe::IntRect,
     viewport::{Point, Viewport},
 };
-use windows::{core::PCWSTR, Win32::UI::WindowsAndMessaging::*};
+use windows::core::PCWSTR;
+use windows::Win32::UI::WindowsAndMessaging::{IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE};
 
 const MIN_SPAN: f32 = 4.0;
 const MAX_COORD: f32 = 16384.0;

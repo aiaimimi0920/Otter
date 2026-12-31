@@ -4,13 +4,19 @@ use super::{d2d_color, dip_px, skin, to_d2d, with_d2d};
 use crate::desktop::strip_theme;
 use neuro_mini_ui::theme::{Face, Graphite};
 use std::cell::{Cell, RefCell};
-use windows::{
-    core::{w, Error, Result, HSTRING, PWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct2D::*, Gdi::*},
-        UI::{Controls::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result, HSTRING, PWSTR};
+use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Gdi::{
+    CreateRoundRectRgn, DeleteObject, RestoreDC, SaveDC, SetBkMode, SetWindowRgn, HDC, TRANSPARENT,
+};
+use windows::Win32::UI::Controls::{
+    TOOLTIPS_CLASSW, TTF_SUBCLASS, TTM_ACTIVATE, TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP,
+    TTS_NOPREFIX, TTTOOLINFOW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, SendMessageW, WINDOW_STYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 const RADIUS: i32 = 9;

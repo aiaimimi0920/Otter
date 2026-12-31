@@ -18,6 +18,8 @@ mod test_access;
 mod text;
 use super::foundation::*;
 use crate::tile_shared::diagnostics::Stage;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     tile_outputs::TileOutput,
     tile_shared::{Frame, Shared},
@@ -28,12 +30,8 @@ use std::{
     sync::{Arc, OnceLock},
     time::Instant,
 };
-use windows::{
-    core::{w, Error, Result, HRESULT},
-    Win32::{
-        Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*,
-    },
-};
+use windows::core::{w, Error, Result, HRESULT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 struct State {
     shared: Arc<Shared>,
     renderer: RefCell<Option<render::Renderer>>,

@@ -1,6 +1,6 @@
 //! Native EDIT retains default clipboard, selection, and IME handling; interpret commit/cancel only after composition ends.
 use super::*;
-use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 pub(super) const FINISH: u32 = WM_APP + 0x583;
 pub(super) const CHANGE: u32 = WM_APP + 0x584;
 pub(super) const BLUR: u32 = WM_APP + 0x585;

@@ -15,7 +15,7 @@ use windows::Win32::{
 mod render;
 #[path = "record_hud_popup_rows.rs"]
 mod rows;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "record_hud_popup_tests.rs"]
 mod tests;
 

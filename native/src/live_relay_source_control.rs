@@ -157,6 +157,6 @@ fn release_after_loss(
     }
     Ok(false)
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "live_relay_source_control_tests.rs"]
 mod tests;

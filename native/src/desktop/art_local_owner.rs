@@ -302,7 +302,7 @@ impl Owner {
 }
 #[path = "art_local_results.rs"]
 mod results;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "art_local_owner_tests.rs"]
 mod tests;
 fn host_current(

@@ -2,7 +2,8 @@
 use super::*;
 use crate::surface_javascript_wire::PointerPhase;
 use std::cell::Cell;
-use windows::Win32::UI::{Input::KeyboardAndMouse::SetCapture, Shell::*};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetCapture;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 struct Probe {
     target: HWND,
     fired: Cell<bool>,

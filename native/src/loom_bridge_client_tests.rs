@@ -4,6 +4,7 @@ use base64::Engine;
 use rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig, ServerConnection};
 use sha2::{Digest, Sha256};
 use std::{io::Read, net::TcpListener, thread};
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_control_exchange_tests.rs"]
 mod control_exchange;
 #[cfg(windows)]
@@ -12,13 +13,16 @@ pub(crate) mod execution_job;
 #[cfg(windows)]
 #[path = "loom_fragmented_session_tests.rs"]
 mod fragmented_session;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_handshake_exchange_tests.rs"]
 mod handshake_exchange;
 #[cfg(windows)]
 #[path = "loom_session_tests.rs"]
 mod session;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_workflow_dispatch_tests.rs"]
 mod workflow_dispatch;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "loom_workflow_exchange_tests.rs"]
 mod workflow_exchange;
 #[cfg(all(windows, any(not(feature = "scoped-tests"), feature = "test-save")))]

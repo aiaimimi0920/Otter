@@ -13,14 +13,11 @@ use std::{
         Arc,
     },
 };
-use windows::{
-    core::{w, PCWSTR, PWSTR},
-    Win32::{
-        Foundation::*,
-        System::DataExchange::*,
-        UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, PCWSTR, PWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::UI::Controls::Dialogs::*;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 const MAX_WEBP_BYTES: u64 = 64 * 1024 * 1024;
 static ACTIVE: AtomicBool = AtomicBool::new(false);

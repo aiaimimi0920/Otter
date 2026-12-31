@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     desktop::loom_result_state::Results, loom_handshake::Handshake, session_art_batch::Entry,
 };
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "session_candidate_output_tests.rs"]
 mod output_tests;
 

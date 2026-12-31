@@ -5,15 +5,18 @@ use crate::stroke_style::{Color, DashPattern};
 use neuro_mini_ui::Icon;
 use otter_core::tool_style_presets::{StylePresetSlot, SLOT_COUNT};
 use std::cell::Cell;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{
-        Controls::{DRAWITEMSTRUCT, ODS_DISABLED},
-        Input::KeyboardAndMouse::{GetKeyState, IsWindowEnabled, VK_SHIFT},
-        Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    FillRect, GetStockObject, InvalidateRect, SetDCBrushColor, DC_BRUSH, HBRUSH,
+};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, IsWindowEnabled, VK_SHIFT};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetDlgCtrlID, GetDlgItem, GetParent, SendMessageW, BN_CLICKED, WM_COMMAND,
+    WM_CONTEXTMENU, WM_DRAWITEM, WM_NCDESTROY,
 };
 
 const BUTTON: usize = 0x4F54_5001;

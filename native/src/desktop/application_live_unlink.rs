@@ -5,10 +5,8 @@ use crate::{
     workspace_id::UnitId,
 };
 use std::{cell::Cell, rc::Rc};
-use windows::{
-    core::{Error, Result},
-    Win32::Foundation::*,
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, HWND};
 
 impl Application {
     pub(in crate::desktop::application) unsafe fn process_live_unlink_requests(&mut self) {

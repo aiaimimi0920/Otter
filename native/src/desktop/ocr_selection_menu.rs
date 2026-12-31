@@ -3,14 +3,11 @@ use super::{label, Menu, State};
 use crate::desktop::extension_commands::formula::{self, CopyTarget};
 use crate::{desktop as d, surface_clip::Rect, ui_text::text as tr, viewport::Point};
 use std::rc::Rc;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::ScreenToClient,
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, MF_STRING};
 #[path = "ocr_selection_actions.rs"]
 mod actions;
 #[cfg(test)]

@@ -192,6 +192,6 @@ impl Session {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "clipboard_history_session_tests.rs"]
 mod tests;

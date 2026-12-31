@@ -4,14 +4,26 @@ use crate::{
     live_frames::Consumer, live_job::LiveJob, live_reclaim::IntentTracker, live_texture::Texture,
 };
 use std::time::{Duration, Instant};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct3D11::*, Dwm::DwmFlush, Gdi::*},
-        System::{Com::*, LibraryLoader::GetModuleHandleW},
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
+use windows::core::w;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{
+    GetStockObject, InvalidateRect, UpdateWindow, BLACK_BRUSH, HBRUSH, WHITE_BRUSH,
+};
+use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowLongPtrW, IsIconic,
+    IsWindowVisible, PeekMessageW, RegisterClassW, SetClassLongPtrW, ShowWindow, TranslateMessage,
+    UnregisterClassW, GCLP_HBRBACKGROUND, GWL_EXSTYLE, MSG, PM_REMOVE, SW_MINIMIZE,
+    SW_SHOWNOACTIVATE, WM_QUIT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 struct Fixture {

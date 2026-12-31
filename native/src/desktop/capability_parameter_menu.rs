@@ -4,11 +4,20 @@ use super::{configuration_stamp::Stamp, State};
 #[path = "parameter_commit.rs"]
 mod commit;
 use serde_json::Value;
+use windows::core::Result;
 #[cfg(test)]
 use windows::core::HSTRING;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::Win32::Foundation::{E_INVALIDARG, HWND};
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, HMENU, MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_STRING,
+    MF_UNCHECKED,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyMenu, DestroyWindow, GetMenuState, GetSubMenu, MF_BYCOMMAND,
+    WINDOW_EX_STYLE, WINDOW_STYLE,
 };
 #[cfg(test)]
 const FIRST: usize = 0x7000;
@@ -308,6 +317,6 @@ impl Snapshot {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "capability_parameter_menu_tests.rs"]
 mod tests;

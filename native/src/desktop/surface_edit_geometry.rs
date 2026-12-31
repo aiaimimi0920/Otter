@@ -2,9 +2,14 @@
 use crate::surface_geometry::NodeGeometry;
 #[path = "surface_edit_box.rs"]
 mod textarea;
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetRgnBox,
+    SetWindowRgn, HRGN, NULLREGION, RGN_AND, RGN_DIFF, RGN_ERROR, RGN_OR,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, SendMessageW, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
 };
 #[derive(Clone, Copy)]
 pub enum Part {

@@ -5,10 +5,13 @@ pub(super) mod parameter_panel;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "document_restore_smoke.rs"]
 mod restore_smoke;
-use windows::{
-    core::{w, Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{w, Error, Result};
+#[cfg(test)]
+use windows::Win32::Foundation::POINT;
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
+use windows::Win32::Foundation::{E_FAIL, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{E_INVALIDARG, HINSTANCE, HWND};
 
 pub(super) struct DocumentWindow {
     // Rust drops fields in declaration order. Release child panels/hosts before borrowed icons and callback state.

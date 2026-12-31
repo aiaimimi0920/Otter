@@ -72,10 +72,9 @@ impl Drop for Lifetime<'_> {
 // The checkbox never controls the compositor. Its unchecked state is not an
 // authority either: only a protected, explicit click can issue a fresh grant.
 use super::{hints, Controls};
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{SendDlgItemMessageW, BM_GETCHECK, BM_SETCHECK};
 pub(super) unsafe fn clear(h: HWND, flags: &Controls) {
     flags.burn.revoke();
     SendDlgItemMessageW(h, 18, BM_SETCHECK, WPARAM(0), LPARAM(0));

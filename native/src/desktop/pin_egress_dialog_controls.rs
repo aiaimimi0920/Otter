@@ -1,13 +1,13 @@
 //! Win32 child-control accessors for frozen-pixel egress modals.
 use super::pin_egress_dialog::{PREVIEW, STATUS};
 use super::pin_egress_dialog_proc::header_of;
-use windows::{
-    core::{HSTRING, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::InvalidateRect,
-        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
-    },
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, SendMessageW, SetDlgItemTextW, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT,
+    CB_SETCURSEL,
 };
 
 pub(super) unsafe fn checked(hwnd: HWND, id: u16) -> bool {

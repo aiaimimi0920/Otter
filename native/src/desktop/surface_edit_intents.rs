@@ -3,7 +3,7 @@ use crate::surface_input_event::Phase;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_edit_keyboard_queue_tests.rs"]
 mod keyboard_tests;
 #[path = "surface_edit_pointer_queue.rs"]

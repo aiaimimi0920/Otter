@@ -10,7 +10,12 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::*};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Storage::FileSystem::{
+    FileIdInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_ID_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE,
+};
 
 pub(super) type DirectoryId = (u64, [u8; 16]);
 

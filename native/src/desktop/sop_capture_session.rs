@@ -7,6 +7,7 @@ use super::{
     sop_capture_worker::{self as worker, Scope},
     sop_review_window, State,
 };
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::{
     sop_document::{SopDocument, SopRect, MAX_SOP_STEPS},
     wave3_prefs::{StepCapturePrefs, StepCropMode},
@@ -22,7 +23,8 @@ use std::{
     thread::JoinHandle,
     time::Instant,
 };
-use windows::Win32::{Foundation::*, System::Com::CoCreateGuid, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::System::Com::CoCreateGuid;
 #[path = "sop_capture_input.rs"]
 mod input;
 use input::Admission;

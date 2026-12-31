@@ -1,14 +1,11 @@
 //! Borderless dark-glass input modal for one public Art parameter; owns independent values without document borrows.
 use super::parameter_value::{Spec, MAX_TEXT};
 use crate::desktop::modal_shell::{self, controls::Style};
+use crate::win_prelude::windowsandmessaging::*;
 use serde_json::Value;
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
-    },
-};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 const INPUT: i32 = 101;
 const ERROR: i32 = 102;

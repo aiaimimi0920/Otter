@@ -1,12 +1,12 @@
 //! Per-row Direct2D capsule, Godot tree branch guides, drop-zone indicators, and ClearType title rendering.
 use super::{gdi_rgb, icons, icons::d2d_color, layout, px, skin, HitPart, Snapshot, SIGNAL};
 use crate::editor::scene_tree::{DropZone, FlatSceneRow, SceneNodeId, SceneRowKind};
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::{
-        Direct2D::{Common::*, *},
-        Gdi::*,
-    },
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Gdi::{
+    DrawTextW, SelectObject, SetTextColor, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
+    DT_VCENTER, HDC, HFONT,
 };
 
 fn selection_ink(primary: bool) -> u32 {

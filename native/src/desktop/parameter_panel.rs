@@ -3,19 +3,27 @@ use crate::desktop::{
     self, capability_parameter_menu::Snapshot, configuration_stamp::Stamp, foundation::*,
     parameter_action::Action, State,
 };
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     rc::Rc,
 };
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{
+    SetScrollInfo, DRAWITEMSTRUCT, EM_SETLIMITTEXT, ODS_DISABLED, ODS_FOCUS, ODS_HOTLIGHT,
+    ODS_NOFOCUSRECT, ODS_SELECTED, ODT_COMBOBOX, TB_THUMBTRACK,
 };
+#[cfg(test)]
+use windows::Win32::UI::Controls::{
+    EM_GETSEL, EM_SETSEL, ODA_DRAWENTIRE, ODS_FLAGS, TBM_SETPOS, TB_ENDTRACK,
+};
+use windows::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "parameter_panel_auxiliary.rs"]
 mod auxiliary;
 #[path = "parameter_panel_controls.rs"]

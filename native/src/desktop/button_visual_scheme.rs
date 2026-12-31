@@ -8,17 +8,13 @@ pub(in crate::desktop) mod primitives;
 mod status_well;
 
 pub(in crate::desktop) use primitives::{d2d_color, SIGNAL};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        UI::{
-            Controls::DRAWITEMSTRUCT,
-            Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
+use windows::Win32::UI::WindowsAndMessaging::{WM_NCDESTROY, WM_SETTINGCHANGE, WM_THEMECHANGED};
 
 const TOOLBAR_SUBCLASS: usize = 0x4f54_4256;
 

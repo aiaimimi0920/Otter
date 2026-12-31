@@ -4,15 +4,18 @@ use std::{
     marker::PhantomData,
     rc::{Rc, Weak},
 };
-use windows::Win32::Graphics::{Direct2D::*, Dxgi::IDXGIDevice};
-use windows::{
-    core::{Error, Interface, Result},
-    Win32::{
-        Foundation::{CloseHandle, E_FAIL, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
-        Graphics::{Direct3D::*, Direct3D11::*, Direct3D11on12::*, Direct3D12::*},
-        System::Threading::{CreateEventW, WaitForSingleObject},
-    },
+use windows::core::{Error, Interface, Result};
+use windows::Win32::Foundation::{
+    CloseHandle, E_FAIL, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11Device, ID3D11DeviceContext, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+};
+use windows::Win32::Graphics::Direct3D11on12::*;
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::{Direct2D::*, Dxgi::IDXGIDevice};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 thread_local! {
     static SHARED: RefCell<Weak<Device>> = const { RefCell::new(Weak::new()) };

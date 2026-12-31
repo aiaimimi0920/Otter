@@ -12,20 +12,21 @@ mod readback_test;
 mod selection;
 #[cfg(test)]
 use devices::create_device;
+use windows::core::{Error, Interface, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
 #[cfg(test)]
 use windows::Win32::Graphics::Direct3D::*;
-use windows::{
-    core::{Error, Interface, Result},
-    Win32::{
-        Foundation::{E_FAIL, HWND},
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Direct3D11::*,
-            DirectComposition::*,
-            Dxgi::{Common::*, *},
-        },
-    },
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Multithread, D3D11_TEXTURE2D_DESC};
+#[cfg(test)]
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+    D3D11_SUBRESOURCE_DATA, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
 };
+use windows::Win32::Graphics::DirectComposition::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
 
 pub struct Composition {
     state: ManuallyDrop<State>,
@@ -373,12 +374,12 @@ impl Drop for Composition {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_retirement_owner_tests.rs"]
 mod retirement_owner_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_sharing_tests.rs"]
 mod sharing_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_tests.rs"]
 mod tests;

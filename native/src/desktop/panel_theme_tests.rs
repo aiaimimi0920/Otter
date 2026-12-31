@@ -1,8 +1,9 @@
 //! Render only owned test fixtures, never the screen or a user's document.
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Direct2D::Common::D2D_SIZE_U,
-    UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, SendMessageW, WM_PAINT, WM_PRINTCLIENT,
 };
 
 // Layered DIBs store premultiplied BGRA; compare the panel away from borders and glyphs.

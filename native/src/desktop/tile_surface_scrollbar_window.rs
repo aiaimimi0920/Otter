@@ -272,6 +272,6 @@ pub(super) unsafe fn message(hwnd: HWND, state: &State, msg: u32, wp: WPARAM, lp
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_scrollbar_window_tests.rs"]
 mod tests;

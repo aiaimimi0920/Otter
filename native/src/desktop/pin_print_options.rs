@@ -3,7 +3,8 @@ use super::pin_egress_dialog::{self as ui, Item};
 use super::pin_print_device::Printer;
 use crate::ui_text::{format, text as tr};
 use otter_core::print_page_plan::{MarginPreset, Orientation, PaginationMode, PaperKind, Settings};
-use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{BN_CLICKED, CBN_SELCHANGE};
 
 pub(super) const PRINTER: u16 = 110;
 pub(super) const PAPER: u16 = 111;

@@ -2,16 +2,19 @@
 use super::State;
 use crate::{crop_geometry::Rect, pin_geometry::PinRect};
 use std::{collections::VecDeque, sync::Weak};
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::{
-            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-        },
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, RECT};
+#[cfg(test)]
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, IsWindowVisible, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_WINDOWPOSCHANGED,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_KEYDOWN};
 
 #[derive(Clone, Copy)]
 enum SyncMode {
@@ -411,6 +414,6 @@ unsafe fn sync_with(hwnd: HWND, state: &State, mut mode: SyncMode) -> Result<()>
     super::hit_region::update(hwnd, state)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "crop_window_tests.rs"]
 mod tests;

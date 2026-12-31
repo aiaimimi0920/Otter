@@ -1,8 +1,9 @@
 //! Real crop dragging, background recomputation, cancellation, and single-step undo for a blurred source.
 use super::Application;
-use windows::Win32::{
-    Foundation::{LPARAM, WPARAM},
-    UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendMessageW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
 };
 
 pub(super) unsafe fn verify(app: &mut Application) {

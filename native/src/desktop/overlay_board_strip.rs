@@ -1,6 +1,8 @@
 //! Shared Pin (`钉图`) toolbar host (`OverlayStrip`) for Screen Whiteboard 2.0, Live Pin, and Region Recording 2.0!
 //! Instantiates the REAL `neuro_mini_ui` toolbar (`edit_strip::catalog` + `edit_strip::icons`) and
 //! secondary property bar (`overlay_board_strip_props`), plus draggable 4-edge snap & `420ms` auto-collapse.
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::{
         overlay_board::{
@@ -16,17 +18,9 @@ use crate::{
 };
 use neuro_mini_ui::{Button, Icon, Item, MenuItem};
 use std::cell::{Cell, RefCell};
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        UI::{
-            Input::Ime::{ImmAssociateContext, HIMC},
-            Shell::{RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::UI::Input::Ime::{ImmAssociateContext, HIMC};
+use windows::Win32::UI::Shell::{RemoveWindowSubclass, SetWindowSubclass};
 
 #[path = "overlay_board_strip_place.rs"]
 mod place;

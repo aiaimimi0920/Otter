@@ -2,7 +2,8 @@
 use super::*;
 use crate::editor::Tool;
 use neuro_mini_ui::{Icon, Item};
-use windows::Win32::{Graphics::Direct2D::Common::D2D_SIZE_U, UI::Controls::*};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODA_DRAWENTIRE, ODT_BUTTON};
 
 macro_rules! face {
     ($name:literal) => {

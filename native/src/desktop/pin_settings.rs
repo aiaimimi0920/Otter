@@ -1,17 +1,16 @@
 //! Pin-specific settings projection; the theme library owns only vertical controls, while this module owns targets, geometry, commands, and lifecycle.
 use super::{popup_menu::target::MenuTarget, tool_panel_availability::Availability, State};
 use crate::desktop::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     editor::{DocumentStamp, Tool},
     pin_geometry::PinRect,
 };
 use neuro_mini_ui::{PropertyField as Field, PropertyKind as Kind, PropertyPanel};
 use std::rc::Rc;
+use windows::core::{Error, Result};
 use windows::Win32::Foundation::E_BOUNDS;
-use windows::{
-    core::{Error, Result},
-    Win32::UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 #[path = "pin_settings_connections.rs"]
 mod connections;
 #[path = "pin_settings_fields.rs"]

@@ -1,17 +1,13 @@
 //! Window-level UIA provider, revocable Fragment trees, and permission-gated operation patterns.
 use crate::desktop::foundation::*;
+use crate::win_prelude::accessibility::*;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::{E_NOINTERFACE, E_POINTER, RPC_E_WRONG_THREAD},
-        System::Com::*,
-        UI::Accessibility::*,
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, RPC_E_WRONG_THREAD};
+use windows::Win32::System::Com::*;
 #[path = "surface_uia_root_abi.rs"]
 mod abi;
 #[cfg(test)]
@@ -84,19 +80,19 @@ pub(super) fn destroyed(hwnd: HWND) {
 #[cfg(test)]
 #[path = "surface_uia_client_tests.rs"]
 mod client_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_uia_focus_tests.rs"]
 mod focus_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_uia_fragment_tests.rs"]
 mod fragment_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_uia_geometry_tests.rs"]
 mod geometry_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_uia_hwnd_override_tests.rs"]
 mod hwnd_override_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_uia_invoke_tests.rs"]
 mod invoke_tests;
 #[cfg(test)]
@@ -107,6 +103,6 @@ pub(super) use process_tests::fixture::Fixture as ProcessFixture;
 #[cfg(test)]
 #[path = "surface_uia_root_tests.rs"]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_uia_toggle_tests.rs"]
 mod toggle_tests;

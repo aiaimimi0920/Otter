@@ -1,6 +1,8 @@
 //! Annotation-specific captionless input layer, attached to pin coordinates above DComp/layered images; not a standalone dialog.
 use super::*;
-use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::Controls::{
+    EM_GETIMESTATUS, EM_SETIMESTATUS, EM_SETLIMITTEXT, EM_SETRECT, EM_SETSEL,
+};
 const MARKER: PCWSTR = w!("Otter.Annotation.Inline.Owner");
 pub(super) const EPOCH: PCWSTR = w!("Otter.Annotation.Inline.Epoch");
 pub(super) struct Window {

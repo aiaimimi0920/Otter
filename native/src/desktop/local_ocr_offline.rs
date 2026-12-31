@@ -12,7 +12,7 @@ pub(in crate::desktop) mod formula;
 #[path = "local_ocr_highlight.rs"]
 mod highlight;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "local_ocr_mixed_tests.rs"]
 mod mixed_tests;
 

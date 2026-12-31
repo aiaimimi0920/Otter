@@ -3,14 +3,13 @@ use super::link_catalog::Catalog;
 #[cfg(test)]
 use super::State;
 use crate::desktop::modal_shell::{self, controls::Style};
+use crate::win_prelude::windowsandmessaging::*;
 use std::rc::Rc;
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{Error, Result, HSTRING};
+#[cfg(test)]
+use windows::Win32::Foundation::LRESULT;
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 #[cfg(test)]
 pub(super) const COMMAND: usize = 0x1090;

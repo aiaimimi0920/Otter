@@ -1,9 +1,12 @@
 //! Readback is test-only: prove swap chains store real premultiplied alpha and cover reference release for ResizeBuffers.
 use super::super::{Apartment, Window};
 use super::*;
-use windows::{
-    core::w,
-    Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
+use windows::core::w;
+use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, RegisterClassW, UnregisterClassW, WNDCLASSW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
 };
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

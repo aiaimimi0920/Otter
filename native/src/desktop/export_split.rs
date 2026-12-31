@@ -11,9 +11,15 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
-use windows::{
-    core::{Error, Result as WinResult, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result as WinResult, HSTRING};
+use windows::Win32::Foundation::{E_ABORT, E_INVALIDARG, E_OUTOFMEMORY, HWND, LPARAM, WPARAM};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, EnumThreadWindows, GetMessageW, GetWindow, IsWindowVisible, KillTimer,
+    PostMessageW, SetDlgItemTextW, SetTimer, TranslateMessage, GW_OWNER, MSG, WM_CLOSE, WM_COMMAND,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, SendMessageW, CB_ADDSTRING, CB_LIMITTEXT, CB_SETCURSEL,
 };
 const CONTROL: i32 = 321;
 pub(super) unsafe fn initialize(hwnd: HWND) -> WinResult<()> {

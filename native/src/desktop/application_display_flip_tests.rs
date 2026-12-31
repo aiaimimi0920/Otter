@@ -1,7 +1,8 @@
 //! Menu flipping of external displays through background tasks, window timers, and application settlement; the original source must remain unchanged.
 use super::Application;
 use crate::{desktop::image::Image, editor::Tool};
-use windows::Win32::{Foundation::WPARAM, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::WPARAM;
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_KEYDOWN, WM_TIMER};
 
 pub(super) unsafe fn verify(app: &mut Application) {
     let pixels = vec![1, 2, 3, 255, 9, 8, 7, 255];

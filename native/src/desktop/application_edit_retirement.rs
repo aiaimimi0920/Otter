@@ -160,6 +160,6 @@ impl Retired {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "application_edit_retirement_tests.rs"]
 mod tests;

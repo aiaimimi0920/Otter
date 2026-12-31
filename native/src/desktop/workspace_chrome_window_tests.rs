@@ -1,9 +1,8 @@
 //! Owned-HWND regions/capture/geometry/topology/resource gates, executed by isolated-desktop runners.
 use super::*;
-use windows::Win32::{
-    Graphics::Gdi::*,
-    UI::{Input::KeyboardAndMouse::*, Shell::*},
-};
+use crate::win_prelude::gdi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[path = "workspace_chrome_atomic_tests.rs"]
 mod atomic_tests;
 #[path = "workspace_chrome_border_tests.rs"]

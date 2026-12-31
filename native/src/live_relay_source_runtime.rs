@@ -485,6 +485,6 @@ fn run(
 mod outcome;
 use outcome::source_exit;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "live_relay_source_exit_tests.rs"]
 mod exit_tests;

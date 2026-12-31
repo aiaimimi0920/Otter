@@ -11,7 +11,8 @@ use otter_core::{
     wave2_prefs::{AutoRedactStyle, WindowCaptureMode},
     wave3_prefs::AfterCaptureAction,
 };
-use windows::Win32::Graphics::{Direct2D::ID2D1DCRenderTarget, Gdi::*};
+use windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget;
+use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_RIGHT};
 
 #[path = "preferences_interactions_geometry.rs"]
 mod geometry;

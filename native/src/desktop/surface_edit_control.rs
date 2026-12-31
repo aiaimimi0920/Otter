@@ -1,18 +1,20 @@
 //! Single-threaded native EDIT owner; only bounded editing and resource lifetime, with upper layers owning Surface events/drafts.
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{marker::PhantomData, rc::Rc};
-use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::Threading::GetCurrentThreadId,
-        UI::{
-            Input::KeyboardAndMouse::{GetFocus, SetFocus},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Foundation::{SetLastError, WIN32_ERROR};
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
+use windows::Win32::Graphics::Gdi::{
+    GetStockObject, GetSysColor, InvalidateRect, COLOR_WINDOWTEXT, DEFAULT_GUI_FONT, HDC,
+};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 
 pub const MAX_UNITS: usize = 64 * 1024;
 pub const MAX_BYTES: usize = crate::surface_input_draft::MAX_VALUE_BYTES;

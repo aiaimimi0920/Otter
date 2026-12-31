@@ -1,14 +1,17 @@
 //! Real D3D12 queues/swap chains and 11On12 D2D pixels; hidden owned HWNDs, without user-profile reads or global input simulation.
 use super::*;
 use crate::desktop::{Apartment, Window};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct3D11::*, DirectWrite::*},
-        System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::w;
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, RegisterClassW, UnregisterClassW, WNDCLASSW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
 };
 
 #[test]

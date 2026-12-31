@@ -1,25 +1,17 @@
 //! Window-scoped Graphite chrome and the original legacy shell for secondary dialogs.
 //! Applies right-angle borderless chrome, atomic offscreen surface/tab presentation, and owner-draw button locks.
 use crate::desktop::dialog_controls;
-use windows::{
-    core::{Result, BOOL},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Dwm::{
-                DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
-                DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-            },
-            Gdi::*,
-        },
-        UI::{
-            Controls::{DRAWITEMSTRUCT, ODT_COMBOBOX},
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::IsWindowEnabled,
-            WindowsAndMessaging::*,
-        },
-    },
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{Result, BOOL};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
 };
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODT_COMBOBOX};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
 #[path = "modal_aa.rs"]
 pub(in crate::desktop) mod aa;

@@ -103,6 +103,6 @@ impl Events {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "clipboard_history_events_tests.rs"]
 mod tests;

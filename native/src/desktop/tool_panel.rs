@@ -1,14 +1,13 @@
 //! Pin-only edit strip. Resident and non-pinned documents own no auxiliary HWND.
 use super::{tool_panel_availability::Availability, State, Window};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::Result;
+#[cfg(test)]
+use windows::Win32::Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[cfg(test)]
 use windows::{core::w, Win32::System::LibraryLoader::GetModuleHandleW};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
 #[path = "tool_panel_font.rs"]
 pub(super) mod font;
 #[path = "tool_panel_keyboard.rs"]

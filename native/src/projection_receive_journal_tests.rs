@@ -1,5 +1,10 @@
 //! Write-ahead intents use exclusive linshi directories only; retain both success/failure artifacts, without real-profile reads/deletion.
 use super::*;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_receive_cleanup_tests.rs"]
 mod cleanup;
 use serde_json::{json, Value};

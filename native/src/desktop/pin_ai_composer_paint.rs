@@ -20,10 +20,19 @@ use neuro_mini_ui::theme::Face;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_ai_composer_pixels_tests.rs"]
 mod tests;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::{Direct2D::Common::*, Direct2D::*, Gdi::*},
-    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, ClientToScreen, DrawTextW, EndPaint, SelectObject, SetTextColor, DRAW_TEXT_FORMAT,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, PAINTSTRUCT,
+};
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::{GdiFlush, GetPixel};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetForegroundWindow, IsChild, IsWindowVisible,
 };
 
 pub(super) struct MenuItemSpec {

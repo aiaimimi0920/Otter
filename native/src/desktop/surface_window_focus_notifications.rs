@@ -1,7 +1,12 @@
 //! Focus notifications observe existing owners only; defer one message, hold no borrow across UIA, and let system EDIT notify itself.
 use super::*;
 use accessibility_bridge::focus::{self, Focus};
-use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Accessibility::{
+    IRawElementProviderSimple, UIA_AutomationFocusChangedEventId, UiaClientsAreListening,
+    UiaRaiseAutomationEvent,
+};
+#[cfg(test)]
+use windows::Win32::UI::Accessibility::{UIA_AutomationIdPropertyId, UiaRootObjectId};
 pub(super) const MESSAGE: u32 = WM_APP + 0x55b;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Identity {

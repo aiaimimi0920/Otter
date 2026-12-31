@@ -1,8 +1,8 @@
 //! Draw only public port names/borders/Bezier links, without image reads/copies; GDI objects are reclaimed through RAII each time.
 use super::*;
 use crate::desktop::buffered_paint as buffered;
+use crate::win_prelude::gdi::*;
 pub(super) use buffered::Session as PaintSession;
-use windows::Win32::Graphics::Gdi::*;
 #[path = "workspace_chrome_backdrops.rs"]
 pub(super) mod backdrops;
 #[path = "workspace_chrome_surface.rs"]
@@ -17,7 +17,7 @@ pub(super) struct Content {
     rect: Rect,
     lines: Lines,
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "workspace_chrome_frame_tests.rs"]
 mod frame_tests;
 pub(super) fn ports(ui: &Ui) -> Vec<Port> {

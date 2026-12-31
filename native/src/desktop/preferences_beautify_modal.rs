@@ -7,6 +7,9 @@ use super::{
     preferences_focus::{self as focus, SheetKey},
     preferences_theme::*,
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     app_settings_document::{
         BeautifyPresets, BeautifySavedTemplate, BACKGROUNDS, MAX_PADDING, MAX_RADIUS, MAX_STRENGTH,
@@ -16,14 +19,9 @@ use crate::{
     ui_text::text,
 };
 use std::sync::Once;
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, HSTRING};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[cfg(test)]
 pub(super) use super::preferences_beautify_modal_layout::default_template;

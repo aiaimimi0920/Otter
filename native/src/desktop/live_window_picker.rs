@@ -1,13 +1,17 @@
 //! Bounded native-window menus; read only external top-level titles and bind selections to objects rather than rediscovering by title.
 use crate::live_window_target::Target;
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
-        System::Threading::GetCurrentProcessId,
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, EnumWindows, GetCursorPos, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, HMENU, MF_GRAYED,
+    MF_SEPARATOR, MF_STRING, WM_NULL,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetMenuItemCount, WINDOW_EX_STYLE, WS_POPUP,
 };
 const LIMIT: usize = 64;
 struct Candidate {

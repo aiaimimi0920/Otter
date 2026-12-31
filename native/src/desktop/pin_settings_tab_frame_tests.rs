@@ -1,13 +1,12 @@
 //! Real child messages, selected indicator pixels and update counts, not a timing threshold.
 use super::*;
 use std::cell::Cell;
-use windows::Win32::{
-    Graphics::Gdi::*,
-    UI::{
-        Controls::{DRAWITEMSTRUCT, ODT_BUTTON},
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-    },
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel, ReleaseDC,
+    SelectObject, HGDIOBJ,
 };
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODT_BUTTON};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 #[derive(Default)]
 struct Counts {

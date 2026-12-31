@@ -5,13 +5,10 @@ use crate::{
     surface_viewport::{context, style, Viewport},
 };
 use std::{marker::PhantomData, rc::Rc};
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Direct2D::{Common::*, *},
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, HWND, POINT};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
 #[path = "surface_host_accessibility.rs"]
 mod accessibility;
 #[path = "surface_host_edit.rs"]
@@ -301,6 +298,6 @@ impl Host {
         result
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_host_tests.rs"]
 mod tests;

@@ -10,7 +10,7 @@ pub(super) mod projection_proof;
 mod scope;
 #[path = "application_workspace_checkpoint_startup.rs"]
 mod startup;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "application_workspace_checkpoint_tests.rs"]
 mod tests;
 

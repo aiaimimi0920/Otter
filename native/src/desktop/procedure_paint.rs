@@ -1,13 +1,10 @@
 //! WM_PAINT owner: stage model drawing, borrow-free software submission, identity revalidation, and existing error policy.
 use super::{paint_scope::PaintScope, State};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, LRESULT, RECT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsWindowVisible};
 
 struct Cycle<'a> {
     state: &'a State,

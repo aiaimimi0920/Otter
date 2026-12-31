@@ -1,13 +1,10 @@
 //! Explicit capture entry points; ordinary region captures preserve pins, specialized captures temporarily hide hosts, and both reuse background-load commits.
 use super::{image::Image, State};
 use crate::desktop::foundation::*;
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Graphics::Dwm::DwmFlush,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub(super) const COMMAND: usize = 0x1044;
 pub(super) const FULL_SCREEN: usize = 0x1045;
 pub(super) const NEW_PIN: usize = 0x104d;
@@ -479,6 +476,6 @@ unsafe fn run_delivery(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_input_tests.rs"]
 mod visibility_tests;

@@ -3,10 +3,9 @@ use super::{
     display_snapshot, extension_document, pin_egress_ocr::Proof, pin_palette_source::Source, State,
 };
 use crate::{ui_text::text as tr, viewport::Point};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, HWND};
+use windows::Win32::UI::WindowsAndMessaging::IsIconic;
 
 #[path = "sensitive_review_scan.rs"]
 mod scan;
@@ -204,6 +203,6 @@ fn commit(state: &State, choice: &[(Point, Point)]) -> Result<bool> {
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "sensitive_review_tests.rs"]
 mod tests;

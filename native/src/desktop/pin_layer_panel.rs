@@ -2,14 +2,14 @@
 //! it rechecks the owner and document after the nested message loop exits.
 use super::{modal_message, modal_shell, pin_egress_dialog as controls};
 use crate::ui_text::text;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::pixels::{self, Pixels};
 use otter_runtime::pin_layers::{Edit, Layer, LayerStack};
 use std::cell::RefCell;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{Controls::DRAWITEMSTRUCT, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[path = "pin_layer_panel_commands.rs"]
 mod commands;

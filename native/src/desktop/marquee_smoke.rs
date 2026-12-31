@@ -4,12 +4,12 @@ use crate::{
     editor::{Editor, Tool},
     viewport::Point,
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendMessageW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
 };
 
 struct Keyboard([u8; 256]);

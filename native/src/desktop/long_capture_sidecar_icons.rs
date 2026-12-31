@@ -1,13 +1,10 @@
 //! Pure Direct2D `16x16` DIP vector icon renderer for the `Ctrl+3` 240 DIP non-activating
 //! long-capture sidecar toolbar and minimap status badges (zero text/letter buttons).
-use windows::Win32::{
-    Foundation::*,
-    Graphics::{
-        Direct2D::{Common::*, *},
-        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-        Gdi::HDC,
-    },
-};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::HDC;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::desktop::capture_input::long_capture_dialog) enum SidecarIcon {

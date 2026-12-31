@@ -1,8 +1,10 @@
 //! Invoke COM identity, single-slot, permission, and consumption paths without remote actions.
 use super::*;
-use windows::{
-    core::{IUnknown, Interface},
-    Win32::UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
+use windows::core::{IUnknown, Interface};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, SendMessageW, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, WM_GETOBJECT,
+    WM_LBUTTONDOWN, WM_LBUTTONUP,
 };
 
 fn binding() -> crate::surface_live_binding::Binding {

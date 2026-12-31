@@ -8,7 +8,12 @@ use super::{
     preferences_theme::*,
 };
 use crate::ui_text::text;
-use windows::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::GetClientRect};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+    EndPaint, SelectObject, DT_CENTER, DT_LEFT, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
+};
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 pub(super) unsafe fn paint(hwnd: HWND, state: &PrefsState, dpi: u32, key_hit: Option<Hit>) {
     let mut ps = PAINTSTRUCT::default();
@@ -204,6 +209,6 @@ unsafe fn paint_client(rc: RECT, state: &PrefsState, dpi: u32, key_hit: Option<H
     let _ = DeleteDC(mem);
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "preferences_pixels_tests.rs"]
 mod pixels;

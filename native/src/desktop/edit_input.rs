@@ -3,7 +3,7 @@ use super::canvas::Canvas;
 use crate::annotation_input::{self, Surface};
 use crate::{editor::Tool, viewport::Point};
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "crop_input_tests.rs"]
 mod crop_tests;
 

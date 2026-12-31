@@ -1,9 +1,8 @@
 //! Retain the same complete presented frame after input stops; idle does not switch visible layers or block workspace snapshots.
 use super::{PinRect, State};
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 pub(in crate::desktop) fn active(state: &State) -> bool {
     state.pin_animation.parked.get()

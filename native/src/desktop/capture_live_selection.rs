@@ -1,9 +1,19 @@
 //! Pre-freeze identity snapshots and selection delivery for Live; never rediscover sources by title or silently capture the desktop after window failure.
 use super::Request;
 use crate::live_window_target::{region::Crop, Target};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+#[cfg(test)]
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, E_INVALIDARG, HWND, RECT};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    LWA_ALPHA, SWP_NOACTIVATE, SWP_NOZORDER, WS_POPUP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetDesktopWindow, GetShellWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
+    GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
 };
 
 struct Candidate {

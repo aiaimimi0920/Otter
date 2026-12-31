@@ -1,9 +1,8 @@
 //! Custom-drawn menus use read-only snapshots of existing HMENU construction results, without owning handles or copying business commands.
+use crate::win_prelude::windowsandmessaging::*;
 use std::collections::HashSet;
-use windows::{
-    core::{Error, Result, PWSTR},
-    Win32::{Foundation::E_INVALIDARG, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result, PWSTR};
+use windows::Win32::Foundation::E_INVALIDARG;
 #[path = "native_menu_accessibility.rs"]
 pub mod accessibility;
 #[path = "native_menu_cascade.rs"]

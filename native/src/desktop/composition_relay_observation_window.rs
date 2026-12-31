@@ -1,4 +1,6 @@
 //! Viewer-owned read-only text window; no network/timers/threads, and sensitive text is destroyed on closure/revocation.
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::{
         modal_shell::{self, aa, px},
@@ -11,20 +13,15 @@ use std::{
     cell::Cell,
     sync::{Arc, OnceLock},
 };
-use windows::{
-    core::{w, Error, Result, HRESULT, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::{
-                SetWindowTheme, EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_SETLIMITTEXT,
-                EM_SETSEL,
-            },
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, HRESULT, HSTRING};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontW, DeleteObject, GetStockObject, InvalidateRect, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_GUI_FONT, FF_MODERN, FIXED_PITCH, FW_NORMAL, HDC,
+    HFONT, OUT_DEFAULT_PRECIS,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{
+    SetWindowTheme, EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_SETLIMITTEXT, EM_SETSEL,
 };
 #[path = "composition_relay_observation_text.rs"]
 mod text;

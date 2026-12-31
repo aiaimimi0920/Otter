@@ -6,12 +6,12 @@ use crate::desktop::{
     tool_panel::font,
 };
 use std::{cell::Cell, sync::OnceLock};
-use windows::{
-    core::{w, HRESULT},
-    Win32::{
-        Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::Controls::DRAWITEMSTRUCT,
-    },
-};
+use windows::core::{w, HRESULT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 struct State {
     closed: Cell<bool>,

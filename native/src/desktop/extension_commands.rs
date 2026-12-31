@@ -11,13 +11,14 @@ use super::{
     State,
 };
 use crate::desktop::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     loom_extension_session::{Error, Target},
     loom_extension_snapshot::Snapshot,
     workspace_id::UnitId,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
-use windows::{core::Result, Win32::UI::WindowsAndMessaging::*};
+use windows::core::Result;
 #[path = "extension_command_cancel.rs"]
 mod cancel;
 #[path = "ocr_selection_formula.rs"]

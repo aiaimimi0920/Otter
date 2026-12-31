@@ -218,6 +218,6 @@ impl Stream {
         Ok(())
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "whiteboard_region_stream_tests.rs"]
 mod tests;

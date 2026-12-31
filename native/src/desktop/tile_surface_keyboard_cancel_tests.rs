@@ -1,9 +1,8 @@
 //! Layered Esc, post-cancellation Tab position, and synchronous reclamation; system dropdowns appear only on a dedicated desktop never switched to.
 use super::*;
-use windows::Win32::{
-    System::{StationsAndDesktops::*, Threading::GetCurrentThreadId},
-    UI::Shell::*,
-};
+use windows::Win32::System::StationsAndDesktops::*;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 struct Desktop {
     old: HDESK,

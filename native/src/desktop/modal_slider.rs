@@ -1,19 +1,16 @@
 //! Reusable dark-glass horizontal range slider (`i32` min..=max) with mouse drag,
 //! keyboard arrows, visibility toggle, and `(SLIDER_CHANGED << 16) | id` notifications.
 use crate::desktop::modal_shell::{self, accent, text_main, text_muted, BG_CARD, BORDER_FIELD};
+use crate::win_prelude::windowsandmessaging::*;
 use std::{cell::Cell, rc::Rc};
-use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Input::KeyboardAndMouse::*,
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, FillRect, GetStockObject, InvalidateRect, RoundRect, SelectObject,
+    SetDCBrushColor, SetDCPenColor, DC_BRUSH, DC_PEN, HBRUSH, HDC, HGDIOBJ, HPEN, PAINTSTRUCT,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 pub(in crate::desktop) const SLIDER_CHANGED: u16 = 0x5101;
 const SUBCLASS_ID: usize = 0x4F54_534C;

@@ -1,19 +1,23 @@
 //! One input-transparent popup per picker. Sampling uses physical coordinates and a bounded patch.
 use super::{capture_pixel, image::Image, Window};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{capture_loupe_layout::Bounds, color_format::Format};
 use std::{
     cell::{Cell, OnceCell},
     rc::Rc,
     sync::Arc,
 };
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{HiDpi::GetDpiForWindow, Shell::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, DrawTextW, EndPaint, FillRect, FrameRect, GetStockObject, InvalidateRect,
+    SelectObject, SetBkMode, SetDCBrushColor, SetTextColor, DC_BRUSH, DT_CENTER, DT_NOPREFIX,
+    DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, PAINTSTRUCT, TRANSPARENT,
 };
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::{GdiFlush, GetPixel};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[path = "capture_loupe_paint.rs"]
 mod paint;
 #[path = "capture_loupe_sampler.rs"]

@@ -252,6 +252,13 @@ impl Drop for Lease {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "device_authorization_lease_tests.rs"]
 mod tests;

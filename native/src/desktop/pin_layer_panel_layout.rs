@@ -1,9 +1,12 @@
 //! Native dialog geometry is in DLUs. The two interactive owner-draw
 //! surfaces pass hit testing to the dialog, which owns mouse capture.
 use super::{modal_shell, text, HWND, LPARAM, LRESULT, WPARAM};
-use windows::{
-    core::Result,
-    Win32::UI::{Shell::*, WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, BS_OWNERDRAW, DS_CENTER, DS_SETFONT, ES_AUTOHSCROLL, ES_NUMBER, HTTRANSPARENT,
+    IDCANCEL, WM_NCDESTROY, WM_NCHITTEST, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP,
+    WS_TABSTOP, WS_VISIBLE,
 };
 
 pub(super) const ROWS: usize = 5;

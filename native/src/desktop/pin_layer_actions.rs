@@ -4,6 +4,7 @@ use super::{Application, DocumentWindow, State};
 #[path = "pin_layer_actions_tests.rs"]
 mod tests;
 use crate::desktop::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::{
         file_dialog, image::Image, modal_message, pin_egress_shortcuts as egress,
@@ -16,10 +17,8 @@ use crate::{
 };
 use otter_core::layer_raster::Plane;
 use otter_runtime::pin_layers::{Edit, Layer, LayerError, LayerStack};
-use windows::{
-    core::{Error, Result},
-    Win32::{Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 
 #[path = "pin_layer_history.rs"]
 mod history;

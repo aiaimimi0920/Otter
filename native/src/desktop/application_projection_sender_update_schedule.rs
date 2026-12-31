@@ -5,7 +5,14 @@ pub(in crate::desktop::application::projection_sender) struct Schedule {
     pub(super) entries: Vec<Entry>,
     pub(in crate::desktop::application::projection_sender) wake: Option<Instant>,
 }
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "application_projection_sender_update_schedule_tests.rs"]
 mod tests;
 pub(super) struct Entry {

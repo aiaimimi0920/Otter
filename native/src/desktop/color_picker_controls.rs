@@ -6,14 +6,19 @@ use super::{
 };
 #[path = "color_picker_palette.rs"]
 pub(super) mod palette;
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{Controls::*, Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Foundation::{HINSTANCE, HWND, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontW, InvalidateRect, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    FW_NORMAL, HFONT, OUT_DEFAULT_PRECIS,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, GetDlgItem, GetWindowTextW, SendMessageW, SetWindowTextW, ShowWindow,
+    BS_OWNERDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_CENTER, ES_NUMBER, HMENU, SW_HIDE,
+    SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 
 pub(super) const ID_HEX: i32 = 100;

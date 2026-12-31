@@ -1,21 +1,16 @@
 //! A complete preview for one wheel transition; the host retains geometry/focus identity, but an empty region prevents old GPU frames from appearing.
 use super::{PinRect, State};
 use crate::desktop::{canvas::Canvas, display_snapshot::Stamp};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::GetDoubleClickTime,
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::Result;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 #[path = "pin_zoom_retained.rs"]
 mod retained;
 #[path = "pin_zoom_preview_window.rs"]

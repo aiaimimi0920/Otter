@@ -2,14 +2,17 @@
 use super::modal_shell::{self, aa, px};
 use crate::ui_text::text;
 use neuro_mini_ui::theme::Feedback;
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
-    },
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, MapWindowPoints, HDC};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, GetWindowRect, IsWindowVisible, SetDlgItemTextW, BS_OWNERDRAW, DS_MODALFRAME,
+    DS_SETFONT, ES_AUTOHSCROLL, IDCANCEL, IDOK, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WS_BORDER,
+    WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{GetDlgItemTextW, IsDialogMessageW, MSG, WM_KEYDOWN};
 
 type Item<'a> = (u16, u16, u32, u16, u16, u16, u16, &'a str);
 

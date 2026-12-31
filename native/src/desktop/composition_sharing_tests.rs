@@ -1,9 +1,9 @@
 //! Real device identity and pixel isolation with hidden owned windows; no desktop capture, input registration, or visible windows.
 use super::super::{Apartment, Window};
 use super::*;
-use windows::{
-    core::{w, IUnknown},
-    Win32::UI::WindowsAndMessaging::*,
+use windows::core::{w, IUnknown};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
 };
 
 struct Surface {

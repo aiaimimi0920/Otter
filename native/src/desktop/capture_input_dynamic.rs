@@ -236,9 +236,9 @@ fn prepare_with(
             .transpose(),
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_release_delivery_tests.rs"]
 mod release_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_input_dynamic_tests.rs"]
 mod tests;

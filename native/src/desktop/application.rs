@@ -1,9 +1,7 @@
 //! Single-UI-thread document collection; execute creation requests after callbacks return to avoid reentrant window creation while borrowing the model.
 use super::{document_window::DocumentWindow, foundation::*, State};
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::UI::WindowsAndMessaging::*,
-};
+use crate::win_prelude::wm_app::*;
+use windows::core::{w, Error, Result, HSTRING};
 
 #[path = "application_chrome.rs"]
 pub(super) mod chrome;
@@ -48,7 +46,7 @@ pub(super) use commands::{
 pub(super) mod appearance;
 #[path = "application_art_issuer_confirmation.rs"]
 mod art_issuer_confirmation;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "application_chain_tests.rs"]
 mod chain_tests;
 #[path = "application_display.rs"]
@@ -79,7 +77,7 @@ mod exit_intent;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 #[path = "application_exit_save_smoke.rs"]
 mod exit_save_smoke;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "application_extension_catalog_tests.rs"]
 mod extension_catalog_tests;
 #[path = "application_extension_shortcuts.rs"]
@@ -510,6 +508,6 @@ impl Application {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "application_tests.rs"]
 mod tests;

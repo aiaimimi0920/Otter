@@ -8,7 +8,9 @@ use super::*;
 use crate::desktop::{
     modal_bitmap_fixture::client_rgb, workspace_window_fixture::with_private_input_desktop, Window,
 };
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, SendMessageW, SetWindowPos, BM_CLICK, BM_GETCHECK, SWP_NOACTIVATE, SWP_NOZORDER,
+};
 
 #[test]
 fn preferences_graphite_segment_ink_and_danger_hover_follow_draft_theme() {

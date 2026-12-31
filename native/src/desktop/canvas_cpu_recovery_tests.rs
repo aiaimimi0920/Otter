@@ -4,9 +4,12 @@ use std::{
     cell::Cell,
     time::{Duration, Instant},
 };
-use windows::{
-    core::Error,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Error;
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, DispatchMessageW, GetWindowLongPtrW, IsWindow, PeekMessageW, SendMessageW,
+    SetWindowLongPtrW, GWLP_USERDATA, GWLP_WNDPROC, GWL_EXSTYLE, MSG, PM_REMOVE, WM_PAINT,
+    WM_STYLECHANGING, WM_TIMER, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
 };
 
 unsafe fn settle(state: &crate::desktop::State, hwnd: HWND) {

@@ -9,7 +9,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, PostMessageW};
 
 pub(super) type Window = Vec<(usize, Frame)>;
 

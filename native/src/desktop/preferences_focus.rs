@@ -8,10 +8,14 @@ use super::{
     preferences_watermark_modal_layout::{WHit, WLayout, WSlot},
     preferences_window::WindowHost,
 };
-use windows::Win32::{
-    Foundation::{HWND, RECT},
-    Graphics::{Direct2D::ID2D1DCRenderTarget, Gdi::InvalidateRect},
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::GetDlgItem;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, IsChild, IsWindow, IsWindowVisible, MSG, WM_KEYDOWN,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -266,6 +270,6 @@ pub(super) unsafe fn paint_ring(rt: &ID2D1DCRenderTarget, mut rc: RECT, dpi: u32
     stroke_rr(rt, rc, pxf(dpi, 7.0), focus_color(), pxf(dpi, 1.5));
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "preferences_focus_tests.rs"]
 mod tests;

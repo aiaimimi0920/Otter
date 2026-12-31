@@ -1,7 +1,9 @@
 //! Reset inherited cropping through the actual menu and application settlement, without changing the source document.
 use super::Application;
 use crate::{desktop::image::Image, editor::Tool};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, GetMenuState, MF_BYCOMMAND, MF_GRAYED,
+};
 
 pub(super) unsafe fn verify(app: &mut Application) {
     {

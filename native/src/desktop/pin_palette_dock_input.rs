@@ -6,13 +6,15 @@ use crate::{
 };
 use otter_core::pin_palette_layout::{Dock, Hit};
 use std::rc::Rc;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::InvalidateRect,
-    UI::{
-        Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*,
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetCursorPos, IsWindowVisible, LoadCursorW, SetCursor, WindowFromPoint,
+    IDC_ARROW, IDC_HAND, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CONTEXTMENU, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
 pub(super) unsafe fn hover(owner: HWND, entry: &Session, next_hit: Option<Hit>) {

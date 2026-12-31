@@ -32,3 +32,12 @@ debug = 0
 [profile.dev-instant.package.otter-native]
 opt-level = 0
 codegen-units = 256
+[profile.dev-instant.package.otter-updater]
+opt-level = 0
+codegen-units = 256
+[profile.dev-instant.package.otter-interaction]
+opt-level = 0
+codegen-units = 256
+[profile.dev-instant.package.otter-ui-text]
+opt-level = 0
+codegen-units = 256

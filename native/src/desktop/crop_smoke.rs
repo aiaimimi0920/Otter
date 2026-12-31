@@ -1,8 +1,13 @@
 //! Hidden-HWND verification used only by --smoke-test; no system input injection, clipboard reads, or user settings.
 use super::State;
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, RGN_ERROR,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetWindowRect, SendMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_PAINT,
 };
 
 fn require(condition: bool, message: &'static str) -> Result<()> {

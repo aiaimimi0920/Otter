@@ -5,7 +5,10 @@ mod focus;
 mod status;
 use super::*;
 use crate::native_menu::{accessibility::Owner, panel::Row};
-use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+};
 struct Fixture {
     hwnd: HWND,
     owner: Owner,

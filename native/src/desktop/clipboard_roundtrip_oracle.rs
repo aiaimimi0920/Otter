@@ -1,13 +1,10 @@
 //! Smoke/test oracle. Compare both public representations against an independent
 //! pixel map, not against each other: both encodings could be stale together.
 use crate::desktop::{clipboard_dib, image::Image};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        System::{DataExchange::*, Memory::*},
-    },
-};
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY, HGLOBAL};
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::desktop) enum Sample {
     A,

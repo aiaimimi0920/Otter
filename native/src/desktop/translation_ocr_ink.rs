@@ -148,6 +148,6 @@ impl Inks {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "translation_ocr_ink_tests.rs"]
 mod tests;

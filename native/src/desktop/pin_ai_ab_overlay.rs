@@ -2,6 +2,9 @@
 //! viewport when `额外展开` is OFF. Users manually drag the vertical `◄┃►` wipe divider while
 //! Side B updates live as individual task rows change their acceptance state.
 use super::target::{dip_px, sync_popup_z_above_owner, topmost_ex_style};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::{
         button_visual_scheme::d2d_color,
@@ -13,19 +16,12 @@ use crate::{
     ui_text::{self, text as tr},
 };
 use std::{cell::Cell, rc::Rc, sync::OnceLock};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct2D::Common::*, Direct2D::*, Gdi::*},
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::{w, Error, Result};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 
 struct AbRoute {
     hwnd: Cell<HWND>,

@@ -2,14 +2,13 @@
 use super::*;
 use neuro_mini_ui::form::Form;
 use std::cell::Cell;
-use windows::{
-    core::{Error, Result},
-    Win32::UI::{
-        Controls::{BST_CHECKED, WM_MOUSELEAVE},
-        Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled},
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::*,
-    },
+use windows::core::{Error, Result};
+use windows::Win32::UI::Controls::{BST_CHECKED, WM_MOUSELEAVE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetWindowTextW, SendMessageW, BM_GETCHECK, BM_GETSTATE, BST_PUSHED, PRF_CLIENT,
+    WM_KILLFOCUS, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_PRINT, WM_PRINTCLIENT,
 };
 
 pub(in super::super) fn segment_ink(active: bool) -> u32 {

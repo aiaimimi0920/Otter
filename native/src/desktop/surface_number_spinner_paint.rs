@@ -4,10 +4,12 @@ use crate::desktop::{
     chrome_skin::interaction, modal_shell::bgr, strip_theme, surface_control_colors,
 };
 use neuro_mini_ui::theme::Face;
-use windows::Win32::{
-    Graphics::Gdi::*,
-    UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, FillRect, FrameRect, GetStockObject, IntersectClipRect, InvalidateRect,
+    Polygon, PtInRect, RestoreDC, SaveDC, SelectObject, SetDCBrushColor, DC_BRUSH, HBRUSH, HDC,
+    NULL_PEN, PAINTSTRUCT,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 const ID: usize = 0x4f545550;
 pub(super) unsafe fn install(hwnd: HWND) -> Result<()> {

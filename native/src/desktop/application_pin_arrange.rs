@@ -1,12 +1,13 @@
 //! Desktop pin positioning transaction. Only move host HWNDs; their ordinary
 //! geometry notifications move the toolbar, border and port windows.
 use super::*;
+use crate::win_prelude::gdi::*;
 use crate::{
     pin_arrange_math::{plan_with_gap, Layout},
     pin_geometry::PinRect,
     workspace_id::UnitId,
 };
-use windows::Win32::{Graphics::Gdi::*, UI::HiDpi::GetDpiForWindow};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 #[path = "application_pin_click.rs"]
 mod click;
 #[path = "application_pin_compare.rs"]

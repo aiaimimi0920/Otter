@@ -1,9 +1,16 @@
 //! Group menus produce bounded requests only; application loops own workspace changes/member-window destruction.
 use super::State;
 use crate::workspace_id::UnitId;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, IsWindow, PostMessageW, HMENU, MF_CHECKED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, WM_NULL,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu,
+    MF_BYCOMMAND, MF_GRAYED, WINDOW_EX_STYLE, WS_OVERLAPPED,
 };
 pub(super) const CREATE: usize = 0x1052;
 pub(super) const LEAVE: usize = 0x1053;

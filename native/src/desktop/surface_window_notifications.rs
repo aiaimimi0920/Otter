@@ -172,10 +172,10 @@ fn flush_properties(
     }
     readonly::flush(state, readonly, readonly_notify);
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_range_notification_tests.rs"]
 mod range_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_window_notification_tests.rs"]
 mod tests;
 struct Flushing<'a>(&'a State);

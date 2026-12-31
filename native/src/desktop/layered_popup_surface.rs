@@ -1,18 +1,13 @@
 //! Premultiplied software surfaces shared by small layered popup windows.
 use crate::software_dib::Bitmap;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            DirectWrite::*,
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
-        },
-        UI::WindowsAndMessaging::*,
-    },
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
+use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 pub(super) unsafe fn make_rt(
     size: SIZE,
 ) -> Result<(Bitmap, ID2D1Factory, IDWriteFactory, ID2D1DCRenderTarget)> {

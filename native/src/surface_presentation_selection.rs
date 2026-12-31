@@ -384,6 +384,6 @@ impl Presentation {
             .transpose()
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_presentation_selection_tests.rs"]
 mod tests;

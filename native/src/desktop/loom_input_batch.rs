@@ -1,9 +1,9 @@
 //! Immutable image snapshots, atomic batch preparation, and pre-delivery freshness checks; resource descriptors borrow the entire batch owner.
 use super::super::loom_input_stamp::SourceStamp;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "loom_input_output_source_tests.rs"]
 mod output_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "pixel_ruler_output_tests.rs"]
 mod ruler_output_tests;
 use super::*;

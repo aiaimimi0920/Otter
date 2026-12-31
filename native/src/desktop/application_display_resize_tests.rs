@@ -1,10 +1,9 @@
 //! Resize display-source annotations after window selection; settlement preserves selection and single-step undo.
 use super::Application;
 use crate::editor::Tool;
-use windows::Win32::{
-    Foundation::LPARAM,
-    UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-};
+use windows::Win32::Foundation::LPARAM;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP};
 
 pub(super) unsafe fn verify(app: &mut Application) {
     let relay = &app.documents[2];

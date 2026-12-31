@@ -4,10 +4,9 @@ use crate::{
     surface_scene::{Kind, Node},
 };
 use std::collections::HashMap;
-use windows::{
-    core::{w, Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{COLORREF, E_INVALIDARG, HANDLE, HWND};
+use windows::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW, SetPropW};
 const KEY: windows::core::PCWSTR = w!("Otter.Surface.Control.Color");
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Palette {

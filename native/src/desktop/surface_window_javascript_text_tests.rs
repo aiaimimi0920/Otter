@@ -1,9 +1,8 @@
 //! Actual EDIT notifications -> original draft/FIFO/fence -> same child; later input must not be overwritten by earlier frames/old tickets.
 use super::*;
-use windows::{
-    core::HSTRING,
-    Win32::UI::{Controls::*, Input::KeyboardAndMouse::IsWindowEnabled},
-};
+use windows::core::HSTRING;
+use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 fn child(window: &SurfaceWindow) -> HWND {
     unsafe { FindWindowExW(Some(window.hwnd), None, windows::core::w!("EDIT"), None).unwrap() }
 }

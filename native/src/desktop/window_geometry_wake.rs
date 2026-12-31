@@ -1,6 +1,14 @@
 //! Sent geometry messages do not guarantee GetMessage returns; coalesce one queued notification per HWND, leaving disk/model settlement to the application.
 use std::cell::Cell;
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SET_WINDOW_POS_FLAGS, SWP_NOMOVE, SWP_NOSIZE, WINDOWPOS, WM_APP, WM_DESTROY,
+    WM_NCDESTROY, WM_WINDOWPOSCHANGED,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOZORDER, SWP_SHOWWINDOW, WM_MOVE,
+};
 
 pub(super) const MESSAGE: u32 = WM_APP + 117;
 pub(super) struct Wake {

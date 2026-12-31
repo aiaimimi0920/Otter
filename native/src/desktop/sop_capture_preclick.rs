@@ -12,7 +12,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, GetCursorPos, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT,
+};
 
 const MAX_AGE: Duration = Duration::from_millis(250);
 const QUEUED_BYTES: usize = 128 * 1024 * 1024;

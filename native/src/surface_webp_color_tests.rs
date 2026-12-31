@@ -1,6 +1,7 @@
 //! The same encoded bytes from Chromium Canvas Display-P3 verify sRGB and alpha in real children.
 use super::*;
 use base64::Engine;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_webp_lut_tests.rs"]
 mod lut_tests;
 impl Image {

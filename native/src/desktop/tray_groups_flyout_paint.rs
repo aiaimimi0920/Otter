@@ -5,6 +5,7 @@ use super::tray_groups_flyout::{
     GroupHit, GroupModel, ScrollAxis, PANEL_HEIGHT, PANEL_WIDTH, RAIL_APPLY_Y, RAIL_TOP_H,
     RAIL_WIDTH,
 };
+use crate::win_prelude::gdi::*;
 use crate::{
     desktop::{
         chrome_skin as skin,
@@ -14,10 +15,8 @@ use crate::{
     ui_text::text as tr,
 };
 use neuro_mini_ui::theme::Feedback;
-use windows::{
-    core::w,
-    Win32::{Foundation::*, Graphics::Gdi::*},
-};
+use windows::core::w;
+use windows::Win32::Foundation::{RECT, SIZE};
 
 fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {

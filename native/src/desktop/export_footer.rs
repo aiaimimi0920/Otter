@@ -5,13 +5,21 @@ use neuro_mini_ui::{
     form::{Button, ButtonState, Form},
     theme::{Density, Face, Interaction, Metrics, Preference, Surface},
 };
-use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Controls::*, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    DrawTextW, GetStockObject, InflateRect, RedrawWindow, RestoreDC, SaveDC, SelectObject,
+    SetBkColor, SetBkMode, SetDCBrushColor, SetTextColor, DC_BRUSH, DT_CENTER, DT_END_ELLIPSIS,
+    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
+    TRANSPARENT,
+};
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_HOTLIGHT, ODS_SELECTED,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgCtrlID, GetPropW, GetWindowTextW, IDCANCEL, IDOK, WM_CTLCOLORSTATIC, WM_DPICHANGED,
+    WM_SETTINGCHANGE, WM_THEMECHANGED,
 };
 
 pub(super) struct Footer {

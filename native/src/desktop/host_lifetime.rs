@@ -1,6 +1,17 @@
 //! UI-thread COM/HWND lifetimes and host counts; tool panels are not independent documents and cannot decide application exit.
+use crate::win_prelude::foundation::*;
 use std::cell::Cell;
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{SetLastError, WIN32_ERROR};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DispatchMessageW, GetWindowTextW, IsWindowVisible, PeekMessageW,
+    RegisterClassW, TranslateMessage, UnregisterClassW, MSG, PM_REMOVE, WINDOW_EX_STYLE, WM_QUIT,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, DestroyWindow, GetWindowLongPtrW, IsWindow, PostQuitMessage, SetWindowLongPtrW,
+    CREATESTRUCTW, GWLP_USERDATA, WM_CREATE, WM_DESTROY, WM_NCDESTROY,
+};
 
 pub(super) struct Apartment;
 impl Apartment {
@@ -167,7 +178,7 @@ impl Registration {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "host_binding_tests.rs"]
 mod binding_tests;
 

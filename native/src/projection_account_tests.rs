@@ -9,10 +9,25 @@ use serde_json::{json, Value};
 const SOURCE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const RECEIVER: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const CENTRAL: &str = "https://account.invalid";
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_account_http_tests.rs"]
 mod http_tests;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_account_joint_tests.rs"]
 mod joint;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "projection_account_journal_tests.rs"]
 mod journal_tests;
 #[path = "projection_account_scene_tests.rs"]

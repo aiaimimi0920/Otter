@@ -1,22 +1,22 @@
 //! Start blur preparation only on explicit tool selection; verify source image, dimensions, revision, and tool before admitting results to the canvas.
 use super::blur_selection::increment as selection_request;
 use super::{canvas::Canvas, State};
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "blur_frame_tests.rs"]
 mod frame_tests;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     blur::Region,
     blur_image::BlurImage,
     blur_job::{Completed, Request},
     editor::Tool,
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
-};
+use windows::core::{w, HSTRING};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 pub(super) const TIMER: usize = 0x4F56;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "blur_precision_tests.rs"]
 mod precision_tests;
 
@@ -274,7 +274,7 @@ unsafe fn report(hwnd: HWND, error: &str) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "blur_input_schedule_tests.rs"]
 mod schedule_tests;
 #[cfg(test)]

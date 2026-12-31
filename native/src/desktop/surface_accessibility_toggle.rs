@@ -1,7 +1,10 @@
 //! Toggle reads the live edit session, retaining change FIFO and ancestor-click prefix barriers without sending actions.
 use super::*;
 use crate::surface_scene::Kind;
-use windows::Win32::UI::{Accessibility::*, Input::KeyboardAndMouse::IsWindowEnabled};
+use windows::Win32::UI::Accessibility::{
+    UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
 fn allowed(hwnd: HWND, state: &State, node: &Handle) -> Result<()> {
     if !current(state, node) {

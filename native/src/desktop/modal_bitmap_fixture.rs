@@ -1,5 +1,15 @@
 //! Optional visual artifacts from real HWND painting, without screen capture or changes in focus.
-use windows::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, IntersectClipRect,
+    RestoreDC, SaveDC, ScreenToClient, SelectObject, SetViewportOrgEx, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetWindow, GetWindowLongW, GetWindowRect, SendMessageW, GWL_STYLE, GW_CHILD,
+    GW_HWNDLAST, GW_HWNDPREV, PRF_CHILDREN, PRF_CLIENT, PRF_ERASEBKGND, PRF_NONCLIENT, WM_PRINT,
+    WS_VISIBLE,
+};
 
 pub(super) unsafe fn print(h: HWND, name: &str) {
     print_with_surface(

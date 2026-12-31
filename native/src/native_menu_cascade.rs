@@ -3,14 +3,13 @@ use super::{
     panel::{Event, Panel, Row},
     Item,
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{Error, Result};
+#[cfg(test)]
+use windows::Win32::Foundation::E_POINTER;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 #[path = "native_menu_gallery_interaction.rs"]
 mod gallery;
 #[path = "native_menu_cascade_geometry.rs"]
@@ -502,6 +501,6 @@ impl Cascade {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "native_menu_cascade_tests.rs"]
 mod tests;

@@ -7,6 +7,8 @@
 //! shell reload—enabling instant post-capture restoration right before the new pin opens with zero
 //! drag stutter. Falls back to `WM_COMMAND 0x7402` + pointer-idle-gated restore only if direct
 //! `SysListView32` hiding does not take effect.
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::RefCell,
     fs::OpenOptions,
@@ -16,16 +18,11 @@ use std::{
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::Dwm::DwmFlush,
-        UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::w;
+use windows::Win32::Foundation::GENERIC_WRITE;
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
 };
 
 const FLAG_FILE: &str = "desktop-icons-hidden.flag";
@@ -485,6 +482,6 @@ impl Drop for TempHideGuard {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "desktop_icons_tests.rs"]
 mod tests;

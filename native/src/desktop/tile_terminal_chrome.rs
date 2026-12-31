@@ -5,7 +5,12 @@ use crate::desktop::{
     strip_theme,
     tool_panel::font,
 };
-use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, DrawTextW, Ellipse, EndPaint, GetStockObject, Polyline, RestoreDC, RoundRect,
+    SaveDC, SelectObject, SetBkMode, SetDCPenColor, SetTextColor, DC_PEN, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, NULL_BRUSH, PAINTSTRUCT,
+    TRANSPARENT,
+};
 
 pub(super) unsafe fn attach(hwnd: HWND, refresh: unsafe fn(HWND)) -> Result<()> {
     // Its lifetime subclass forwards both WM_SETTINGCHANGE and WM_THEMECHANGED.

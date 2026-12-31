@@ -1,8 +1,13 @@
 //! Panels own one DPI font; properties store only handles, replacement/destruction releases them, and drawing borrows.
-use windows::{
-    core::{w, Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, DeleteObject, GetObjectW, GetStockObject, CLEARTYPE_QUALITY,
+    DEFAULT_CHARSET, DEFAULT_GUI_FONT, FW_NORMAL, HFONT, HGDIOBJ, LOGFONTW,
 };
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_POPUP};
+use windows::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW, SetPropW};
 const KEY: windows::core::PCWSTR = w!("Otter.ToolPanel.Font");
 struct OwnedFont(HFONT);
 impl Drop for OwnedFont {

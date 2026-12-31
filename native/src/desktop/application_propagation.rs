@@ -1,7 +1,7 @@
 //! Art notifications after committed results; may relay through image pins, never trigger on previews, and perform no networking here.
 use super::{Application, DocumentWindow};
 use crate::{loom_capability::Capability, workspace::Link, workspace_id::UnitId};
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "application_propagation_policy_tests.rs"]
 mod policy_tests;
 impl Application {

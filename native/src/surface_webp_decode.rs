@@ -10,7 +10,7 @@ use std::{
     io::{Read, Write},
     time::Duration,
 };
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_webp_wire_tests.rs"]
 mod wire_tests;
 pub(in crate::image_decode) fn decode(bytes: &[u8], stopped: &impl Fn() -> bool) -> Result<Image> {

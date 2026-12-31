@@ -16,17 +16,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        UI::{
-            Input::KeyboardAndMouse::*,
-            Shell::ShellExecuteW,
-            WindowsAndMessaging::{KillTimer, SetTimer, SW_SHOWNORMAL},
-        },
-    },
-};
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, SW_SHOWNORMAL};
 
 const PROBE_ID: i32 = 0x7E4D;
 const REPO_URL: &str = "https://github.com/aiaimimi0920/Otter";

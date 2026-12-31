@@ -1,27 +1,36 @@
 //! Independent MTA clients read actual hidden HWNDs through system UIA while the UI thread pumps COM messages.
 use super::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_event_tests.rs"]
 mod events;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_focus_event_tests.rs"]
 mod focus_events;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_image_client_tests.rs"]
 mod images;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_edit_client_tests.rs"]
 mod native_edit;
 #[path = "surface_uia_select_client_tests.rs"]
 pub(super) mod native_select;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_range_client_tests.rs"]
 mod range;
 #[path = "surface_uia_range_event_tests.rs"]
 pub(super) mod range_events;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_range_readonly_tests.rs"]
 mod range_readonly;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_structure_event_tests.rs"]
 mod structure_events;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_toggle_client_tests.rs"]
 mod toggle;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_uia_toggle_event_tests.rs"]
 mod toggle_events;
 

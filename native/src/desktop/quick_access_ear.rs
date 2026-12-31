@@ -5,25 +5,18 @@ use super::{
     quick_access_icons as icons,
     quick_access_paint::{color, rc_f},
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::quick_access_model::{scale_dip, Expansion, WorkArea};
 use std::sync::Once;
-use windows::{
-    core::{w, Error, Result, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            DirectWrite::*,
-            Gdi::GdiFlush,
-        },
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::WM_MOUSELEAVE,
-            Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::{w, Error, Result, PCWSTR};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Gdi::GdiFlush;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 
 const EAR_CLASS: PCWSTR = w!("Otter.Native.QuickAccessEar");
 const TIP_CLASS: PCWSTR = w!("Otter.Native.QuickAccessTip");

@@ -5,7 +5,10 @@ use super::{
     PANEL_HEIGHT, PANEL_WIDTH, RAIL_APPLY_Y, RAIL_TOP_H, RAIL_WIDTH,
 };
 use std::time::{Duration, Instant};
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::POINT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+};
 
 const DOUBLE_CLICK_MS: u64 = 500;
 

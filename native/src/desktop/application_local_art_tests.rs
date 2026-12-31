@@ -2,26 +2,36 @@
 use super::*;
 use crate::{desktop::device_authorization_ui::Request, device_authorization_config::Config};
 const ORIGIN: &str = "https://loom.example";
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_cache_tests.rs"]
 mod cache_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_images_tests.rs"]
 mod images_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_live_source_tests.rs"]
 mod live_source_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_node_tests.rs"]
 mod node_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_offline_tests.rs"]
 mod offline_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_package_tests.rs"]
 mod package_tests;
 #[path = "application_local_art_peer.rs"]
 mod peer;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_ports_tests.rs"]
 mod ports_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_result_tests.rs"]
 mod result_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_trigger_tests.rs"]
 mod trigger_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "application_local_art_viewer_tests.rs"]
 mod viewer_tests;
 fn config(origin: &str) -> std::result::Result<Config, crate::device_authorization_config::Error> {

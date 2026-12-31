@@ -8,21 +8,17 @@ use super::{
         LINE, PANEL, SIGNAL, SIGNAL_LINE, SIGNAL_SOFT, TEXT,
     },
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{cell::Cell, sync::Once};
-use windows::{
-    core::{w, BOOL},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Dwm::{
-                DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-            },
-            Gdi::*,
-        },
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, BOOL};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND,
 };
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 const CLASS: windows::core::PCWSTR = w!("Otter.PrefsDropdown");
 static REGISTER: Once = Once::new();

@@ -1,8 +1,10 @@
 //! Reject predictable Number insertion/deletion before EDIT mutation, preserving system undo/selection without clipboard reads.
 use super::super::surface_edit_control::{MAX_BYTES, MAX_UNITS};
-use windows::Win32::{
-    Foundation::*,
-    UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowTextLengthW, GetWindowTextW, SendMessageW, WM_CHAR, WM_CLEAR, WM_CUT, WM_KEYDOWN,
 };
 
 fn allowed_unit(unit: u16) -> bool {

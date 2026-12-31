@@ -1,6 +1,6 @@
 //! Check more than the drag endpoint: the first host WINDOWPOSCHANGED observation must already see the committed child-strip target position.
 use super::*;
-use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 struct Probe {
     panel: HWND,
     target: RECT,

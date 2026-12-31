@@ -1,10 +1,9 @@
 //! The Live capture owner retains ordinary pin edit history; handing the edit host to Application must not register duplicate nodes.
 use super::*;
 use crate::desktop::document_window::DocumentWindow;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{E_ABORT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, ShowWindow, SW_HIDE};
 
 impl Session {
     pub(in crate::desktop) fn take_pin_request(&self) -> Option<(usize, isize, [u8; 256])> {

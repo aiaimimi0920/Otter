@@ -1,7 +1,8 @@
 //! Resolve a canvas chord to a stable menu command, after inline edit and modal dispatch.
 use super::State;
 use crate::shortcut_policy::{Chord, Policy, ALT, CANVAS, CTRL, SHIFT};
-use windows::Win32::{Foundation::*, UI::Input::KeyboardAndMouse::*};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 fn resolve(policy: &Policy, chord: Chord) -> Option<usize> {
     CANVAS

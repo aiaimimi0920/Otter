@@ -5,10 +5,9 @@ use super::{
 };
 use otter_core::print_page_plan::{self, Device, Rect, Settings};
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
-};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Gdi::{FillRect, GetStockObject, HBRUSH, WHITE_BRUSH};
 
 #[test]
 fn pin_print_offscreen_300_dpi_smart_pages_have_margins_ink_footer_and_cancel() {

@@ -6,15 +6,17 @@ use super::{
 use otter_core::anim_playback_model::Speed;
 pub(super) use otter_media::anim_sequence::Original;
 use std::sync::atomic::AtomicBool;
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory},
-        System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_ABORT, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, GetWindowLongPtrW, GetWindowRect, GWLP_USERDATA, HMENU,
+    MENU_ITEM_FLAGS, MF_CHECKED, MF_POPUP, MF_STRING, MF_UNCHECKED,
 };
 
 const TOGGLE: usize = 0x2d20;

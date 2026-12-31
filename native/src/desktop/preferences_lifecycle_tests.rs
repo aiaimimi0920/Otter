@@ -9,16 +9,12 @@ use super::{
     preferences_theme::px,
     *,
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
 use crate::{display_language::DisplayLanguage, ui_text};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    System::Threading::*,
-    UI::{
-        Input::KeyboardAndMouse::*,
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-    },
-};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 fn draft() -> Draft {
     let mut draft = Draft {

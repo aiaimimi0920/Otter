@@ -8,7 +8,7 @@ use otter_core::export_zoom_policy::{ExportScaleMode, PinZoomSnapshot};
 use std::sync::atomic::{AtomicBool, Ordering};
 #[path = "export_zoom_resample.rs"]
 mod resample;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "export_zoom_render_tests.rs"]
 mod tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -5,7 +5,10 @@ use super::{
 };
 use crate::{extension_visual, loom_extension_snapshot::Snapshot};
 use std::sync::{Arc, Weak};
-use windows::{core::Result, Win32::Foundation::*};
+use windows::core::Result;
+#[cfg(test)]
+use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::HWND;
 #[derive(Default)]
 pub(super) struct Cache {
     catalog: Weak<Snapshot>,

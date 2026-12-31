@@ -212,6 +212,6 @@ fn run(
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "live_relay_media_worker_tests.rs"]
 mod tests;

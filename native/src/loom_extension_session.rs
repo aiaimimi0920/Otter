@@ -23,7 +23,7 @@ mod result;
 #[cfg(test)]
 #[path = "loom_extension_test_peer.rs"]
 pub(crate) mod test_peer;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "loom_extension_session_tests.rs"]
 mod tests;
 #[path = "loom_extension_wire.rs"]

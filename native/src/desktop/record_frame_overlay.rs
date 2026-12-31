@@ -6,17 +6,17 @@ mod frame_overlay_proc;
 use frame_overlay_proc::frame_proc;
 
 use crate::desktop::modal_shell;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::record_frame_presets::{self as presets, Bounds, FramePreset, HitZone};
 use std::{cell::Cell, sync::OnceLock};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, FillRect, GetStockObject, InvalidateRect, SetDCBrushColor, DC_BRUSH,
+    HBRUSH, HDC, PAINTSTRUCT,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub(super) const MSG_FRAME_RESIZED: u32 = WM_APP + 0x379;
 const KEY_RGB: u32 = 0x00FF00FF;
@@ -249,6 +249,6 @@ impl Drop for FrameOverlay {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "record_frame_overlay_tests.rs"]
 mod tests;

@@ -9,6 +9,7 @@ use super::{
     preferences_paint,
     preferences_theme::{px, Fonts},
 };
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     shortcut_policy::{ALT, CTRL, SHIFT},
     ui_text::text,
@@ -18,17 +19,14 @@ use std::sync::{
     Arc, Once,
 };
 use std::{cell::RefCell, rc::Rc};
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
-            Gdi::*,
-        },
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
+use windows::Win32::Graphics::Gdi::{InvalidateRect, HDC};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 const CLASS: windows::core::PCWSTR = w!("Otter.PreferencesWindow");
 static REGISTER: Once = Once::new();

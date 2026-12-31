@@ -7,6 +7,7 @@ use super::{
     preferences_watermark_modal_layout::{WHit, WLayout, WSlot, WM_H, WM_W},
     preferences_watermark_modal_paint as paint,
 };
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::{
         export::watermark::Settings as Mark, export_job::WatermarkContext, watermark_detector,
@@ -14,14 +15,11 @@ use crate::{
     ui_text::text,
 };
 use std::sync::Once;
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{E_ACCESSDENIED, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 const CLASS: windows::core::PCWSTR = w!("Otter.PrefsWatermarkModal");
 pub(super) const DETECTOR_TIMER: usize = 0x574D;

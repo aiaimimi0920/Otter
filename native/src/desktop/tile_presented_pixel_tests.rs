@@ -5,9 +5,10 @@ use crate::{
     tile_wire::*,
 };
 use std::sync::Arc;
-use windows::{
-    core::w,
-    Win32::{System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
+use windows::core::w;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, ShowWindow, SW_SHOWNOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 fn window() -> Window {
     unsafe {

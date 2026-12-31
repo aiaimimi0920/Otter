@@ -4,6 +4,8 @@ use super::{
     capture_input, capture_region, capture_windows, desktop_icons::TempHideGuard, file_dialog,
     foundation::*, State,
 };
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{capture_job::CaptureJob, ui_text};
 use otter_runtime::{
     capture_target::Target,
@@ -22,10 +24,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::{w, Error, Result, HSTRING};
 
 #[path = "record_appearance.rs"]
 pub(super) mod appearance;
@@ -40,10 +39,10 @@ mod direct_toast;
 #[path = "record_export_dialog.rs"]
 mod export_dialog;
 pub(super) use export_dialog::studio::Studio;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "record_export_ux_tests.rs"]
 mod export_ux_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "record_follow_webcam_tests.rs"]
 mod follow_webcam_tests;
 #[path = "presentation_input_hud.rs"]
@@ -58,7 +57,7 @@ mod recording_worker;
 mod render;
 #[path = "record_source_lifetime.rs"]
 mod source_lifetime;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "record_ux_tests.rs"]
 mod ux_tests;
 #[path = "record_webcam_playback.rs"]

@@ -116,6 +116,6 @@ pub(crate) fn from_worker(directory: &Path, supplied: Identity) -> io::Result<Tr
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "shader_candidate_tests.rs"]
 mod tests;

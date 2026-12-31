@@ -1,18 +1,21 @@
 //! A tab change owns one redraw transaction across both mini-ui containers and delegates button owner-draw to Scheme B.
 use super::{Field, Kind, PropertyPanel, Rc, State, Tab, TAB_LAYERS, TAB_NODE, TAB_SETTINGS};
 use crate::desktop::button_visual_scheme::selection;
+use crate::win_prelude::foundation::*;
 use std::cell::RefCell;
-use windows::{
-    core::{w, Error, Result, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Controls::DRAWITEMSTRUCT,
-            Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, PCWSTR};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, ClientToScreen, EndPaint, InvalidateRect, HDC, PAINTSTRUCT,
+};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetDlgItem, GetParent, GetPropW, GetWindow, GetWindowLongW, GetWindowRect,
+    IsWindowVisible, RemovePropW, SendMessageW, SetPropW, SetWindowLongW, ShowWindow, GWL_STYLE,
+    GW_CHILD, PRF_CLIENT, SW_HIDE, WM_DRAWITEM, WM_NCDESTROY, WM_PAINT, WM_PRINTCLIENT,
+    WM_SETREDRAW, WS_CLIPCHILDREN, WS_VISIBLE,
 };
 
 const CHROME: usize = 0x4f54_5442;

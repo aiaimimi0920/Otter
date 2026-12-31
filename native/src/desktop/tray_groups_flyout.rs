@@ -1,9 +1,9 @@
 //! Left-rail + full-height 3-column thumbnail tray pin-groups flyout model (`474×390` DIP):
 //! clicking groups previews multi-group combinations without touching the desktop until "Apply",
 //! while top-right "×" stages a reversible group deletion and double-clicking renames inline.
+use crate::win_prelude::foundation::*;
 use crate::{image_thumbnail::Thumbnail, workspace_id::UnitId};
 use std::time::Instant;
-use windows::Win32::Foundation::*;
 
 #[path = "tray_groups_flyout_input.rs"]
 mod input;
@@ -464,6 +464,6 @@ impl GroupModel {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "tray_groups_flyout_tests.rs"]
 mod tests;

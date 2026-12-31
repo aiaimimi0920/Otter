@@ -3,14 +3,12 @@ use super::{
     input, monitor_work_and_dpi, sync_windows, wake_app, CardButton, CardHit, DockAction, Image,
     PressState, DOCK,
 };
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::ClientToScreen,
-    UI::{
-        HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT},
-        WindowsAndMessaging::{GetClientRect, GetForegroundWindow, IsWindow, SetForegroundWindow},
-    },
+use crate::win_prelude::foundation::*;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetForegroundWindow, IsWindow, SetForegroundWindow,
 };
 
 // Present the tooltip last, after every card, notice and ear has settled its z-order.

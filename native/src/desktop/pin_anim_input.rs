@@ -1,13 +1,15 @@
 //! Animation-only keyboard routing and HUD pointer capture. Static pins never enter this layer.
 use super::{pin_anim_extract as output, pin_anim_player as player, State};
 use otter_core::anim_playback_model::{Layout, Part};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::{InvalidateRect, ScreenToClient},
-    UI::{
-        Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*,
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetCursorPos, GetWindowRect, HTCLIENT, WM_CANCELMODE, WM_CAPTURECHANGED,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
 };
 
 pub(super) fn allowed(state: &State) -> bool {

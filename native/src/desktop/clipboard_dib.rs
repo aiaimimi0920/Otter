@@ -2,10 +2,8 @@
 use super::image::Image;
 #[path = "clipboard_dib_rle.rs"]
 mod rle;
-use windows::{
-    core::{Error, Result},
-    Win32::Foundation::*,
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, E_INVALIDARG, E_OUTOFMEMORY};
 
 fn invalid() -> Error {
     Error::new(E_INVALIDARG, "Invalid or unsupported clipboard DIB")
@@ -253,6 +251,6 @@ pub(super) fn decode_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> 
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "clipboard_dib_tests.rs"]
 mod tests;

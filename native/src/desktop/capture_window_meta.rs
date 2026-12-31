@@ -2,9 +2,11 @@
 //! window. Do not serialize this data into capture metadata or log it.
 use super::State;
 use crate::file_naming::SourceFields;
-use windows::{
-    core::PWSTR,
-    Win32::{Foundation::*, System::Threading::*, UI::WindowsAndMessaging::*},
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, HWND, POINT};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, GetWindowTextW, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT,
 };
 
 #[derive(Clone, Default)]

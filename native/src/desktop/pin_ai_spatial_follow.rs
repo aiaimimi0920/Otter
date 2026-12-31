@@ -9,7 +9,10 @@ use super::{
 };
 use crate::desktop::State;
 use std::rc::Rc;
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, GetWindowRect, IsWindowVisible, HTCAPTION, WM_NCLBUTTONDOWN,
+};
 
 pub(in crate::desktop) fn note_created_element(state: &State, index: usize, revision: u64) {
     if let Ok(mut s) = state.pin_ai_spatial.try_borrow_mut() {

@@ -748,6 +748,46 @@ ten host tests), all of which passed. Of 503.61 s elapsed, admission was
 run step 28.17 s (25.70 s test execution). Another project started heavy
 compilation after admission. This is not an isolated benchmark or full run.
 
+## Phase 0: host glob convergence, scoped test gating and tiered admission
+
+Windows x64, 6 cores / 12 threads, 32 GiB, rustc 1.95.0, Nextest 0.9.152,
+baseline commit `121dbbee` (version `a` checkpoint), quiet machine (zero external
+compilers, 6 build jobs). All edits used the same 1-line `preferences_scroll.rs`
+`black_box(pos)` probe.
+
+Changes applied in Phase 0:
+- Converged 1,015 remaining `windows::Win32::...::*` glob imports across 552
+  `otter-native` files (`Foundation`, `WindowsAndMessaging`, `Gdi`, `Shell`,
+  `Controls`, `Direct3D11`, `Accessibility`, `FileSystem`, `HiDpi`), routing
+  high-fanout roots through curated subsets in `native/src/win_prelude.rs`.
+- Added `scoped-tests` feature gates to 341 private, fixture-free test module
+  declarations in `otter-native` while keeping default unscoped builds and CI
+  discovery at all 6,409 `otter-native` lib tests (zero tests removed).
+- Added `[profile.dev-instant]` `opt-level = 0, codegen-units = 256` overrides
+  for `otter-updater`, `otter-interaction`, and `otter-ui-text`; extended
+  `FocusedDomains.ps1` with 11 pure subcrate slices (`updater-client`,
+  `long-capture`, `inpaint-core`, `record-*`, `anim-*`, `translation-model`,
+  `palette-contrast`, `pin-layers`); upgraded `BuildLane.ps1` to aggregate
+  multi-process compiler private memory (`>= 4 GiB` aggregate or `>= 3 GiB`
+  single process) with 3-tier headroom (`Light` 3 GiB, `Medium` 8 GiB,
+  `HeavyHost` 18 GiB).
+
+| Quiet probe (6 jobs, 0 external compilers) | Baseline (`121dbbee`) | Phase 0 | Delta |
+| --- | ---: | ---: | --- |
+| `dev-instant` `ui` peak commit | 5.48 GiB | **3.75 GiB** | **-31.6% (-1.73 GiB)** |
+| `dev-instant` `ui` wall (FE / CG) | 37.51 s (24.2 / 8.5 s) | 46.47 s (24.7 / 13.8 s) | +8.96 s (FE flat; 0 new warnings: 71) |
+| Unscoped `-Domain host` warm peak commit | 11.80 GiB | **7.62 GiB** | **-35.4% (-4.18 GiB)** |
+| Unscoped `-Domain host` warm wall | 135.81 s (Cargo 132 s) | 134.14 s (Cargo 126 s) | -1.67 s (6,409 tests intact; warnings 33 → 32) |
+| Scoped `-Domain export` compiled tests | 4,225 (prior record) | **2,564** | **-39.3% (-1,661 tests)** |
+| Scoped `-Domain export` warm 1-line edit wall | 279.4 s (prior) / 135.8 s (host) | **72.89 s** (Cargo 68 s) | **-46.3% vs host** |
+| Scoped `-Domain export` warm peak commit | 14.27 GiB (prior) / 11.80 GiB (host) | **5.49 GiB** | **-53.5% vs host** |
+
+Key finding: Phase 0 cut host compiler peak memory by **31.6%–53.5%** and cut
+scoped `-Domain export` warm edit time to **72.89 s**, while confirming that
+unscoped host wall time (134 s) and `dev-instant` frontend time (24.7 s) remain
+bound by `otter-native`'s raw 3,665-file crate size and require Phase 1–2 crate
+extraction to drop further.
+
 ## Extraction decisions
 
 Keep the updater separate from host tests, including its embedded scripts and

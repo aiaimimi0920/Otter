@@ -6,7 +6,7 @@ use crate::desktop::paired_watermark::{
 use serde::Serialize;
 use std::path::Path;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "loom_watermark_joint.rs"]
 mod tests;
 

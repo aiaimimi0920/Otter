@@ -1,6 +1,8 @@
 //! Install WH_MOUSE_LL on demand only while visible Live windows with source control exist; viewing-only, hidden, and minimized periods have no global hook.
 use super::*;
-use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 struct Dpi(DPI_AWARENESS_CONTEXT);
 impl Drop for Dpi {

@@ -383,7 +383,7 @@ fn row(command: usize, label: String, enabled: bool) -> Item {
 #[cfg(test)]
 #[path = "popup_frozen_remove_tests.rs"]
 pub(super) mod remove_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "popup_frozen_tests.rs"]
 mod tests;
 

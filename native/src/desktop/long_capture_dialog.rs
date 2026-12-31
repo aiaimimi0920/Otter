@@ -6,11 +6,10 @@ use crate::desktop::{
 };
 use crate::long_capture::{automatic, Append, Axis, Completion, MatchOptions, SessionJob};
 use crate::ui_text::text as tr;
+use crate::win_prelude::windowsandmessaging::*;
 use std::cell::{Cell, RefCell};
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
-};
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_png.rs"]
 mod direct_png;
@@ -491,7 +490,7 @@ mod finish_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_dialog_modal_tests.rs"]
 mod modal_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_dialog_tests.rs"]
 mod tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]

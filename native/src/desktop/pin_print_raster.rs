@@ -1,14 +1,10 @@
 //! Shared printer/DIB renderer: flatten alpha over white and send source-resolution slices to GDI.
 use super::{image::Image, pin_print_spooler::check};
+use crate::win_prelude::gdi::*;
 use otter_core::{print_ink_saver::InkSaver, print_page_plan::Rect};
 use std::sync::atomic::AtomicBool;
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY},
-        Graphics::Gdi::*,
-    },
-};
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY};
 
 pub(super) fn paper_slice(
     image: &Image,

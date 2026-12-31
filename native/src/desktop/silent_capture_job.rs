@@ -7,7 +7,10 @@ use std::{
         Arc, Mutex,
     },
 };
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::HWND;
+#[cfg(test)]
+use windows::Win32::Foundation::{POINT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, KillTimer, SetTimer};
 
 use crate::loom_bridge_stream::Interrupt;
 

@@ -2,13 +2,10 @@
 //! canonical web URL, without any parameters, to the registered browser.
 use super::{d, Point, Rect, State};
 use d::silent_capture_toast::{show, Action, Tone};
-use windows::{
-    core::{w, Error, Result, PCWSTR},
-    Win32::{
-        Foundation::*,
-        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-    },
-};
+use windows::core::{w, Error, Result, PCWSTR};
+use windows::Win32::Foundation::{E_FAIL, HWND};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 pub(super) fn web_url(raw: &str) -> Option<url::Url> {
     if raw.chars().any(|c| {

@@ -1,9 +1,9 @@
 //! Integration-fixture button receipts must distinguish field commits and isolate ambient modifiers on the current thread.
 use super::*;
-use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{GetKeyboardState, VK_CONTROL, VK_LCONTROL, VK_MENU},
-    Shell::*,
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyboardState, VK_CONTROL, VK_LCONTROL, VK_MENU,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 fn form() -> Value {
     json!({"id":"root","type":"column","layout":{"width":64,"height":64},"children":[
         {"id":"field","type":"number","layout":{"width":64,"height":32,"minHeight":32},

@@ -1,7 +1,8 @@
 //! Exact numeric entry for selected blur intensity; after the modal returns, verify original document, selection, and intensity before submitting the existing background task.
 use super::{canvas::Canvas, numeric_style::Kind, State};
 use crate::{blur_job::Request, editor::DocumentStamp};
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 pub(super) const COMMAND: usize = 0x1049;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "blur_numeric_tests.rs"]

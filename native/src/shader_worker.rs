@@ -34,7 +34,7 @@ pub fn run_inherited() -> io::Result<()> {
     // Compilation failure is an explicit Backend failure frame, not a successful image; the parent still requires normal exit and EOF.
     wire::write_response(&mut channel, &result)
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "shader_worker_fixture.rs"]
 mod fixtures;
 #[cfg(test)]

@@ -1,7 +1,8 @@
 //! Real buffered popup HWND painting on a private desktop, not foreground input acceptance.
 use super::*;
 use std::{cell::RefCell, rc::Rc};
-use windows::Win32::{Graphics::Gdi::*, UI::Input::KeyboardAndMouse::*};
+use windows::Win32::Graphics::Gdi::{BitBlt, InvalidateRect, SRCCOPY};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 struct Observe;
 impl Drop for Observe {
     fn drop(&mut self) {

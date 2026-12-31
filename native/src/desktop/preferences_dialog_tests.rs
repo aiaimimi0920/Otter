@@ -7,6 +7,8 @@ use super::{
     preferences_window::create_window,
     *,
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
 use crate::{
     app_settings_document::{LocalRuntimePrefs, LogLevel, ProxyMode, ProxyProtocol},
     app_updater::ReleaseInfo,
@@ -17,11 +19,7 @@ use otter_core::{
     invisible_watermark::{Algorithm, Config as InvisibleConfig, Strength},
     pin_interaction_policy::PinDoubleClickAction,
 };
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{Input::KeyboardAndMouse::VK_BACK, WindowsAndMessaging::*},
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_BACK;
 
 #[test]
 fn local_watermark_write_round_trips_both_visible_and_invisible_config() {

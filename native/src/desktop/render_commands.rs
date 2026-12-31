@@ -1,10 +1,13 @@
 //! Manual backend selection/retry for the current document; no attachment-gate reset, global preference saving, or document/edit-history changes.
 use super::{canvas::RenderChoice, State};
 #[cfg(test)]
-use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::InvalidateRect},
+use windows::core::w;
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_ABORT, HWND};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, HMENU, MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_STRING, MF_UNCHECKED,
 };
 
 pub(super) const SOFTWARE: usize = 0x10F0;

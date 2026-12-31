@@ -3,14 +3,11 @@ use super::modal_shell;
 use super::pin_egress_dialog_proc::procedure;
 use super::pin_egress_dialog_state::{Header, Slot};
 use crate::ui_text::text as tr;
+use crate::win_prelude::windowsandmessaging::*;
 use std::cell::RefCell;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
-    },
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{GetLastError, SetLastError, ERROR_SUCCESS, E_FAIL, HWND, LPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 pub(super) use super::pin_egress_dialog_controls::{
     checked, enable, failure, index, options, redraw, segment, select, send, set_checked,

@@ -1,17 +1,18 @@
 //! Per-pin hover. Retain only scalar distances; read two strips from the
 //! confirmed clean presentation, never from an editor or capture source.
 use super::{canvas::Canvas, display_snapshot, State};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            DirectWrite::*,
-            Gdi::*,
-        },
-        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, HTCAPTION, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CONTEXTMENU, WM_DPICHANGED,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_NCLBUTTONDOWN, WM_NCMOUSEMOVE, WM_SIZE,
 };
 #[path = "pixel_ruler_collection.rs"]
 pub(super) mod collection;

@@ -3,7 +3,15 @@ use super::{
     preferences_layout::fit_dpi,
     preferences_theme::{px, Fonts},
 };
-use windows::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, InvalidateRect, MonitorFromRect, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendMessageW, SetWindowPos, HTCAPTION, SWP_NOACTIVATE, SWP_NOZORDER, WM_GETFONT,
+    WM_NCLBUTTONDOWN, WM_SETFONT,
+};
 
 pub(super) unsafe fn drag(hwnd: HWND, x: i32, y: i32) {
     let mut pt = POINT { x, y };

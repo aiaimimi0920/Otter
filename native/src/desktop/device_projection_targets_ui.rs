@@ -1,9 +1,11 @@
 //! Send catalogs/single-target actions; offline entry still uses locally paired Loom, without reusing receive consent or guessing remote addresses.
 use super::{Request, View as AuthorizationView};
 use crate::projection_delivery::targets::{Directory, Policy, Route, Status};
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{Foundation::E_ABORT, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::E_ABORT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MENU_ITEM_FLAGS, MF_CHECKED, MF_ENABLED,
+    MF_GRAYED, MF_POPUP, MF_STRING,
 };
 pub(in crate::desktop) const REFRESH: usize = 0x1600;
 #[derive(Default)]

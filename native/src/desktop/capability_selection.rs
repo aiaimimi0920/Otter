@@ -4,9 +4,14 @@ use super::capability_job::Loaded;
 use super::State;
 use std::rc::Rc;
 #[cfg(test)]
-use windows::{
-    core::{w, Result, HSTRING},
-    Win32::{Foundation::HWND, UI::WindowsAndMessaging::*},
+use windows::core::{w, Result, HSTRING};
+#[cfg(test)]
+use windows::Win32::Foundation::HWND;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow, GetMenuItemCount,
+    GetMenuState, GetSubMenu, IsWindow, HMENU, MF_BYCOMMAND, MF_CHECKED, MF_ENABLED, MF_GRAYED,
+    MF_POPUP, MF_STRING, MF_UNCHECKED, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
 #[cfg(test)]
 const FIRST: usize = 0x6000;

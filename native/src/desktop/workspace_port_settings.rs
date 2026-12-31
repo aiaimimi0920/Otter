@@ -195,6 +195,6 @@ impl Application {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "workspace_port_settings_tests.rs"]
 mod tests;

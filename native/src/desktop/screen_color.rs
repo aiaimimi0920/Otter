@@ -1,5 +1,6 @@
 //! Explicit screen-color sessions; event-driven single-pixel sampling, session-owned temporary hooks, and no idle timer.
 use super::State;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     editor::{DocumentStamp, Tool},
     stroke_style::{Color, StrokeStyle},
@@ -7,13 +8,9 @@ use crate::{
 use std::{cell::Cell, rc::Rc};
 #[cfg(test)]
 use windows::core::w;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "screen_color_hook.rs"]
 mod hook;
 use super::capture_loupe_window::Hud;

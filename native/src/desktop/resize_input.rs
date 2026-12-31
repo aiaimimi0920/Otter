@@ -5,13 +5,11 @@ use crate::{
     resize_job::Error,
     viewport::Point,
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        Graphics::Gdi::InvalidateRect,
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, PostMessageW, SetTimer, MB_ICONERROR, MB_OK, WM_CLOSE,
 };
 pub(super) const TIMER: usize = 0x4F59;
 #[path = "resize_wheel.rs"]
@@ -218,7 +216,7 @@ unsafe fn report(hwnd: HWND, error: &str) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "resize_input_schedule_tests.rs"]
 mod schedule_tests;
 #[cfg(test)]

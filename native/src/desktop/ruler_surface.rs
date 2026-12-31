@@ -2,13 +2,13 @@
 //! desktop DC, document image, editor layer, or lower magnifier pass.
 use super::render_surface::RenderSurface;
 use crate::pixels::{reserve, Pixels};
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY},
-        Graphics::{Direct3D11::*, Dxgi::Common::*},
-    },
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY};
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX, D3D11_CPU_ACCESS_READ,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
+use windows::Win32::Graphics::Dxgi::Common::*;
 
 pub(super) struct Flat {
     pub size: [u32; 2],

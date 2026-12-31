@@ -2,15 +2,11 @@
 //! tabs (`General`, `Shortcuts`, `Interactions`, `Naming`, `Cache`, `Network`, `About`).
 //! Driven from `Application::run_loop` so screenshots, tray actions, and pins never block.
 use super::pin_layer_tree_paint;
+use crate::win_prelude::windowsandmessaging::*;
 use std::sync::Arc;
-use windows::Win32::{
-    Foundation::{HWND, POINT, RECT},
-    Graphics::Gdi::InvalidateRect,
-    UI::{
-        Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_RETURN},
-        WindowsAndMessaging::*,
-    },
-};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_RETURN};
 
 #[path = "preferences_graphite.rs"]
 pub(in crate::desktop) mod graphite;
@@ -319,18 +315,18 @@ impl Drop for Session {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "preferences_lifecycle_tests.rs"]
 mod lifecycle;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "preferences_dialog_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "preferences_interactions_tests.rs"]
 mod interactions_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "preferences_w36_tests.rs"]
 mod w36_tests;

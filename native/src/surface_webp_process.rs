@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 const CHILD_LIMIT: usize = 128 * 1024 * 1024;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_webp_process_tests.rs"]
 mod tests;
 static CAPACITY: LazyLock<Arc<crate::byte_budget::Budget>> =

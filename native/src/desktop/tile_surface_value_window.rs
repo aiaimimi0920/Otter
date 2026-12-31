@@ -169,6 +169,6 @@ pub(super) fn test_value(
     }
     state.shared.lock().actions.test_offered > before
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_value_window_tests.rs"]
 mod tests;

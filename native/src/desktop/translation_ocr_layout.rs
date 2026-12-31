@@ -8,7 +8,7 @@ use windows::{core::Result, Win32::Graphics::DirectWrite::*};
 #[path = "translation_ocr_insert.rs"]
 mod insert;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "translation_ocr_wrap_tests.rs"]
 mod tests;
 

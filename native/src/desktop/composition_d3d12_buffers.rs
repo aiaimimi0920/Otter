@@ -1,6 +1,8 @@
 //! Fixed double-buffered 11On12/D2D views; retain underlying D3D12 resources until the queue drains and all wrapped views are released.
 use super::{device::Device, *};
-use windows::Win32::Graphics::{Direct3D11::*, Direct3D11on12::*, Direct3D12::*};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Resource, D3D11_BIND_RENDER_TARGET};
+use windows::Win32::Graphics::Direct3D11on12::*;
+use windows::Win32::Graphics::Direct3D12::*;
 
 pub(super) struct Buffer {
     pub bitmap: ID2D1Bitmap1,

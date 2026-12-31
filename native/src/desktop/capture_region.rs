@@ -23,14 +23,11 @@ pub(super) fn select_with_intent(
     )
 }
 use crate::desktop::foundation::*;
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use capture_selection::focus_selector;
 

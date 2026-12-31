@@ -1,12 +1,12 @@
 //! Convert Esc and Ctrl+C during modal system dragging (`MoveSize`) in place so USER32's internal loop neither rolls back Esc nor swallows copy.
 use std::cell::Cell;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        System::Threading::GetCurrentThreadId,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetWindowLongPtrW, SetWindowsHookExW, UnhookWindowsHookEx, GWLP_USERDATA,
+    HC_ACTION, HHOOK, MSG, PM_REMOVE, WH_GETMESSAGE, WM_CLOSE, WM_KEYDOWN,
 };
 
 thread_local! {

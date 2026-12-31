@@ -51,19 +51,12 @@ use panel_window::BottomAiPanel;
 use refs::{DraftRef, PickMode};
 use std::rc::Rc;
 use target::eligible_pin;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        UI::{
-            Input::KeyboardAndMouse::{
-                GetActiveWindow, GetFocus, GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
-                VK_SHIFT,
-            },
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetActiveWindow, GetFocus, GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{IsChild, MSG, WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN};
 use zeroize::Zeroizing;
 
 use super::State;

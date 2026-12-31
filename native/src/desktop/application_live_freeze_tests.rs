@@ -1,33 +1,48 @@
 //! Hidden HWNDs and synthetic WARP frames exercise the production system menu, background readback, and same-ID static publication end to end.
 use super::*;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_add_art_tests.rs"]
 mod add_art;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_checkpoint_tests.rs"]
 mod checkpoint;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_cpu_save_tests.rs"]
 mod cpu_save;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_display_tests.rs"]
 mod display;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_execution_tests.rs"]
 mod execution;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_group_name_tests.rs"]
 mod group_name;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_groups_tests.rs"]
 mod groups;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_link_tests.rs"]
 mod links;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_pin_tests.rs"]
 mod pin;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_ports_tests.rs"]
 mod ports;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_recycle_tests.rs"]
 mod recycle;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_refresh_tests.rs"]
 mod refresh;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_save_live_tests.rs"]
 mod save;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_unlink_tests.rs"]
 mod unlink;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "application_live_workspace_tests.rs"]
 mod workspace;
 use std::{
@@ -39,8 +54,13 @@ use std::{
 };
 use windows::core::Interface;
 use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Multithread, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+    D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+};
+use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::Graphics::{Direct3D::D3D_DRIVER_TYPE_WARP, Direct3D11::*, Dxgi::Common::*};
 use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };

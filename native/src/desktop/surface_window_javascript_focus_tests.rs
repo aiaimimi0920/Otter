@@ -1,10 +1,9 @@
 //! Actual EDIT focus changes/focus-loss commits; offscreen windows save/restore foreground without global keyboard/mouse injection.
 use super::*;
 use crate::{surface_javascript::focus_tests, surface_javascript_wire::focus::Request};
-use windows::{
-    core::HSTRING,
-    Win32::UI::{Controls::*, Input::KeyboardAndMouse::*},
-};
+use windows::core::HSTRING;
+use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[test]
 fn javascript_native_focus_real_hwnd_blur_enqueues_original_change_once() {
     let _serial = fixture::SERIAL.lock().unwrap();

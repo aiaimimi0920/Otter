@@ -1,7 +1,10 @@
 //! Loom connection / Art ID layout. Reserve validation space directly below the primary edit.
 use crate::desktop::modal_shell;
 use crate::ui_text::text as tr;
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    BS_OWNERDRAW, DS_MODALFRAME, DS_SETFONT, ES_AUTOHSCROLL, ES_PASSWORD, IDCANCEL, IDOK,
+    WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
+};
 
 pub(super) fn cards(art: bool) -> &'static [[i32; 4]] {
     const LOOM: [[i32; 4]; 1] = [[10, 28, 320, 88]];

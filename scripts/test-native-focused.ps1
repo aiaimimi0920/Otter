@@ -7,7 +7,9 @@ param(
                  'core', 'media', 'runtime', 'updater', 'interaction', 'prefs-model', 'ocr-scan', 'ocr-formula',
                  'delay-input', 'export-layout', 'beautify', 'surface-layout', 'menu-layout', 'field-input',
                  'capture-model', 'capture-native', 'pin-geometry', 'pin-native', 'pin-edge', 'export-split', 'export-naming',
-                 'ui-text', 'session-vectors', 'editor-model', 'annotation-input', 'toolbar-placement', 'changed')]
+                 'ui-text', 'session-vectors', 'editor-model', 'annotation-input', 'toolbar-placement',
+                 'updater-client', 'long-capture', 'inpaint-core', 'record-model', 'anim-model', 'translation-model',
+                 'palette-contrast', 'record-media', 'anim-media', 'record-runtime', 'pin-layers', 'changed')]
     [string]$Domain,
     [string]$Filter,
     [switch]$Headless,
@@ -27,10 +29,14 @@ $lane = Join-Path $PSScriptRoot 'dev\BuildLane.ps1'
 if (-not (Test-Path -LiteralPath $lane -PathType Leaf)) { throw 'Missing scripts/dev/BuildLane.ps1.' }
 . $lane
 
-function Invoke-OtterFocusedRun([string]$Root, [string[]]$CargoArgs, [switch]$PlanOnly, [switch]$HostTests) {
+function Invoke-OtterFocusedRun([string]$Root, [string[]]$CargoArgs, [switch]$PlanOnly, [switch]$HostTests, [string]$Tier = '') {
     $lease = $null
     try {
-        if (-not $PlanOnly) { $lease = Enter-OtterBuildLane -HostTests:$HostTests }
+        if (-not $PlanOnly) {
+            if ($HostTests) { $lease = Enter-OtterBuildLane -HostTests }
+            elseif ($Tier) { $lease = Enter-OtterBuildLane -Tier $Tier }
+            else { $lease = Enter-OtterBuildLane }
+        }
         Assert-OtterLocalTarget $Root 'native/target'
         # Nextest --jobs would override the test thread count, not Cargo jobs.
         $CargoArgs += @('--build-jobs', "$(Get-OtterBuildJobs)")
@@ -89,4 +95,8 @@ $arguments += @('--lib', '--no-tests=fail')
 if ($features) { $arguments += @('--features', $features) }
 if ($Filter) { $arguments += @('-E', $Filter) }
 if ($Timings) { $arguments += '--timings' }
-Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments -PlanOnly:$PlanOnly -HostTests:($package -contains 'otter-native')
+$isHost = $package -contains 'otter-native'
+$tier = if ($isHost) { 'HeavyHost' }
+        elseif (($package -contains 'otter-media') -or ($package -contains 'otter-runtime')) { 'Medium' }
+        else { 'Light' }
+Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments -PlanOnly:$PlanOnly -HostTests:$isHost -Tier $tier

@@ -6,18 +6,17 @@ use super::{
 };
 #[path = "capture_countdown_cancel.rs"]
 mod close;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::{Dwm::DwmFlush, Gdi::*},
-        UI::{HiDpi::GetDpiForWindow, Shell::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 pub(super) const START: usize = 0x1ef1;
 const BADGE_SUBCLASS: usize = 0x434442;

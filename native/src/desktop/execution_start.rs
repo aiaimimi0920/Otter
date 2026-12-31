@@ -2,12 +2,16 @@
 use super::{configuration_stamp::Stamp, State};
 #[cfg(test)]
 use windows::core::w;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
-pub(super) const COMMAND: usize = 0x1083;
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 #[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreateWindowExW, DestroyWindow, HMENU, MF_ENABLED, MF_GRAYED, MF_STRING,
+    WINDOW_EX_STYLE, WINDOW_STYLE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_NULL};
+pub(super) const COMMAND: usize = 0x1083;
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "execution_start_restore_tests.rs"]
 mod restore_tests;
 pub(super) struct Request {

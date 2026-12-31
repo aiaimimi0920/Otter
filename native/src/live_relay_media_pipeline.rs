@@ -118,6 +118,6 @@ impl Pipeline {
             .map_err(Error::Session)
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "live_relay_media_pipeline_tests.rs"]
 mod tests;

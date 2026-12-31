@@ -4,8 +4,10 @@ use super::*;
 mod art_issuer_tests;
 #[path = "application_local_art_tests.rs"]
 mod local_art_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-save"))]
 #[path = "application_naming_save_tests.rs"]
 mod save_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-save"))]
 #[path = "application_shortcut_transaction_tests.rs"]
 mod shortcut_transactions;
 use std::{

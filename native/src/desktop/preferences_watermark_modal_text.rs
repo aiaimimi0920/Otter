@@ -7,12 +7,11 @@ use super::{
     },
     preferences_watermark_modal_paint::DetectView,
 };
+use crate::win_prelude::gdi::*;
 use crate::{desktop::export::watermark::Settings as Mark, ui_text::text};
 use otter_core::invisible_watermark::{Algorithm, Strength};
-use windows::{
-    core::w,
-    Win32::{Foundation::RECT, Graphics::Gdi::*},
-};
+use windows::core::w;
+use windows::Win32::Foundation::RECT;
 
 fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {

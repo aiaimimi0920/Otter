@@ -1,7 +1,9 @@
 //! Edit strips must already be synchronized when host-position commits are observed; correct final positions alone do not exclude intermediate lag.
 use super::*;
 use std::cell::RefCell;
-use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+};
 const OBSERVER: usize = 602;
 struct Probe {
     panel: HWND,

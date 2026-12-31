@@ -317,6 +317,6 @@ impl Document {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "app_settings_network_tests.rs"]
 mod tests;

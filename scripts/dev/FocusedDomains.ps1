@@ -26,6 +26,17 @@ $slices = [ordered]@{
     'session-vectors' = @('otter-runtime', 'session_(placement|vector_write|vectors)::',
         'session_(placement(_inverse)?|vectors(_tests)?|vector_(alpha_tests|color|inpaint|path_tests|text|write(_(frame(_tests)?|inpaint|mapping(_tests)?|order|cancel_tests|tests))?))')
     'editor-model' = @('otter-runtime', '(editor|edit_history|editor_strip_vectors)::', 'editor(_[a-z0-9_]+)?|edit_history(_(source|tests))?')
+    'updater-client' = @('otter-updater', 'app_updater', 'app_updater(_[a-z0-9_]+)?')
+    'long-capture' = @('otter-core', 'long_capture', 'long_capture(_[a-z0-9_]+)?')
+    'inpaint-core' = @('otter-core', '(magic_inpaint|ui_simplify)', '(magic_inpaint|ui_simplify)(_[a-z0-9_]+)?')
+    'record-model' = @('otter-core', 'record_', 'record_[a-z0-9_]+')
+    'anim-model' = @('otter-core', 'anim_', 'anim_[a-z0-9_]+')
+    'translation-model' = @('otter-core', 'translation_', 'translation_[a-z0-9_]+')
+    'palette-contrast' = @('otter-core', '(palette_oklab|wcag_contrast|color_format|pin_palette_layout)::', '(palette_oklab|wcag_contrast|color_format|pin_palette_layout)(_[a-z0-9_]+)?')
+    'record-media' = @('otter-media', 'record_', 'record_[a-z0-9_]+')
+    'anim-media' = @('otter-media', 'anim_', 'anim_[a-z0-9_]+')
+    'record-runtime' = @('otter-runtime', 'record_', 'record_[a-z0-9_]+')
+    'pin-layers' = @('otter-runtime', '(pin_layer|editor_pin_layers|editor_scene)', '(pin_layer|editor_pin_layers|editor_scene)[a-z0-9_]*')
 }
 
 function Get-OtterChangedSlices([string]$Root) {

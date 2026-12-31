@@ -1,24 +1,40 @@
 //! Real loopback TLS/HTTP fixtures without user-credential or online Loom access.
 use super::*;
 use rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig, ServerConnection};
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-live"))]
 #[path = "device_approval_http_tests.rs"]
 mod approval;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "device_authorization_owner_tests.rs"]
 mod authorization_owner;
+#[cfg(any(
+    not(feature = "scoped-tests"),
+    feature = "test-live",
+    feature = "test-loom"
+))]
 #[path = "device_authorization_runtime_http_tests.rs"]
 mod authorization_runtime;
 #[path = "live_relay_http_tests.rs"]
 mod live_control;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "tile_http_tests.rs"]
 mod tile;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "tile_surface_action_http_tests.rs"]
 mod tile_actions;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "tile_terminal_failure_tests.rs"]
 mod tile_failure;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "tile_identification_http_tests.rs"]
 mod tile_identification;
 #[path = "tile_surface_isolation_tests.rs"]
 mod tile_isolation;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "tile_surface_http_tests.rs"]
 mod tile_surface;
 pub(crate) use live_control::session;

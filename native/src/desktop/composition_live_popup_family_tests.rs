@@ -2,9 +2,12 @@
 use super::*;
 #[path = "composition_live_popup_shutdown_tests.rs"]
 mod shutdown_tests;
+use crate::win_prelude::gdi::*;
 use windows::core::w;
-use windows::Win32::UI::HiDpi::*;
-use windows::Win32::{Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 thread_local! { static CLICKS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) }; }
 unsafe extern "system" fn source_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 1 {

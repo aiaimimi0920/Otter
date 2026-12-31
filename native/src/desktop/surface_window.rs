@@ -53,20 +53,17 @@ pub(crate) use pointer::Activation;
 pub use pointer::Click;
 #[path = "surface_window_deferred.rs"]
 mod deferred_click;
+use crate::win_prelude::gdi_surface::*;
+use crate::win_prelude::windowsandmessaging::*;
 pub(crate) use deferred_click::DeferredClick;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::OnceLock,
 };
-use windows::{
-    core::{w, Error, Result, HRESULT},
-    Win32::{
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::{self as wm, *},
-    },
-};
+use windows::core::{w, Error, Result, HRESULT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging as wm;
 struct State {
     session_end_reason: Cell<bool>,
     structure_notifications: structure_notifications::Pending,

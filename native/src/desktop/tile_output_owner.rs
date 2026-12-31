@@ -191,6 +191,6 @@ fn admissible(value: &TileOutput) -> bool {
         && value.x.checked_add_unsigned(value.width).is_some()
         && value.y.checked_add_unsigned(value.height).is_some()
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_output_owner_tests.rs"]
 mod tests;

@@ -2,16 +2,13 @@
 //! Never holds a RefCell borrow across Win32 modal menus or action dispatches.
 use super::super::{actions, paint, paint::HitPart, TreeHost};
 use crate::{desktop::State, editor::scene_tree::SceneNodeId, ui_text::text as tr};
-use windows::{
-    core::{HSTRING, PCWSTR},
-    Win32::{
-        Foundation::{HWND, POINT, RECT},
-        UI::{
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{GetCapture, GetFocus, SetFocus},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetFocus, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClientRect, IsWindow, IsWindowVisible,
+    MF_ENABLED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
 };
 
 pub(in crate::desktop) const MENU_DETACH_TO_PIN: u32 = 1;

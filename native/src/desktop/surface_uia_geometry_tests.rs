@@ -1,6 +1,9 @@
 //! Root-point hits and child geometry connect to live window bridges through actual COM vtables.
 use super::*;
-use windows::{core::Interface, Win32::UI::WindowsAndMessaging::*};
+use windows::core::Interface;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendMessageW, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, WM_GETOBJECT,
+};
 
 #[test]
 fn uia_geometry_empty_tree_returns_null_and_rejects_nonfinite_point() {

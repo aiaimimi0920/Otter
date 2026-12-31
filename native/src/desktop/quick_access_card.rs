@@ -1,27 +1,22 @@
 //! Non-activating topmost capture-excluded layered HWND for one Quick Access card.
 use super::quick_access_paint::{paint_card, CardSpec};
 use crate::software_dib::Bitmap;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::quick_access_model::WorkArea;
 use std::{path::PathBuf, sync::Once};
-use windows::{
-    core::{w, Error, Result, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            DirectWrite::*,
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::{GdiFlush, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
-        },
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::WM_MOUSELEAVE,
-            Input::KeyboardAndMouse::{GetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
-            Shell::{DefSubclassProc, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, PCWSTR};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{GdiFlush, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 
 const CLASS_NAME: PCWSTR = w!("Otter.Native.QuickAccessCard");
 const NON_RUDE: PCWSTR = w!("NonRudeHWND");

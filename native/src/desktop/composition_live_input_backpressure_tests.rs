@@ -1,5 +1,6 @@
 //! Slow sources retain the latest pointer and ordered edges; owned HWNDs, real input workers, and controllable send gates.
 use super::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     desktop::Apartment,
     live_input::{Backend, Event},
@@ -10,11 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::core::Interface;
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
-    Graphics::Gdi::ClientToScreen,
-    UI::WindowsAndMessaging::*,
-};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 
 #[derive(Default)]
 struct Trace {

@@ -344,9 +344,9 @@ pub(super) unsafe fn dispatch(h: HWND, state: &Selection, msg: u32, wp: WPARAM) 
         tick
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_element_provider_tests.rs"]
 mod provider_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_element_hover_tests.rs"]
 mod tests;

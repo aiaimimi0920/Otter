@@ -6,22 +6,18 @@ use super::{
     value::{CodeMode, Hsva},
     Data, Options,
 };
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use neuro_mini_ui::{ColorAction, ColorResult, Rgba};
 use std::cell::{Cell, RefCell};
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::{DRAWITEMSTRUCT, WM_MOUSELEAVE},
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::*,
-            WindowsAndMessaging::{self as wm, *},
-        },
-    },
-};
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Foundation::E_BOUNDS;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging as wm;
 
 const TIMER_ID: usize = 0x4f54_4350;
 

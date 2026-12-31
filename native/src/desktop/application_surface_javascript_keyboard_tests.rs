@@ -1,9 +1,8 @@
 //! Enter mode of the original Application/TLS harness; directed EDIT messages, not parent COMMIT impersonating keyboard input.
 use super::*;
-use windows::{
-    core::HSTRING,
-    Win32::UI::{Controls::*, Input::KeyboardAndMouse::*},
-};
+use windows::core::HSTRING;
+use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 unsafe fn key(edit: HWND, up: bool) {
     let parent = GetParent(edit).unwrap();
     // Directed SendMessage does not establish real foreground state; prove product admission conditions before sending, not through later replay.

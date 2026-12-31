@@ -1,7 +1,9 @@
 //! Explicitly run system-touch probes: inject only into owned visible HWNDs and record actual messages without fabricated pointer data.
 use super::*;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::Pointer::*;
 #[path = "surface_slider_gesture_probe_tests.rs"]
 mod gesture_probe;

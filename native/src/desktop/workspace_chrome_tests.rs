@@ -51,6 +51,7 @@ pub(in crate::desktop) unsafe fn with_selected_pins(
     test(&app.documents[1..]);
     app.shutdown();
 }
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-canvas"))]
 #[path = "workspace_chrome_window_tests.rs"]
 mod window_tests;
 #[path = "workspace_chrome_wipe_tests.rs"]

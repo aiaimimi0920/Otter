@@ -2,28 +2,21 @@
 //! Flush against the docked screen/taskbar edge with smooth rounded desktop-facing corners and a
 //! centered neon-lime indicator bar; hovering peeks the pin and clicking pops it back to desktop.
 use crate::software_dib::Bitmap;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::{pin_edge_hide::Edge, pin_geometry::PinRect};
 use std::{
     sync::Once,
     time::{Duration, Instant},
 };
-use windows::{
-    core::{w, Error, Result, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Dxgi::Common::*,
-            Gdi::*,
-        },
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::WM_MOUSELEAVE,
-            Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::{w, Error, Result, PCWSTR};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 
 pub(in crate::desktop) const WM_EDGE_PILL_EVENT: u32 = WM_APP + 0x241;
 pub(in crate::desktop) const EVENT_HOVER: usize = 0;

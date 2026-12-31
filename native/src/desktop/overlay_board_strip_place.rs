@@ -2,16 +2,18 @@
 use super::{OverlayStrip, StripPlacement};
 use crate::desktop::tool_panel::strip::position::{anchored_stack, toolbar_bounds};
 use otter_interaction::toolbar_placement::{snap_distance, DockEdge};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::{HWND, POINT, RECT},
-        Graphics::Gdi::{
-            GetMonitorInfoW, InvalidateRect, MonitorFromRect, PtInRect, MONITORINFO,
-            MONITOR_DEFAULTTONEAREST,
-        },
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, InvalidateRect, MonitorFromRect, PtInRect, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, GWLP_USERDATA, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, WS_EX_TOPMOST,
 };
 
 pub(super) fn monitor_work_and_full(anchor: &RECT) -> (RECT, RECT) {

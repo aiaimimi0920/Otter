@@ -8,7 +8,10 @@ use crate::{
     pixels::Pixels,
 };
 use std::sync::Arc;
-use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
+};
 
 fn window() -> Window {
     Window(unsafe {

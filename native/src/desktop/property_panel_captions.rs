@@ -1,18 +1,16 @@
 //! Synchronize native accessibility names after mini-ui releases its control borrows.
+use crate::win_prelude::foundation::*;
 use neuro_mini_ui::{PropertyField, PropertyKind};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        UI::{
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GetClassNameW, GetDlgCtrlID, GetParent, GetPropW, GetWindowLongPtrW,
+    GetWindowTextW, IsChild, PostMessageW, RemovePropW, SetPropW, SetWindowTextW, GWLP_USERDATA,
+    WM_NCDESTROY, WM_NULL, WM_SETTEXT,
 };
 
 thread_local! {

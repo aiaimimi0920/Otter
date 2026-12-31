@@ -12,15 +12,18 @@ use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
-use windows::{
-    core::PWSTR,
-    Wdk::{Foundation::OBJECT_ATTRIBUTES, Storage::FileSystem::*},
-    Win32::{
-        Foundation::*,
-        Storage::FileSystem::*,
-        System::{Com::CoCreateGuid, IO::IO_STATUS_BLOCK},
-    },
+use windows::core::PWSTR;
+use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
+use windows::Wdk::Storage::FileSystem::*;
+use windows::Win32::Foundation::{
+    RtlNtStatusToDosError, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, UNICODE_STRING,
 };
+use windows::Win32::Storage::FileSystem::{
+    DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    FILE_SHARE_MODE,
+};
+use windows::Win32::System::Com::CoCreateGuid;
+use windows::Win32::System::IO::IO_STATUS_BLOCK;
 
 fn status(s: NTSTATUS) -> io::Result<()> {
     if s.0 >= 0 {
@@ -355,7 +358,7 @@ impl Staged {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "record_publish_exit_tests.rs"]
 mod recording_exit;
 impl Drop for Staged {

@@ -8,15 +8,16 @@ use super::{
     preferences_window::WindowHost,
 };
 use crate::ui_text::text;
-use windows::{
-    core::{w, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::InvalidateRect,
-        UI::{
-            Controls::EM_SETCUEBANNER, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::EM_SETCUEBANNER;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, GetClientRect, GetWindowTextW, PostMessageW, SendMessageW, SetWindowPos,
+    SetWindowTextW, ShowWindow, ES_AUTOHSCROLL, ES_CENTER, ES_LEFT, HMENU, SWP_NOACTIVATE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_NULL, WM_SETFONT,
+    WS_CHILD, WS_GROUP, WS_TABSTOP,
 };
 
 impl WindowHost {

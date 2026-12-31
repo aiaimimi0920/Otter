@@ -7,20 +7,16 @@ use crate::desktop::{
     modal_slider::{RangeSlider, SLIDER_CHANGED},
     session_asset_dialog,
 };
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::invisible_watermark::Algorithm;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
 };
-use windows::{
-    core::{Result, HSTRING},
-    Win32::{
-        Graphics::Gdi::InvalidateRect,
-        UI::{
-            Controls::DRAWITEMSTRUCT, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::{Result, HSTRING};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 
 #[path = "beautify_panel.rs"]
 mod beautify;
@@ -469,7 +465,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "beautify_explicit_memory_tests.rs"]
 mod explicit_memory_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "export_save_dialog_tests.rs"]
 mod tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]

@@ -4,10 +4,15 @@ use super::{
 };
 use crate::{editor::Tool, viewport::Point};
 use std::{cell::RefCell, sync::Arc};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::{ClientToScreen, ScreenToClient},
-    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible, SendMessageW, HTCAPTION, WM_CANCELMODE, WM_CAPTURECHANGED, WM_DESTROY,
+    WM_DPICHANGED, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE, WM_NCLBUTTONDOWN, WM_NCMOUSEMOVE, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SHOWWINDOW, WM_SIZE,
 };
 #[path = "translation_pointer.rs"]
 mod pointer;

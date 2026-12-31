@@ -1,16 +1,15 @@
 //! Redirect only the translation input box, without changing how the pin itself is composed.
 use super::Theme;
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Controls::EM_SETSEL, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*,
-            WindowsAndMessaging::*,
-        },
-    },
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, CreateSolidBrush, DeleteObject, RedrawWindow, SetBkColor, SetTextColor, HBRUSH,
+    HDC, HGDIOBJ, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW,
 };
+use windows::Win32::UI::Controls::EM_SETSEL;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 struct Palette {
     paper: COLORREF,

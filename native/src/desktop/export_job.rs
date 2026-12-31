@@ -2,12 +2,11 @@
 use super::{export, State};
 use otter_core::unwind::{spawn_typed, JoinHandle};
 use std::path::{Path, PathBuf};
-use windows::{
-    core::{w, HSTRING, PCWSTR},
-    Win32::{
-        Foundation::HWND,
-        UI::{Controls::Dialogs::*, WindowsAndMessaging::*},
-    },
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Controls::Dialogs::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindow, KillTimer, SetTimer, MB_ICONERROR, MB_ICONWARNING, MB_OK, MESSAGEBOX_STYLE,
 };
 
 pub(super) const EXPORT_TIMER: usize = 0x4F54;

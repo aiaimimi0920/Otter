@@ -3,11 +3,11 @@ use std::{
     cell::{Cell, RefCell},
     sync::Once,
 };
+use windows::core::{w, Error};
+use windows::Win32::Foundation::{HINSTANCE, HWND};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::{StationsAndDesktops::*, Threading::GetCurrentThreadId};
-use windows::{
-    core::{w, Error},
-    Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
-};
+use windows::Win32::UI::WindowsAndMessaging::{RegisterClassW, CS_DBLCLKS, WNDCLASSW};
 
 struct PrivateDesktop(HDESK);
 

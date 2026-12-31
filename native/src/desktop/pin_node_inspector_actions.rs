@@ -8,13 +8,13 @@ use crate::desktop::{
     pin_node_inspector_view::{NodeHost, ScrubState},
     sticker_input, tool_panel, State,
 };
-use windows::{
-    core::{HSTRING, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::{ClientToScreen, InvalidateRect},
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, InvalidateRect};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClientRect, IsWindow, MF_CHECKED, MF_ENABLED,
+    MF_GRAYED, MF_STRING, MF_UNCHECKED,
 };
 
 pub(super) unsafe fn start_scrub_if_number(host: &NodeHost, idx: usize, x: i32) {

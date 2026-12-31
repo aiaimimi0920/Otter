@@ -1,7 +1,7 @@
 //! Noninteractive backdrops for consecutively expanded rows; present independently per pin without expanding port-strip input regions.
 use super::super::*;
 use neuro_mini_ui::Frame;
-use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Gdi::{ExcludeClipRect, RestoreDC, SaveDC, HDC};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Group {

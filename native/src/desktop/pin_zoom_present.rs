@@ -1,7 +1,12 @@
 //! Wheel presentation transaction: GPU prepares the new frame before client geometry commits; CPU commits pixels and the target rectangle atomically.
 use super::{PinRect, State};
 use std::cell::Cell;
-use windows::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, SetWindowRgn, UpdateWindow, ValidateRect};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetWindowPos, NCCALCSIZE_PARAMS, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOREDRAW, SWP_NOZORDER,
+    WM_WINDOWPOSCHANGED,
+};
 
 #[derive(Default)]
 pub(in crate::desktop) struct Resize {

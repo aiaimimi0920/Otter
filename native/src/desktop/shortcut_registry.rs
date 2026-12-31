@@ -2,10 +2,11 @@
 use super::{fullscreen_watch, State};
 use crate::shortcut_policy::{Chord, Policy, GLOBAL};
 use std::cell::{Cell, RefCell};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::Input::KeyboardAndMouse::*},
-};
+use windows::core::{Error, Result};
+#[cfg(test)]
+use windows::Win32::Foundation::E_ACCESSDENIED;
+use windows::Win32::Foundation::{E_OUTOFMEMORY, E_UNEXPECTED, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Default)]
 pub(super) struct Host {
@@ -381,6 +382,6 @@ pub(super) unsafe fn close(hwnd: HWND, state: &State) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "shortcut_registry_tests.rs"]
 mod tests;

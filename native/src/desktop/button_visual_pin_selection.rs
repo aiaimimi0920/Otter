@@ -4,14 +4,14 @@ use crate::desktop::{modal_shell::aa, pin_settings::*, strip_theme};
 use neuro_mini_ui::theme::Graphite;
 use resvg::{tiny_skia, usvg};
 use std::cell::RefCell;
-use windows::{
-    core::{w, Result, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Controls::*, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Result, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::Graphics::Gdi::{
+    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
 };
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_SELECTED};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW, SetPropW};
 
 const SELECTED: PCWSTR = w!("Otter.PinSettings.Selected");
 const FILL: u32 = 0x232d21;

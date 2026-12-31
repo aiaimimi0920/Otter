@@ -1,6 +1,11 @@
 //! Draw bounded thumbnails on demand, without bitmap/GPU caches.
 use crate::desktop::image::Image;
-use windows::Win32::{Foundation::RECT, Graphics::Gdi::*, UI::Controls::DRAWITEMSTRUCT};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{
+    FillRect, GetSysColorBrush, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, COLOR_WINDOW,
+    DIB_RGB_COLORS, HBRUSH, HDC, SRCCOPY,
+};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 /// Process transparency only upon new previews; preserve capture coverage data, and opaque images share original storage directly.
 pub(in crate::desktop) fn prepare(image: Image) -> Result<Image, crate::long_capture::Error> {
     prepare_with(image, crate::pixels::reserve)

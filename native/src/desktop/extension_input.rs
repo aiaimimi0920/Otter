@@ -3,16 +3,16 @@ use super::{
     extension_visuals::{Outcome, Views},
     State,
 };
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{editor::Tool, surface_click_event::Modifiers};
 use std::rc::Rc;
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::ScreenToClient,
-        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::Result;
+#[cfg(test)]
+use windows::Win32::Foundation::{E_FAIL, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct OcrClick {

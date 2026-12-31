@@ -387,6 +387,6 @@ unsafe fn jpeg(
     Ok((stream, stat.cbSize))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "export_codec_tests.rs"]
 mod tests;

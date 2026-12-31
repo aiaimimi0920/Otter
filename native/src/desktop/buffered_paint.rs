@@ -1,7 +1,10 @@
 //! Draw native GDI surfaces offscreen before a single commit; the using window owner holds the thread-cached session.
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::RECT, Graphics::Gdi::HDC, UI::Controls::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::HDC;
+use windows::Win32::UI::Controls::{
+    BeginBufferedPaint, BufferedPaintInit, BufferedPaintUnInit, EndBufferedPaint,
+    BPBF_COMPATIBLEBITMAP,
 };
 
 pub(crate) struct Session;

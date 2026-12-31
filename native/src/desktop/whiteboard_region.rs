@@ -10,7 +10,7 @@ mod output;
 mod receiver;
 #[path = "whiteboard_region_stream.rs"]
 pub(super) mod stream;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "whiteboard_region_tests.rs"]
 mod tests;
 #[derive(Default)]

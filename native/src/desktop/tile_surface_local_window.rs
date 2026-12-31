@@ -55,7 +55,7 @@ pub(super) fn tick(state: &State) {
         state.text_dirty.set(true);
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_local_window_tests.rs"]
 mod tests;
 #[cfg(test)]

@@ -222,5 +222,6 @@ fn blocked_or_unbound_source_is_not_available_and_primary_port_matches_contract(
     }
 }
 
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[path = "art_picker_ime_tests.rs"]
 mod ime;

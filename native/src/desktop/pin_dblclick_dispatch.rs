@@ -2,10 +2,9 @@
 use super::{minify, presentation, toggle_guard, PinRect, State};
 use crate::desktop::copy_job;
 use otter_core::pin_interaction_policy::PinDoubleClickAction as Action;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SendMessageW, WM_CLOSE};
 
 pub(super) fn eligible(state: &State) -> bool {
     let canvas = state.canvas.borrow();

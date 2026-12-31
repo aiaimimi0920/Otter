@@ -1,12 +1,17 @@
 //! Read-only wheel hook exists only during explicit recording; callbacks filter/overwrite fixed-size hints and always forward original input.
+use crate::win_prelude::foundation::*;
 use std::{cell::Cell, marker::PhantomData, rc::Rc};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64},
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetAncestor, GetPropW, GetWindowThreadProcessId, IsWindow, PostMessageW,
+    RemovePropW, SetPropW, SetWindowsHookExW, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT,
+    HC_ACTION, HHOOK, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_APP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, PeekMessageW, MSG, PM_REMOVE, WINDOW_EX_STYLE, WS_OVERLAPPED,
 };
 pub(super) const MESSAGE: u32 = WM_APP + 0x259;
 const PROPERTY: windows::core::PCWSTR = w!("Otter.LongCapture.Recording");
@@ -148,6 +153,6 @@ unsafe fn notify(message: u32, point: POINT, delta: i32, root: isize, time_ms: u
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "long_capture_recording_hook_tests.rs"]
 mod tests;

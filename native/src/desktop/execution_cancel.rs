@@ -1,10 +1,9 @@
 //! Native Cancel menus only capture request identity and wake the application, without waiting for background cleanup in Win32 callbacks.
 use super::State;
 use crate::{graph_requests, workspace_id::UnitId};
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-};
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_NULL};
 pub(super) const COMMAND: usize = 0x1080;
 pub(super) struct Request {
     pub preparation: Option<UnitId>,

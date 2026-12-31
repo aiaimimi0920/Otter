@@ -1,8 +1,13 @@
 //! Preserve actual toolbar appearance while popups are open; original modal gates still own business exclusion, and open menus do not disable the entire bar.
 use super::State;
-use windows::{
-    core::{w, Result},
-    Win32::{Foundation::*, System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::*},
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetPropW, GetWindow, GetWindowLongPtrW, RemovePropW, SetPropW,
+    SetWindowLongPtrW, SetWindowsHookExW, UnhookWindowsHookEx, CWPSTRUCT, GWL_EXSTYLE, GWL_STYLE,
+    GW_OWNER, HC_ACTION, HHOOK, WH_CALLWNDPROC, WM_SHOWWINDOW, WS_EX_COMPOSITED, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 
 const ACTIVE: windows::core::PCWSTR = w!("Otter.EditStrip.PopupProjection");

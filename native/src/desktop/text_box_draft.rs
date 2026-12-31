@@ -2,7 +2,10 @@
 //! its GDI client with a DirectWrite view; both HWNDs share one session owner.
 use super::*;
 use std::cell::{Cell, RefCell};
-use windows::Win32::UI::{Controls::*, Shell::*};
+use windows::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETSEL, EM_UNDO};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+};
 #[path = "text_box_draft_paint.rs"]
 mod draw;
 #[path = "text_box_draft_input.rs"]

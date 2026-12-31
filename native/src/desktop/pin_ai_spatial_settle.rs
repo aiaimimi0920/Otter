@@ -16,9 +16,11 @@ use crate::{
     editor::DocumentStamp,
     loom_image_task::{Candidate, Fault, Kind},
 };
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::Foundation::{E_ABORT, E_INVALIDARG, E_NOTIMPL, HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SW_SHOWNOACTIVATE,
 };
 
 const COMPARE_ART_ID: &str = "neuro.official/image-ab-compare";

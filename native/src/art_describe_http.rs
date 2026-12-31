@@ -148,6 +148,6 @@ impl Control<'_> {
         .map_err(Error::Http)
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "art_describe_tests.rs"]
 mod tests;

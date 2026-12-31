@@ -1,8 +1,11 @@
 //! Shell drag-image boundary; copy only bounded thumbnails, without UI-thread PNG decoding or file access.
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*, System::Com::*, UI::Shell::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{COLORREF, E_INVALIDARG, POINT, SIZE};
+use windows::Win32::Graphics::Gdi::{
+    CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
 };
+use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDragSourceHelper, SHDRAGIMAGE};
 struct Bitmap(HBITMAP);
 impl Drop for Bitmap {
     fn drop(&mut self) {

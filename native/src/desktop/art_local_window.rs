@@ -276,6 +276,6 @@ impl Drop for Window {
         let _ = self.stop();
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "art_local_window_tests.rs"]
 mod tests;

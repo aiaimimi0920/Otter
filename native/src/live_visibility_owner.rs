@@ -297,10 +297,10 @@ impl Owner {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "live_visibility_owner_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "live_visibility_runtime_tests.rs"]
 mod runtime_tests;

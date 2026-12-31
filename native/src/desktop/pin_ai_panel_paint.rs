@@ -25,12 +25,19 @@ use crate::{
 use icons::{draw_primary_icon, draw_toggle_icon};
 use neuro_mini_ui::theme::Face;
 use rows::{paint_task_row_shapes, paint_task_row_text};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct2D::Common::*, Direct2D::*, Gdi::*},
-    },
+use windows::core::w;
+#[cfg(test)]
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::GdiFlush;
+use windows::Win32::Graphics::Gdi::{
+    CreateFontW, DeleteObject, DrawTextW, SelectObject, SetTextColor, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HDC,
+    HFONT, OUT_DEFAULT_PRECIS,
 };
 
 pub(in crate::desktop) struct PaintState<'a> {

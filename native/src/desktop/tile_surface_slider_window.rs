@@ -228,6 +228,6 @@ pub(super) fn finish(hwnd: HWND, state: &State, mut drag: Drag, pixel: [i32; 2])
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_slider_window_tests.rs"]
 mod tests;

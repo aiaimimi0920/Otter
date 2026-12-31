@@ -1,16 +1,14 @@
 //! Reserve a square after the native percent editor without replacing its input, steps or draft.
 use super::{LOCK_CTRL_ID, OPACITY};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::{BitBlt, InvalidateRect, MapWindowPoints, HDC, SRCCOPY},
-        UI::{
-            HiDpi::GetDpiForWindow,
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{BitBlt, InvalidateRect, MapWindowPoints, HDC, SRCCOPY};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetDlgItem, GetParent, GetWindowLongW, GetWindowRect, SetWindowPos, GWL_STYLE,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    WINDOWPOS, WM_NCDESTROY, WM_WINDOWPOSCHANGING, WS_VISIBLE,
 };
 
 const STEP_SUBCLASS: usize = 0x4f54_5053;

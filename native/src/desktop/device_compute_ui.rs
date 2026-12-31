@@ -6,9 +6,10 @@ use crate::{
     ui_text::{format1, text},
 };
 use std::{path::PathBuf, sync::Arc};
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::{E_ABORT, HWND};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, IsWindow, HMENU, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_STRING,
 };
 
 const PROJECTS: usize = 0x109c;
@@ -257,6 +258,13 @@ pub(in crate::desktop) unsafe fn joint_choice(
     ));
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "device_compute_ui_tests.rs"]
 mod loom_compute;

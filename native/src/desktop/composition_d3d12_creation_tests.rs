@@ -1,7 +1,10 @@
 //! Isolated resource-lifetime gate for partial-association creation failures; real graphs plus synthetic errors, not simulated driver failures.
 use super::*;
 use crate::desktop::{Apartment, Window};
-use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, IsWindow, WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
+};
 
 #[test]
 #[ignore = "intentionally retains a real GPU graph; run alone in an isolated test process"]

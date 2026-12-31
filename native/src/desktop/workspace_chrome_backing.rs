@@ -1,7 +1,10 @@
 //! Per-pin click-through Tab backdrops; same layer as owned endpoints, reusing original complete-frame surfaces, pixel budgets, and capture fences.
 use super::*;
 use draw::backdrops::Backdrops;
-use windows::Win32::{Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW};
+use windows::Win32::Graphics::Gdi::{
+    FillRect, GetStockObject, SetDCBrushColor, ValidateRect, DC_BRUSH, HBRUSH,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
 pub(super) struct Backing {
     pub hwnd: HWND,

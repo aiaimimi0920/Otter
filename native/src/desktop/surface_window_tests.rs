@@ -1,8 +1,11 @@
 use super::*;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_foreground_tests.rs"]
 mod foreground_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_grid_tests.rs"]
 mod grid_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_image_tests.rs"]
 mod image_tests;
 #[path = "surface_window_javascript_tests.rs"]
@@ -18,6 +21,7 @@ fn surface_icon_creates_and_closes_real_native_window() {
 #[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_edit_tests.rs"]
 mod edit_tests;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "surface_window_pointer_tests.rs"]
 mod pointer_tests;
 fn scene(id: &str) -> Scene {

@@ -244,7 +244,7 @@ impl Preview {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "export_preview_tests.rs"]
 mod tests;
 impl Drop for Preview {

@@ -1,10 +1,13 @@
 //! Grid coordinates belong to the protected preview, never to the source image.
 use super::*;
-use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::{
-    Graphics::Gdi::*,
-    UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, DrawTextW, EndPaint, FillRect, FrameRect, GetStockObject, InvalidateRect,
+    RestoreDC, SaveDC, SelectObject, SetBkMode, SetDCBrushColor, SetTextColor, DC_BRUSH,
+    DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HGDIOBJ, PAINTSTRUCT,
+    TRANSPARENT,
 };
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 pub(super) const PAGE: usize = 6;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Sheet {

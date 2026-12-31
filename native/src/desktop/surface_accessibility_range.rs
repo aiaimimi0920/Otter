@@ -1,6 +1,9 @@
 //! UI-owner bridge for Slider RangeValue; live values come from Mount, and setters reuse dual-edge admission instead of simulated input.
 use super::*;
-use windows::Win32::UI::{Accessibility::*, Input::KeyboardAndMouse::IsWindowEnabled};
+use windows::Win32::UI::Accessibility::{
+    UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION, UIA_E_NOTSUPPORTED,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 fn slider(node: &Handle) -> Result<crate::surface_accessibility::Entry> {
     let entry = node.read().ok_or_else(unavailable)?;
     if entry.kind != crate::surface_scene::Kind::Slider {

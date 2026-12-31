@@ -1,11 +1,11 @@
 //! Pin zoom and opacity change only window presentation, without re-decoding source images or writing edit history.
 use super::State;
 use crate::desktop::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{pin_geometry::PinRect, viewport::Point};
-use windows::Win32::{
-    Graphics::Gdi::InvalidateRect,
-    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "pin_minified.rs"]
 mod minified;
 pub(super) use minified::restore as restore_minified;
@@ -217,15 +217,15 @@ fn fit_frame(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_escape_tests.rs"]
 mod escape_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_wheel_tests.rs"]
 mod wheel_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "pin_zoom_tests.rs"]
 mod zoom_tests;
 

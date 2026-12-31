@@ -1,11 +1,10 @@
 //! Native tool-property entry. Hold no model borrows during modal dialogs, and recheck HWND afterward.
 use super::context_menu as menu;
 use super::State;
-use windows::Win32::{
-    Foundation::HWND,
-    Graphics::Gdi::InvalidateRect,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 /// Centralize style commands in the property owner; unrecognized commands have no side effects, and callers still perform unified menu cleanup.
 pub(super) unsafe fn execute(

@@ -2,6 +2,7 @@
 use super::*;
 use crate::tile_surface_value::tests::{fixture, presentation};
 use serde_json::{json, Value as Json};
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-surface"))]
 #[path = "tile_surface_slider_wait_tests.rs"]
 mod waits;
 pub(crate) fn scene() -> Json {

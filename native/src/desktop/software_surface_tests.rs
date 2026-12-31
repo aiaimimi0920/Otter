@@ -1,12 +1,12 @@
 //! Software-DC bitmap pixels and actual hidden-HWND submission; no D3D device/swap-chain or DComp construction.
 use super::*;
 use crate::desktop::{Apartment, Window};
-use windows::{
-    core::w,
-    Win32::{
-        Graphics::DirectWrite::*, System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::w;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, IsWindowVisible, RegisterClassW, UnregisterClassW,
+    WINDOW_EX_STYLE, WNDCLASSW, WS_EX_LAYERED, WS_POPUP,
 };
 
 fn factory() -> ID2D1Factory {

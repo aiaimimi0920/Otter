@@ -1,9 +1,18 @@
 //! Brand icon handles decoded from the executable's PE `.rsrc` icon group: bounded directory validation,
 //! downscale-first frame selection, and handles released after all windows using them close.
-use windows::{
-    core::{Error, Result, PCWSTR},
-    Win32::{Foundation::*, System::LibraryLoader::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result, PCWSTR};
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
+use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{E_INVALIDARG, HMODULE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::LibraryLoader::*;
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
+use windows::Win32::UI::WindowsAndMessaging::WM_GETICON;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconFromResourceEx, DestroyIcon, SendMessageW, HICON, ICON_BIG, ICON_SMALL,
+    LR_DEFAULTCOLOR, RT_GROUP_ICON, RT_ICON, WM_SETICON,
 };
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
 
 const ICON_GROUP_ID: usize = 1;
 const LIMIT: usize = 4 * 1024 * 1024;

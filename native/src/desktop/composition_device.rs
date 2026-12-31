@@ -6,18 +6,14 @@ use std::{
     rc::{Rc, Weak},
     sync::{Arc, Once, OnceLock},
 };
-use windows::{
-    core::{Error, Interface, Result},
-    Win32::{
-        Foundation::{E_FAIL, HMODULE},
-        Graphics::{
-            Direct2D::*,
-            Direct3D::*,
-            Direct3D11::*,
-            Dxgi::{IDXGIDevice, IDXGIDevice3},
-        },
-    },
+use windows::core::{Error, Interface, Result};
+use windows::Win32::Foundation::{E_FAIL, HMODULE};
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
 };
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3};
 
 pub(super) struct Device {
     device11: ID3D11Device,

@@ -2,9 +2,11 @@
 use super::*;
 use crate::desktop::composition_retirement::Status;
 use std::time::{Duration, Instant};
-use windows::{
-    core::Error,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Error;
+use windows::Win32::Foundation::{E_FAIL, HWND, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, DispatchMessageW, IsWindow, PeekMessageW, SendMessageW, SetTimer, MSG,
+    PM_NOREMOVE, PM_REMOVE, SIZE_MINIMIZED, WM_CLOSE, WM_PAINT, WM_SIZE, WM_TIMER,
 };
 
 const TIMER: usize = 0x4F63;

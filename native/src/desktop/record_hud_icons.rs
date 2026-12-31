@@ -1,14 +1,11 @@
 //! Direct2D antialiased vector icons and Pin-Strip shell dividers for Region Recording 2.0 HUD,
 //! matching `neuro_mini_ui` (`钉图编辑栏`) stroke weight, corner geometry, and visual language.
 use std::cell::RefCell;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::{
-        Direct2D::{Common::*, *},
-        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-        Gdi::*,
-    },
-};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::HDC;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HudIcon {

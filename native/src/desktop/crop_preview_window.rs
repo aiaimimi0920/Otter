@@ -2,21 +2,24 @@
 //! Uses atomic `UpdateLayeredWindow` (`ULW_ALPHA`) over a reusable DIBSection for zero-tearing presentation.
 use super::super::{State, Window};
 use super::preview_surface::MAX_PREVIEW_BYTES;
+use crate::win_prelude::foundation::*;
 use crate::{raster_strip::PreviewOp, viewport::checked_image_bytes};
 use std::cell::Cell;
 use std::mem::size_of;
 use std::rc::Rc;
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            HiDpi::GetDpiForWindow,
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetSystemMetrics, GetWindowRect, IsWindowVisible, SetPropW,
+    SetWindowDisplayAffinity, ShowWindow, UpdateLayeredWindow, HTTRANSPARENT, SM_CXSCREEN,
+    SM_CYSCREEN, SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WM_ERASEBKGND, WM_NCDESTROY,
+    WM_NCHITTEST, WS_DISABLED, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const SUBCLASS_ID: usize = 0x4352_5056;

@@ -240,6 +240,6 @@ impl Queue {
         Self::notify(&s);
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "live_relay_viewer_input_queue_tests.rs"]
 mod tests;

@@ -1,10 +1,16 @@
 //! Live style/font/alignment synchronization for an active inline text session so secondary-bar edits apply immediately while typing.
 use super::{paint, resize, window, Session, State};
 use crate::{desktop, editor::Tool};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    DeleteObject, RedrawWindow, HGDIOBJ, RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetParent, GetWindowDisplayAffinity, GetWindowLongPtrW, IsWindowVisible,
+    SendMessageW, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, GWLP_USERDATA,
+    GWL_EXSTYLE, SW_SHOWNOACTIVATE, WINDOW_DISPLAY_AFFINITY, WM_SETFONT, WS_EX_LAYERED,
 };
 
 pub(in crate::desktop) unsafe fn sync_active(hwnd: HWND, state: &State) {

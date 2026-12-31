@@ -491,6 +491,6 @@ mod roundtrip_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "application_save_sticker_tests.rs"]
 mod sticker_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "application_save_assemble_tests.rs"]
 mod tests;

@@ -1,9 +1,11 @@
 //! System session-end admission; query only within Application's read-only wait scope, never treating ordinary window closing as system exit.
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
-use windows::Win32::{Foundation::*, System::Shutdown::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Shutdown::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Phase {

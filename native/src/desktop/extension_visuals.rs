@@ -8,14 +8,11 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use windows::{
-    core::{Interface, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Direct2D::{Common::*, *},
-        Graphics::Gdi::InvalidateRect,
-    },
-};
+use windows::core::{Interface, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 pub(super) struct Views {
     items: Vec<(Visual, RefCell<Presentation>)>,
     // Only the host can append an input-only OCR projection after these surfaces.

@@ -349,9 +349,9 @@ unsafe fn close(h: HWND) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "record_auto_zoom_export_tests.rs"]
 mod auto_zoom_export_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "record_export_tests.rs"]
 mod tests;

@@ -1,6 +1,10 @@
 //! Actual consumption of Otter notice budgets/revocation; theme scrolling/HWND reclamation does not own business scopes.
 use super::*;
-use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, GetWindowRect, IsWindow, IsWindowVisible, SendMessageW, ShowWindow,
+    SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_KEYDOWN, WS_POPUP,
+};
 #[test]
 fn application_consumer_keeps_newest_eight_and_revocation_reflows_the_same_stack() {
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {

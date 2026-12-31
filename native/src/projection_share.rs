@@ -46,7 +46,14 @@ pub fn parse(text: &str) -> Result<Link, Error> {
     }
     Ok(link)
 }
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "projection_share_tests.rs"]
 mod tests;
 

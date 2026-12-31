@@ -16,17 +16,16 @@ mod admission;
 pub(super) use admission::{mirror_copy, mirror_pin, Payload};
 #[path = "quick_access_clipboard.rs"]
 pub(super) mod clipboard_watch;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use otter_core::{
     quick_access_model::{DockModel, WorkArea},
     wave3_prefs::QuickAccessPrefs,
 };
 use std::{cell::RefCell, collections::VecDeque, time::Instant};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-    UI::WindowsAndMessaging::*,
-};
+use windows::Win32::Foundation::ERROR_BUSY;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
 pub(super) struct QuickAccessItem {
     mirrored: bool,

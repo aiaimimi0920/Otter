@@ -15,9 +15,11 @@ use std::{
     },
     time::Duration,
 };
-use windows::{
-    core::w,
-    Win32::{Foundation::*, System::DataExchange::*, UI::WindowsAndMessaging::*},
+use windows::core::w;
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowThreadProcessId, PostMessageW, WM_NULL,
 };
 
 const LIMIT: usize = 64 * 1024 * 1024;

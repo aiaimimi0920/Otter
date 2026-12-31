@@ -5,22 +5,16 @@ use super::{
     State,
 };
 use crate::editor::scene_tree::SceneNodeId;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::{InvalidateRect, ScreenToClient},
-        UI::{
-            HiDpi::GetDpiForWindow,
-            Shell::{GetWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::{w, Error, Result};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{GetWindowSubclass, SetWindowSubclass};
 
 #[path = "pin_layer_tree_proc.rs"]
 mod proc;

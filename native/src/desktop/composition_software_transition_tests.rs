@@ -6,18 +6,19 @@ use crate::desktop::{
     software_surface::{window_style::Transition, SoftwareSurface},
     Apartment, Window,
 };
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Dwm::DwmFlush,
-            Gdi::*,
-        },
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::w;
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, CreateRectRgn, CreateSolidBrush, DeleteObject, FillRect, GdiFlush, GetDC,
+    GetPixel, ReleaseDC, SetWindowRgn, UpdateWindow,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 
 #[path = "pin_click_composition_tests.rs"]

@@ -226,7 +226,7 @@ pub(super) unsafe fn message(
     }
     Some(LRESULT(0))
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "tile_surface_text_tests.rs"]
 mod tests;
 #[cfg(test)]

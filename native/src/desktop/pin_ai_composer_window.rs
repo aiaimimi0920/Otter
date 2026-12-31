@@ -11,6 +11,8 @@ use super::{
     target::{dip_px, sync_popup_z_above_owner, topmost_ex_style},
 };
 use crate::ai_flow_contract::PresetFlow;
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::windowsandmessaging::*;
 use layout::{compute_composer_layout, ComposerHit};
 use proc::{composer_proc, edit_subclass_proc};
 use std::{
@@ -18,18 +20,15 @@ use std::{
     rc::Rc,
     sync::OnceLock,
 };
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus, Shell::SetWindowSubclass,
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontW, DeleteObject, InvalidateRect, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, FW_NORMAL, FW_SEMIBOLD, HFONT, OUT_DEFAULT_PRECIS,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Shell::SetWindowSubclass;
 
 pub(in crate::desktop) const ACT_PICK_PIN: usize = 1;
 pub(in crate::desktop) const ACT_PICK_LAYER: usize = 2;

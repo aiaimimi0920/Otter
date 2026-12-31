@@ -1,6 +1,11 @@
 //! Chrome and screenshots share a submission layer: owned DIBs verify local coordinates, frame cancellation, and unchanged targets before commit.
 use super::*;
-use windows::Win32::{Foundation::*, Graphics::Gdi::*};
+use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, FillRect, GdiFlush, GetPixel,
+    GetStockObject, SelectObject, SetDCBrushColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DC_BRUSH,
+    DIB_RGB_COLORS, HBITMAP, HBRUSH, HDC, HGDIOBJ,
+};
 
 struct Image {
     dc: HDC,

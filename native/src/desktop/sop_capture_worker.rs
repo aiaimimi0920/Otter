@@ -17,7 +17,11 @@ use std::{
     },
     time::Instant,
 };
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, GetDesktopWindow, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible,
+    WindowFromPoint, GA_ROOT,
+};
 #[path = "sop_capture_preclick.rs"]
 pub(super) mod preclick;
 use preclick::Shot;

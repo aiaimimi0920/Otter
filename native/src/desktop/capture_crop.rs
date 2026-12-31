@@ -1,9 +1,7 @@
 //! Crop frozen screenshots; full selections share the original frame, and partial selections copy only required pixels.
 use super::image::Image;
-use windows::{
-    core::{Error, Result},
-    Win32::Foundation::*,
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, E_OUTOFMEMORY, POINT, RECT};
 
 #[cfg(test)]
 pub(super) fn rectangle(start: POINT, end: POINT, width: u32, height: u32) -> Option<RECT> {

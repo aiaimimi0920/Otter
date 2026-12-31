@@ -8,18 +8,23 @@ use crate::{
     pin_geometry::PinRect,
 };
 use std::cell::RefCell;
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{GetFocus, GetKeyboardState, SetKeyboardState, VK_CONTROL},
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, CreateRoundRectRgn, DeleteObject, EqualRgn, GdiFlush, GetBkColor, GetDC,
+    GetTextColor, GetWindowRgn, GetWindowRgnBox, ReleaseDC, SetWindowRgn,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyboardState, SetKeyboardState, VK_CONTROL,
+};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, GetClientRect, GetWindowRect, IsWindowVisible, SendMessageW, SetWindowPos,
+    PRF_CLIENT, PRF_ERASEBKGND, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
+    WM_CTLCOLOREDIT, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETFONT, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_PRINTCLIENT, WM_WINDOWPOSCHANGED,
 };
 
 unsafe fn bounds(hwnd: HWND) -> RECT {

@@ -4,11 +4,14 @@ use crate::desktop::{
     document_state::new_unit_id,
     loom_execution_prepare::{Configured, Pending},
 };
-use windows::{
-    core::{w, HSTRING},
-    Win32::UI::WindowsAndMessaging::*,
-};
+use windows::core::{w, HSTRING};
 #[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, SendMessageW, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK};
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "application_execution_start_tests.rs"]
 mod tests;
 impl Application {

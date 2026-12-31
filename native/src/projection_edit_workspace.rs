@@ -332,6 +332,13 @@ impl Snapshot {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "projection_edit_workspace_tests.rs"]
 mod tests;

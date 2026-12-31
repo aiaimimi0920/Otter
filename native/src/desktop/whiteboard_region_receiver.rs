@@ -196,6 +196,6 @@ impl Drop for Sender {
         self.disconnect();
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "whiteboard_region_receiver_tests.rs"]
 mod tests;

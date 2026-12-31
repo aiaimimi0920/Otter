@@ -1,7 +1,8 @@
 //! Per-node click-through borders: adjacent host Z-order and independent alpha; shared line layers retain only links/ports.
 use super::*;
+use crate::win_prelude::gdi::*;
 use std::sync::OnceLock;
-use windows::Win32::{Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 const CLASS: windows::core::PCWSTR = w!("Otter.Native.PinBorder");
 type PreparedRegion = (HRGN, (i32, i32, u32), u8);
 

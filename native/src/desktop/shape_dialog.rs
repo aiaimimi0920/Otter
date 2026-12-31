@@ -6,13 +6,12 @@ use crate::desktop::{
     modal_shell::{self, controls::Style},
     strip_theme::modeless,
 };
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::HSTRING;
+#[cfg(test)]
+use windows::Win32::Foundation::{E_FAIL, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 const INPUT: i32 = 101;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]

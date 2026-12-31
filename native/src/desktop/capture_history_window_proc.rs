@@ -1,21 +1,15 @@
 //! CaptureHistory Win32 class registration and message routing.
 use super::{drag, draw, grid, grid_nav, layout, search, State};
 use crate::desktop::{modal_shell, strip_theme};
+use crate::win_prelude::windowsandmessaging::*;
 use neuro_mini_ui::theme::Graphite;
 use std::sync::OnceLock;
-use windows::{
-    core::{w, Error, Result, HRESULT},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{
-            Controls::{SetWindowTheme, WM_MOUSELEAVE},
-            Input::KeyboardAndMouse::*,
-            WindowsAndMessaging::*,
-        },
-    },
-};
+use windows::core::{w, Error, Result, HRESULT};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, HDC};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{SetWindowTheme, WM_MOUSELEAVE};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 unsafe fn refresh_theme(hwnd: HWND) {
     let scheme = match strip_theme::current() {

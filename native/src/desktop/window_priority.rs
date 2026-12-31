@@ -1,15 +1,13 @@
 //! Foreground/window-event-driven pin yielding; callbacks only coalesce notifications without window traversal/model borrows.
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        UI::{Accessibility::*, Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, E_OUTOFMEMORY, E_UNEXPECTED, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
 pub(super) const PRIORITY_CHANGED: u32 = WM_APP + 44;
 thread_local! {

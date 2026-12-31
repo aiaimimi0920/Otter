@@ -2,13 +2,12 @@
 use super::pin_egress_dialog::{self as ui, Item};
 use crate::{loom_mcp_context_client::Target, ui_text::text as tr};
 use otter_core::mcp_context_policy::{clean_note, ContextLeaseTtl};
-use windows::Win32::{
-    Foundation::*,
-    UI::{
-        Input::KeyboardAndMouse::{GetKeyState, IsWindowEnabled, VK_CONTROL},
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, IsWindowEnabled, VK_CONTROL};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, GetDlgItemTextW, PostMessageW, DLGC_WANTMESSAGE, WM_CHAR, WM_COMMAND,
+    WM_GETDLGCODE, WM_KEYDOWN, WM_NCDESTROY,
 };
 use zeroize::Zeroizing;
 

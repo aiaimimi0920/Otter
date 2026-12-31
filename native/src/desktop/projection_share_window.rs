@@ -1,14 +1,10 @@
 //! A modeless HWND holds one Rc until NCDESTROY; callbacks retain no RefCell borrow across UI reentrancy.
 use super::*;
-use windows::Win32::{
-    Graphics::Gdi::*,
-    UI::{
-        Controls::*,
-        HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled},
-        Shell::*,
-    },
-};
+use crate::win_prelude::gdi::*;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "projection_share_window_tests.rs"]
 mod tests;

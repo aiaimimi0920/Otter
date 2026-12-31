@@ -1,9 +1,12 @@
 //! Complete edit-strip font catalog: migrate original GDI enumeration, deduplicate exactly, and sort with Chinese collation, ignoring case/accents and using numeric values.
 //! Enumerate names only, without font-file reads; cache UI-thread successes, not failures, allowing later reopening to retry.
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, Graphics::Gdi::*},
+use windows::core::{Error, Result};
+#[cfg(test)]
+use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{E_BOUNDS, LPARAM};
+use windows::Win32::Graphics::Gdi::{
+    EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, HDC, LOGFONTW, TEXTMETRICW,
 };
 #[path = "installed_font_order.rs"]
 mod order;

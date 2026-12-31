@@ -321,9 +321,9 @@ impl Canvas {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_minified_crop_tests.rs"]
 mod crop_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "canvas_minified_tests.rs"]
 mod tests;

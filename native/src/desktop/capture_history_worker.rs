@@ -428,6 +428,6 @@ impl Drop for Owner {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_history_worker_tests.rs"]
 mod tests;

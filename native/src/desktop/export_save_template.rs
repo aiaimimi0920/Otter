@@ -1,8 +1,11 @@
 //! The left cards may grow; neither the dialog nor the preview is sized by their contents.
 use crate::desktop::modal_slider::RangeSlider;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetDlgItem, GetWindow, GetWindowLongPtrW, MapDialogRect, SendMessageW,
+    SetWindowPos, GWL_STYLE, GW_OWNER, IDCANCEL, IDOK, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE,
+    SWP_NOCOPYBITS, SWP_NOREDRAW, SWP_NOZORDER, SWP_SHOWWINDOW, WS_VISIBLE,
 };
 
 pub(super) const FMT_PNG: i32 = 101;

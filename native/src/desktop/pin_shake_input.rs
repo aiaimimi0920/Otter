@@ -5,9 +5,14 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use windows::Win32::{
-    Foundation::*,
-    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetMessageTime, GetWindowLongPtrW, IsWindow, IsWindowVisible, PostMessageW,
+    ShowWindow, GWLP_USERDATA, HTCAPTION, SW_HIDE, SW_SHOWNOACTIVATE, WM_CANCELMODE,
+    WM_EXITSIZEMOVE, WM_LBUTTONUP, WM_MOVING, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+    WM_NULL,
 };
 #[derive(Default)]
 pub(super) struct Signals {

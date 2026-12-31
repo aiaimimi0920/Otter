@@ -2,14 +2,12 @@
 //! explicitly opened details use the keyboard-accessible, scrollable modal shell.
 use crate::desktop::modal_shell::{self, controls::Style};
 use crate::ui_text;
-use windows::{
-    core::{HSTRING, PCWSTR},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::{DeleteObject, HDC, HFONT, HGDIOBJ},
-        UI::{Controls::DRAWITEMSTRUCT, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{E_ABORT, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{DeleteObject, HDC, HFONT, HGDIOBJ};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
 #[path = "modal_message_layout.rs"]
 mod layout;
@@ -385,6 +383,6 @@ pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     0
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "modal_message_tests.rs"]
 mod tests;

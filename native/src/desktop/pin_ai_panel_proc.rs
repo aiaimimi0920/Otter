@@ -14,19 +14,24 @@ use crate::desktop::{
     State,
 };
 use std::rc::Rc;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{
-        Controls::WM_MOUSELEAVE,
-        HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{
-            GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-            VK_ESCAPE, VK_RETURN,
-        },
-        Shell::{DefSubclassProc, RemoveWindowSubclass},
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, FillRect, GetStockObject, InvalidateRect, SetBkColor, SetDCBrushColor,
+    SetTextColor, DC_BRUSH, HBRUSH, HDC, PAINTSTRUCT,
+};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    VK_RETURN,
+};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, GetClientRect, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    PostMessageW, SetWindowLongPtrW, EN_CHANGE, GWLP_USERDATA, MA_NOACTIVATE, WM_CANCELMODE,
+    WM_CAPTURECHANGED, WM_CHAR, WM_COMMAND, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+    WM_PAINT, WM_SHOWWINDOW,
 };
 
 pub(super) unsafe extern "system" fn inline_edit_proc(

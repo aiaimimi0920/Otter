@@ -1,12 +1,13 @@
 //! A clean submitted frame precedes every hover read; annotations/redactions are never bypassed.
 use super::{canvas::Canvas, display_frame::Frame, display_snapshot, State};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::{Direct2D::ID2D1RenderTarget, Gdi::*},
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Graphics::Direct2D::ID2D1RenderTarget;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    WM_CANCELMODE, WM_KILLFOCUS, WM_MOUSEMOVE, WM_NCMOUSEMOVE,
 };
 #[path = "pin_pixel_hover_paint.rs"]
 mod paint;

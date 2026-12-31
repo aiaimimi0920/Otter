@@ -25,12 +25,10 @@ use crate::{
     ui_text::text as tr,
 };
 use std::sync::Arc;
-use windows::{
-    core::{w, Error},
-    Win32::{
-        Foundation::{E_FAIL, HWND, WPARAM},
-        UI::WindowsAndMessaging::*,
-    },
+use windows::core::{w, Error};
+use windows::Win32::Foundation::{E_FAIL, HWND, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, IsWindowVisible, SetWindowTextW, SW_SHOWNORMAL,
 };
 use zeroize::Zeroizing;
 

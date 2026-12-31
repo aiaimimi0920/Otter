@@ -9,7 +9,13 @@ use otter_core::{
     palette_oklab::Palette,
     pin_palette_layout::{spectral_segments, Dock, Hit},
 };
-use windows::Win32::{Foundation::*, Graphics::Gdi::*};
+use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Graphics::Gdi::{
+    DrawTextW, FillRect, FrameRect, GetStockObject, SelectObject, SetBkMode, SetDCBrushColor,
+    SetTextColor, DC_BRUSH, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS,
+    DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HFONT, HGDIOBJ,
+    TRANSPARENT,
+};
 
 pub(super) struct Ink(pub HDC);
 

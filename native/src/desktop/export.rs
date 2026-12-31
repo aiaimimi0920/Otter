@@ -1,6 +1,6 @@
 //! Compose committed crop regions and encode PNG; reuse annotation rendering independently of host viewport zoom/pan.
 use super::{annotations, image::Image, Apartment};
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "export_annotation_domain_tests.rs"]
 mod annotation_domain_tests;
 #[path = "export_codec.rs"]
@@ -130,7 +130,7 @@ pub(super) fn dimensions(image: &Image, editor: Option<&Editor>) -> Result<(u32,
     Ok(size)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "export_budget_tests.rs"]
 mod budget_tests;
 
@@ -360,50 +360,50 @@ pub(super) fn png_payload(
     Ok((stream_pixels(stream, size)?, width, height))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "export_linear_tests.rs"]
 mod linear_tests;
 #[cfg(test)]
 #[path = "export_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "crop_export_tests.rs"]
 mod crop_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "opacity_tests.rs"]
 mod opacity_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "shape_tests.rs"]
 mod shape_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "dash_tests.rs"]
 mod dash_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "mosaic_tests.rs"]
 mod mosaic_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "blur_tests.rs"]
 mod blur_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "effect_order_tests.rs"]
 mod effect_order_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "effect_preview_tests.rs"]
 mod effect_preview_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "raster_export_tests.rs"]
 mod raster_export_tests;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "export_base_opacity_tests.rs"]
 mod base_opacity_tests;
 #[path = "export_preview_surface.rs"]

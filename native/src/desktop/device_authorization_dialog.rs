@@ -1,12 +1,9 @@
 //! Graphite Loom authorization & Art ID input; validates drafts on confirmation and zeroes secrets.
 use crate::desktop::modal_shell::{self, controls::Style};
-use windows::{
-    core::HSTRING,
-    Win32::{
-        Foundation::*,
-        UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
-    },
-};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 #[path = "device_authorization_dialog_template.rs"]
 mod layout;

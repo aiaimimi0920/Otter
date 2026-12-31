@@ -311,6 +311,6 @@ fn e_str(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "record_stationary_burnin_tests.rs"]
 mod record_stationary_burnin_tests;

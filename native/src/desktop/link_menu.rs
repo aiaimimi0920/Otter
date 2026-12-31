@@ -6,9 +6,17 @@ use crate::{
     workspace_id::UnitId,
 };
 use std::rc::Rc;
-use windows::{
-    core::{Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{Result, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, HMENU, MF_ENABLED,
+    MF_GRAYED, MF_POPUP, MF_STRING, WM_NULL,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, MF_BYPOSITION,
 };
 pub(super) const FIRST: usize = 0x8000;
 pub(super) struct Snapshot {
@@ -165,6 +173,6 @@ pub(super) unsafe fn apply(
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "link_menu_tests.rs"]
 mod tests;

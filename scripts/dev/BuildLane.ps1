@@ -35,24 +35,51 @@ function Get-OtterFreeKiB {
     catch { Write-Warning 'Free memory unavailable; using conservative concurrency.'; return $null }
 }
 
-# Only transfer ownership of the process handle when a wait is necessary.
-function Get-OtterBlockingCompiler([int]$MinimumGiB) {
-    $compiler = Get-Process -Name rustc,lld-link -ErrorAction SilentlyContinue |
-        Where-Object { $_.PrivateMemorySize64 -ge 4GB } | Select-Object -First 1
-    if (-not $compiler) { return }
+# Only transfer ownership of the heaviest blocking compiler handle when a wait is necessary.
+# Aggregate private bytes across all active rustc/lld-link processes so several
+# mid-sized competing builds cannot bypass admission and push RAM into paging.
+function Get-OtterBlockingCompiler([double]$MinimumGiB) {
+    $compilers = @(Get-Process -Name rustc,lld-link -ErrorAction SilentlyContinue)
+    if (-not $compilers.Count) { return }
+    $heaviest = $null
+    $totalPrivate = 0L
+    $maxPrivate = 0L
     $blocked = $false
     try {
+        foreach ($proc in $compilers) {
+            $priv = [long]$proc.PrivateMemorySize64
+            $totalPrivate += $priv
+            if ($priv -gt $maxPrivate) {
+                $maxPrivate = $priv
+                $heaviest = $proc
+            }
+        }
+        if ($null -eq $heaviest -or ($totalPrivate -lt 4GB -and $maxPrivate -lt 3GB)) { return }
         $free = Get-OtterFreeKiB
-        $blocked = $null -ne $free -and $free -lt $MinimumGiB * 1024 * 1024
-        if ($blocked) { return $compiler }
-    } finally { if (-not $blocked) { $compiler.Dispose() } }
+        $blocked = $null -ne $free -and $free -lt [long]($MinimumGiB * 1024 * 1024)
+        if ($blocked) { return $heaviest }
+    } finally {
+        foreach ($proc in $compilers) {
+            if (-not $blocked -or -not [object]::ReferenceEquals($proc, $heaviest)) {
+                $proc.Dispose()
+            }
+        }
+    }
 }
 
 function Enter-OtterBuildLane {
-    param([ValidateRange(0, 7200)][int]$TimeoutSeconds = 1800, [switch]$HostTests)
-    # The first workspace test run peaked at 16.86 GiB. Smaller library
-    # builds should not need that much headroom against an external writer.
-    $minimumGiB = if ($HostTests) { 18 } else { 6 }
+    param(
+        [ValidateRange(0, 7200)][int]$TimeoutSeconds = 1800,
+        [switch]$HostTests,
+        [ValidateSet('', 'Light', 'Medium', 'HeavyHost')][string]$Tier = ''
+    )
+    # Tiered headroom prevents light library tests (< 1 GiB) from stalling behind
+    # a 6-8 GiB floor while giving dev-instant (7.5 GiB) and host tests (16+ GiB)
+    # realistic margins against external compilers.
+    $minimumGiB = if ($HostTests -or $Tier -eq 'HeavyHost') { 18 }
+                  elseif ($Tier -eq 'Medium') { 8 }
+                  elseif ($Tier -eq 'Light') { 3 }
+                  else { 6 }
     $lane = [Threading.Mutex]::new($false, (Get-OtterBuildLaneName))
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $mutexMs = 0L

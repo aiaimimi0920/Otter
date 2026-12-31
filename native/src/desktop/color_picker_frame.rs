@@ -3,7 +3,12 @@
 use super::*;
 use crate::desktop::color_dialog::layout::{rect, TIP_HEIGHT};
 use crate::software_dib::Bitmap;
-use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, SetWindowDisplayAffinity, UpdateLayeredWindow, ULW_ALPHA,
+    WINDOW_DISPLAY_AFFINITY, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WS_POPUP,
+};
 
 fn body(lay: Layout) -> RECT {
     let w = lay.screen.right - lay.screen.left;

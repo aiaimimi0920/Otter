@@ -1,6 +1,7 @@
 //! One shared preview. Only the header and current interaction target own mouse input.
 use super::*;
-use windows::{core::w, Win32::Graphics::Gdi::*};
+use crate::win_prelude::gdi::*;
+use windows::core::w;
 #[path = "long_capture_sidecar_icons.rs"]
 mod icons;
 #[path = "long_capture_recording_keyboard.rs"]

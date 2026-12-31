@@ -1,7 +1,11 @@
 //! Fixed-height owner drawing controls pixels only; HASSTRINGS preserves system keyboard, indexing, and accessibility.
 use super::*;
 use crate::desktop::{modal_shell::bgr, strip_theme, surface_control_colors as colors};
-use windows::Win32::UI::{Controls::*, HiDpi::GetDpiForWindow, Shell::*};
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED, ODT_COMBOBOX,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 const ID: usize = 0x4f54534c;
 struct Saved(HDC, i32);
 impl Drop for Saved {

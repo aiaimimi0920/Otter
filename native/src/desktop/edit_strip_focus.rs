@@ -2,13 +2,11 @@
 use super::*;
 use crate::desktop::{self, pin_border_style::Accent};
 use std::cell::Cell;
-use windows::Win32::{
-    Graphics::Gdi::*,
-    UI::{
-        Input::KeyboardAndMouse::SetFocus,
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-    },
+use windows::Win32::Graphics::Gdi::{
+    FillRect, GetDC, GetStockObject, InvalidateRect, ReleaseDC, SetDCBrushColor, DC_BRUSH, HBRUSH,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 
 // Only UI-thread HWNDs; retire them on NCDESTROY. No borrowed application pointer
 // crosses a native window call or persists on an owned window.

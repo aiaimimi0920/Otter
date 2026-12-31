@@ -3,20 +3,23 @@
 use super::{composition::Composition, State};
 use crate::desktop::foundation::*;
 use crate::laser_trail::Trail;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{
     cell::{Cell, RefCell},
     time::Instant,
 };
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Gdi::*,
-        },
-        UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+#[cfg(test)]
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, FillRect, FrameRect, GetStockObject, InvalidateRect, UpdateWindow,
+    BLACK_BRUSH, HBRUSH, PAINTSTRUCT, WHITE_BRUSH,
 };
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 pub(super) const COMMAND: usize = 0x230c;
 const TIMER: usize = 0x230c;
 const USER: WINDOW_LONG_PTR_INDEX =
@@ -276,6 +279,6 @@ unsafe fn run_screen_whiteboard(owner: HWND, state: &State) -> Result<()> {
 #[cfg(test)]
 #[path = "whiteboard_geometry.rs"]
 mod geometry;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "whiteboard_overlay_tests.rs"]
 mod tests;

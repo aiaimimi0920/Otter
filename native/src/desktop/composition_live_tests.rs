@@ -1,7 +1,10 @@
 use super::frame_fixture::{frame, sized_frame};
 use super::*;
 use crate::desktop::{Apartment, Window};
-use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
+use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
+};
 unsafe fn pixel(surface: &Surface) -> [u8; 4] {
     let bytes = pixels(surface);
     let offset = (8 * surface.composition.state.size.width as usize + 8) * 4;

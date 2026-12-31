@@ -1,11 +1,10 @@
 //! Message forwarding must not hold RefCell borrows across reentrant Win32 calls; panics must not cross the ABI.
 use super::State;
 use crate::editor::Tool;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[path = "procedure_paint.rs"]
 mod paint;

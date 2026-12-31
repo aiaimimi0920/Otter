@@ -7,7 +7,11 @@ use crate::desktop::{
     strip_theme,
 };
 use neuro_mini_ui::theme::Graphite;
-use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{
+    DrawTextW, SetTextColor, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC,
+};
 
 // Preserve the port hue but use a darker ink against a light field.
 fn port_badge() -> u32 {

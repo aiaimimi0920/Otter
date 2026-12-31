@@ -1,6 +1,6 @@
 //! Actual owned-HWND messages/values/capture/reentrant destruction; no global keyboard/mouse injection or business networking.
 use super::*;
-use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[path = "surface_slider_mixed_tests.rs"]
 mod mixed;
 #[path = "surface_slider_mount_tests.rs"]

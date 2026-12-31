@@ -9,19 +9,14 @@ use otter_core::{
     sop_document::MAX_SOP_STEPS,
     wave3_prefs::{StepCaptureScope, StepCropMode},
 };
-use windows::{
-    core::{w, Interface, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            DirectWrite::*,
-            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::{GdiFlush, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
-        },
-        UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA},
-    },
-};
+use windows::core::{w, Interface, Result, HSTRING};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{GdiFlush, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
+use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
 use crate::desktop::{
     chrome_skin::{self, Command},

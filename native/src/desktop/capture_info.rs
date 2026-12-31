@@ -138,6 +138,6 @@ fn describe(source: &CaptureSource) -> String {
     }
     text
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "capture_info_tests.rs"]
 mod tests;

@@ -1,16 +1,11 @@
 //! Graphite chrome, DPI helpers, Direct2D vector primitives, and ClearType
 //! GDI text helpers for the native Preferences window and dropdown popup.
 use super::pin_layer_tree_paint::gdi_rgb;
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::*,
-        Graphics::{
-            Direct2D::{Common::*, *},
-            Gdi::*,
-        },
-    },
-};
+use crate::win_prelude::foundation::*;
+use crate::win_prelude::gdi::*;
+use windows::core::w;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
 
 use neuro_mini_ui::theme::{Face, Graphite, Interaction};
 #[path = "preferences_chrome.rs"]
@@ -18,7 +13,7 @@ mod chrome;
 #[path = "preferences_segment.rs"]
 mod segment;
 pub(super) use segment::{draw_segment_track, install_theme_segment, segment_ink, sheet_ink};
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "preferences_segment_tests.rs"]
 mod segment_tests;
 pub(super) fn focus_color() -> u32 {

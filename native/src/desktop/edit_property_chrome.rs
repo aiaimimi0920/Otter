@@ -1,15 +1,17 @@
 //! Host geometry for the ratio compound control and the two joined strip edges.
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            HiDpi::GetDpiForWindow,
-            Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use crate::win_prelude::foundation::*;
+use windows::core::Result;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, EndPaint, InvalidateRect, MapWindowPoints, HDC, PAINTSTRUCT, SRCCOPY,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumThreadWindows, GetClassNameW, GetDlgItem, GetWindow, GetWindowRect, SendMessageW,
+    SetWindowPos, GW_OWNER, SWP_NOACTIVATE, SWP_NOREDRAW, SWP_NOZORDER, WM_NCDESTROY, WM_PAINT,
+    WM_PRINTCLIENT, WM_WINDOWPOSCHANGED,
 };
 
 const JOIN: usize = 0x4f54_4a4e;

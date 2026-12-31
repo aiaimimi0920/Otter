@@ -1,8 +1,9 @@
 //! Match mainline interactionEnabled: minimized views disable annotation interaction, while lifecycle and double-click expansion remain routable.
 use super::State;
-use windows::Win32::{
-    Foundation::*,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    HTCAPTION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST,
 };
 
 pub(in crate::desktop) unsafe fn dispatch(

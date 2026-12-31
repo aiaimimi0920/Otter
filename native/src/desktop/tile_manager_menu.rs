@@ -7,9 +7,15 @@ use crate::desktop::{
     strip_theme,
     tool_panel::font,
 };
-use windows::{
-    core::HSTRING,
-    Win32::{Graphics::Gdi::*, UI::Controls::*},
+use windows::core::HSTRING;
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, DrawTextW, GetTextExtentPoint32W, RestoreDC, SaveDC,
+    SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, TRANSPARENT,
+};
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_GRAYED, ODS_HOTLIGHT,
+    ODS_SELECTED, ODT_MENU,
 };
 
 const OUTPUTS: usize = 4;

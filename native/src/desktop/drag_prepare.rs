@@ -348,6 +348,6 @@ fn prepare(input: Input, cancel: &AtomicBool) -> Output {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "drag_prepare_tests.rs"]
 mod tests;

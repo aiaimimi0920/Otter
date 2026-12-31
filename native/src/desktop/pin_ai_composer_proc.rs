@@ -9,6 +9,7 @@ use super::{
     ACT_PRESET_EXTRACT, ACT_PRESET_FILL, ACT_PRESET_MASK, ACT_PRESET_NONE, ACT_PRESET_SPLIT,
     ACT_REMOVE_REF_BASE,
 };
+use crate::win_prelude::windowsandmessaging::*;
 use crate::{
     ai_flow_contract::PresetFlow,
     desktop::{
@@ -19,20 +20,19 @@ use crate::{
 };
 use paint::{paint_composer, show_menu, MenuItemSpec};
 use std::rc::Rc;
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{
-        Controls::{EM_GETRECT, WM_MOUSELEAVE},
-        HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{
-            GetCapture, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent,
-            TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_RETURN, VK_SHIFT,
-        },
-        Shell::{DefSubclassProc, RemoveWindowSubclass},
-        WindowsAndMessaging::*,
-    },
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    DrawTextW, GetDC, GetStockObject, InvalidateRect, ReleaseDC, RestoreDC, SaveDC, SelectObject,
+    SetBkColor, SetBkMode, SetDCBrushColor, SetTextColor, DC_BRUSH, DT_END_ELLIPSIS, DT_LEFT,
+    DT_NOPREFIX, DT_SINGLELINE, DT_TOP, HDC, HGDIOBJ, TRANSPARENT,
 };
+use windows::Win32::UI::Controls::{EM_GETRECT, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
+    TRACKMOUSEEVENT, VK_ESCAPE, VK_RETURN, VK_SHIFT,
+};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 
 // ES_MULTILINE ignores EM_SETCUEBANNER. Let the native edit paint first;
 // never insert the placeholder in the IME buffer, clipboard or undo history.

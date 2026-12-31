@@ -3,11 +3,12 @@ use crate::{
     desktop::{self, State},
     viewport::Point,
 };
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*},
-};
+#[cfg(test)]
+use windows::Win32::Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub(super) unsafe fn dispatch(hwnd: HWND, state: &State, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if state.canvas.borrow().blocks_wheel() {

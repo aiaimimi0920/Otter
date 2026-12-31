@@ -1,13 +1,10 @@
 //! Some native codec/control helpers live until process exit. Keep their entire
 //! lifetime on a private desktop; the parent owns the desktop until child exit.
 use std::mem::size_of;
-use windows::{
-    core::{HSTRING, PWSTR},
-    Win32::{
-        Foundation::*,
-        System::{StationsAndDesktops::*, Threading::*},
-    },
-};
+use windows::core::{HSTRING, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::System::StationsAndDesktops::*;
+use windows::Win32::System::Threading::*;
 
 const BODY_COMPLETED: i32 = 73;
 

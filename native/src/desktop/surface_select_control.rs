@@ -1,17 +1,13 @@
 //! Single-threaded COMBOBOX owner; owns only option HWNDs/indices, not authorization, commits, or form drafts.
 use crate::desktop::foundation::*;
 use crate::surface_select::Options;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{marker::PhantomData, rc::Rc};
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::{
-        Graphics::Gdi::*,
-        System::Threading::GetCurrentThreadId,
-        UI::{
-            Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::{w, Error, Result, HSTRING};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetFocus, IsWindowEnabled, SetFocus,
 };
 const OWNER: windows::core::PCWSTR = w!("Otter.Surface.Select.Owner");
 #[path = "surface_select_color.rs"]

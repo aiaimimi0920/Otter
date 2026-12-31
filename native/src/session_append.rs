@@ -150,6 +150,6 @@ impl<'a> Prepared<'a> {
         Ok(bytes)
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "session_append_tests.rs"]
 mod tests;

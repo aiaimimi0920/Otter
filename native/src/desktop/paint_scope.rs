@@ -1,5 +1,6 @@
 //! DC-borrow owner for WM_PAINT; pair EndPaint on both normal returns and panic unwinding.
-use windows::Win32::{Foundation::HWND, Graphics::Gdi::*};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 
 pub(super) struct PaintScope(HWND, PAINTSTRUCT);
 impl PaintScope {

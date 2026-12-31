@@ -1,6 +1,6 @@
 //! Prepare all batch windows before adding them to the application together; capacity/window-creation failures release staged owners without showing a partial batch.
 use super::*;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "application_external_text_paste_tests.rs"]
 mod external_text;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
@@ -9,7 +9,7 @@ mod palette_tests;
 #[path = "application_paste_target.rs"]
 mod paste_target;
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "otter_cli_pin_tests.rs"]
 mod otter_cli_pin;
 

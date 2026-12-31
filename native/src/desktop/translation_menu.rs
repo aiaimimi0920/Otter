@@ -1,8 +1,9 @@
 //! Translation block commands revalidate the rendered generation after modal input and clipboard admission.
 use super::{translation_export_bake::Frozen, translation_inline_edit, translation_layer, State};
-use windows::{
-    core::{Result, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{Result, HSTRING};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_ENABLED, MF_GRAYED, MF_STRING,
 };
 
 struct Menu(HMENU);

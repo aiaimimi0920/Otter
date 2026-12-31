@@ -5,12 +5,19 @@ use super::State;
 mod registration;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 use registration::Key;
-use windows::{
-    core::{w, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
-    },
+use windows::core::{w, Result, HSTRING};
+#[cfg(test)]
+use windows::Win32::Foundation::{E_FAIL, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, IsWindow, PostMessageW, HMENU, MB_ICONWARNING, MB_OK, MF_CHECKED, MF_STRING,
+    MF_UNCHECKED, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_NULL,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, IsWindowVisible, ShowWindow, SW_SHOWNOACTIVATE,
+    WINDOW_EX_STYLE, WS_POPUP,
 };
 
 pub(super) const COMMAND: usize = 0x1048;
@@ -149,7 +156,7 @@ fn label(state: &State) -> String {
         format!("{base}\t{names}")
     }
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "global_capture_dispatch_tests.rs"]
 mod dispatch_tests;
 #[cfg(test)]

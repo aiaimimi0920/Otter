@@ -3,12 +3,17 @@ use super::State;
 use crate::graph_execution_config::Config;
 #[cfg(test)]
 use windows::core::w;
-use windows::{
-    core::Result,
-    Win32::{Foundation::HWND, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow, GetMenuState, HMENU,
+    MF_BYCOMMAND, MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_STRING, MF_UNCHECKED, WINDOW_EX_STYLE,
+    WINDOW_STYLE,
 };
 pub(super) const FIRST: usize = 0x1085;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "execution_settings_tests.rs"]
 mod tests;
 pub(super) fn handles(command: usize) -> bool {

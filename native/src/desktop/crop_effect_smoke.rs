@@ -5,9 +5,11 @@ use crate::{
     editor::{Editor, Tool},
     viewport::Point,
 };
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetWindowRect, IsWindow, PeekMessageW, SendMessageW, TranslateMessage, MSG,
+    PM_REMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
 };
 
 fn require(value: bool, message: &'static str) -> Result<()> {

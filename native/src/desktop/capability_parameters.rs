@@ -4,9 +4,13 @@ use crate::loom_parameter_state::Parameters;
 use serde_json::{Map, Value};
 #[cfg(test)]
 use windows::core::w;
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::Foundation::{E_INVALIDARG, HWND};
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreateWindowExW, DestroyWindow, HMENU, MF_ENABLED, MF_GRAYED, MF_STRING,
+    WINDOW_EX_STYLE, WINDOW_STYLE,
 };
 pub(super) const COMMAND: usize = 0x1082;
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -87,7 +91,7 @@ pub(super) unsafe fn show(hwnd: HWND, state: &State) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-loom")))]
 #[path = "capability_parameters_tests.rs"]
 mod tests;
 

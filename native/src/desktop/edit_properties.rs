@@ -4,9 +4,10 @@ use super::{
     translation_hud, State,
 };
 use crate::desktop::foundation::*;
-use windows::{
-    core::Result,
-    Win32::{Graphics::Gdi::InvalidateRect, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible, PostMessageW, MB_ICONWARNING, MB_OK, MSG, WM_NULL, WM_SYSKEYDOWN,
 };
 #[path = "edit_property_align.rs"]
 pub(in crate::desktop) mod align;

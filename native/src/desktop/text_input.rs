@@ -3,9 +3,12 @@ use super::canvas::Canvas;
 use super::State;
 use crate::tool_profiles::inpaint::MagicEraserMode;
 use crate::{editor::Tool, text_annotation::TextAnnotation, viewport::Point};
-use windows::{
-    core::{w, HSTRING},
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible, LoadCursorW, SetCursor, HTCLIENT, IDC_CROSS, MB_ICONERROR, MB_OK,
+    WM_CANCELMODE, WM_CAPTURECHANGED, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_SETCURSOR,
 };
 #[path = "text_box_gesture.rs"]
 pub(super) mod box_drag;

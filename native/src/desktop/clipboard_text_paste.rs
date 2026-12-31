@@ -1,12 +1,11 @@
 //! Only snapshot UTF-16 while the clipboard is open. Never free system-owned handles.
 use crate::text_annotation::MAX_TEXT_UNITS;
-use windows::{
-    core::{Error, Result},
-    Win32::{
-        Foundation::*,
-        System::{DataExchange::GetClipboardData, Memory::*},
-    },
-};
+use windows::core::{Error, Result};
+#[cfg(test)]
+use windows::Win32::Foundation::GlobalFree;
+use windows::Win32::Foundation::{E_INVALIDARG, HGLOBAL};
+use windows::Win32::System::DataExchange::GetClipboardData;
+use windows::Win32::System::Memory::*;
 pub(in crate::desktop) const FORMAT: u32 = 13; // CF_UNICODETEXT
 fn invalid() -> Error {
     Error::new(E_INVALIDARG, crate::ui_text::text("paste-card-invalid"))

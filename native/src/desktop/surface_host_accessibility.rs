@@ -1,9 +1,8 @@
 //! UIA live screen geometry; synchronize the viewport, reuse painting/input scroll projection and clipping, and create no D2D target.
 use super::*;
-use windows::Win32::{
-    Graphics::Gdi::ClientToScreen,
-    UI::{Accessibility::*, WindowsAndMessaging::*},
-};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::UI::Accessibility::{UiaRect, UIA_E_ELEMENTNOTAVAILABLE};
+use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
 
 fn unavailable() -> Error {
     Error::from_hresult(windows::core::HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32))

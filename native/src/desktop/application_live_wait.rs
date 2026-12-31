@@ -1,8 +1,17 @@
 //! Block on handles, window messages, or explicit deadlines; no timers, helper threads, or periodic polling.
 use std::time::Instant;
-use windows::{
-    core::{Error, Result},
-    Win32::{Foundation::*, System::Threading::INFINITE, UI::WindowsAndMessaging::*},
+use windows::core::{Error, Result};
+use windows::Win32::Foundation::{E_INVALIDARG, HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
+#[cfg(test)]
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Threading::INFINITE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE,
+    QS_ALLINPUT, WM_NULL, WM_QUIT,
+};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::{
+    PostQuitMessage, PostThreadMessageW, PM_NOREMOVE, WM_APP,
 };
 
 /// handles must remain valid and distinct throughout the call; accept only capture/restore task and process handles kept alive by the application.

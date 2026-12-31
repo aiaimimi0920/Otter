@@ -10,7 +10,12 @@ use std::{
     },
     path::{Component, Path, PathBuf, Prefix},
 };
-use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::*};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Storage::FileSystem::{
+    GetFileType, GetFinalPathNameByHandleW, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_NAME_NORMALIZED, FILE_SHARE_READ,
+    FILE_TYPE_DISK, GETFINALPATHNAMEBYHANDLE_FLAGS, VOLUME_NAME_DOS,
+};
 use zeroize::Zeroizing;
 
 const LIMIT: usize = 64 * 1024;

@@ -2,17 +2,13 @@
 //! theme refresh intact; paint the conditional group boundary only on the pin's slot face.
 use super::catalog;
 use crate::desktop::{chrome_skin, edit_extension_toolbar};
-use windows::{
-    core::Result,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::{
-            Controls::{DRAWITEMSTRUCT, ODT_BUTTON},
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::*,
-        },
-    },
+use windows::core::Result;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{FillRect, GetStockObject, SetDCBrushColor, DC_BRUSH, HBRUSH};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODT_BUTTON};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, GetWindowLongW, GetWindowRect, GWL_STYLE, WM_DRAWITEM, WM_NCDESTROY, WS_VISIBLE,
 };
 
 pub(super) unsafe fn attach(panel: HWND) -> Result<()> {

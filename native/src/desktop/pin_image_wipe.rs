@@ -1,10 +1,15 @@
 //! Host-only A/B presentation and pointer capture; neither affects the document or formal ports.
 use super::{canvas::Canvas, loom_result_state::OutputStamp, State};
 use std::cell::{Cell, RefCell};
-use windows::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetCursorPos, LoadCursorW, SetCursor, HTCLIENT, IDC_SIZENS, IDC_SIZEWE,
+    WM_CANCELMODE, WM_CAPTURECHANGED, WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_SETCURSOR,
+    WM_SHOWWINDOW,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]

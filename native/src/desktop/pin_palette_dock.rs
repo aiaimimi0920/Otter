@@ -15,13 +15,13 @@ use std::{
         Arc,
     },
 };
-use windows::{
-    core::{Error, Result, HSTRING},
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::InvalidateRect,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
+use windows::core::{Error, Result, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, IsIconic, IsWindowVisible, KillTimer, SetTimer, ShowWindow, HMENU, MF_ENABLED,
+    MF_GRAYED, MF_STRING, SW_HIDE, WM_DESTROY, WM_KEYDOWN, WM_NCDESTROY, WM_TIMER,
 };
 
 #[path = "pin_palette_dock_input.rs"]

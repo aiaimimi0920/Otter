@@ -4,10 +4,8 @@ use super::State;
 pub(super) mod live;
 use crate::desktop::foundation::*;
 use crate::device_authorization_config::Action;
-use windows::{
-    core::{w, Error, Result, HSTRING},
-    Win32::UI::WindowsAndMessaging::*,
-};
+use crate::win_prelude::windowsandmessaging::*;
+use windows::core::{w, Error, Result, HSTRING};
 #[path = "device_account_projection_ui.rs"]
 pub(in crate::desktop) mod account;
 #[path = "device_compute_ui.rs"]
@@ -397,6 +395,13 @@ unsafe fn queue(hwnd: HWND, state: &State, request: Request) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-live",
+        feature = "test-loom"
+    )
+))]
 #[path = "device_authorization_ui_tests.rs"]
 mod tests;

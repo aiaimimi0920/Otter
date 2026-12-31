@@ -1,15 +1,12 @@
 //! Native owner-drawn Slider child-window owner; no low-precision integer-tick mapping of floats or business-commit authority.
 use crate::desktop::foundation::*;
 use crate::surface_slider::Range;
+use crate::win_prelude::gdi::*;
+use crate::win_prelude::windowsandmessaging::*;
 use std::{marker::PhantomData, rc::Rc};
-use windows::{
-    core::{w, Error, Result},
-    Win32::{
-        Graphics::Gdi::*,
-        System::Threading::GetCurrentThreadId,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    },
-};
+use windows::core::{w, Error, Result};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[path = "surface_slider_messages.rs"]
 mod messages;
 #[path = "surface_slider_paint.rs"]

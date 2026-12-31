@@ -5,9 +5,10 @@ pub(super) mod highlighter_snap;
 #[path = "redaction_ocr_snap.rs"]
 pub(super) mod redaction_snap;
 use crate::{editor::Tool, viewport::Point};
-use windows::{
-    core::Result,
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, IsWindowVisible, HTCAPTION, HTCLIENT, WM_KEYDOWN,
 };
 pub(super) unsafe fn execute(hwnd: HWND, state: &State, enabled: bool) -> Result<()> {
     super::menu_transition::prepare(hwnd, state)?;
