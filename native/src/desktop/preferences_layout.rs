@@ -274,6 +274,7 @@ pub(super) enum Hit {
     WinCapModeLegacy,
     WinCapShadowToggle,
     HideDesktopIconsToggle,
+    AutoCopyOcrSelection,
     RedactStyleAutoFill,
     RedactStyleMosaic,
     RedactStyleSolid,

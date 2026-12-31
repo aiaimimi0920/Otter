@@ -1,7 +1,7 @@
 //! Public Windows stable feed, bound to one deployment-selected Otter resource.
 use super::{
-    http, is_allowed_release_url, parse_semver, verify_sha256, CheckOutcome, ProxySettings,
-    ReleaseInfo, Staged, MAX_META_BYTES, RELEASES,
+    http, is_allowed_release_url, parse_semver, publisher, verify_sha256, CheckOutcome,
+    ProxySettings, ReleaseInfo, Staged, MAX_META_BYTES, RELEASES,
 };
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +18,7 @@ mod tests;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Candidate {
     app: String,
+    publisher: Option<[u8; 32]>,
     publication: String,
     digest: String,
     binding: Value,
@@ -49,8 +50,10 @@ pub(super) fn check(
     };
     let source = setting("LOOM_ASSET_LIBRARY_OTTER_APP_SOURCE")?;
     let host = setting("LOOM_ASSET_LIBRARY_OTTER_SOURCE_HOST")?;
+    let key = setting("LOOM_ASSET_LIBRARY_OTTER_PUBLISHER_KEY")?;
     resolve(
         &app,
+        key.as_deref(),
         source.as_deref().unwrap_or("r2"),
         host.as_deref(),
         current,
@@ -60,11 +63,17 @@ pub(super) fn check(
 
 fn resolve(
     app: &str,
+    key: Option<&str>,
     source: &str,
     host: Option<&str>,
     current: &str,
     fetch: impl FnOnce(&str, Option<&str>) -> Result<Vec<u8>, String>,
 ) -> Result<CheckOutcome, String> {
+    // The pin is local policy, never a suggestion from the remote feed or ZIP.
+    let publisher = key
+        .map(publisher::decode_key)
+        .transpose()
+        .map_err(|_| CONFIG)?;
     let (slug, resource) = app
         .split_once('.')
         .filter(|(s, id)| {
@@ -216,6 +225,7 @@ fn resolve(
         sha256_url: None,
         catalog: Some(Candidate {
             app: app.into(),
+            publisher,
             publication: publication.into(),
             digest: digest.into(),
             binding: c.clone(),
@@ -279,5 +289,15 @@ pub(super) fn stage(
         return Err("Incomplete or cancelled download".into());
     }
     verify_sha256(&bytes, &candidate.digest)?;
-    Staged::prepare_catalog(&bytes, &candidate.digest, alive, &info.version)
+    let (_, resource) = candidate.app.split_once('.').ok_or(BAD)?;
+    Staged::prepare_catalog(
+        &bytes,
+        &candidate.digest,
+        alive,
+        publisher::Policy {
+            resource,
+            version: &info.version,
+            key: candidate.publisher.as_ref(),
+        },
+    )
 }

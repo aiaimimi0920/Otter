@@ -114,6 +114,7 @@ impl Canvas {
             show_lock_marks: false,
             source_link_color: None,
             frame_style: Default::default(),
+            formula_pending: false,
             extension_views: None,
             translation: None,
             translation_preparing: false,

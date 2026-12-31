@@ -146,16 +146,6 @@ fn allowed(state: &State, available: Availability, command: usize) -> bool {
             && c.minified.is_none()
             && !state.pin_locked.get();
     }
-    if command == catalog::OCR as usize {
-        return available.allows(0x53)
-            && available.allows(super::super::context_menu::COLOR)
-            && if super::super::display_snapshot::static_pin(state) {
-                !super::super::extension_commands::busy(state)
-                    && super::super::display_snapshot::static_pin_ready(state)
-            } else {
-                super::super::extension_overlay::available(state, false)
-            };
-    }
     if command == catalog::TRANSLATE as usize {
         return available.allows(0x53)
             && available.allows(super::super::context_menu::COLOR)
@@ -244,7 +234,7 @@ pub(super) unsafe fn refresh(state: &State) {
                 }
             }
         }
-        let active = (matches!(button.id, catalog::OCR | catalog::TRANSLATE)
+        let active = (button.id == catalog::TRANSLATE
             && state
                 .canvas
                 .borrow()
@@ -456,16 +446,7 @@ unsafe fn apply_choice(
     if catalog::choices(id).contains(&command) {
         let _ = SetPropW(panel, &key(id), Some(HANDLE(command as *mut _)));
     }
-    let result = if id == catalog::OCR {
-        if !super::super::display_snapshot::static_pin(state) {
-            super::super::edit_mode::execute(owner, state, true)
-                .and_then(|()| super::super::extension_overlay::toggle(owner, state, false))
-        } else {
-            super::super::edit_mode::execute(owner, state, true).map(|()| {
-                let _ = super::super::local_ocr_job::toggle_overlay(owner, state);
-            })
-        }
-    } else if id == catalog::TRANSLATE {
+    let result = if id == catalog::TRANSLATE {
         super::super::edit_mode::execute(owner, state, true)
             .and_then(|()| super::super::extension_overlay::toggle(owner, state, true))
     } else if dropdown && id == catalog::CROP {

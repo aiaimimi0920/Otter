@@ -68,6 +68,11 @@ pub(super) unsafe fn before(v: &View, msg: u32, wp: WPARAM, lp: LPARAM) -> Optio
                 ((lp.0 >> 16) as i16 as f32) / sy - oy,
             ];
             let hit = m.layout.hit_text(pt)?;
+            // The OCR raster never scrolls. Do not ask EDIT to repaint a
+            // selection again for each pixel inside the same cluster.
+            if msg == WM_MOUSEMOVE && m.preview.is_some() && lo != hi && active == hit.position {
+                return Ok(());
+            }
             if msg == WM_LBUTTONDBLCLK {
                 let word = m
                     .layout

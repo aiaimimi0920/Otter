@@ -73,6 +73,8 @@ jobs:
     outputs:
       artifact: ${{ steps.evidence.outputs.artifact-id }}
       archive: ${{ steps.build.outputs.archive }}
+      signing_manifest: ${{ steps.assetlibrary-manifest.outputs.sha256 }}
+      signing_attempt: ${{ steps.assetlibrary-manifest.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,6 +134,14 @@ jobs:
             ${{ runner.temp }}/package/*.zip.sha256
             ${{ runner.temp }}/package/archive-verification.json
             ${{ runner.temp }}/runtime/runtime.json
+      - name: Bind the verified public manifest for AssetLibrary
+        if: github.repository == 'aiaimimi0920/Otter' && github.ref_type == 'tag' && !inputs.validation_only && vars.ASSETLIBRARY_HANDOFF == 'true'
+        id: assetlibrary-manifest
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -LiteralPath "$env:RUNNER_TEMP/package/payload/package-manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "attempt=$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
 
   verify-receipts:
     needs: portable
@@ -178,3 +188,28 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: evidence/package/Otter-native-${{ github.ref_name }}-windows-x64.zip
+
+  assetlibrary-handoff:
+    needs: [portable, attest]
+    if: github.repository == 'aiaimimi0920/Otter' && github.ref_type == 'tag' && !inputs.validation_only && vars.ASSETLIBRARY_HANDOFF == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      binding: ${{ steps.bind.outputs.binding }}
+    steps:
+      - name: Bind attested Otter inputs for offline signing
+        id: bind
+        shell: bash
+        env:
+          MANIFEST: ${{ needs.portable.outputs.signing_manifest }}
+          ATTEMPT: ${{ needs.portable.outputs.signing_attempt }}
+          ARTIFACT: ${{ needs.portable.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ATTEMPT" =~ ^[1-9][0-9]*$ && "$ARTIFACT" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          binding="al1:otter:$GITHUB_REF_NAME:$GITHUB_SHA:$GITHUB_RUN_ID:$ATTEMPT:$ARTIFACT:$MANIFEST"
+          printf 'binding=%s\n' "$binding" >> "$GITHUB_OUTPUT"
+          printf 'AssetLibrary offline signing · artifact %s\n\n`%s`\n' "$ARTIFACT" "$binding" >> "$GITHUB_STEP_SUMMARY"

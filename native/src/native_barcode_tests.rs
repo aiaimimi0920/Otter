@@ -125,6 +125,68 @@ fn same_value_in_two_symbologies_keeps_qr_and_one_copy_line() {
 }
 
 #[test]
+#[cfg(feature = "barcode-multiple")]
+fn qr_preview_and_duplicate_thumbnail_are_separate_targets_but_one_copy_line() {
+    const SHARED: &str = "https://example.invalid/code/alpha";
+    const OTHER: &str = "https://example.invalid/code/omega";
+    // A browser-sized page with fractional module pitches before and after the 1600px scan.
+    let (width, height) = (1817usize, 991usize);
+    let mut pixels = vec![255u8; width * height * 4];
+    let targets = [
+        (1395, 119, 315, SHARED),
+        (82, 685, 74, SHARED),
+        (82, 818, 74, OTHER),
+    ];
+    for (left, top, edge, value) in targets {
+        let code = qrcode::QrCode::new(value.as_bytes()).unwrap();
+        let module = |v: usize| (2 * v + 1) * code.width() / (2 * edge);
+        for y in 0..edge {
+            for x in 0..edge {
+                if code[(module(x), module(y))] == qrcode::Color::Dark {
+                    let offset = ((top + y) * width + left + x) * 4;
+                    pixels[offset..offset + 3].fill(0);
+                }
+            }
+        }
+    }
+    let codes = decode_codes(
+        width as u32,
+        height as u32,
+        &pixels,
+        &AtomicBool::new(false),
+    );
+    assert_eq!(codes.len(), targets.len(), "{codes:?}");
+    for (left, top, edge, value) in targets {
+        let x = (left + edge / 2) as f32;
+        let y = (top + edge / 2) as f32;
+        let matching: Vec<_> = codes
+            .iter()
+            .filter(|c| {
+                c.bounds
+                    .is_some_and(|[l, t, w, h]| (l..l + w).contains(&x) && (t..t + h).contains(&y))
+            })
+            .collect();
+        assert_eq!(matching.len(), 1, "({x}, {y}): {codes:?}");
+        assert_eq!(matching[0].format, "QR_CODE");
+        assert_eq!(matching[0].text, value);
+    }
+    let text = otter_core::native_ocr_codes::merge_ocr_and_codes_text("", &codes);
+    assert_eq!(text.lines().count(), 2);
+    for value in [SHARED, OTHER] {
+        assert_eq!(text.lines().filter(|line| *line == value).count(), 1);
+    }
+}
+
+#[test]
+fn repeated_crops_match_but_padding_between_adjacent_codes_does_not() {
+    let original = Some([80., 100., 86., 86.]);
+    assert!(same_location(original, Some([82., 102., 82., 82.])));
+    assert!(!same_location(original, Some([158., 100., 86., 86.])));
+    assert!(!same_location(original, Some([80., 178., 86., 86.])));
+    assert!(same_location(original, None));
+}
+
+#[test]
 fn decodes_synthetic_code128_barcode() {
     let (w, h, pixels) = render_code128_123456(3, 120);
     let cancel = AtomicBool::new(false);

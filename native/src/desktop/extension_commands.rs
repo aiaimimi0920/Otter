@@ -22,6 +22,10 @@ use windows::{
 };
 #[path = "extension_command_cancel.rs"]
 mod cancel;
+#[path = "ocr_selection_formula.rs"]
+pub(super) mod formula;
+#[path = "extension_ocr_selection.rs"]
+pub(super) mod selection;
 pub(super) fn command_available(state: &State, command: &str) -> bool {
     cancel::available(state, command)
 }
@@ -41,6 +45,9 @@ pub(super) unsafe fn request_mask(hwnd: HWND, state: &State) -> Result<bool> {
     Ok(true)
 }
 struct Intent {
+    formula: Option<Box<formula::Task>>,
+    selected: Option<(String, super::pin_palette_source::Evidence)>,
+    capture_translation: bool,
     mask: Option<super::pin_palette_source::Evidence>,
     unit: UnitId,
     stamp: Stamp,
@@ -117,6 +124,22 @@ pub(super) unsafe fn request_input(
     command: &str,
     input: serde_json::Value,
 ) -> Result<()> {
+    // Generic Surface events must never turn an empty selection into a full-pin upload.
+    if matches!(
+        command,
+        extension_command_route::FORMULA_SELECTION | extension_command_route::FORMULA_SCAN
+    ) {
+        return Ok(());
+    }
+    enqueue(hwnd, state, command, input, None)
+}
+unsafe fn enqueue(
+    hwnd: HWND,
+    state: &State,
+    command: &str,
+    input: serde_json::Value,
+    formula: Option<Box<formula::Task>>,
+) -> Result<()> {
     if !state.lifetime.owns(hwnd) || state.modals.blocked() {
         return Ok(());
     }
@@ -149,6 +172,9 @@ pub(super) unsafe fn request_input(
         return Ok(());
     };
     let intent = Intent {
+        formula,
+        selected: None,
+        capture_translation: false,
         mask: None,
         unit: state.unit_id.clone(),
         stamp: document.stamp(),
@@ -175,6 +201,14 @@ pub(super) unsafe fn request_input(
 fn current(intent: &Intent, state: &State) -> bool {
     extension_document::observe(state);
     !intent.cancel.load(std::sync::atomic::Ordering::Acquire)
+        && intent
+            .formula
+            .as_ref()
+            .is_none_or(|task| task.current(state))
+        && intent
+            .selected
+            .as_ref()
+            .is_none_or(|(_, e)| e.current(state))
         && intent
             .mask
             .as_ref()
@@ -237,14 +271,21 @@ impl Owner {
                 packet.answer(result);
             }
             if let Some(result) = pending.job.poll() {
-                if !pending.cancelled
+                if let Some(task) = &pending.intent.formula {
+                    task.settle(document);
+                } else if !pending.cancelled
                     && !pending
                         .intent
                         .cancel
                         .load(std::sync::atomic::Ordering::Acquire)
                 {
                     if let Err(error) = result {
-                        if let (Some(document), Some((title, message))) = (document, error.notice())
+                        if pending.intent.capture_translation {
+                            if let Some(doc) = document {
+                                selection::unavailable(doc.window.0);
+                            }
+                        } else if let (Some(document), Some((title, message))) =
+                            (document, error.notice())
                         {
                             let (title, message) = if pending.intent.mask.is_some() {
                                 ("tool-auto-redact-sensitive", "review-ocr-offline")
@@ -275,6 +316,9 @@ impl Owner {
                 .iter()
                 .find(|d| d.state.unit_id == intent.unit && d.is_alive());
             if document.is_none_or(|d| !current(&intent, &d.state)) {
+                if let Some(task) = &intent.formula {
+                    task.settle(document);
+                }
                 self.settled(documents);
                 return;
             }
@@ -296,7 +340,11 @@ impl Owner {
                 Err(error) => {
                     self.view.borrow_mut().busy = false;
                     self.view.borrow_mut().active = None;
-                    if intent.mask.is_some() {
+                    if let Some(task) = &intent.formula {
+                        task.settle(document);
+                    } else if intent.capture_translation {
+                        selection::unavailable(document.unwrap().window.0);
+                    } else if intent.mask.is_some() {
                         let doc = document.unwrap();
                         let _ = super::extension_notices::show(
                             doc.window.0,
@@ -348,6 +396,16 @@ unsafe fn handle(
 ) -> std::result::Result<Reply, Error> {
     if !current(intent, state) {
         return Err(Error::AuthorityChanged);
+    }
+    if let Some(task) = &intent.formula {
+        let reply = task.handle(hwnd, state, request, intent)?;
+        if matches!(reply, Reply::Applied(_)) {
+            intent.stamp = state.extension_document.borrow().stamp();
+        }
+        return Ok(reply);
+    }
+    if let Some((text, _)) = &intent.selected {
+        return selection::handle(hwnd, state, request, intent, settings, text);
     }
     match request {
         Request::Input => {
@@ -412,55 +470,11 @@ unsafe fn handle(
             let store = attachments.then(|| state.extension_document.borrow().store.clone());
             Ok(Reply::Resources { image, store })
         }
-        Request::Apply { command, outcome } => {
+        Request::Apply {
+            command, outcome, ..
+        } => {
             if intent.mask.is_some() {
-                // Validate with the normal attachment CAS on a private clone. Never
-                // replay ancillary clipboard, visibility or notice effects for a mask.
-                if !state.lifetime.owns(hwnd)
-                    || command != extension_command_route::OCR
-                    || outcome.generation() != intent.catalog.generation()
-                    || outcome.plugin() != crate::extension_visual::OCR
-                    || !intent.context.with(|ctx| {
-                        intent.catalog.command(command, ctx).is_some_and(|c| {
-                            c.scope() == outcome.scope()
-                                && c.plugin() == outcome.plugin()
-                                && c.permits("hook.unit.attachments.write")
-                        })
-                    })
-                {
-                    return Err(Error::Denied);
-                }
-                let mut clone = state.extension_document.borrow().store.clone();
-                let effect = outcome
-                    .effects()
-                    .iter()
-                    .find(|e| {
-                        *e.kind() == crate::loom_extension_session::EffectKind::AttachmentUpsert
-                            && e.payload()["attachmentId"] == "neuro.official/ocr.result"
-                    })
-                    .ok_or(Error::Unavailable)?;
-                clone
-                    .upsert(
-                        &intent.catalog,
-                        outcome.scope(),
-                        intent.revision,
-                        intent.revision,
-                        effect.payload().clone(),
-                    )
-                    .map_err(|_| Error::Wire)?;
-                let data = clone
-                    .items()
-                    .iter()
-                    .find(|i| {
-                        i.attachment.id() == "neuro.official/ocr.result"
-                            && i.attachment.schema() == "1"
-                            && i.attachment.type_id() == crate::extension_visual::OCR_RESULT
-                    })
-                    .and_then(|i| i.attachment.payload())
-                    .ok_or(Error::Wire)?;
-                super::sensitive_review::received(hwnd, state, data)
-                    .map_err(|_| Error::Unavailable)?;
-                return Ok(Reply::Applied(Context::capture(state)));
+                return mask_commit::apply(hwnd, state, intent, command, outcome);
             }
             let result = super::extension_command_effects::apply(
                 hwnd,
@@ -480,6 +494,8 @@ unsafe fn handle(
         }
     }
 }
+#[path = "extension_command_mask_commit.rs"]
+mod mask_commit;
 #[cfg(test)]
 #[path = "extension_commands_tests.rs"]
 mod tests;

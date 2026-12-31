@@ -157,6 +157,7 @@ pub struct Canvas {
     pub(super) show_lock_marks: bool,
     pub(super) source_link_color: Option<u32>,
     pub(super) frame_style: crate::pin_frame_style::Style,
+    pub(super) formula_pending: bool,
     pub(super) extension_views: Option<super::extension_visuals::Bound>,
     pub(super) translation: Option<super::translation_layer::Layer>,
     pub(super) translation_preparing: bool,

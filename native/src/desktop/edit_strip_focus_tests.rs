@@ -78,10 +78,6 @@ fn two_strips_follow_the_clicked_owner_without_hiding_peers() {
             crate::desktop::pin_border_style::Accent::Editing
         );
         assert_eq!(
-            menus::tooltip(&a.state, catalog::OCR as usize, "OCR\tOld"),
-            "OCR (Alt+4)"
-        );
-        assert_eq!(
             menus::tooltip(&a.state, catalog::TRANSLATE as usize, "Translate"),
             "Translate (Alt+5)"
         );

@@ -148,6 +148,7 @@ impl Content {
             animation: None,
             frame_name: None,
             edit_on_open: false,
+            translate_on_open: false,
             ordinary_region: None,
             ordinary_capture: false,
             record_history: false,

@@ -225,7 +225,7 @@ fn registered_global_message_executes_for_last_selected_unit_not_first_window_an
     }
 }
 #[test]
-fn local_alt_toggle_routes_from_preview_and_toolbar_and_restores_selection_mode() {
+fn alt_four_never_changes_tool_or_starts_ocr_from_preview_or_toolbar() {
     unsafe {
         let _apartment = desktop::Apartment::new().unwrap();
         let _keys = Keys::alt();
@@ -254,20 +254,18 @@ fn local_alt_toggle_routes_from_preview_and_toolbar_and_restores_selection_mode(
         };
         assert!(app.translate_extension_shortcuts(&alt_four));
         assert!(!desktop::extension_commands::busy(&app.documents[2].state));
-        assert!(desktop::local_ocr_job::busy());
-        desktop::local_ocr_job::retire(None);
+        assert!(!desktop::local_ocr_job::busy());
         app.extensions.shutdown();
         app.sync_extension_shortcuts();
         assert!(app.translate_extension_shortcuts(&MSG {
             hwnd: app.documents[2].panel.0,
             ..alt_four
         }));
-        assert!(desktop::local_ocr_job::busy());
+        assert!(!desktop::local_ocr_job::busy());
         assert_eq!(
             app.documents[2].state.canvas.borrow().tool,
-            crate::editor::Tool::Select
+            crate::editor::Tool::Brush
         );
-        assert!(app.documents[2].state.canvas.borrow().selection_enabled);
         app.shutdown();
     }
 }

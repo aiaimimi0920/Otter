@@ -24,7 +24,7 @@ pub(in super::super) fn layout(
     let gap = px(dpi, 12);
     let start = rows.len();
     let mut y = sheet_t;
-    for count in [4, 5, 2] {
+    for count in [4, 5, 3] {
         let top = y;
         for _ in 0..count {
             rows.push(rect(sheet_l, y, card_r, y + rh));
@@ -121,5 +121,6 @@ pub(in super::super) fn layout(
             Hit::RedactStyleSolid,
         ],
     );
+    hits.push((Hit::AutoCopyOcrSelection, switch(11)));
     y - gap
 }

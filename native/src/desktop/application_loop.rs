@@ -1,6 +1,8 @@
 //! Application message pump: preserve dispatch/save/admission order, with emergency observation before ordinary business work.
 use super::*;
 use crate::desktop;
+#[path = "local_ocr_idle_driver.rs"]
+mod local_ocr_idle_driver;
 
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 #[path = "export_capture_window_tests.rs"]
@@ -66,7 +68,9 @@ impl Application {
         let mut emergency = crate::emergency_exit::Tracker::default();
         let mut keep_hotkeys = self.hotkey_enabled.get();
         let mut tutorial_host = None;
+        let mut indexing = local_ocr_idle_driver::Driver::default();
         loop {
+            indexing.tick(self);
             if self.documents.iter().any(|doc| doc.is_alive()) {
                 keep_hotkeys = self.hotkey_enabled.get();
             }

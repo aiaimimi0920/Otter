@@ -5,6 +5,7 @@ pub enum Intent {
     Pin,
     CopyOnly,
     PinAndEdit,
+    PinAndTranslate,
     ExportDialog,
     SilentOcr,
     QuickSave,

@@ -125,9 +125,17 @@ fn actual_pin_builder_excludes_migration_and_editing_commands() {
             (3, crate::desktop::vault_export::COMMAND),
         ] {
             let sub = t[i].children.as_ref().unwrap();
-            assert_eq!(sub.len(), 1);
-            assert_eq!(sub[0].command, id);
-            assert!(!sub[0].enabled);
+            let rest = if i == 1 {
+                assert_eq!(sub[0].command, COPY_ALL_OCR_TEXT);
+                assert!(sub[0].label.ends_with("\tCtrl+4"));
+                assert!(!sub[0].enabled && sub[1].separator);
+                &sub[2..]
+            } else {
+                &sub[..]
+            };
+            assert_eq!(rest.len(), 1);
+            assert_eq!(rest[0].command, id);
+            assert!(!rest[0].enabled);
         }
         assert!(!t[8].checked);
         state.pin_locked.set(true);

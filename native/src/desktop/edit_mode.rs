@@ -76,6 +76,25 @@ pub(super) unsafe fn hit_test(hwnd: HWND, state: &State, lp: LPARAM) -> i32 {
         Graphics::Gdi::ScreenToClient,
         UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*},
     };
+    if super::extension_input::views(state).is_some() && super::display_snapshot::static_pin(state)
+    {
+        let mut pt = POINT {
+            x: lp.0 as i16 as i32,
+            y: (lp.0 >> 16) as i16 as i32,
+        };
+        let mut rc = RECT::default();
+        let edge = (GetDpiForWindow(hwnd) * 6).div_ceil(96) as i32;
+        if GetKeyState(VK_MENU.0 as i32) < 0
+            || (ScreenToClient(hwnd, &mut pt).as_bool()
+                && GetClientRect(hwnd, &mut rc).is_ok()
+                && (pt.x < edge
+                    || pt.y < edge
+                    || pt.x >= rc.right - edge
+                    || pt.y >= rc.bottom - edge))
+        {
+            return HTCAPTION as i32;
+        }
+    }
     if super::translation_gesture::screen_hit(hwnd, state, lp)
         || super::extension_input::screen_hit(hwnd, state, lp)
     {

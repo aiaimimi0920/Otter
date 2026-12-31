@@ -125,6 +125,7 @@ fn text_selection_reveal_unreachable_clip_does_not_commit_outer_scroll() {
         dragging: false,
         vertical_point: None,
         word: None,
+        ocr: None,
     });
     let before = origin(&p, "zero");
     assert!(!p.reveal_text_selection().unwrap());
@@ -146,6 +147,7 @@ fn text_selection_reveal_nonzero_text_clip_rejects_unreachable_endpoint() {
         dragging: false,
         vertical_point: None,
         word: None,
+        ocr: None,
     });
     let before = origin(&p, "text");
     assert!(!p.reveal_text_selection().unwrap());

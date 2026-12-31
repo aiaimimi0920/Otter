@@ -6,6 +6,9 @@ use crate::editor::Tool;
 use windows::core::w;
 #[path = "context_menu_pin.rs"]
 mod pin;
+#[path = "ocr_selection_menu.rs"]
+pub(super) mod selection;
+const COPY_ALL_OCR_TEXT: usize = 0x10b0;
 #[path = "context_menu_shapes.rs"]
 mod shapes;
 use windows::{
@@ -96,6 +99,13 @@ pub(super) unsafe fn show(hwnd: HWND, state: &State, position: LPARAM) -> Result
             crate::ui_text::text("display-output-edit-pending"),
         );
     }
+    if position.0 != -1
+        && !state.file_dialog.get()
+        && !state.modals.blocked()
+        && selection::show(hwnd, state, position)?
+    {
+        return Ok(());
+    }
     super::menu_transition::prepare(hwnd, state)?;
     let _ = InvalidateRect(Some(hwnd), None, false);
     let target = MenuTarget::capture(&state.canvas.borrow());
@@ -177,6 +187,10 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
     if state.group_locked.get() && !super::group_lock::allows(command) {
         return Ok(());
     }
+    if command == COPY_ALL_OCR_TEXT {
+        super::local_ocr_job::start_copy(hwnd, state);
+        return Ok(());
+    }
     if super::pin_anim_extract::command(hwnd, state, command) {
         return Ok(());
     }
@@ -184,7 +198,14 @@ pub(super) unsafe fn execute(hwnd: HWND, state: &State, command: usize) -> Resul
         let last = state.last_export.borrow().clone();
         if let Some(path) = last {
             if let Err(error) = super::silent_quick_save::reveal_export(&path) {
-                super::extension_notices::show_kind(hwnd,state,None,crate::ui_text::text("pin-export-missing"),&error,super::extension_notices::Kind::Error)?;
+                super::extension_notices::show_kind(
+                    hwnd,
+                    state,
+                    None,
+                    crate::ui_text::text("pin-export-missing"),
+                    &error,
+                    super::extension_notices::Kind::Error,
+                )?;
             }
         }
         return Ok(());

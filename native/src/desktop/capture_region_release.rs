@@ -436,7 +436,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             if state.purpose == Purpose::Ordinary
                 && matches!(wp.0, 0x43 | 0x53 | 0x54)
                 && GetKeyState(VK_CONTROL.0 as i32) < 0
-                && GetKeyState(VK_SHIFT.0 as i32) >= 0
+                && (wp.0 == 0x54 || GetKeyState(VK_SHIFT.0 as i32) >= 0)
                 && GetKeyState(VK_MENU.0 as i32) >= 0 =>
         {
             if let Some(rect) = state.preview().filter(|&r| {
@@ -459,6 +459,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 state.model.set(model);
                 state.press.set(None);
                 state.intent.set(match wp.0 {
+                    0x54 if GetKeyState(VK_SHIFT.0 as i32) < 0 => Intent::PinAndTranslate,
                     0x54 => Intent::SilentOcr,
                     0x53 => Intent::QuickSave,
                     _ => Intent::CopyOnly,

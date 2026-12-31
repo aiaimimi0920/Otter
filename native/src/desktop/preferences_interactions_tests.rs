@@ -34,7 +34,7 @@ fn sample_state() -> PrefsState {
 #[test]
 fn interactions_three_cards_keep_all_rows_reachable_while_scrolling() {
     use super::preferences_theme::px;
-    let controls: [&[Hit]; 11] = [
+    let controls: [&[Hit]; 12] = [
         &[Hit::DblClickSelect],
         &[Hit::QaAfterPin, Hit::QaAfterQuickAccess],
         &[
@@ -72,6 +72,7 @@ fn interactions_three_cards_keep_all_rows_reachable_while_scrolling() {
             Hit::RedactStyleMosaic,
             Hit::RedactStyleSolid,
         ],
+        &[Hit::AutoCopyOcrSelection],
     ];
     for dpi in [96, 120, 144, 192] {
         let mut state = sample_state();
@@ -92,7 +93,7 @@ fn interactions_three_cards_keep_all_rows_reachable_while_scrolling() {
         assert_eq!(first.cards.len(), 3, "cards @ {dpi}");
         assert!(first.scroll_thumb.is_some(), "missing scroll @ {dpi}");
         assert_eq!(first.cards[0].top, first.sheet.top);
-        for (card, (start, end)) in first.cards.iter().zip([(0, 3), (4, 8), (9, 10)]) {
+        for (card, (start, end)) in first.cards.iter().zip([(0, 3), (4, 8), (9, 11)]) {
             assert_eq!(card.top, first.rows[start].top, "card {start} @ {dpi}");
             assert_eq!(card.bottom, first.rows[end].bottom, "card {end} @ {dpi}");
             assert_eq!(
@@ -295,6 +296,24 @@ fn interaction_dependencies_hide_only_optional_controls() {
         Hit::HideDesktopIconsToggle
     ));
     assert!(state.draft.runtime_prefs.interactions.hide_desktop_icons);
+    assert!(
+        !state
+            .draft
+            .runtime_prefs
+            .interactions
+            .auto_copy_ocr_selection
+    );
+    assert!(preferences_interactions_tab::handle_hit(
+        &mut state,
+        Hit::AutoCopyOcrSelection
+    ));
+    assert!(
+        state
+            .draft
+            .runtime_prefs
+            .interactions
+            .auto_copy_ocr_selection
+    );
 
     assert!(preferences_interactions_tab::handle_hit(
         &mut state,

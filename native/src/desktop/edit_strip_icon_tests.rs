@@ -20,7 +20,6 @@ const FACES: &[(usize, Icon)] = &[
     (0x2ced, face!("PixelRuler")),
     (0x1007, face!("UndoTool")),
     (0x1008, face!("RedoTool")),
-    (0x6108, face!("Ocr")),
     (0x6109, face!("Translate")),
     (0x21f7, face!("AutoRedact")),
     (0x52, face!("RectTool")),
@@ -78,12 +77,12 @@ fn edit_strip_icon_catalog_matches_each_visible_command() {
     assert_eq!(
         buttons,
         [
-            0x6100, 0x6101, 0x2ced, 0x1007, 0x1008, 0x6108, 0x6109, 0x21f7, 0x6102, 0x6103, 0x6104,
-            0x6105, 0x6106, 0x57, 0x102e
+            0x6100, 0x6101, 0x2ced, 0x1007, 0x1008, 0x6109, 0x21f7, 0x6102, 0x6103, 0x6104, 0x6105,
+            0x6106, 0x57, 0x102e
         ]
     );
     // The extension group paints its own separator only when a slot is visible.
-    assert_eq!(dividers, [3, 5, 8, 12]);
+    assert_eq!(dividers, [3, 5, 7, 11]);
     assert_eq!(slots, (0x6300..0x6308).collect::<Vec<_>>());
     assert_eq!(commands, FACES.iter().map(|f| f.0).collect::<Vec<_>>());
     for &(command, expected) in FACES {

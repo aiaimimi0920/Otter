@@ -11,6 +11,7 @@ pub mod scene;
 #[path = "extension_visual_structured.rs"]
 pub mod structured;
 pub const OCR: &str = "neuro.official/ocr";
+pub const OCR_STRUCTURED: &str = "neuro.official/ocr-structured";
 pub const OCR_RESULT: &str = "neuro.official/ocr.result.v1";
 pub const TRANSLATE: &str = "neuro.official/text-translation";
 pub const TRANSLATION: &str = "neuro.official/text-translation.result.v1";

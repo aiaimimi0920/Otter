@@ -9,10 +9,10 @@ use otter_core::{
 use std::{
     cell::RefCell,
     collections::VecDeque,
-    sync::{Arc, Weak},
+    sync::{Arc, OnceLock, Weak},
 };
 use windows::{
-    core::{w, Result},
+    core::{w, Result, HSTRING},
     Win32::Graphics::{
         Direct2D::{Common::*, *},
         DirectWrite::*,
@@ -26,17 +26,21 @@ pub(super) struct Glyphs {
     rect: PixelRect,
     color: Rgb,
     pub(super) source: Option<Arc<raster::Source>>,
-    band: std::ops::Range<usize>,
+    edit: raster::Edit,
     occupied: usize,
 }
 
 /// OCR boxes bound the actual ink, not the font's paragraph line box. Keep
 /// the source face/weight/size cap stable when the replacement gets shorter.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(super) struct OcrLine {
     cjk: bool,
     bold: bool,
     em: f32,
+    ink_center: f32,
+    // One source line can back many drafts and exports. Cache just its
+    // source-pixel baseline, never the apartment-local DirectWrite layout.
+    baseline: OnceLock<f32>,
 }
 
 impl OcrLine {
@@ -58,15 +62,22 @@ impl OcrLine {
         };
         let contrast = distance(ink);
         let (mut solid, mut count) = (0, 0);
+        let (mut top, mut bottom) = (r.height, 0);
+        let dy = (r.height / 32).max(1);
         // Bounded, source-resolution stroke density; ignore antialias fringes.
-        if cjk && contrast > 0 {
-            for y in (r.y..r.bottom()).step_by((r.height / 32).max(1)) {
+        if contrast > 0 {
+            for y in (r.y..r.bottom()).step_by(dy) {
                 for x in (r.x..r.right()).step_by((r.width / 128).max(1)) {
                     let at = (y * image.width as usize + x) * 4;
                     let p = &image.pixels[at..at + 4];
-                    solid += i32::from(
-                        p[3] == 255 && distance([p[2], p[1], p[0]]) * 100 > contrast * 78,
-                    );
+                    let strength = distance([p[2], p[1], p[0]]) * 100;
+                    solid += i32::from(p[3] == 255 && strength > contrast * 78);
+                    // Include thin ascenders/descenders even when they are not
+                    // dense enough to be evidence for a bold face.
+                    if p[3] == 255 && strength > contrast * 38 {
+                        top = top.min(y - r.y);
+                        bottom = (y - r.y + dy).min(r.height);
+                    }
                     count += 1;
                 }
             }
@@ -83,74 +94,41 @@ impl OcrLine {
             cjk,
             bold: solid * 10 > count * 3,
             em: em.clamp(1., 256.),
+            // No ink evidence leaves top == height and bottom == 0.
+            ink_center: (top + bottom) as f32 * 0.5,
+            baseline: OnceLock::new(),
         }
     }
 
-    unsafe fn format(self, factory: &IDWriteFactory, em: f32) -> Result<IDWriteTextFormat> {
+    fn family(&self) -> &'static str {
+        if self.cjk {
+            "Microsoft YaHei UI"
+        } else {
+            "Segoe UI"
+        }
+    }
+
+    fn weight(&self) -> DWRITE_FONT_WEIGHT {
+        if self.bold {
+            DWRITE_FONT_WEIGHT_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_NORMAL
+        }
+    }
+
+    unsafe fn format(&self, factory: &IDWriteFactory, em: f32) -> Result<IDWriteTextFormat> {
         let f = factory.CreateTextFormat(
-            if self.cjk {
-                w!("Microsoft YaHei UI")
-            } else {
-                w!("Segoe UI")
-            },
+            &HSTRING::from(self.family()),
             None,
-            if self.bold {
-                DWRITE_FONT_WEIGHT_BOLD
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            },
+            self.weight(),
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             em,
-            w!(""),
+            w!("zh-CN"),
         )?;
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
         Ok(f)
-    }
-
-    unsafe fn fit(
-        self,
-        rect: PixelRect,
-        text: &[u16],
-        row: &raster::Source,
-    ) -> Result<(shape::Fit, usize, std::ops::Range<usize>)> {
-        let mut em = self.em;
-        let mut occupied = 0;
-        let mut aligned = false;
-        let mut fully_visible = true;
-        if !text.is_empty() {
-            let factory = annotation_text::shared_factory()?;
-            let format = self.format(&factory, em)?;
-            let layout =
-                factory.CreateTextLayout(text, &format, rect.width as f32, rect.height as f32)?;
-            let mut m = DWRITE_TEXT_METRICS::default();
-            layout.GetMetrics(&mut m)?;
-            let width = m.widthIncludingTrailingWhitespace;
-            if let Some(scale) = row.prefix_scale(text, &layout, width)? {
-                em *= scale;
-                aligned = true;
-            } else if width > rect.width as f32 {
-                let fitted = em * rect.width as f32 / width;
-                em = fitted.max(em.min(12.));
-                fully_visible = em <= fitted;
-            }
-            occupied = ((width * em / self.em).ceil() as usize).min(rect.width);
-        }
-        let band = if aligned {
-            row.aligned_band(text)
-        } else {
-            row.band(text, em)
-        };
-        Ok((
-            shape::Fit {
-                em,
-                alignment: Alignment::Paragraph,
-                fully_visible,
-            },
-            occupied,
-            band,
-        ))
     }
 }
 type Layouts = VecDeque<(Weak<Glyphs>, IDWriteTextLayout)>;
@@ -195,16 +173,16 @@ impl Glyphs {
         text: Vec<u16>,
         source: Option<Arc<raster::Source>>,
     ) -> Result<Self> {
-        if let Some(row) = source.as_ref().filter(|_| !text.contains(&10)) {
-            if let Some(style) = row.style {
+        if let Some(row) = source.as_ref() {
+            if let Some(style) = &row.style {
+                let (fit, occupied, edit) = unsafe { row.fit(style, &text)? };
                 let rect = PixelRect {
                     width: row.width,
-                    ..rect
+                    ..occupied
                 };
-                let (fit, width, band) = unsafe { style.fit(rect, &text, row)? };
                 return Ok(Self {
-                    band,
-                    occupied: width.max(row.rect.width),
+                    edit,
+                    occupied: occupied.width,
                     text,
                     fit,
                     rect,
@@ -242,9 +220,10 @@ impl Glyphs {
             return Err(error);
         }
         Ok(Self {
-            band: source
-                .as_ref()
-                .map_or(0..rect.width, |row| row.band(&text, fit.em)),
+            edit: source.as_ref().map_or_else(
+                || raster::Edit::plain(0..rect.width),
+                |row| row.multiline(&text),
+            ),
             occupied: rect.width,
             text,
             fit,
@@ -282,7 +261,7 @@ impl Glyphs {
         let preview = plan
             .source
             .as_ref()
-            .map(|r| r.preview(plan.band.clone(), cached))
+            .map(|r| r.preview(&plan.edit, plan.rect.height.max(self.rect.height), cached))
             .transpose()?;
         Ok((layout, preview))
     }
@@ -290,7 +269,7 @@ impl Glyphs {
     pub(super) fn needs_ocr_repair(&self) -> bool {
         self.source
             .as_ref()
-            .is_some_and(|row| row.needs_repair(&self.band))
+            .is_some_and(|row| row.needs_repair(&self.edit))
     }
 
     pub(super) fn bake_ocr(
@@ -300,9 +279,25 @@ impl Glyphs {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<()> {
         if let Some(row) = &self.source {
-            row.bake(base, &self.band, cached, cancelled)?;
+            row.bake(base, &self.edit, cached, cancelled)?;
         }
         Ok(())
+    }
+
+    pub(super) fn selection_font(
+        &self,
+        sx: f64,
+        sy: f64,
+    ) -> Option<otter_core::native_ocr_scene::SelectionFont> {
+        let style = self.source.as_ref()?.style.as_ref()?;
+        // Raster-only rows haven't been calibrated. Keep their existing OCR projection.
+        (!self.text.is_empty()).then(|| otter_core::native_ocr_scene::SelectionFont {
+            family: style.family(),
+            weight: style.weight().0 as u16,
+            em: f64::from(self.fit.em) * sx,
+            line_height: self.selection_line_height() as f64 * sy,
+            wrap: self.ocr_wrap(),
+        })
     }
 
     pub(super) fn occupied_rect(&self) -> PixelRect {
@@ -314,6 +309,26 @@ impl Glyphs {
 
     pub(super) fn spare_width(&self) -> usize {
         self.source.as_ref().map_or(0, |r| r.width - self.occupied)
+    }
+
+    pub(super) fn spare_height(&self) -> usize {
+        self.source
+            .as_ref()
+            .map_or(0, |r| r.height() - self.rect.height)
+    }
+
+    pub(super) fn ocr_overflow(&self) -> bool {
+        self.source.is_some() && !self.fit.fully_visible
+    }
+
+    fn ocr_wrap(&self) -> bool {
+        self.rect.height > self.selection_line_height() || self.ocr_overflow()
+    }
+
+    fn selection_line_height(&self) -> usize {
+        self.source
+            .as_ref()
+            .map_or(self.rect.height, |r| r.rect.height)
     }
 
     pub(super) fn centered(&self) -> bool {
@@ -330,19 +345,19 @@ impl Glyphs {
 
     unsafe fn layout(&self) -> Result<IDWriteTextLayout> {
         let factory = annotation_text::shared_factory()?;
-        if let Some(style) = self
-            .source
-            .as_ref()
-            .and_then(|r| r.style)
-            .filter(|_| !self.text.contains(&10))
-        {
-            let f = style.format(&factory, self.fit.em)?;
-            return factory.CreateTextLayout(
-                &self.text,
-                &f,
-                self.rect.width as f32,
-                self.rect.height as f32,
-            );
+        if let Some(row) = self.source.as_ref() {
+            if let Some(style) = &row.style {
+                return row
+                    .layout(
+                        &factory,
+                        style,
+                        &self.text,
+                        self.fit.em,
+                        self.rect.height,
+                        self.ocr_wrap(),
+                    )
+                    .map(|(layout, _)| layout);
+            }
         }
         let f = format(&factory, self.fit.em)?;
         if self.centered() {
@@ -359,7 +374,7 @@ impl Glyphs {
         brush: &ID2D1SolidColorBrush,
         opacity: f32,
     ) -> Result<()> {
-        if self.text.is_empty() || self.band.is_empty() {
+        if self.text.is_empty() || self.edit.ink.is_empty() {
             return Ok(());
         }
         // Keep COM objects apartment-local; immutable glyph plans can be frozen across workers.
@@ -380,7 +395,7 @@ impl Glyphs {
         let _clip = self.source.as_ref().map(|_| {
             raster::clip(
                 target,
-                &self.band,
+                &self.edit.ink,
                 self.rect.x,
                 self.rect.y,
                 self.rect.height,
@@ -388,17 +403,26 @@ impl Glyphs {
         });
         let color = brush.GetColor();
         brush.SetColor(&rgba(self.color, opacity));
-        target.DrawTextLayout(
-            D2D_POINT_2F {
-                x: self.rect.x as f32 + self.inset(),
-                y: self.rect.y as f32 + self.inset(),
-            },
-            &layout,
+        let result = self.edit.inks.draw(
+            target,
             brush,
-            D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            [self.rect.x, self.rect.y],
+            self.rect.height,
+            || {
+                target.DrawTextLayout(
+                    D2D_POINT_2F {
+                        x: self.rect.x as f32 + self.inset(),
+                        y: self.rect.y as f32 + self.inset(),
+                    },
+                    &layout,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                );
+                Ok(())
+            },
         );
         brush.SetColor(&color);
-        Ok(())
+        result
     }
 }
 

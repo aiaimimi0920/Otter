@@ -119,7 +119,7 @@ impl Window {
     }
 }
 
-pub(in crate::desktop) unsafe fn show(popup: HWND, input: HWND) -> Result<()> {
+pub(in crate::desktop) unsafe fn show(popup: HWND, input: HWND, at_end: bool) -> Result<()> {
     let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
     RedrawWindow(
         Some(popup),
@@ -135,13 +135,15 @@ pub(in crate::desktop) unsafe fn show(popup: HWND, input: HWND) -> Result<()> {
             "Translation edit did not acquire visible focus",
         ));
     }
-    let end = GetWindowTextLengthW(input) as usize;
-    SendMessageW(
-        input,
-        EM_SETSEL,
-        Some(WPARAM(end)),
-        Some(LPARAM(end as isize)),
-    );
+    if at_end {
+        let end = GetWindowTextLengthW(input) as usize;
+        SendMessageW(
+            input,
+            EM_SETSEL,
+            Some(WPARAM(end)),
+            Some(LPARAM(end as isize)),
+        );
+    }
     Ok(())
 }
 

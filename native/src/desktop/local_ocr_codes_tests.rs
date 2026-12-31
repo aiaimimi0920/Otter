@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 #[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[test]
-fn ocr_surface_double_click_edits_the_visible_chinese_line() {
+fn ocr_surface_single_click_edits_the_visible_chinese_line() {
     use crate::desktop::{
         self as host, translation_inline_edit_preserves_ocr_digest_and_persists_tests as fixture,
     };
@@ -20,11 +20,11 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
             ("暂不支持预览二进制文件", 67., 159., 266., 28.),
             ("请在其他应用中打开此文件查看", 63., 205., 273., 21.),
         ];
-        for (source, second, row) in [
-            ("offline", WM_LBUTTONDBLCLK, 0),
-            ("attachment", WM_LBUTTONDBLCLK, 1),
-            ("split", WM_LBUTTONDOWN, 1),
-            ("switch", WM_LBUTTONDOWN, 0),
+        for (source, row) in [
+            ("offline", 0),
+            ("attachment", 1),
+            ("split", 1),
+            ("switch", 0),
         ] {
             SetKeyboardState(&[0; 256]).unwrap();
             let mut pixels = [24, 24, 24, 255].repeat(420 * 317);
@@ -108,11 +108,13 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
                         digest: host::local_ocr_inline::payload_digest(&payload).unwrap(),
                         payload,
                         scene,
-                        visible: false,
+                        codes: vec![],
+                        source_size: [420, 317],
+                        visible: true,
                         generation: next_generation(),
                     }),
                 });
-                assert!(toggle_overlay(hwnd, s));
+                host::extension_overlay::sync(hwnd, s).unwrap();
             }
             for (turn, index) in [row, 1 - row, row].into_iter().enumerate() {
                 let (original, x, y, _, h) = rows[index];
@@ -129,7 +131,8 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
                 assert!(ClientToScreen(hwnd, &mut point).as_bool());
                 let screen = LPARAM((point.x as u16 as isize) | ((point.y as u16 as isize) << 16));
                 if source == "attachment" && turn == 0 {
-                    SendMessageW(hwnd, WM_LBUTTONDBLCLK, None, Some(pos));
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, None, Some(pos));
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(pos));
                     let (_, edit) =
                         host::translation_inline_edit::handles(s).expect("draft editor");
                     SendMessageW(edit, WM_CHAR, Some(WPARAM('弃' as usize)), None);
@@ -139,16 +142,7 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
                     assert!(s.extension_document.borrow().translations.is_empty());
                 }
                 let copied = clipboard::capture_extension_copy(|| {
-                    for (step, msg) in [
-                        WM_MOUSEMOVE,
-                        WM_LBUTTONDOWN,
-                        WM_LBUTTONUP,
-                        second,
-                        WM_LBUTTONUP,
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
+                    for msg in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP] {
                         if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
                             assert_eq!(
                                 SendMessageW(hwnd, WM_NCHITTEST, None, Some(screen)).0,
@@ -158,24 +152,9 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
                         }
                         SendMessageW(hwnd, msg, None, Some(pos));
                         host::extension_overlay::sync(hwnd, s).unwrap();
-                        if step == 2 {
-                            assert!(
-                                host::translation_inline_edit::handles(s).is_none(),
-                                "{source}: single click"
-                            );
-                        }
                     }
                 });
-                if turn < 2 {
-                    assert_eq!(
-                        copied.first(),
-                        Some(&text.encode_utf16().chain([0]).collect::<Vec<_>>()),
-                        "{source}"
-                    );
-                    assert_eq!(copied.len(), 1, "{source}");
-                } else {
-                    assert!(copied.is_empty(), "{source}: stale copy on turn {turn}");
-                }
+                assert!(copied.is_empty(), "{source}: click must not publish");
                 let (_, edit) = host::translation_inline_edit::handles(s).unwrap_or_else(|| {
                     panic!("{source}: missing OCR editor on turn {turn}, row {index}")
                 });
@@ -190,6 +169,19 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
                 );
                 let (opened, _) = host::translation_inline_edit::layout_for_test(s);
                 let end = original.encode_utf16().count() as u32;
+                let caret = SendMessageW(edit, windows::Win32::UI::Controls::EM_GETSEL, None, None)
+                    .0 as u32
+                    & 65535;
+                assert!(
+                    caret > 0 && caret < end,
+                    "{source}: caret={caret}, end={end}"
+                );
+                SendMessageW(
+                    edit,
+                    windows::Win32::UI::Controls::EM_SETSEL,
+                    Some(WPARAM(end as usize)),
+                    Some(LPARAM(end as isize)),
+                );
                 if turn < 2 {
                     let cover = GetWindow(edit, GW_CHILD).unwrap();
                     let mut rc = RECT::default();
@@ -240,7 +232,7 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
                     "{source}: appending must not move the original line"
                 );
                 if source == "switch" && turn == 0 {
-                    // Double-click the next row directly, without a separate Enter.
+                    // Click the next row directly, without a separate Enter.
                     continue;
                 }
                 host::translation_inline_edit::finish(hwnd, s, true).unwrap();
@@ -301,111 +293,37 @@ fn ocr_surface_double_click_edits_the_visible_chinese_line() {
                 let views = host::extension_input::views(s).unwrap();
                 assert_eq!(
                     views.rects().len(),
-                    usize::from(turn == 0),
-                    "{source}: untouched rows"
+                    rows.len(),
+                    "{source}: both rows remain selectable"
                 );
-                assert!(views.hit([x as f32 + 52., (y + h * 0.5) as f32]).is_none());
+                let mid = (y + h * 0.5) as f32;
+                let hit = views.hit([x as f32 + 52., mid]).expect("committed row");
+                assert_eq!(views.ocr_row(&hit), Some(index));
+                let rect = views.rects()[index];
+                assert!(
+                    rect.right > (x + rows[index].3) as f32,
+                    "appended glyph must be inside the hit region"
+                );
+                assert!(views.begin([rect.left + 1., mid], false).unwrap());
+                assert!(matches!(
+                    views
+                        .finish([rect.right + 5., mid], Default::default())
+                        .unwrap(),
+                    host::extension_visuals::Outcome::Selected
+                ));
+                assert_eq!(
+                    views.selected_text().unwrap(),
+                    Some(format!("{text}新")),
+                    "{source}"
+                );
                 assert!(host::pin_egress_shortcuts::overlays_composited(s));
             }
         }
     });
 }
 
-#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
 #[test]
-fn offline_ocr_double_click_survives_message_settlement_and_commits() {
-    use crate::desktop::{
-        self as host, translation_inline_edit_preserves_ocr_digest_and_persists_tests as fixture,
-    };
-    use windows::Win32::UI::{
-        HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*,
-    };
-    host::workspace_window_fixture::with_private_input_desktop(|| unsafe {
-        let _apartment = host::Apartment::new().unwrap();
-        SetKeyboardState(&[0; 256]).unwrap();
-        let image = fixture::base();
-        let ocr = OcrDocument {
-            source_width: image.width,
-            source_height: image.height,
-            full_text: "Invoice".into(),
-            lines: vec![otter_core::native_ocr_text::LineBox {
-                text: "Invoice".into(),
-                left: 30.,
-                top: 44.,
-                width: 165.,
-                height: 46.,
-                words: vec![],
-            }],
-        };
-        let scene = otter_core::native_ocr_scene::build_surface_scene(&ocr, &image.pixels);
-        let doc = host::document_window::DocumentWindow::create(
-            host::workspace_window_fixture::register(),
-            State::new(Some(image), true).unwrap(),
-            false,
-        )
-        .unwrap();
-        let hwnd = doc.window.0;
-        let s = &doc.state;
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        fixture::toggle_edit_mode(&doc);
-        s.canvas.borrow_mut().viewport = crate::viewport::Viewport {
-            origin: Default::default(),
-            scale: 1.,
-        };
-        let (_, evidence) = Source::capture_document(s).unwrap();
-        let payload = to_attachment_payload(&ocr);
-        *s.local_ocr.borrow_mut() = Some(Cached {
-            stamp: s.canvas.borrow().editor.document_stamp(),
-            snap: SnapGeometry::from_document(&ocr),
-            text: Some(TextCache {
-                evidence,
-                digest: host::local_ocr_inline::payload_digest(&payload).unwrap(),
-                payload,
-                scene,
-                visible: false,
-                generation: next_generation(),
-            }),
-        });
-        assert!(toggle_overlay(hwnd, s));
-        let dpi = GetDpiForWindow(hwnd);
-        let pos = LPARAM((((64 * dpi / 96) << 16) | (72 * dpi / 96)) as isize);
-        // The first single click copies to the system clipboard. Start at the native double click.
-        SendMessageW(hwnd, WM_LBUTTONDBLCLK, None, Some(pos));
-        let (_, edit) = host::translation_inline_edit::handles(s).expect("OCR editor");
-        assert_eq!(GetFocus(), edit);
-        assert!(!display_snapshot::ready(s));
-        assert!(cached_payload(s).is_none());
-        host::extension_overlay::sync(hwnd, s).unwrap();
-        SendMessageW(hwnd, WM_LBUTTONUP, None, Some(pos));
-        assert!(
-            IsWindowVisible(edit).as_bool(),
-            "settlement dismissed the OCR editor"
-        );
-        SendMessageW(edit, WM_CHAR, Some(WPARAM('2' as usize)), None);
-        SendMessageW(edit, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None);
-        let mut m = MSG::default();
-        let done = host::translation_editor_window::DONE;
-        assert!(PeekMessageW(&mut m, Some(hwnd), done, done, PM_REMOVE).as_bool());
-        DispatchMessageW(&m);
-        host::extension_overlay::sync(hwnd, s).unwrap();
-        assert!(host::translation_inline_edit::handles(s).is_none());
-        let canvas = s.canvas.borrow();
-        assert_eq!(
-            canvas.translation.as_ref().unwrap().render.0.blocks[0].text,
-            "Invoice2"
-        );
-        assert!(s
-            .extension_document
-            .borrow()
-            .translations
-            .history_edits()
-            .is_some());
-        assert!(canvas.minified.is_none());
-    });
-}
-
-#[test]
-fn unified_offline_pass_emits_qr_text_and_inert_overlay_cards() {
+fn unified_offline_pass_emits_qr_text_without_overlay_cards() {
     let payload = "https://example.invalid/pure-qr";
     let (w, h, pixels) = crate::native_barcode::tests::render_qr_pbgra(payload, 6, 24);
     let cancel = AtomicBool::new(false);
@@ -418,21 +336,24 @@ fn unified_offline_pass_emits_qr_text_and_inert_overlay_cards() {
     assert!(codes.iter().any(|c| c.text == payload));
     assert!(doc.full_text.contains(payload));
     let children = scene["children"].as_array().expect("scene children");
-    let card = children
+    assert!(children
         .iter()
-        .find(|n| {
-            n["id"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("ocr-code-"))
-        })
-        .expect("missing inert qr overlay card");
-    assert!(card.get("events").is_none());
-    assert_eq!(card["children"][0]["props"]["selectable"], true);
-    assert!(card["children"][0].get("events").is_none());
-    assert!(card["children"][0]["props"]["text"]
-        .as_str()
-        .unwrap()
-        .contains(payload));
+        .all(|n| !n["id"].as_str().unwrap().starts_with("ocr-code-")));
+    let state = State::new(
+        Some(Image {
+            width: w,
+            height: h,
+            pixels: pixels.clone().into(),
+        }),
+        true,
+    )
+    .unwrap();
+    seed_for_test(&state, "", &codes);
+    assert_eq!(
+        code_at(&state, [w as f32 / 2., h as f32 / 2.]).unwrap().1,
+        payload
+    );
+    assert!(code_at(&state, [0., 0.]).is_none());
 
     // Confirm silent_ocr_job's default offline runner returns decoded QR text too.
     let img = Image {
@@ -444,6 +365,24 @@ fn unified_offline_pass_emits_qr_text_and_inert_overlay_cards() {
         .unwrap()
         .expect("silent ocr should include QR text");
     assert!(text.contains(payload));
+
+    if let Some(path) = std::env::var_os("OTTER_TEST_EDIT_PNG") {
+        let image = {
+            let _apt = crate::desktop::Apartment::new().unwrap();
+            Image::open(std::path::Path::new(&path)).unwrap()
+        };
+        let (_, _, decoded) =
+            run_unified_offline(image.width, image.height, &image.pixels, true, &cancel).unwrap();
+        let state = State::new(Some(image), true).unwrap();
+        seed_for_test(&state, "", &decoded);
+        let (_, url) = code_at(&state, [1528., 257.]).expect("main QR in the webpage");
+        assert_eq!(url, "https://cli.im/text/other");
+        let items = unsafe { crate::desktop::context_menu::selection::code_items(&url) }.unwrap();
+        assert_eq!(
+            items.iter().map(|i| i.command).collect::<Vec<_>>(),
+            [0x61a1, 0x61a0]
+        );
+    }
 }
 
 #[test]
@@ -476,6 +415,8 @@ fn committed_ink_retires_ocr_text_but_preserves_snap_geometry() {
         stamp: state.canvas.borrow().editor.document_stamp(),
         snap: SnapGeometry::from_document(&doc),
         text: Some(TextCache {
+            codes: vec![],
+            source_size: [64, 64],
             evidence,
             payload: to_attachment_payload(&doc),
             digest: "test-digest".into(),

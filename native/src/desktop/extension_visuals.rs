@@ -24,8 +24,6 @@ pub(super) struct Views {
     valid: Cell<bool>,
     in_image_translation: Cell<bool>,
     press: RefCell<Option<input::Press>>,
-    // Scoped to this exact projection; a refreshed recognition never inherits a click.
-    pub(super) ocr_click: Cell<Option<super::extension_input::OcrClick>>,
     regions: RefCell<Vec<crate::surface_clip::Rect>>,
     size: Cell<[f32; 2]>,
     language: Cell<crate::ui_text::DisplayLanguage>,
@@ -54,7 +52,6 @@ impl Views {
             valid: Cell::new(true),
             in_image_translation: Cell::new(false),
             press: RefCell::new(None),
-            ocr_click: Cell::new(None),
             regions: RefCell::new(Vec::new()),
             size: Cell::new(unit_size),
             language: Cell::new(language),
@@ -67,7 +64,7 @@ impl Views {
         canvas: &Canvas,
         layer: &super::translation_layer::Layer,
     ) -> Result<()> {
-        let Some(v) = super::local_ocr_inline::untouched_rows(canvas, layer) else {
+        let Some(v) = super::local_ocr_inline::selection_rows(canvas, layer) else {
             return Ok(());
         };
         let p = locale::prepare(&v, self.size.get(), self.language.get())?;
@@ -118,7 +115,10 @@ impl Views {
 }
 impl Bound {
     pub(super) fn is_empty(&self) -> bool {
-        self.views.items.is_empty()
+        self.views
+            .items
+            .iter()
+            .all(|(v, _)| v.attachment == "otter.local/ocr.result")
     }
     pub(super) fn all_surfaces_suppressed(&self) -> bool {
         self.views.items[..self.views.projected]

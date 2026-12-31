@@ -9,6 +9,10 @@ mod autoscroll;
 mod cross_node;
 #[path = "surface_selection_keyboard.rs"]
 mod keyboard;
+#[path = "surface_selection_ocr.rs"]
+mod ocr;
+#[path = "surface_selection_ocr_geometry.rs"]
+mod ocr_geometry;
 #[path = "surface_selection_reveal.rs"]
 mod reveal;
 #[path = "surface_selection_word.rs"]
@@ -22,13 +26,26 @@ pub(crate) struct Selection {
     dragging: bool,
     vertical_point: Option<[f32; 2]>,
     word: Option<word::WordDrag>,
+    ocr: Option<ocr_geometry::Order>,
 }
 impl Selection {
+    fn at(node: &str, position: u32, caret: [f32; 2], ocr: Option<ocr_geometry::Order>) -> Self {
+        Self {
+            node: node.to_owned(),
+            focus_node: node.to_owned(),
+            anchor: position,
+            focus: position,
+            dragging: true,
+            vertical_point: Some(caret),
+            word: None,
+            ocr,
+        }
+    }
     fn range(&self) -> Range<u32> {
         self.anchor.min(self.focus)..self.anchor.max(self.focus)
     }
 }
-impl cross_node::ProjectedSelection {
+impl cross_node::ProjectedSelection<'_> {
     pub(crate) fn draw(
         &self,
         item: &TextItem,
@@ -42,7 +59,11 @@ impl cross_node::ProjectedSelection {
         else {
             return Ok(());
         };
-        let rects = item.selection_rects(range)?;
+        let rects = if self.ocr.is_some() {
+            ocr::rects(item, range)?
+        } else {
+            item.selection_rects(range)?
+        };
         unsafe {
             let previous = brush.GetColor();
             // Derive 42% opacity from the existing focus signal yellow under the frontend selection contract without replacing text color.
@@ -70,11 +91,17 @@ impl cross_node::ProjectedSelection {
 }
 impl Presentation {
     pub(super) fn reconcile_text_selection(&mut self, next: &TextFrame) {
-        let Some(selection) = self.selection.as_ref() else {
+        let Some(selection) = self.selection.as_mut() else {
             return;
         };
+        if let Some(order) = &mut selection.ocr {
+            if !order.reconcile(&self.text, next) {
+                self.selection = None;
+            }
+            return;
+        }
         if selection.cross_node() {
-            if !self.cross_selection_valid(selection, next) {
+            if !Self::cross_selection_valid(&self.text, selection, next) {
                 self.selection = None;
             }
             return;
@@ -140,15 +167,7 @@ impl Presentation {
             .find(|item| item.node_id() == id)
             .unwrap()
             .selection_caret(point)?;
-        self.selection = Some(Selection {
-            node: id.to_owned(),
-            focus_node: id.to_owned(),
-            anchor: position,
-            focus: position,
-            dragging: true,
-            vertical_point: Some(caret),
-            word: None,
-        });
+        self.selection = Some(Selection::at(id, position, caret, None));
         Ok(true)
     }
     pub fn selectable_text_at(&self, point: [f32; 2]) -> Result<bool> {
@@ -245,6 +264,35 @@ impl Presentation {
     pub fn update_text_selection(&mut self, point: [f32; 2]) -> Result<bool> {
         self.update_text_selection_scoped(point, true)
     }
+    /// Captured drags continue across gaps and beyond the end of shorter lines.
+    pub(crate) fn update_ocr_selection(&mut self, point: [f32; 2], finish: bool) -> Result<bool> {
+        let Some(s) = self.selection.as_mut().filter(|s| s.dragging) else {
+            return Ok(false);
+        };
+        let before = (s.anchor, s.focus);
+        let Some(item) = s
+            .ocr
+            .as_ref()
+            .and_then(|order| order.target(&self.text, point))
+        else {
+            return Ok(false);
+        };
+        let node_changed = s.focus_node != item.node_id();
+        if node_changed {
+            item.node_id().clone_into(&mut s.focus_node);
+        }
+        let point = ocr_geometry::layout_point(item, point);
+        if !self.update_text_selection_scoped(point, false)? {
+            return Ok(false);
+        }
+        self.snap_formula_endpoints();
+        if !finish {
+            // Moving within a cluster or an atomic formula keeps the same highlight.
+            let after = self.selection.as_ref().unwrap();
+            return Ok(node_changed || before != (after.anchor, after.focus));
+        }
+        Ok(self.end_selection())
+    }
     /// Overlay text follows the mainline and locks to the initially hit selectable root without expanding across blocks.
     pub(crate) fn update_root_text_selection(
         &mut self,
@@ -298,10 +346,13 @@ impl Presentation {
         if !self.update_text_selection(point)? {
             return Ok(false);
         }
+        Ok(self.end_selection())
+    }
+    fn end_selection(&mut self) -> bool {
         let selection = self.selection.as_mut().unwrap();
         selection.dragging = false;
         selection.word = None;
-        Ok(selection.cross_node() || selection.anchor != selection.focus)
+        selection.cross_node() || selection.anchor != selection.focus
     }
     pub fn clear_text_selection(&mut self) {
         self.selection = None;

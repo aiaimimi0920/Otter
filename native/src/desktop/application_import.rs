@@ -115,6 +115,7 @@ impl Application {
                     !pin.record_history && pin.paste_origin.is_none(),
                     pin.ordinary_capture,
                     pin.edit_on_open,
+                    pin.translate_on_open,
                 )
             })
             .collect();
@@ -196,7 +197,7 @@ impl Application {
         if grouped {
             self.sync_groups();
         }
-        for (document, ((captured, _, ordinary, _), region)) in self.documents[start..]
+        for (document, ((captured, _, ordinary, _, _), region)) in self.documents[start..]
             .iter()
             .zip(presentation.iter().zip(regions))
         {
@@ -233,7 +234,7 @@ impl Application {
         }
         self.sync_capture_windows();
         if visible {
-            for (document, (captured, show_panel, ordinary, edit)) in
+            for (document, (captured, show_panel, ordinary, edit, translate)) in
                 self.documents[start..].iter().zip(presentation)
             {
                 let _ = ShowWindow(document.window.0, SW_SHOWNORMAL);
@@ -248,6 +249,12 @@ impl Application {
                 // A promoted card is also ordinary, but must not feed back into the shelf.
                 if ordinary && captured && document.is_alive() {
                     crate::desktop::quick_access_dock::mirror_pin(&document.state);
+                }
+                if translate && document.is_alive() {
+                    crate::desktop::extension_overlay::translate_capture(
+                        document.window.0,
+                        &document.state,
+                    );
                 }
             }
         }

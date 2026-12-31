@@ -80,6 +80,18 @@ fn result_bounds(res: &RXingResult, sx: f32, sy: f32, src_w: u32, src_h: u32) ->
     (w > 0.0 && h > 0.0).then_some([x0, y0, w, h])
 }
 
+// Recursive crops may decode one symbol more than once, but a preview and its thumbnail are
+// independent hit targets even if their payloads match. Only plain-text copy deduplicates values.
+fn same_location(a: Option<[f32; 4]>, b: Option<[f32; 4]>) -> bool {
+    let (Some([x, y, w, h]), Some([x2, y2, w2, h2])) = (a, b) else {
+        // Without geometry we cannot establish a second target; prefer the located result.
+        return true;
+    };
+    let overlap_w = ((x + w).min(x2 + w2) - x.max(x2)).max(0.0);
+    let overlap_h = ((y + h).min(y2 + h2) - y.max(y2)).max(0.0);
+    overlap_w * overlap_h >= 0.5 * (w * h).min(w2 * h2)
+}
+
 fn push_results(
     results: Vec<RXingResult>,
     sx: f32,
@@ -97,13 +109,18 @@ fn push_results(
             continue;
         }
         let format = format!("{:?}", res.getBarcodeFormat());
-        if out.iter().any(|c| c.format == format && c.text == text) {
+        let bounds = result_bounds(&res, sx, sy, src_w, src_h);
+        if let Some(existing) = out
+            .iter_mut()
+            .find(|c| c.format == format && c.text == text && same_location(c.bounds, bounds))
+        {
+            existing.bounds = existing.bounds.or(bounds);
             continue;
         }
         out.push(DecodedCode {
             format,
             text: text.to_owned(),
-            bounds: result_bounds(&res, sx, sy, src_w, src_h),
+            bounds,
         });
     }
 }

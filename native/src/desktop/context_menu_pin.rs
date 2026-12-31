@@ -48,7 +48,12 @@ pub(super) unsafe fn build_with(
         tr("pin-context-more-copy"),
     )?;
     label(menu, EXPORT, tr("pin-context-save"), flags)?;
-    label(menu, d::application::SAVE_PNG_DEFAULT, tr("pin-save-plain"), flags)?;
+    label(
+        menu,
+        d::application::SAVE_PNG_DEFAULT,
+        tr("pin-save-plain"),
+        flags,
+    )?;
     if state.last_export.borrow().is_some() {
         label(menu, REVEAL_EXPORT, tr("pin-export-reveal"), MF_STRING)?;
     }
@@ -90,6 +95,15 @@ unsafe fn more_copy(state: &State, flags: MENU_ITEM_FLAGS, egress: bool) -> Resu
     use d::{copy_job, pin_egress_shortcuts as out};
     let m = Menu(CreatePopupMenu()?);
     let menu = m.0;
+    if d::display_snapshot::static_pin(state) && state.anim_pin.borrow().is_none() {
+        label(
+            menu,
+            COPY_ALL_OCR_TEXT,
+            &format!("{}\tCtrl+4", tr("pin-ocr-copy-all")),
+            flags,
+        )?;
+        AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+    }
     label(
         menu,
         copy_job::COMMAND_BEAUTIFIED,

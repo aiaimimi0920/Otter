@@ -214,6 +214,23 @@ class BuildGateTests(unittest.TestCase):
                       job("attest", PUBLIC_WORKFLOW))
         self.assertNotIn("contents: write", PUBLIC_WORKFLOW)
 
+    def test_assetlibrary_handoff_requires_attested_public_tag_without_credentials(self):
+        portable = job("portable", PUBLIC_WORKFLOW)
+        handoff = job("assetlibrary-handoff", PUBLIC_WORKFLOW)
+        guard = ("github.repository == 'aiaimimi0920/Otter' && github.ref_type == 'tag' && "
+                 "!inputs.validation_only && vars.ASSETLIBRARY_HANDOFF == 'true'")
+        self.assertIn(guard, portable)
+        self.assertIn(guard, handoff)
+        self.assertLess(portable.index("native-package-runtime.py"), portable.index("id: assetlibrary-manifest"))
+        self.assertEqual(portable.count("actions/upload-artifact@"), 1)
+        self.assertIn("package/payload/package-manifest.json", portable)
+        for required in ("needs: [portable, attest]", "permissions: {}", "steps.bind.outputs.binding",
+                         "needs.portable.outputs.signing_manifest", "needs.portable.outputs.signing_attempt",
+                         "ARTIFACT: ${{ needs.portable.outputs.artifact }}", "GITHUB_STEP_SUMMARY",
+                         "al1:otter:$GITHUB_REF_NAME:$GITHUB_SHA:$GITHUB_RUN_ID:$ATTEMPT:$ARTIFACT:$MANIFEST"):
+            self.assertIn(required, handoff)
+        self.assertNotRegex(handoff, r"uses:|secrets\.|: write|continue-on-error|always\(")
+
     def test_only_capture_uia_worker_callers_move_to_the_standard_account(self):
         launcher = (ROOT / "scripts/ci-windows-standard-tests.ps1").read_text(encoding="utf-8")
         callers = re.search(r"(?ms)^\$captureUiaWorkers = @\(\n(.*?)^\) -join ' \| '$", launcher)

@@ -98,6 +98,7 @@ pub struct InteractionExtras {
     pub edge_hide: EdgeHidePrefs,
     pub window_capture: WindowCapturePrefs,
     pub hide_desktop_icons: bool,
+    pub auto_copy_ocr_selection: bool,
     pub redact_style: AutoRedactStyle,
 }
 
@@ -106,6 +107,7 @@ crate::impl_json_object! {
         def "edgeHide" => edge_hide: EdgeHidePrefs,
         def "windowCapture" => window_capture: WindowCapturePrefs,
         def "hideDesktopIcons" => hide_desktop_icons: bool,
+        def "autoCopyOcrSelection" => auto_copy_ocr_selection: bool,
         def "redactStyle" => redact_style: AutoRedactStyle,
     }
 }
@@ -122,6 +124,7 @@ mod tests {
         assert_eq!(empty.window_capture.mode, WindowCaptureMode::Clean);
         assert!(empty.window_capture.soft_shadow);
         assert!(!empty.hide_desktop_icons);
+        assert!(!empty.auto_copy_ocr_selection);
         assert_eq!(empty.redact_style, AutoRedactStyle::SolidBlack);
 
         let custom = InteractionExtras {
@@ -138,6 +141,7 @@ mod tests {
                 soft_shadow: false,
             },
             hide_desktop_icons: true,
+            auto_copy_ocr_selection: true,
             redact_style: AutoRedactStyle::AutoMatchFill,
         };
         let json = serde_json::to_string(&custom).unwrap();

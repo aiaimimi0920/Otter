@@ -1,5 +1,5 @@
 //! OCR is a text index over a raster, not permission to typeset the screenshot again.
-//! The same source-pixel interval controls backdrop repair and glyph clipping.
+//! Draft and committed output share a single source-pixel edit plan.
 use super::{render_frame::Clip, OcrLine, PixelRect, Rgb};
 use crate::{
     desktop::{
@@ -9,7 +9,13 @@ use crate::{
     pixels::{self, Pixels},
 };
 use otter_core::translation_inpaint::{inpaint_block_cancellable, Patch};
-use std::ops::Range;
+use std::{ops::Range, sync::OnceLock};
+#[path = "translation_ocr_ink.rs"]
+mod ink;
+use ink::Inks;
+#[path = "translation_ocr_layout.rs"]
+mod layout;
+pub(super) use layout::Edit;
 #[path = "translation_ocr_repair.rs"]
 pub(in crate::desktop) mod repair;
 use windows::{
@@ -18,7 +24,6 @@ use windows::{
         Foundation::E_OUTOFMEMORY,
         Graphics::{
             Direct2D::{Common::*, *},
-            DirectWrite::IDWriteTextLayout,
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
         },
     },
@@ -32,6 +37,8 @@ pub(in crate::desktop) struct Source {
     pub(super) rect: PixelRect,
     pub(super) style: Option<OcrLine>,
     pub(super) width: usize,
+    bottom: usize,
+    clearance: OnceLock<usize>,
     frost: bool,
     paper: Rgb,
 }
@@ -45,12 +52,12 @@ impl Source {
         ink: Rgb,
         frost: bool,
     ) -> Self {
-        let rect = item.rect;
+        let mut rect = item.rect;
         let style =
             (item.lines == 1).then(|| OcrLine::sample(image, rect, &item.machine, paper, ink));
         let mut width = rect.width;
-        // Only borrow a bounded, contiguous strip of paper. Neither another
-        // OCR block nor an unrecognised divider may be covered by an append.
+        // Keep the scan bounded by pixel work, not by the number of letters
+        // inserted. A flat, wide input field can offer much more than six em.
         if style.is_some() && rect.height <= 256 {
             let limit = blocks
                 .items
@@ -64,24 +71,44 @@ impl Source {
                 .map(|b| b.rect.x)
                 .min()
                 .unwrap_or(image.width as usize)
-                .min(rect.right() + (6 * rect.height).min(256));
+                .min(rect.right() + 1_048_576 / rect.height);
+            let mut include_fringe = false;
             for x in rect.right()..limit {
-                // An OCR edge can bisect one column of subpixel antialiasing.
-                let tolerance = if x == rect.right() { 76 } else { 6 };
+                // WinRT's tight right edge can bisect the final slash. A few
+                // attached edge pixels are not a divider or an adjacent icon.
+                let mut fringe = 0;
                 if (rect.y..rect.bottom()).any(|y| {
                     let i = (y * image.width as usize + x) * 4;
                     let p = &image.pixels[i..i + 4];
+                    if adjacent_paper(p, &image.pixels[i - 4..i], paper) {
+                        return false;
+                    }
+                    fringe += 1;
                     p[3] != 255
-                        || [p[2], p[1], p[0]]
-                            .into_iter()
-                            .zip(paper)
-                            .any(|(a, b)| a.abs_diff(b) > tolerance)
+                        || x != rect.right()
+                        || fringe > rect.height / 2
+                        || is_paper(&image.pixels[i - 4..i], paper)
                 }) {
                     break;
                 }
+                include_fringe |= fringe > 0;
                 width += 1;
             }
+            // Move and erase the fringe along with the source suffix. Leaving
+            // it behind would produce a colored dot after a middle insertion.
+            rect.width += usize::from(include_fringe);
         }
+        let bottom = blocks
+            .items
+            .iter()
+            .filter(|b| {
+                b.rect.bottom() > rect.bottom()
+                    && b.rect.x < rect.x + width
+                    && b.rect.right() > rect.x
+            })
+            .map(|b| b.rect.y)
+            .min()
+            .unwrap_or(image.height as usize);
         Self {
             pixels: image.pixels.clone(),
             size: (image.width, image.height),
@@ -89,88 +116,42 @@ impl Source {
             rect,
             style,
             width,
+            bottom,
+            clearance: OnceLock::new(),
             frost,
             paper,
         }
     }
 
-    // For an intact Latin/mixed prefix, measure its actual advance rather than
-    // assuming every letter or digit has the same width. Reject bidi or a join
-    // inside a cluster; the edit then uses the ordinary whole-row fit.
-    pub(super) unsafe fn prefix_scale(
-        &self,
-        units: &[u16],
-        layout: &IDWriteTextLayout,
-        width: f32,
-    ) -> Result<Option<f32>> {
-        let n = self.original.len();
-        if n == 0
-            || !units.starts_with(&self.original)
-            || !units.iter().all(
-                |c| matches!(*c, 0x20..=0x7e | 0x3000..=0x9fff | 0xf900..=0xfaff | 0xff01..=0xff60),
-            )
-        {
-            return Ok(None);
+    // Never touch the paper below unrelated rows while opening a pin. Scan
+    // it once on demand and reuse that limit through drafts and undo/redo.
+    pub(super) fn height(&self) -> usize {
+        let r = self.rect;
+        if self.style.is_none() {
+            return r.height;
         }
-        let mut advance = width;
-        if n < units.len() {
-            let mut hit = Default::default();
-            let mut top = 0.;
-            layout.HitTestTextPosition(n as u32, false, &mut advance, &mut top, &mut hit)?;
-            if hit.textPosition != n as u32 || hit.bidiLevel != 0 {
-                return Ok(None);
-            }
-        }
-        let scale = self.rect.width as f32 / advance;
-        Ok(
-            ((0.8..=1.2).contains(&scale) && width * scale <= self.width as f32 + 0.01)
-                .then_some(scale),
-        )
+        *self.clearance.get_or_init(|| {
+            let bottom = self.bottom.min(r.bottom() + 2_097_152 / self.width);
+            let available = (r.bottom()..bottom)
+                .take_while(|&y| {
+                    let i = (y * self.size.0 as usize + r.x) * 4;
+                    let prev = i - self.size.0 as usize * 4;
+                    self.pixels[i..i + self.width * 4]
+                        .chunks_exact(4)
+                        .zip(self.pixels[prev..prev + self.width * 4].chunks_exact(4))
+                        .all(|(p, above)| adjacent_paper(p, above, self.paper))
+                })
+                .count();
+            r.height + available / r.height * r.height
+        })
     }
 
-    pub(super) fn aligned_band(&self, units: &[u16]) -> Range<usize> {
-        if units == self.original {
+    pub(super) fn multiline(&self, text: &[u16]) -> Edit {
+        Edit::plain(if self.original == text {
             0..0
         } else {
-            self.rect.width..self.width
-        }
-    }
-
-    pub(super) fn band(&self, units: &[u16], em: f32) -> Range<usize> {
-        let old = &self.original;
-        if old == units {
-            return 0..0;
-        }
-        let full = 0..self.width;
-        let Some(style) = self.style else {
-            return full;
-        };
-        if units.contains(&10) || (em - style.em).abs() > 0.01 {
-            return full;
-        }
-        // Only split on a predictable full-width character grid. Never cut
-        // through a variable-width cluster, a surrogate pair or a ligature.
-        let han = |c: &u16| matches!(*c, 0x3400..=0x9fff | 0xf900..=0xfaff);
-        if !old.iter().all(han) || (em * old.len() as f32 - self.rect.width as f32).abs() > 1. {
-            return full;
-        }
-        let prefix = old.iter().zip(units).take_while(|(a, b)| a == b).count();
-        let suffix = if units.len() == old.len() && units.iter().all(han) {
-            old.iter()
-                .rev()
-                .zip(units.iter().rev())
-                .take_while(|(a, b)| a == b)
-                .count()
-        } else {
-            0
-        };
-        let edge = |n: usize| ((n as f32 * em).round() as usize).min(self.rect.width);
-        let end = if suffix == 0 {
-            self.width
-        } else {
-            edge(old.len() - suffix)
-        };
-        edge(prefix)..end
+            0..self.width
+        })
     }
 
     fn patch(&self, cancelled: &dyn Fn() -> bool) -> Result<Patch> {
@@ -189,18 +170,31 @@ impl Source {
         }
     }
 
-    pub(super) fn needs_repair(&self, band: &Range<usize>) -> bool {
-        !band.is_empty() && band.start < self.rect.width
+    fn place_original(&self, bytes: &mut [u8], stride: usize, edit: &Edit) {
+        let r = self.rect;
+        for (span, to) in &edit.moves {
+            let n = span.len() * 4;
+            for y in 0..r.height {
+                let src = ((r.y + y) * self.size.0 as usize + r.x + span.start) * 4;
+                let dst = (y * stride + to) * 4;
+                bytes[dst..dst + n].copy_from_slice(&self.pixels[src..src + n]);
+            }
+        }
+    }
+
+    pub(super) fn needs_repair(&self, edit: &Edit) -> bool {
+        !edit.erase(self.rect.width).is_empty()
     }
 
     pub(super) fn bake(
         &self,
         base: &mut [u8],
-        band: &Range<usize>,
+        edit: &Edit,
         cached: Option<&Patch>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<()> {
-        if self.needs_repair(band) {
+        let band = edit.erase(self.rect.width);
+        if !band.is_empty() {
             let stride = self.size.0 as usize;
             let at = (self.rect.y * stride + self.rect.x) * 4;
             let computed;
@@ -211,30 +205,37 @@ impl Source {
                     &computed
                 }
             };
-            self.repair(&mut base[at..], stride, band, patch);
+            self.repair(&mut base[at..], stride, &band, patch);
+            self.place_original(&mut base[at..], stride, edit);
         }
         Ok(())
     }
 
     // Keep one cleaned patch per live EDIT, not per key stroke or frozen export.
-    pub(super) fn preview(&self, band: Range<usize>, cached: &repair::Repair) -> Result<Preview> {
+    pub(super) fn preview(
+        &self,
+        edit: &Edit,
+        height: usize,
+        cached: &repair::Repair,
+    ) -> Result<Preview> {
         let r = self.rect;
         let stride = self.width * 4;
-        let n = stride * r.height;
+        let n = stride * height;
         let lease = pixels::reserve(n).ok_or(E_OUTOFMEMORY)?;
         let mut bytes = Vec::with_capacity(n);
-        for y in r.y..r.bottom() {
+        for y in r.y..r.y + height {
             let at = (y * self.size.0 as usize + r.x) * 4;
             bytes.extend_from_slice(&self.pixels[at..at + stride]);
         }
-        if self.needs_repair(&band) {
+        let band = edit.erase(r.width);
+        if !band.is_empty() {
             if let Some(patch) = cached.request(self)? {
                 self.repair(&mut bytes, self.width, &band, patch);
             } else {
                 // Temporary paper hides the original glyphs in the draft only.
                 // Preserve premultiplied alpha, prefix, suffix and append space.
                 let [r8, g8, b8] = self.paper;
-                for row in bytes.chunks_exact_mut(stride) {
+                for row in bytes.chunks_exact_mut(stride).take(r.height) {
                     for p in row[band.start * 4..band.end.min(r.width) * 4].chunks_exact_mut(4) {
                         let a = u16::from(p[3]);
                         p[..3].copy_from_slice(
@@ -244,13 +245,36 @@ impl Source {
                 }
             }
         }
+        self.place_original(&mut bytes, self.width, edit);
         Ok(Preview {
             pixels: Pixels::from_reserved(bytes, lease),
             width: self.width,
-            height: r.height,
-            band,
+            height,
+            band: edit.ink.clone(),
+            inks: edit.inks.clone(),
         })
     }
+}
+
+fn is_paper(p: &[u8], paper: Rgb) -> bool {
+    p[3] == 255
+        && [p[2], p[1], p[0]]
+            .into_iter()
+            .zip(paper)
+            .all(|(a, b)| a.abs_diff(b) <= 6)
+}
+
+// The sampled background is centered on the source, not on its right edge.
+// Allow gradual drift but stop at a sharp edge or a different color region.
+fn adjacent_paper(p: &[u8], prev: &[u8], paper: Rgb) -> bool {
+    is_paper(p, paper)
+        || (p[3] == 255
+            && prev[3] == 255
+            && p[..3].iter().zip(prev).all(|(&a, &b)| a.abs_diff(b) <= 2)
+            && [p[2], p[1], p[0]]
+                .into_iter()
+                .zip(paper)
+                .all(|(a, b)| a.abs_diff(b) <= 24))
 }
 
 pub(in crate::desktop) struct Preview {
@@ -258,9 +282,14 @@ pub(in crate::desktop) struct Preview {
     width: usize,
     height: usize,
     band: Range<usize>,
+    inks: Inks,
 }
 
 impl Preview {
+    pub(in crate::desktop) fn size(&self) -> [usize; 2] {
+        [self.width, self.height]
+    }
+
     pub(in crate::desktop) unsafe fn draw(
         &self,
         t: &ID2D1RenderTarget,
@@ -293,7 +322,9 @@ impl Preview {
         );
         if !self.band.is_empty() {
             let _clip = clip(t, &self.band, 0, 0, self.height);
-            layout.draw_color_fonts(t, brush)?;
+            self.inks.draw(t, brush, [0, 0], self.height, || {
+                layout.draw_color_fonts(t, brush)
+            })?;
         }
         Ok(())
     }

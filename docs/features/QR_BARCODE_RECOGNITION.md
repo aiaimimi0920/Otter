@@ -1,10 +1,10 @@
 # OCR extension: QR codes and barcodes
 
-Standalone pin OCR (`Ctrl+4`), silent OCR and CLI file OCR combine local Windows text recognition and offline code detection. No additional scanner button, shortcut or network service is needed. A code-only image can supply copyable text even without an OCR language pack. Decoded strings, including URIs, are inert: the offline overlay offers text selection, not link execution.
+Static pins index text and codes locally when idle; silent OCR and CLI file OCR share the same offline scan. A code-only image can supply copyable text even without an OCR language pack. No permanent code card is drawn. Right-click a recognized code to copy its content; only a validated HTTP(S) link offers an explicit Open action. Recognition itself never launches anything. `Ctrl+4` copies the combined text, requesting an immediate scan on a cache miss.
 
 The default build scans QR, Data Matrix and PDF417 with the locked `rxing` readers and Code 128, EAN-13, EAN-8 and UPC-A with bounded local scan lines. Decoding uses a grayscale working image with a maximum edge of 1600 px. Very small, rotated or damaged symbols may not be recognized. This is separate from [projection invitation QR codes](QR_PROJECTION.md).
 
-Structured `codes` retain the decoded text, including surrounding spaces, and distinguish symbols by format and value. A QR code and a Code 128 barcode with the same value produce two records but only one copy line. Text cards and merged `fullText` show unsafe control and bidirectional override characters as visible escapes such as `\u001b`. Read `codes[].text` from parsed CLI JSON when exact values are needed; treat them as untrusted input.
+Structured `codes` retain the decoded text, including surrounding spaces. A large QR preview and its matching thumbnail have separate right-click targets, while overlapping detections of the same symbol are merged. A QR code and a Code 128 barcode with the same value also produce two records but only one copy line. Text cards and merged `fullText` show unsafe control and bidirectional override characters as visible escapes such as `\u001b`. Read `codes[].text` from parsed CLI JSON when exact values are needed; treat them as untrusted input.
 
 ### Authorized Loom OCR
 
@@ -13,8 +13,7 @@ for the selected pin, mounts attachments and presents authorized Surfaces.
 Supported symbologies, results and actions come from the currently enabled capability package,
 not a built-in Otter decoding contract.
 
-- When the catalog provides the binding and the selected image meets the enabled command's conditions
-  and authorization requirements, `Ctrl+4` requests OCR; `Alt+4` toggles available OCR result layers.
+- Loom OCR is separate from default local pin indexing. Its commands require a matching enabled catalog entry and authorization.
   The host recognizes visibility for `neuro.official/ocr.codes.v1` and text OCR attachments.
   Actual coverage depends on the capability response; shortcuts neither install capabilities nor bypass authorization.
 - Recognized content is data: it does not automatically open links or execute programs. Link commands

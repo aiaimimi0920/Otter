@@ -16,7 +16,7 @@ use windows::core::Result;
 /// Regenerate only local selection geometry, never a plugin command or a new
 /// recognition proof. Saved documents contain changed rows only, so reopening
 /// one cannot silently resurrect the other text from an old attachment.
-pub(super) fn untouched_rows(
+pub(super) fn selection_rows(
     canvas: &Canvas,
     layer: &Layer,
 ) -> Option<crate::extension_visual::Visual> {
@@ -31,14 +31,46 @@ pub(super) fn untouched_rows(
             height: image.height.into(),
         });
     let region = layer.render.0.map.pixel_region(visible);
+    // A saved edit survives a redaction, but its text must not be available
+    // through selection/copy. Fail closed on malformed or excessive masks.
+    let masks = canvas
+        .editor
+        .elements()
+        .iter()
+        .filter(|s| crate::editor::is_privacy_redaction(s))
+        .take(257)
+        .map(crate::group_bounds::bounds)
+        .collect::<Option<Vec<_>>>()?;
+    if masks.len() > 256 {
+        return None;
+    }
+    let document = crate::viewport::Viewport {
+        origin: Default::default(),
+        scale: 1.,
+    };
+    let sx = image.width as f64 / region.width;
+    let sy = image.height as f64 / region.height;
     let mut rows = Vec::new();
-    for (block, rendered) in layer.blocks.items.iter().zip(&layer.render.0.blocks) {
-        if block.machine != rendered.text || block.machine.trim().is_empty() {
+    for (i, (block, rendered)) in layer
+        .blocks
+        .items
+        .iter()
+        .zip(&layer.render.0.blocks)
+        .enumerate()
+    {
+        if rendered.text.trim().is_empty() {
             continue;
         }
-        let r = block.rect;
-        let sx = image.width as f64 / region.width;
-        let sy = image.height as f64 / region.height;
+        let [left, top, right, bottom] = layer.rect(document, i);
+        if masks
+            .iter()
+            .any(|m| m.low.x < right && m.high.x > left && m.low.y < bottom && m.high.y > top)
+        {
+            continue;
+        }
+        // Hit-test exactly the committed glyphs, including inserted suffixes.
+        // The old machine text is evidence, never the clipboard value.
+        let r = rendered.glyphs.occupied_rect();
         rows.push((
             block.index,
             otter_core::native_ocr_text::LineBox {
@@ -46,19 +78,30 @@ pub(super) fn untouched_rows(
                 top: (r.y as f64 - region.y) * sy,
                 width: r.width as f64 * sx,
                 height: r.height as f64 * sy,
-                text: block.machine.clone(),
+                text: rendered.text.clone(),
                 words: vec![],
             },
+            &rendered.glyphs,
         ));
     }
     if rows.is_empty() {
         return None;
     }
-    let scene = otter_core::native_ocr_scene::selection_scene(
+    let mut scene = otter_core::native_ocr_scene::selection_scene_with_fonts(
         image.width,
         image.height,
-        rows.iter().map(|(id, line)| (*id, line)),
+        rows.iter()
+            .map(|(id, line, glyphs)| (*id, line, glyphs.selection_font(sx, sy))),
     );
+    if let Some(original) = layer.local_formulas.as_ref().filter(|_| masks.is_empty()) {
+        let unchanged = layer
+            .blocks
+            .items
+            .iter()
+            .zip(&layer.render.0.blocks)
+            .filter_map(|(b, r)| (b.machine == r.text).then_some(b.index));
+        super::local_ocr_job::offline::formula::retain_unedited(&mut scene, original, unchanged);
+    }
     crate::extension_visual::local_ocr(&scene, layer.blocks.key.source_revision)
 }
 
@@ -80,7 +123,12 @@ pub(super) fn attachment_layer(
     point: crate::viewport::Point,
 ) -> Result<Option<Layer>> {
     let doc = state.extension_document.borrow();
-    let Some(payload) = super::pin_egress_ocr::Proof::local_payload(state, &doc) else {
+    let local = super::local_ocr_job::active_inline_payload(state);
+    let Some(payload) = local
+        .as_ref()
+        .map(|(_, p, _)| p)
+        .or_else(|| super::pin_egress_ocr::Proof::local_payload(state, &doc))
+    else {
         return Ok(None);
     };
     let Some(revision) = doc.revision() else {
@@ -97,14 +145,19 @@ pub(super) fn attachment_layer(
     {
         return Ok(None);
     }
-    let Some(digest) = payload_digest(payload) else {
+    let Some(digest) = local
+        .as_ref()
+        .map(|(d, ..)| d.clone())
+        .or_else(|| payload_digest(payload))
+    else {
         return Ok(None);
     };
-    let super::translation_layer::Prepared::Ready(Some(layer)) =
+    let super::translation_layer::Prepared::Ready(Some(mut layer)) =
         Layer::prepare_local_ocr(&c, &doc, revision, None, &digest, payload)?
     else {
         return Ok(None);
     };
+    layer.local_formulas = local.and_then(|(_, _, formulas)| formulas);
     Ok(layer
         .hit(c.viewport, point)
         .is_some_and(|i| layer.blocks.items[i].index == row)
@@ -186,12 +239,14 @@ pub(super) fn restore_edit(state: &State, id: u64) -> Result<()> {
         let image = canvas.image.as_ref().expect("bound static image");
         let overrides = table.load(&layer.blocks.key);
         let data = Data::prepare(image, &layer.blocks, layer.render.0.map, overrides)?;
-        Some(Layer::new(
+        let mut restored = Layer::new(
             Source::capture(&canvas, None),
             layer.blocks.clone(),
             data,
             overrides.map(|v| v.mode()).unwrap_or_default(),
-        ))
+        );
+        restored.local_formulas = layer.local_formulas.clone();
+        Some(restored)
     } else {
         saved_layer(&canvas, &table)?
     };

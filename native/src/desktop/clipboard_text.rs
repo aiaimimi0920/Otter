@@ -30,7 +30,7 @@ fn bounded_units(text: &str, limit: usize, bytes: usize, empty: bool) -> Result<
 unsafe fn prepare_text(text: &str) -> Result<Prepared> {
     prepare_units(units(text)?)
 }
-unsafe fn prepare_units(units: Vec<u16>) -> Result<Prepared> {
+pub(super) unsafe fn prepare_units(units: Vec<u16>) -> Result<Prepared> {
     prepare(units.len() * 2, |bytes| {
         for (destination, unit) in bytes.chunks_exact_mut(2).zip(units) {
             destination.copy_from_slice(&unit.to_le_bytes());
@@ -70,7 +70,7 @@ pub(in crate::desktop) unsafe fn copy_full_checked(
     let prepared = prepare_units(full_units(text)?)?;
     publish(owner, prepared, current, || true)
 }
-fn full_units(text: &str) -> Result<Vec<u16>> {
+pub(super) fn full_units(text: &str) -> Result<Vec<u16>> {
     bounded_units(text, 20 * 1024 * 1024, 20 * 1024 * 1024, false)
 }
 pub(in crate::desktop) unsafe fn copy_extension_checked(

@@ -1,12 +1,20 @@
 //! One offline recognition contract for pin overlays, silent copy and CLI file OCR.
 use otter_core::{
     native_ocr_codes::DecodedCode,
-    native_ocr_scene::build_surface_scene,
     native_ocr_text::{to_attachment_payload, OcrDocument},
 };
-use otter_media::native_ocr::{recognize, NativeOcrError};
+use otter_media::native_ocr::{recognize_mixed, NativeOcrError};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+#[path = "local_ocr_formula.rs"]
+pub(in crate::desktop) mod formula;
+#[path = "local_ocr_highlight.rs"]
+mod highlight;
+
+#[cfg(test)]
+#[path = "local_ocr_mixed_tests.rs"]
+mod mixed_tests;
 
 pub(in crate::desktop) fn scan(
     width: u32,
@@ -15,12 +23,24 @@ pub(in crate::desktop) fn scan(
     prefer_zh: bool,
     cancel: &AtomicBool,
 ) -> Result<(OcrDocument, Vec<DecodedCode>), NativeOcrError> {
+    // Retiring a ticket is asynchronous. Never overlap an uncancellable native call
+    // with its replacement; only workers (never the message pump) wait here.
+    static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+    if cancel.load(Ordering::Acquire) {
+        return Err(NativeOcrError::Cancelled);
+    }
     let codes = crate::native_barcode::decode_codes(width, height, pixels, cancel);
     if cancel.load(Ordering::Acquire) {
         return Err(NativeOcrError::Cancelled);
     }
-    let doc = match recognize(width, height, pixels, prefer_zh, cancel) {
-        Ok(doc) => doc,
+    let doc = match recognize_mixed(width, height, pixels, prefer_zh, cancel) {
+        Ok(mut doc) => {
+            // The optional contrast pass shares the offline slot and cancellation
+            // token. Never overlap it with the next pin's recognition.
+            highlight::recover(&mut doc, pixels, prefer_zh, cancel)?;
+            doc
+        }
         Err(NativeOcrError::Cancelled) => return Err(NativeOcrError::Cancelled),
         // Symbols are independent of Windows language-pack availability. Never lose a valid QR-only result.
         Err(_) if !codes.is_empty() && !cancel.load(Ordering::Acquire) => OcrDocument {
@@ -42,8 +62,9 @@ pub(super) fn run_unified_offline(
     cancel: &AtomicBool,
 ) -> Result<(OcrDocument, Value, Vec<DecodedCode>), NativeOcrError> {
     let (doc, codes) = scan(width, height, pixels, prefer_zh, cancel)?;
-    let mut scene = build_surface_scene(&doc, pixels);
-    otter_core::native_ocr_codes::append_codes_to_surface_scene(&mut scene, width, height, &codes);
+    // Group geometry only after recognition (including any recovered low-contrast
+    // words). The original OCR evidence and word spans remain authoritative.
+    let scene = formula::selection_scene(&doc, pixels);
     Ok((doc, scene, codes))
 }
 

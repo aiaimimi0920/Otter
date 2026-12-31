@@ -7,7 +7,6 @@ pub(in crate::desktop) const LINE: u16 = 0x6103;
 pub(in crate::desktop) const BRUSH: u16 = 0x6104;
 pub(in crate::desktop) const LABEL: u16 = 0x6105;
 pub(in crate::desktop) const EFFECT: u16 = 0x6106;
-pub(super) const OCR: u16 = 0x6108;
 pub(super) const TRANSLATE: u16 = 0x6109;
 pub(super) const AUTO_REDACT: u16 = crate::desktop::tool_commands::AUTO_REDACT_SENSITIVE as u16;
 pub(in crate::desktop) const CROP: u16 = crate::desktop::crop_input::START as u16;
@@ -30,7 +29,6 @@ pub(in crate::desktop) fn items() -> Vec<Item> {
         button(0x1007, "common-undo", 0x1007, false),
         button(0x1008, "common-redo", 0x1008, false),
         Item::Divider,
-        button(OCR, "edit-ocr-result", OCR as usize, false),
         button(
             TRANSLATE,
             "edit-translation-result",

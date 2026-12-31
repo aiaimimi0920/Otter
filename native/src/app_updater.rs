@@ -6,6 +6,8 @@ mod catalog;
 mod http;
 #[path = "app_updater_owner.rs"]
 mod owner;
+#[path = "app_updater_publisher.rs"]
+mod publisher;
 
 use crate::app_settings_document::ProxySettings;
 pub(crate) use http::body::{DownloadBytes, DownloadProgress};

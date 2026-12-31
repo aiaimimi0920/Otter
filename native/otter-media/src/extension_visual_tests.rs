@@ -39,6 +39,28 @@ pub fn catalog_value() -> Value {
 pub fn catalog() -> Snapshot {
     Snapshot::parse(&serde_json::to_vec(&catalog_value()).unwrap()).unwrap()
 }
+/// Same synthetic, trusted whole-pin result for media and native gesture tests.
+pub fn formula_fixture(type_id: &str) -> (Value, Value) {
+    let mut cat = crate::loom_extension_snapshot::tests::fixture();
+    let grants = json!(["hook.unit.image.read", "hook.unit.attachments.write"]);
+    cat["plugins"][0]["id"] = OCR_STRUCTURED.into();
+    cat["plugins"][0]["effectivePermissions"] = grants.clone();
+    let command = &mut cat["contributions"]["commands"][0];
+    command["pluginId"] = OCR_STRUCTURED.into();
+    command["commandId"] = structured::FORMULA_COMMAND.into();
+    command["payload"]["payload"]["permissions"] = grants;
+    cat["contributions"]["dataTypes"] = json!([
+        {"id":type_id,"pluginId":OCR_STRUCTURED,"scopeId":"scope:ocr"}
+    ]);
+    let mut attachment = f::attachment();
+    attachment["pluginId"] = OCR_STRUCTURED.into();
+    attachment["attachmentId"] = "neuro.official/ocr-structured.result".into();
+    attachment["typeId"] = type_id.into();
+    attachment["payload"] = json!({"sourceRevision":4,"sourceWidth":200,"sourceHeight":120,
+        "formulas":[{"bounds":{"left":20,"top":30,"width":120,"height":48},
+            "latex":"x^2","display":true,"mathml":"<math><msup><mi>x</mi><mn>2</mn></msup></math>"}]});
+    (cat, attachment)
+}
 /// The official renderer declares copy on the parent stack, not the selectable leaf.
 pub fn clickable_ocr_catalog() -> Value {
     let mut c = catalog_value();

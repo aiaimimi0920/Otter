@@ -251,6 +251,20 @@ impl Source {
         self.compose(&AtomicBool::new(false)).ok()
     }
 
+    /// Recognition works in visible source coordinates. Never include the pin's
+    /// decorative frame, nor read through a mask, a correction or a crop.
+    pub(super) fn recognition_pixels(mut self, stop: &AtomicBool) -> Result<Image> {
+        cancelled(stop)?;
+        if self.editor.layers().is_none()
+            && self.editor.annotation_frame().is_none()
+            && self.editor.elements().is_empty()
+            && self.style.translation.is_none()
+        {
+            return Ok(self.image);
+        }
+        self.style.style = Default::default();
+        self.compose(stop)
+    }
     pub(super) fn compose_clean_base(&self, stop: &AtomicBool) -> Result<Image> {
         cancelled(stop)?;
         let mut style = self.style.clone();

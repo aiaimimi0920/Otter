@@ -62,9 +62,13 @@ impl Draft {
     }
     #[cfg(test)]
     pub fn encode(&self, stop: &AtomicBool) -> Result<crate::pixels::Pixels> {
-        self.encode_measured(stop, &mut (0,0))
+        self.encode_measured(stop, &mut (0, 0))
     }
-    pub fn encode_measured(&self, stop: &AtomicBool, extent: &mut (u32,u32)) -> Result<crate::pixels::Pixels> {
+    pub fn encode_measured(
+        &self,
+        stop: &AtomicBool,
+        extent: &mut (u32, u32),
+    ) -> Result<crate::pixels::Pixels> {
         self.source.encode_wrapped(
             self.format,
             self.wrapper.as_ref(),

@@ -19,6 +19,8 @@ unsafe fn cancel(hwnd: HWND) {
     SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), None);
 }
 
+#[path = "capture_region_release_translation_tests.rs"]
+mod translation;
 #[test]
 fn restored_region_is_adjustable_until_enter_and_escape_discards_it() {
     unsafe {

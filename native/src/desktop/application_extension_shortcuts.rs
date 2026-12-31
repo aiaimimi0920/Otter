@@ -62,7 +62,7 @@ impl Application {
     }
     pub(super) unsafe fn translate_extension_shortcuts(&mut self, message: &MSG) -> bool {
         let global = message.message == WM_HOTKEY && message.hwnd.is_invalid();
-        let mut local_ocr = None;
+        let mut local_ocr = false;
         let (definition, local_document) = if global {
             (
                 self.extension_shortcuts
@@ -83,17 +83,17 @@ impl Application {
             }
             // Built-in pin shortcuts must not start a plugin session just because Loom is online.
             if key == u32::from(b'4') && desktop::display_snapshot::static_pin(&document.state) {
-                local_ocr = match modifiers() {
-                    1 => Some(true),
-                    2 => Some(false),
-                    _ => None,
-                };
+                match modifiers() {
+                    1 => return true, // A legacy Loom binding must not toggle the pin index.
+                    2 => local_ocr = true,
+                    _ => {}
+                }
             }
             (definition, Some(document))
         } else {
             return false;
         };
-        if definition.is_none() && local_ocr.is_none() {
+        if definition.is_none() && !local_ocr {
             return false;
         }
         if !global && message.lParam.0 & (1 << 30) != 0 {
@@ -124,7 +124,7 @@ impl Application {
         {
             return global;
         }
-        if let Some(overlay) = local_ocr {
+        if local_ocr {
             let hwnd = document.window.0;
             *self.extension_shortcuts.target.borrow_mut() = Some(state.unit_id.clone());
             if !desktop::display_snapshot::static_pin_ready(state)
@@ -132,15 +132,7 @@ impl Application {
             {
                 return true;
             }
-            if overlay {
-                if let Err(error) = desktop::edit_mode::execute(hwnd, state, true) {
-                    eprintln!("native-ocr-shortcut-mode: {error}");
-                } else {
-                    desktop::local_ocr_job::toggle_overlay(hwnd, state);
-                }
-            } else {
-                desktop::local_ocr_job::start_copy(hwnd, state);
-            }
+            desktop::local_ocr_job::start_copy(hwnd, state);
             return true;
         }
         let Some(definition) = definition.cloned() else {

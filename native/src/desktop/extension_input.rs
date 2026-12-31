@@ -9,7 +9,7 @@ use windows::{
     core::Result,
     Win32::{
         Foundation::*,
-        Graphics::Gdi::{ClientToScreen, ScreenToClient},
+        Graphics::Gdi::ScreenToClient,
         UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
@@ -22,16 +22,6 @@ pub(super) struct OcrClick {
 }
 
 impl OcrClick {
-    unsafe fn at(hwnd: HWND, lp: LPARAM, row: usize) -> Option<Self> {
-        let mut screen = POINT {
-            x: lp.0 as i16 as i32,
-            y: (lp.0 >> 16) as i16 as i32,
-        };
-        ClientToScreen(hwnd, &mut screen)
-            .as_bool()
-            .then(|| Self::new(row, screen))
-    }
-
     pub(super) unsafe fn new(row: usize, screen: POINT) -> Self {
         Self {
             row,
@@ -55,6 +45,7 @@ fn allowed(state: &State) -> bool {
     c.pinned
         && c.minified.is_none()
         && !c.crop_mode
+        && !c.ruler.enabled
         && !c.blocks_wheel()
         && c.translation
             .as_ref()
@@ -104,6 +95,25 @@ pub(super) unsafe fn screen_hit(hwnd: HWND, state: &State, lp: LPARAM) -> bool {
 unsafe fn refresh(hwnd: HWND, state: &State) -> Result<()> {
     super::extension_visuals::invalidate(hwnd);
     super::pin_window::stationary::refresh(hwnd, state)
+}
+/// A forwarded press need not have gone through the pin's WM_MOUSEACTIVATE.
+/// Never request foreground on a hover, hit-test or hidden document.
+unsafe fn focus_text_press(hwnd: HWND, state: &State) -> bool {
+    if IsWindowVisible(hwnd).as_bool() {
+        if GetForegroundWindow() != hwnd {
+            let _ = SetForegroundWindow(hwnd);
+            if !state.lifetime.owns(hwnd) {
+                return false;
+            }
+        }
+        if GetActiveWindow() != hwnd {
+            let _ = SetActiveWindow(hwnd);
+            if !state.lifetime.owns(hwnd) {
+                return false;
+            }
+        }
+    }
+    super::procedure::focus_host(hwnd, state)
 }
 unsafe fn cancel(hwnd: HWND, state: &State, completed: bool) -> bool {
     let raw = state
@@ -202,6 +212,11 @@ pub(super) unsafe fn dispatch(
     ) {
         return None;
     }
+    if matches!(msg, WM_RBUTTONDOWN | WM_NCRBUTTONDOWN)
+        && super::context_menu::selection::preserve(hwnd, state, lp, msg == WM_NCRBUTTONDOWN)
+    {
+        return (!focus_text_press(hwnd, state)).then_some(LRESULT(0));
+    }
     if matches!(
         msg,
         WM_NCLBUTTONDOWN
@@ -231,7 +246,8 @@ pub(super) unsafe fn dispatch(
     let v = match views(state) {
         Some(v) => v,
         None => {
-            cancel(hwnd, state, true);
+            // A popup temporarily blocks input, not the completed selection its command needs.
+            cancel(hwnd, state, !state.modals.blocked());
             return None;
         }
     };
@@ -279,20 +295,13 @@ unsafe fn message(
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             // Focus changes can synchronously retire the host or replace the overlay.
             // Acquire focus before beginning selection so reentrant cancellation cannot erase it.
-            let hit = v.hit(point);
-            if hit.is_some() && (!super::procedure::focus_host(hwnd, state) || !same(state, v)) {
-                return Ok(true);
-            }
-            // A preview-to-host handoff can deliver two DOWNs instead of DBLCLK.
-            // Only a completed click on the same selectable OCR row qualifies.
-            let previous = v.ocr_click.take();
-            if let Some(row) = hit.as_ref().and_then(|h| v.ocr_row(h)) {
-                let double = msg == WM_LBUTTONDBLCLK
-                    || previous.is_some_and(|first| {
-                        OcrClick::at(hwnd, lp, row).is_some_and(|now| now.follows(first))
-                    });
-                if double && super::translation_gesture::edit_ocr_row(hwnd, state, lp, row)? {
-                    v.cancel(true);
+            if let Some(hit) = v.hit(point) {
+                let alive = if hit.text {
+                    focus_text_press(hwnd, state)
+                } else {
+                    super::procedure::focus_host(hwnd, state)
+                };
+                if !alive || !same(state, v) {
                     return Ok(true);
                 }
             }
@@ -312,22 +321,33 @@ unsafe fn message(
                 return Ok(true);
             }
             if msg == WM_MOUSEMOVE {
-                v.update(point)?;
+                if !v.update(point)? {
+                    return Ok(true);
+                }
+                // The parked zoom proxy owns the visible frame. Invalidating
+                // the masked host as well rebuilds that same frame twice.
+                if super::pin_window::stationary::active(state) {
+                    if let Err(error) = super::pin_window::stationary::refresh(hwnd, state) {
+                        super::extension_visuals::invalidate(hwnd);
+                        return Err(error);
+                    }
+                    return Ok(true);
+                }
             } else {
                 let outcome = v.finish(point, modifiers())?;
                 // End completed-selection gestures before releasing capture; WM_CAPTURECHANGED must not clear completed ranges.
                 let _ = ReleaseCapture();
                 if same(state, v) {
                     match outcome {
-                        Outcome::Copy(text) => {
-                            if !super::translation_gesture::modifiers() {
-                                if let Some(row) = v.hit(point).as_ref().and_then(|h| v.ocr_row(h))
-                                {
-                                    v.ocr_click.set(OcrClick::at(hwnd, lp, row));
-                                }
-                            }
-                            copy(hwnd, state, v, &text, false)?;
+                        Outcome::Edit(row) => {
+                            super::translation_gesture::edit_ocr_row(hwnd, state, lp, row)?;
                         }
+                        Outcome::Selected => {
+                            if state.interaction_extras.get().auto_copy_ocr_selection {
+                                super::context_menu::selection::copy_selection(hwnd, state, v)?;
+                            }
+                        }
+                        Outcome::Copy(text) => copy(hwnd, state, v, &text, false)?,
                         Outcome::Command { command, input } => {
                             super::extension_commands::request_input(hwnd, state, &command, input)?
                         }
@@ -342,8 +362,11 @@ unsafe fn message(
             let mut p = POINT::default();
             if GetCursorPos(&mut p).is_ok() && ScreenToClient(hwnd, &mut p).as_bool() {
                 let factor = 96. / GetDpiForWindow(hwnd).max(96) as f32;
-                if v.hit([p.x as f32 * factor, p.y as f32 * factor]).is_some() {
-                    SetCursor(Some(LoadCursorW(None, IDC_HAND)?));
+                if let Some(hit) = v.hit([p.x as f32 * factor, p.y as f32 * factor]) {
+                    SetCursor(Some(LoadCursorW(
+                        None,
+                        if v.ocr_run(&hit) { IDC_IBEAM } else { IDC_HAND },
+                    )?));
                     return Ok(true);
                 }
             }

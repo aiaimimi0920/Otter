@@ -70,6 +70,7 @@ fn capture_delivery_is_ready_without_waiting_for_the_open_timer() {
                 origin: POINT::default(),
                 meta: None,
                 edit: false,
+                translate: false,
                 remember_rect: None,
             }))
         })
@@ -116,6 +117,7 @@ fn prepared_region_delivery_opens_new_pin_with_source_and_origin() {
                 origin: POINT { x: -30, y: 10 },
                 meta: None,
                 edit: false,
+                translate: false,
                 remember_rect: None,
             }))
         })
@@ -135,40 +137,44 @@ fn prepared_region_delivery_opens_new_pin_with_source_and_origin() {
 fn edit_release_from_replace_command_queues_a_new_editable_pin_and_keeps_source() {
     unsafe {
         let _apartment = crate::desktop::Apartment::new().unwrap();
-        let state = State::new(None, true).unwrap();
-        let window = window();
-        let source = state.canvas.borrow().editor.document_stamp();
-        let region = RECT {
-            left: -30,
-            top: 10,
-            right: -29,
-            bottom: 11,
-        };
-        run_delivery(window.0, &state, false, |owner| {
-            acquire_with(
-                false,
-                || Ok(Some(SelectedCapture::plain(region, Intent::PinAndEdit))),
-                owner,
-                || panic!("editing a new pin must not request discard"),
-                |selected| {
-                    prepare_with(
-                        selected.screen,
-                        false,
-                        selected.intent,
-                        || panic!("not a flat output"),
-                        |_| Ok(Some((prepared(), None))),
-                    )
-                },
-            )
-        })
-        .unwrap();
-        assert!(source.matches(&state.canvas.borrow().editor));
-        let pins = state.new_pin.borrow();
-        let [pin] = pins.as_deref().unwrap() else {
-            panic!("expected exactly one new pin")
-        };
-        assert!(pin.edit_on_open && pin.capture_source.is_some());
-        assert_eq!(pin.capture_origin, Some(POINT { x: -30, y: 10 }));
+        for intent in [Intent::PinAndEdit, Intent::PinAndTranslate] {
+            let state = State::new(None, true).unwrap();
+            let window = window();
+            let source = state.canvas.borrow().editor.document_stamp();
+            let region = RECT {
+                left: -30,
+                top: 10,
+                right: -29,
+                bottom: 11,
+            };
+            run_delivery(window.0, &state, false, |owner| {
+                acquire_with(
+                    false,
+                    || Ok(Some(SelectedCapture::plain(region, intent))),
+                    owner,
+                    || panic!("editing a new pin must not request discard"),
+                    |selected| {
+                        prepare_with(
+                            selected.screen,
+                            false,
+                            selected.intent,
+                            || panic!("not a flat output"),
+                            |_| Ok(Some((prepared(), None))),
+                        )
+                    },
+                )
+            })
+            .unwrap();
+            assert!(source.matches(&state.canvas.borrow().editor));
+            let pins = state.new_pin.borrow();
+            let [pin] = pins.as_deref().unwrap() else {
+                panic!("expected exactly one new pin")
+            };
+            assert!(pin.capture_source.is_some());
+            assert_eq!(pin.edit_on_open, intent == Intent::PinAndEdit);
+            assert_eq!(pin.translate_on_open, intent == Intent::PinAndTranslate);
+            assert_eq!(pin.capture_origin, Some(POINT { x: -30, y: 10 }));
+        }
     }
 }
 #[test]
@@ -262,6 +268,7 @@ fn document_change_during_wait_rejects_prepared_delivery_before_opening() {
                 origin: POINT::default(),
                 meta: None,
                 edit: false,
+                translate: false,
                 remember_rect: None,
             }))
         });

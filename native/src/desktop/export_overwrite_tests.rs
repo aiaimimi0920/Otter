@@ -98,7 +98,9 @@ fn explicit_overwrite_locks_the_original_and_commits_the_exact_draft() {
         assert!(fs::rename(dir.path(), dir.0.join("moved.png")).is_err());
         dir.only(old);
         let expected = choice.draft.encode(&AtomicBool::new(false)).unwrap();
-        assert!(matches!(choice.commit().unwrap(), Outcome::Published(path, (2,2), false) if path == dir.path()));
+        assert!(
+            matches!(choice.commit().unwrap(), Outcome::Published(path, (2,2), false) if path == dir.path())
+        );
         dir.only(&expected);
     }
 }

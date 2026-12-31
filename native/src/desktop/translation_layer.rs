@@ -16,6 +16,8 @@ use windows::{core::Result, Win32::Foundation::HWND};
 pub(super) struct Layer {
     source: Source,
     pub(super) blocks: Arc<Blocks>,
+    // Only the live, source-bound layer may retain unedited equation groups.
+    pub(super) local_formulas: Option<Arc<serde_json::Value>>,
     pub(super) render: Frozen,
     pub(super) key_peek: bool,
     pub(super) toolbar_peek: bool,
@@ -35,6 +37,7 @@ impl Layer {
         self.current(source, frame).then(|| Self {
             source: Source::capture(copy, None),
             blocks: self.blocks.clone(),
+            local_formulas: self.local_formulas.clone(),
             render: self.render.clone(),
             key_peek: self.key_peek,
             toolbar_peek: self.toolbar_peek,
@@ -186,6 +189,7 @@ impl Layer {
         Self {
             source,
             blocks,
+            local_formulas: None,
             render: Frozen(Arc::new(data)),
             key_peek: false,
             toolbar_peek: false,

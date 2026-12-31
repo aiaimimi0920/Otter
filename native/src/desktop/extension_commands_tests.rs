@@ -29,6 +29,12 @@ mod cancellation;
 mod mask;
 #[path = "extension_command_ocr_joint_tests.rs"]
 mod ocr_joint;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
+#[path = "ocr_selection_formula_tests.rs"]
+mod ocr_selection_formula;
+#[cfg(any(not(feature = "scoped-tests"), feature = "test-loom"))]
+#[path = "extension_ocr_selection_tests.rs"]
+mod selected;
 #[path = "extension_command_surface_tests.rs"]
 mod surface;
 struct Fixture {
@@ -122,8 +128,7 @@ impl Fixture {
     }
     unsafe fn toggle_overlay(&self, translation: bool) {
         let document = &self.documents[0];
-        // Static pins use local OCR on the strip. Exercise the Loom overlay explicitly;
-        // edit_strip_overlay_tests covers the real local button and its separate queue.
+        // Static pins already index locally. Exercise the separate Loom overlay explicitly.
         if !translation {
             let hwnd = document.window.0;
             super::super::edit_mode::execute(hwnd, self.state(), true).unwrap();

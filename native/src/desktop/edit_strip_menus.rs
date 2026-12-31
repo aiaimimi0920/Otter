@@ -11,7 +11,6 @@ pub(super) fn tooltip(state: &State, command: usize, label: &str) -> String {
             name = name.split(" · ").next().unwrap_or(name);
             Some("Alt+R".into())
         }
-        id if id == catalog::OCR as usize => Some("Alt+4".into()),
         id if id == catalog::TRANSLATE as usize => Some("Alt+5".into()),
         _ => crate::desktop::tool_commands::TOOLS
             .iter()

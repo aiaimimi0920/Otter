@@ -215,6 +215,7 @@ fn invoke(
     input: Value,
     port: &Port,
 ) -> Result<Context, Error> {
+    let mut formula = None;
     let outcome = spec.context.with(|context| {
         session.invoke(
             command,
@@ -225,6 +226,13 @@ fn invoke(
                     image: access.image_allowed(),
                     attachments: access.attachments_allowed(),
                 })? {
+                    Reply::Formula(upload)
+                        if access.image_allowed() && !access.attachments_allowed() =>
+                    {
+                        let (prepared, plan) = upload.prepare(&port.cancel)?;
+                        formula = Some(plan);
+                        return Ok(prepared);
+                    }
                     Reply::Resources { image, store } => (image, store),
                     Reply::MaskBase(source) if access.image_allowed() => (
                         Some(
@@ -260,8 +268,14 @@ fn invoke(
             &port.cancel,
         )
     })?;
+    port.check()?;
+    let formula = formula
+        .map(|plan| plan.convert(&outcome, &spec.catalog))
+        .transpose()?;
+    port.check()?;
     match port.ask(Request::Apply {
         command: command.into(),
+        formula,
         outcome,
     })? {
         Reply::Applied(context) => Ok(context),

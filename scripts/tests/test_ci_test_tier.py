@@ -156,7 +156,15 @@ class TierDecisionTests(unittest.TestCase):
             ("native/otter-media/src/native_barcode.rs",
              "native_barcode::tests::decodes_synthetic_qr_and_marks_uri_inert"),
             ("native/otter-core/src/native_ocr_codes.rs",
-             "desktop::local_ocr_job::tests::unified_offline_pass_emits_qr_text_and_inert_overlay_cards"),
+             "desktop::local_ocr_job::tests::unified_offline_pass_emits_qr_text_without_overlay_cards"),
+            ("native/otter-core/src/local_ocr_scheduler.rs",
+             "desktop::local_ocr_job::input_tests::offline_ocr_single_click_survives_message_settlement_and_commits"),
+            ("native/src/desktop/ocr_selection_menu.rs",
+             "desktop::context_menu::selection::ocr_selection_menu_distinguishes_code_selection_and_web_links"),
+            ("native/src/desktop/extension_ocr_selection.rs",
+             "desktop::extension_commands::selection::ocr_selection_named_input_does_not_disclose_document_or_other_rows"),
+            ("native/src/desktop/extension_ocr_selection_tests.rs",
+             "desktop::extension_commands::tests::selected::ocr_selection_authorizes_only_selected_text_without_installing_attachment"),
             ("native/otter-core/src/cli_protocol.rs",
              "desktop::application::import::otter_cli_pin::positioned_pin_joins_one_group_and_locked_rejection_keeps_workspace_unchanged"),
             ("native/otter-core/src/ai_vision_optimize.rs",
@@ -170,6 +178,40 @@ class TierDecisionTests(unittest.TestCase):
         ):
             filt = TIER.slim_filter_for_paths([path])
             self.assertRegex(name, re.search(r"test\(/(.*?)/\)", filt)[1])
+
+    def test_formula_changes_include_selection_and_clipboard_consumers_across_crates(self):
+        # Rust module paths can differ from the file stems.
+        consumers = (
+            "desktop::clipboard::clipboard_html::tests::formula_copy_publishes_both_formats_once_and_stops_on_sequence_change",
+            "desktop::context_menu::selection::ocr_selection_menu_shows_translation_without_library_and_splits_copy_only_for_formula_capability",
+            "desktop::extension_commands::tests::selected::ocr_selection_translation_offline_guides_to_settings_without_sending_or_queueing",
+            "desktop::extension_commands::formula::work::tests::ocr_selection_formula_stitches_mixed_lines_instead_of_plugin_order",
+            "desktop::extension_visuals::input::tests::ocr_selection_formula_is_an_atomic_box_and_never_opens_an_editor",
+            "desktop::extension_visuals::input::tests::local_click_copies_only_the_displayed_text_node_with_original_newlines",
+            "desktop::extension_input::tests::real_pin_text_drag_owns_capture_and_selection_without_moving_or_creating_annotations",
+            "desktop::local_ocr_job::input_tests::ocr_selection_multiline_preserves_right_click_and_masks_in_one_undo",
+        )
+        for path in (
+            "native/otter-core/src/structured_ocr_mathml.rs",
+            "native/otter-core/src/structured_ocr_latex_symbols.rs",
+            "native/otter-media/src/extension_visual_formulas.rs",
+            "native/otter-media/src/extension_visual_structured_tests.rs",
+            "native/src/surface_selection_ocr.rs",
+            "native/src/desktop/ocr_selection_formula.rs",
+            "native/src/desktop/ocr_selection_formula_work.rs",
+            "native/src/desktop/extension_visual_input_tests.rs",
+            "native/src/desktop/clipboard_html.rs",
+            "native/src/desktop/ocr_selection_menu.rs",
+            "native/src/desktop/extension_ocr_selection_tests.rs",
+        ):
+            with self.subTest(path=path):
+                filt = TIER.slim_filter_for_paths([path])
+                self.assertIsNotNone(filt)
+                for clause in ("package(otter-core)", "package(otter-media)", "clipboard_html", "ui_text"):
+                    self.assertIn(clause, filt)
+                pattern = re.search(r"test\(/(.*?)/\)", filt)[1]
+                for name in consumers:
+                    self.assertRegex(name, pattern)
 
     def test_uncertain_scope_and_mixed_shared_inputs_force_full(self):
         version = {"publicVersion": "0.3.1", "internalRevision": 11}

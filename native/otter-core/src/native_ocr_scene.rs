@@ -85,11 +85,14 @@ pub fn sample_block_colors(
         bgra,
         [line.left, line.top, line.width, line.height],
     );
-    let hex = |[r, g, b]: [u8; 3]| format!("#{r:02x}{g:02x}{b:02x}");
-    (hex(bg), hex(fg))
+    // Contrast correction is a Surface readability policy, not a recoloring
+    // operation on glyphs the user types into the source screenshot.
+    let rgb = |[r, g, b]: [u8; 3]| Rgb::new(r, g, b);
+    let hex = |Rgb { r, g, b }| format!("#{r:02x}{g:02x}{b:02x}");
+    (hex(rgb(bg)), hex(readable_text_color(rgb(fg), rgb(bg))))
 }
 
-/// Share the Surface palette with the inline editor without parsing CSS or inpainting a draft.
+/// Sample original paper and ink. Use a readable neutral only when there is no stroke.
 pub fn sample_rect_colors(
     width: u32,
     height: u32,
@@ -140,26 +143,19 @@ pub fn sample_rect_colors(
         });
         Rgb::new(r, g, b)
     };
-    let bg_lum = luminance(bg);
-    let mut best = bg;
-    let mut best_delta = 0.0f64;
-    let mut iy = y0;
-    while iy <= y1 {
-        let mut ix = x0;
-        while ix <= x1 {
-            if let Some(c) = pixel_rgb(bgra, width, ix, iy) {
-                let d = (luminance(c) - bg_lum).abs();
-                if d > best_delta {
-                    best_delta = d;
-                    best = c;
-                }
-            }
-            ix = ix.saturating_add(step_x);
-        }
-        iy = iy.saturating_add(step_y);
-    }
-    let fg = readable_text_color(best, bg);
-    ([bg.r, bg.g, bg.b], [fg.r, fg.g, fg.b])
+    let paper = [bg.r, bg.g, bg.b];
+    let rect = crate::translation_block_layout::PixelRect {
+        x: x0 as usize,
+        y: y0 as usize,
+        width: (x1 + 1).saturating_sub(x0) as usize,
+        height: (y1 + 1).saturating_sub(y0) as usize,
+    };
+    let ink = crate::translation_color_fit::ocr::sample(bgra, width as usize, rect, paper)
+        .unwrap_or_else(|| {
+            let fg = readable_text_color(bg, bg);
+            [fg.r, fg.g, fg.b]
+        });
+    (paper, ink)
 }
 
 fn percent(value: f64, maximum: u32) -> String {
@@ -232,7 +228,7 @@ pub fn build_surface_scene(doc: &OcrDocument, bgra: &[u8]) -> Value {
     indexed_scene(
         doc.source_width.max(1),
         doc.source_height.max(1),
-        lines.enumerate(),
+        lines.enumerate().map(|(i, line)| (i, line, None)),
         Some(bgra),
     )
 }
@@ -243,26 +239,55 @@ pub fn selection_scene<'a>(
     height: u32,
     lines: impl Iterator<Item = (usize, &'a LineBox)>,
 ) -> Value {
+    selection_scene_with_fonts(width, height, lines.map(|(i, line)| (i, line, None)))
+}
+
+/// Host-computed glyph geometry. Never read font metadata from OCR payloads.
+pub struct SelectionFont {
+    pub family: &'static str,
+    pub weight: u16,
+    pub em: f64,
+    pub line_height: f64,
+    pub wrap: bool,
+}
+
+pub fn selection_scene_with_fonts<'a>(
+    width: u32,
+    height: u32,
+    lines: impl Iterator<Item = (usize, &'a LineBox, Option<SelectionFont>)>,
+) -> Value {
     indexed_scene(width.max(1), height.max(1), lines, None)
 }
 
 fn indexed_scene<'a>(
     src_w: u32,
     src_h: u32,
-    lines: impl Iterator<Item = (usize, &'a LineBox)>,
+    lines: impl Iterator<Item = (usize, &'a LineBox, Option<SelectionFont>)>,
     bgra: Option<&[u8]>,
 ) -> Value {
     let mut children = Vec::new();
     let mut used_bytes = 512usize;
-    for (index, line) in lines.take(MAX_BLOCKS) {
-        let text = truncate_utf8(line.text.trim(), MAX_BLOCK_TEXT_BYTES);
+    for (index, line, font) in lines.take(MAX_BLOCKS) {
+        let text = if font.is_some() {
+            line.text.as_str()
+        } else {
+            line.text.trim()
+        };
+        // A committed edit can be longer than the OCR evidence. Keep the
+        // complete bounded replacement selectable, including the last wrap.
+        let max_bytes = if font.is_some() {
+            4 * crate::translation_block_layout::MAX_TEXT_CHARS
+        } else {
+            MAX_BLOCK_TEXT_BYTES
+        };
+        let text = truncate_utf8(text, max_bytes);
         let (bg, fg) = bgra.map_or_else(
             || ("transparent".into(), "transparent".into()),
             |pixels| sample_block_colors(src_w, src_h, pixels, line),
         );
         let (font_size, line_height) =
             scene_typography(text, line.width, line.height, src_w, src_h);
-        let node = crate::json_obj_lit! {
+        let mut node = crate::json_obj_lit! {
             "id" => format!("ocr-block-{index}"),
             "type" => "stack",
             "layout" => crate::json_obj_lit! {
@@ -294,6 +319,19 @@ fn indexed_scene<'a>(
                 },
             }],
         };
+        if let Some(font) = font {
+            // Preserve the actual horizontal advances across reflow, including
+            // typed spaces. The generic safety inset would lose the last glyphs.
+            let style = &mut node["children"][0]["style"];
+            let em_pct = (font.em * 100. / f64::from(src_w)).clamp(0.000001, 1000.);
+            style["fontSize"] = format!("{em_pct:.6}cqw").into();
+            style["fontFamily"] = font.family.into();
+            style["fontWeight"] = font.weight.into();
+            let pitch = (font.line_height * 100. / f64::from(src_h)).clamp(0.000001, 100.);
+            style["lineHeight"] = format!("{pitch:.6}cqh").into();
+            // Even a single visible row can be the clipped start of a paragraph.
+            style["whiteSpace"] = if font.wrap { "pre-wrap" } else { "pre" }.into();
+        }
         let approx = serde_json::to_vec(&node).map_or(usize::MAX, |b| b.len());
         if used_bytes.saturating_add(approx) > MAX_SCENE_BYTES {
             break;
