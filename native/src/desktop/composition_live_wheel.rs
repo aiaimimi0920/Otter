@@ -26,15 +26,15 @@ thread_local! {
         windows: Vec::new(),
         last_error: None,
     });
-    #[cfg(test)]
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
     static ROUTED: Cell<usize> = const { Cell::new(0) };
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 pub(super) fn routed() -> usize {
     ROUTED.get()
 }
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 impl LiveWindow {
-    #[cfg(test)]
     pub(in crate::desktop) fn wheel_routed_for_test(&self) -> usize {
         routed()
     }
@@ -212,7 +212,7 @@ unsafe extern "system" fn callback(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     })
     .unwrap_or(false);
     if handled {
-        #[cfg(test)]
+        #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
         ROUTED.set(ROUTED.get() + 1);
         LRESULT(1)
     } else {

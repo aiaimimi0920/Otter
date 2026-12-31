@@ -67,7 +67,9 @@ generate an attestation, public ZIP, GitHub Release, or deploy anything.
   `version-state.json`; do not create a public tag or bump the public version as part of that iteration.
   Documentation-only changes do not require an internal version increment.
 - Keep the three-part public version aligned in `package.json`, `version-state.json`, `native/Cargo.toml`,
-  and the manifests for `native/otter-core`, `native/otter-media`, `native/otter-runtime` and `native/hover-hook`.
+  and every manifest in `scripts/native-candidate/workspace-subcrates.json` (core, media, runtime,
+  updater and hover hook). Candidate source and license inventories validate the same allowlist
+  against locked metadata. Keep embedded updater scripts in the owning package.
   `npm run verify:version` checks those fields and the `otter-native` package entry in `native/Cargo.lock`;
   it does not check every workspace package entry in the lockfile.
 - A separately authorized public release advances the three-part version and resets `internalRevision` to zero.

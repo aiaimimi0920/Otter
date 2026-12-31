@@ -226,20 +226,48 @@ impl AuthorizedWindow {
     pub(crate) fn javascript_text_for_test(&self) -> String {
         self.window.javascript_text_for_test()
     }
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        any(
+            not(feature = "scoped-tests"),
+            feature = "test-surface",
+            feature = "test-live"
+        )
+    ))]
     pub(crate) fn javascript_resize_report_for_test(&self) -> serde_json::Value {
         self.window.javascript_resize_report_for_test()
     }
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        any(
+            not(feature = "scoped-tests"),
+            feature = "test-surface",
+            feature = "test-live"
+        )
+    ))]
     pub(crate) fn javascript_canvas_pixel_for_test(&self, x: usize, y: usize) -> [u8; 4] {
         self.window.javascript_canvas_pixel_for_test(x, y)
     }
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        any(
+            not(feature = "scoped-tests"),
+            feature = "test-surface",
+            feature = "test-live"
+        )
+    ))]
     pub(crate) fn javascript_pointer_message_for_test(&self, message: u32, offset: i32) {
         self.window
             .javascript_pointer_message_for_test(message, offset);
     }
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        any(
+            not(feature = "scoped-tests"),
+            feature = "test-surface",
+            feature = "test-live"
+        )
+    ))]
     pub(crate) fn javascript_hover_message_for_test(&self, message: u32) {
         self.window.javascript_hover_message_for_test(message);
     }

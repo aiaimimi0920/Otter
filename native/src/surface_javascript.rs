@@ -27,7 +27,7 @@ pub mod signed;
 #[path = "surface_javascript_view.rs"]
 mod view;
 pub use wire::images::ImageResource;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_image_session_tests.rs"]
 mod image_session_tests;
 pub(crate) const CHILD_LIMIT: usize = 128 * 1024 * 1024;
@@ -126,7 +126,7 @@ impl Session {
             stopped,
         )
     }
-    #[cfg(test)]
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
     fn mount_with(
         binding: Binding,
         source: String,
@@ -137,7 +137,14 @@ impl Session {
     ) -> io::Result<(Self, Frame)> {
         Self::mount_with_viewport(binding, source, value, assets, None, stopped, spawn)
     }
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        any(
+            not(feature = "scoped-tests"),
+            feature = "test-surface",
+            feature = "test-live"
+        )
+    ))]
     fn mount_with_viewport(
         binding: Binding,
         source: String,
@@ -375,90 +382,125 @@ fn closed(error: &io::Error) -> bool {
                     .any(|code| e.code() == windows::core::HRESULT::from_win32(code.0))
             })
 }
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_animation_tests.rs"]
 pub(crate) mod animation_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_border_tests.rs"]
 pub(crate) mod border_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_canvas_service_tests.rs"]
 mod canvas_service_tests;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_javascript_canvas_tests.rs"]
 pub(crate) mod canvas_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_css_hover_tests.rs"]
 pub(crate) mod css_hover_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_css_pressure_tests.rs"]
 mod css_pressure_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_css_tests.rs"]
 mod css_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_document_tests.rs"]
 mod document_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_event_tests.rs"]
 mod event_tests;
 #[cfg(test)]
 #[path = "surface_javascript_fixture.rs"]
 pub(crate) mod fixture;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_focus_tests.rs"]
 pub(crate) mod focus_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_font_tests.rs"]
 mod font_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_form_value_tests.rs"]
 mod form_value_tests;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_javascript_geometry_tests.rs"]
 pub(crate) mod geometry_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_grid_tests.rs"]
 mod grid_tests;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_javascript_hover_tests.rs"]
 pub(crate) mod hover_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_input_tests.rs"]
 pub(crate) mod input_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_keyboard_tests.rs"]
 pub(crate) mod keyboard_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_nth_tests.rs"]
 pub(crate) mod nth_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_padding_tests.rs"]
 mod padding_tests;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_javascript_pointer_tests.rs"]
 pub(crate) mod pointer_tests;
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(
+        not(feature = "scoped-tests"),
+        feature = "test-surface",
+        feature = "test-live"
+    )
+))]
 #[path = "surface_javascript_resize_tests.rs"]
 pub(crate) mod resize_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_runtime_tests.rs"]
 mod runtime_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_service_tests.rs"]
 mod service_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_spatial_tests.rs"]
 pub(crate) mod spatial_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_tests.rs"]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_text_overflow_tests.rs"]
 pub(crate) mod text_overflow_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_timer_tests.rs"]
 pub(crate) mod timer_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-surface")))]
 #[path = "surface_javascript_typography_tests.rs"]
 mod typography_tests;

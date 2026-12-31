@@ -1,7 +1,5 @@
 //! Core state, hit targets, value formatters, and tray-adjacent placement for the fixed-size
 //! (`860 × 580` DIP) Loom-aligned Preferences window.
-#[cfg(test)]
-pub(super) use super::preferences_placement::place_near_anchor;
 pub(super) use super::preferences_placement::{fit_dpi, initial_bounds};
 use super::preferences_shortcuts_catalog::Category;
 use crate::{
@@ -20,8 +18,7 @@ use otter_core::pin_interaction_policy::PinInteractionPolicy;
 use std::path::PathBuf;
 use windows::Win32::Foundation::RECT;
 
-pub(super) const WIN_W: i32 = 860;
-pub(super) const WIN_H: i32 = 580;
+pub(super) use otter_core::preferences_model::{WIN_H, WIN_W};
 pub(super) const HEADER_H: i32 = 48;
 pub(super) const FOOTER_H: i32 = 52;
 pub(super) const NAMING_CHIPS: [&str; 10] = [

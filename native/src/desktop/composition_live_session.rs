@@ -443,7 +443,7 @@ impl Drop for Session {
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_live_input_backpressure_tests.rs"]
 mod input_backpressure_tests;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_live_input_runtime_tests.rs"]
 mod input_runtime_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]

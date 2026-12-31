@@ -11,7 +11,7 @@ name = "otter"
 path = "src/main.rs"
 
 [workspace]
-members = ["hover-hook", "otter-core", "otter-media", "otter-runtime"]
+members = ["hover-hook", "otter-core", "otter-media", "otter-runtime", "otter-updater"]
 resolver = "2"
 
 [features]
@@ -46,7 +46,6 @@ moxcms = { version = "=0.8.1", default-features = false, features = ["lut"] }
 sha2 = "=0.10.9"
 uuid = { version = "=1.29.3", default-features = false }
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std"] }
-webpki-roots = "=1.0.12"
 ring = "=0.17.14"
 zeroize = "=1.9.2"
 tungstenite = { version = "=0.24.0", default-features = false, features = ["handshake"] }
@@ -69,9 +68,11 @@ otter-runtime = { path = "otter-runtime", version = "=0.3.9", features = ["test-
 rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
 
 [target.'cfg(windows)'.dev-dependencies]
+otter-updater = { path = "otter-updater", version = "=0.3.9", features = ["test-support"] }
 windows = { version = "=0.60.0", features = ["Win32_UI_Input_Pointer"] }
 
 [target.'cfg(windows)'.dependencies]
+otter-updater = { path = "otter-updater", version = "=0.3.9" }
 otter-live-hover-hook = { path = "hover-hook", version = "=0.3.9" }
 neuro-mini-ui = { git = "https://github.com/aiaimimi0920/NeuroDesign", rev = "a7459106da860fc369ceae885dc3dd257e9561b6", version = "=0.1.0" }
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
@@ -164,6 +165,9 @@ strip = true
 [profile.release.package.otter-native]
 # Compact the host's Win32 dispatch and control paths, not the media/runtime crates.
 # Preserve default unwinding for worker failure reporting and staged-file recovery.
+opt-level = "z"
+[profile.release.package.otter-updater]
+# Retain the host's previous size policy after extracting update control flow.
 opt-level = "z"
 [profile.release.package.otter-core]
 opt-level = 3

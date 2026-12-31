@@ -2,6 +2,7 @@
 param(
     [switch]$PlanOnly,
     [switch]$Timings,
+    [Alias('Profile')][ValidateSet('local-fast', 'dev-instant')][string]$BuildProfile = 'local-fast',
     [ValidateRange(0, 6)][int]$Jobs = 0,
     [string]$RepoRoot = '',
     [string]$TargetDirectory = ''
@@ -10,6 +11,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'release/PathSafety.ps1')
+. (Join-Path $PSScriptRoot 'dev/BuildLane.ps1')
+$BuildProfile = $BuildProfile.ToLowerInvariant()
 
 function Get-LocalPath([string]$Value) {
     if ($Value -notmatch '^C:[\\/]' -or $Value.Substring(2) -match '[:*?"<>|]') {
@@ -20,88 +23,76 @@ function Get-LocalPath([string]$Value) {
     [void](Assert-OtterSafeRelativePath -RelativePath $full.Substring(3))
     return $full
 }
-function Assert-LocalPath([string]$Value) {
-    # The volume root must stay C:\, never C: (the drive's current directory).
-    $parent = 'C:\'
-    foreach ($part in $Value.Substring(3).Split('\')) {
-        $parent = [IO.Path]::Combine($parent, $part)
-        try { $attrs = [IO.File]::GetAttributes($parent) }
-        catch [IO.FileNotFoundException] { break }
-        catch [IO.DirectoryNotFoundException] { break }
-        if ($attrs -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse points are not allowed in local build paths.' }
-    }
-}
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Join-Path $PSScriptRoot '..' }
 $repo = Get-LocalPath $RepoRoot
 if ($repo -match '\\linshi(\\|$)') { throw 'A temporary folder cannot own the repository.' }
-Assert-LocalPath $repo
+Assert-OtterLocalBuildPath $repo
 $local = Get-LocalPath ([Environment]::GetFolderPath('LocalApplicationData'))
 $cache = [IO.Path]::Combine($local, 'Otter', 'DevBuildCache')
-if ([string]::IsNullOrWhiteSpace($TargetDirectory)) { $TargetDirectory = $cache }
+if ([string]::IsNullOrWhiteSpace($TargetDirectory)) { $TargetDirectory = Get-OtterWorktreeCache $repo $cache }
 $target = Get-LocalPath $TargetDirectory
 if (($target -ine $cache -and -not $target.StartsWith($cache + '\', [StringComparison]::OrdinalIgnoreCase)) -or
     $target -ieq $repo -or $target.StartsWith($repo + '\', [StringComparison]::OrdinalIgnoreCase) -or
     $repo.StartsWith($target + '\', [StringComparison]::OrdinalIgnoreCase) -or $target -match '\\linshi(\\|$)') {
     throw 'Use only the dedicated Otter DevBuildCache or a subdirectory outside the repository.'
 }
-Assert-LocalPath $target
+Assert-OtterLocalBuildPath $target
 
 $config = Join-Path $PSScriptRoot 'local-fast-cargo.toml'
 $manifest = Join-Path $repo 'native\Cargo.toml'
-Assert-LocalPath $manifest
-Assert-LocalPath $config
+Assert-OtterLocalBuildPath $manifest
+Assert-OtterLocalBuildPath $config
 if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Otter native manifest missing.' }
 if (-not (Test-Path -LiteralPath $config -PathType Leaf)) { throw 'Local-only profile missing.' }
 
-$effectiveJobs = $Jobs
-if (-not $Jobs) {
-    $busy = Get-Process -Name cargo,rustc,lld-link,cl,link -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notin 'cl','link' -or $_.Path -match '\\VC\\Tools\\MSVC\\' } | Select-Object -First 1
-    $freeKiB = try { (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory }
-        catch { Write-Warning 'Free memory unavailable; using conservative concurrency.'; 0 }
-    $minimumFreeKiB = 6 * 1024 * 1024 # 6 GiB, in Win32_OperatingSystem.FreePhysicalMemory units
-    $effectiveJobs = if ($busy -or $freeKiB -lt $minimumFreeKiB) { 3 } else { 6 }
-}
-
-$exe = Join-Path $target 'x86_64-pc-windows-msvc\local-fast\otter.exe'
-$dll = Join-Path $target 'x86_64-pc-windows-msvc\local-fast\otter_live_hover_hook.dll'
+$exe = Join-Path $target "x86_64-pc-windows-msvc\$BuildProfile\otter.exe"
+$dll = Join-Path $target "x86_64-pc-windows-msvc\$BuildProfile\otter_live_hover_hook.dll"
 $lockPath = Join-Path $target '.otter-local-fast.lock'
-$outputs = @($exe, $dll, $lockPath, (Join-Path $target 'local-fast'), (Join-Path $target 'cargo-timings'))
-foreach ($profile in @('local-fast', 'x86_64-pc-windows-msvc\local-fast')) {
+$outputs = @($exe, $dll, $lockPath, (Join-Path $target $BuildProfile), (Join-Path $target 'cargo-timings'))
+foreach ($profilePath in @($BuildProfile, "x86_64-pc-windows-msvc\$BuildProfile")) {
     foreach ($child in @('deps', 'build', '.fingerprint', 'incremental', 'examples')) {
-        $outputs += Join-Path $target "$profile\$child"
+        $outputs += Join-Path $target "$profilePath\$child"
     }
 }
-foreach ($path in $outputs) { Assert-LocalPath $path }
-$arguments = @(
-    'build', '--manifest-path', $manifest, '--locked', '--offline',
-    '--profile', 'local-fast', '--config', $config,
-    '--target', 'x86_64-pc-windows-msvc', '--target-dir', $target,
-    '--jobs', "$effectiveJobs",
-    '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter'
-)
-if ($Timings) { $arguments += '--timings' }
+foreach ($path in $outputs) { Assert-OtterLocalBuildPath $path }
 
-Write-Output 'LOCAL HAND-TEST ONLY. Not release/package/provenance evidence.'
-$display = foreach ($arg in $arguments) {
-    if ($arg -match '^[a-zA-Z0-9_./:\\-]+$') { $arg }
-    else { "'" + $arg.Replace("'", "''") + "'" }
+function Get-LocalBuildArguments {
+    $effectiveJobs = Get-OtterBuildJobs
+    if ($Jobs) { $effectiveJobs = [Math]::Min($Jobs, $effectiveJobs) }
+    $arguments = @(
+        'build', '--manifest-path', $manifest, '--locked', '--offline',
+        '--profile', $BuildProfile, '--config', $config,
+        '--target', 'x86_64-pc-windows-msvc', '--target-dir', $target,
+        '--jobs', "$effectiveJobs",
+        '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--lib', '--bin', 'otter'
+    )
+    if ($Timings) { $arguments += '--timings' }
+    return $arguments
 }
-Write-Output "cargo $($display -join ' ')"
-Write-Output "EXE: $exe`nDLL: $dll"
-if ($PlanOnly) { return }
 
-[void][IO.Directory]::CreateDirectory($target)
-Assert-LocalPath $lockPath
+$lease = if (-not $PlanOnly) { Enter-OtterBuildLane }
 $cacheLock = $null
 try {
+    $arguments = Get-LocalBuildArguments
+    Write-Output 'LOCAL HAND-TEST ONLY. Not release/package/provenance evidence.'
+    $display = foreach ($arg in $arguments) {
+        if ($arg -match '^[a-zA-Z0-9_./:\\-]+$') { $arg }
+        else { "'" + $arg.Replace("'", "''") + "'" }
+    }
+    Write-Output "cargo $($display -join ' ')"
+    Write-Output "EXE: $exe`nDLL: $dll"
+    if ($PlanOnly) { return }
+
+    Assert-OtterLocalBuildPath $target
+    [void][IO.Directory]::CreateDirectory($target)
+    Assert-OtterLocalBuildPath $lockPath
     try {
         $cacheLock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     } catch [IO.IOException] {
-        throw "Another local-fast build already holds $lockPath; wait until it finishes."
+        throw "Another local build already holds $lockPath; wait until it finishes."
     }
 
-    foreach ($path in $outputs) { Assert-LocalPath $path }
+    foreach ($path in $outputs) { Assert-OtterLocalBuildPath $path }
     foreach ($artifact in @($exe, $dll)) {
         if (Test-Path -LiteralPath $artifact -PathType Leaf) {
             [void](Assert-OtterAbsolutePathNoReparsePoints -Path $artifact -TrustedRootPath $target)
@@ -109,7 +100,7 @@ try {
                 $probe = [IO.File]::Open($artifact, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
                 $probe.Dispose()
             } catch [IO.IOException] {
-                throw "Output file is locked by a running process (exit local-fast Otter or unhook windows first): $artifact"
+                throw "Output file is locked by a running process (exit $BuildProfile Otter or unhook windows first): $artifact"
             }
         }
     }
@@ -148,7 +139,7 @@ try {
         $env:OTTER_NATIVE_RC = [IO.Path]::GetFullPath($resource)
         $global:LASTEXITCODE = 0
         & cargo @arguments
-        if ($global:LASTEXITCODE -ne 0) { throw "Local-fast Cargo build failed: $global:LASTEXITCODE" }
+        if ($global:LASTEXITCODE -ne 0) { throw "$BuildProfile Cargo build failed: $global:LASTEXITCODE" }
         foreach ($artifact in @($exe, $dll)) {
             if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) { throw "Expected output missing: $artifact" }
             [void](Assert-OtterAbsolutePathNoReparsePoints -Path $artifact -TrustedRootPath $target)
@@ -164,5 +155,6 @@ try {
         } finally { if ($pushed) { Pop-Location } }
     }
 } finally {
-    if ($null -ne $cacheLock) { $cacheLock.Dispose() }
+    try { if ($null -ne $cacheLock) { $cacheLock.Dispose() } }
+    finally { if ($null -ne $lease) { Exit-OtterBuildLane $lease } }
 }

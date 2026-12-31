@@ -23,6 +23,7 @@ pub mod art_source_cache;
 pub mod art_source_cache_file;
 #[cfg(windows)]
 pub mod autostart;
+pub mod beautify_template;
 #[cfg(windows)]
 pub mod bounded_worker_process;
 pub mod capture_color;
@@ -49,6 +50,8 @@ pub mod device_session_attempt;
 pub mod device_session_proof;
 #[cfg(windows)]
 pub mod elevation_status;
+#[cfg(windows)]
+pub mod export_beautify;
 pub mod extension_visual;
 pub mod file_naming;
 pub mod file_naming_settings;
@@ -146,6 +149,8 @@ pub mod surface_input_draft;
 pub mod surface_layout_tree;
 pub mod surface_layout_value;
 pub mod surface_length;
+#[cfg(windows)]
+pub mod surface_native_measure;
 pub mod surface_node_defaults;
 pub mod surface_number;
 pub mod surface_overflow;
@@ -157,7 +162,15 @@ pub mod surface_select;
 pub mod surface_slider;
 pub mod surface_stream;
 pub mod surface_switch;
+#[cfg(windows)]
+pub mod surface_text;
+#[cfg(windows)]
+pub mod surface_text_node;
+#[cfg(windows)]
+pub mod surface_text_styles;
 pub mod surface_textarea;
+#[cfg(windows)]
+pub mod surface_viewport;
 pub mod surface_webp_header;
 pub mod unit_attachment;
 pub mod unit_attachment_store;

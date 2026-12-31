@@ -1,6 +1,8 @@
 //! Word-level sensitive-span detection; never returns or logs matched secret substrings.
 #[path = "sensitive_patterns_labeled.rs"]
 mod labeled;
+#[path = "sensitive_patterns_ocr.rs"]
+pub mod ocr;
 #[path = "sensitive_patterns_pii.rs"]
 mod pii;
 

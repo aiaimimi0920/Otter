@@ -91,13 +91,7 @@ pub(super) fn naming_preset_label(idx: usize) -> &'static str {
     }
 }
 
-pub(super) fn with_current<T: Copy + PartialEq>(presets: &[T], current: T) -> Vec<T> {
-    let mut out = presets.to_vec();
-    if !out.contains(&current) {
-        out.push(current);
-    }
-    out
-}
+pub(super) use otter_core::preferences_model::with_current;
 
 pub(super) unsafe fn run(
     hwnd: HWND,
@@ -243,7 +237,7 @@ fn prepare(state: &PrefsState, hit: Hit) -> Option<Selection> {
         }
         Hit::CacheLimitSelect => {
             const MIB: u64 = 1024 * 1024;
-            let vals = with_current(
+            let (vals, cur) = with_current(
                 &[256 * MIB, 512 * MIB, 1024 * MIB, 4096 * MIB, 0],
                 state.draft.cache.temp_cache_max_bytes,
             );
@@ -257,16 +251,13 @@ fn prepare(state: &PrefsState, hit: Hit) -> Option<Selection> {
                     }
                 })
                 .collect();
-            let cur = vals
-                .iter()
-                .position(|&v| v == state.draft.cache.temp_cache_max_bytes)
-                .unwrap_or(0);
             menu(items, cur, move |state, idx| {
                 state.draft.cache.temp_cache_max_bytes = vals[idx];
             })
         }
         Hit::CacheDaysSelect => {
-            let vals = with_current(&[7, 30, 90, 0], state.draft.cache.temp_cache_retention_days);
+            let (vals, cur) =
+                with_current(&[7, 30, 90, 0], state.draft.cache.temp_cache_retention_days);
             let items: Vec<String> = vals
                 .iter()
                 .map(|&d| {
@@ -277,16 +268,12 @@ fn prepare(state: &PrefsState, hit: Hit) -> Option<Selection> {
                     }
                 })
                 .collect();
-            let cur = vals
-                .iter()
-                .position(|&v| v == state.draft.cache.temp_cache_retention_days)
-                .unwrap_or(0);
             menu(items, cur, move |state, idx| {
                 state.draft.cache.temp_cache_retention_days = vals[idx];
             })
         }
         Hit::RecycleLimitSelect => {
-            let vals = with_current(
+            let (vals, cur) = with_current(
                 &[15, 50, 100, 0],
                 state.draft.recycle.recycle_bin_max_entries,
             );
@@ -300,16 +287,12 @@ fn prepare(state: &PrefsState, hit: Hit) -> Option<Selection> {
                     }
                 })
                 .collect();
-            let cur = vals
-                .iter()
-                .position(|&v| v == state.draft.recycle.recycle_bin_max_entries)
-                .unwrap_or(0);
             menu(items, cur, move |state, idx| {
                 state.draft.recycle.recycle_bin_max_entries = vals[idx];
             })
         }
         Hit::RecycleDaysSelect => {
-            let vals = with_current(
+            let (vals, cur) = with_current(
                 &[7, 30, 90, 0],
                 state.draft.recycle.recycle_bin_retention_days,
             );
@@ -323,10 +306,6 @@ fn prepare(state: &PrefsState, hit: Hit) -> Option<Selection> {
                     }
                 })
                 .collect();
-            let cur = vals
-                .iter()
-                .position(|&v| v == state.draft.recycle.recycle_bin_retention_days)
-                .unwrap_or(0);
             menu(items, cur, move |state, idx| {
                 state.draft.recycle.recycle_bin_retention_days = vals[idx];
             })

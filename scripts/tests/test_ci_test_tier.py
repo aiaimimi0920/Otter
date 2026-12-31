@@ -59,7 +59,11 @@ class TierDecisionTests(unittest.TestCase):
         version = {"publicVersion": "0.3.1", "internalRevision": 10}
         slim = TIER.decide_tier(scope, version, TAGS_5, force_full=False)
         self.assertEqual(slim["tier"], "slim")
-        self.assertIn("package(otter-core)", slim["filter"])
+        subcrates = json.loads((ROOT / "scripts/native-candidate/workspace-subcrates.json").read_text(encoding="utf-8"))
+        self.assertIn("otter-core", subcrates)
+        self.assertIn("otter-updater", subcrates)
+        for name in subcrates:
+            self.assertEqual(slim["filter"].count(f"package({name})"), 1, name)
         self.assertIn("binary(integration)", slim["filter"])
         self.assertIn("surface_", slim["filter"])
 
@@ -179,7 +183,8 @@ class TierDecisionTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(TIER.decide_tier(bad, version, [])["tier"], "full")
         for path in ("native/Cargo.toml", "native/Cargo.lock", "native/build.rs", "native/src/lib.rs",
-                     "native/otter-core/src/lib.rs", "scripts/ci_test_tier.py", ".github/workflows/public-portable.yml"):
+                     "native/otter-core/src/lib.rs", "native/otter-updater/src/lib.rs", "native/otter-updater/Cargo.toml",
+                     "scripts/ci_test_tier.py", ".github/workflows/public-portable.yml"):
             with self.subTest(path=path):
                 scope = {"docs_only": False, "paths": ["native/src/surface_svg_tests.rs", path]}
                 self.assertEqual(TIER.decide_tier(scope, version, [])["tier"], "full")

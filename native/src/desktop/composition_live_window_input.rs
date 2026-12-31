@@ -7,7 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, Se
 #[path = "composition_live_input_control.rs"]
 mod control;
 use control::menu_status;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_live_hover_tests.rs"]
 mod hover_tests;
 #[path = "composition_live_ime.rs"]
@@ -16,7 +16,7 @@ mod ime;
 mod pointer_tracking;
 #[path = "composition_live_popup_input.rs"]
 mod popup;
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_live_input_viewport_tests.rs"]
 mod viewport_tests;
 pub(super) use popup::Focus as PopupFocus;
@@ -503,6 +503,6 @@ pub(super) unsafe fn handle(
     Some(Ok(()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 #[path = "composition_live_input_overload_tests.rs"]
 mod overload_tests;

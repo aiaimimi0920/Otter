@@ -1,0 +1,7 @@
+{
+  "otter-core": "native/otter-core/Cargo.toml",
+  "otter-media": "native/otter-media/Cargo.toml",
+  "otter-runtime": "native/otter-runtime/Cargo.toml",
+  "otter-updater": "native/otter-updater/Cargo.toml",
+  "otter-live-hover-hook": "native/hover-hook/Cargo.toml"
+}

@@ -43,7 +43,7 @@ the published 0.9.4 crate still depends on the unmaintained library (`RUSTSEC-20
 Keep the full commit pin until a reviewed registry release contains this fix, and keep the
 candidate source/license checks aligned with the resolved Git checkout. Do not enable
 `client_support` or `wasm_support` without reviewing their additional dependencies.
-The four workspace crates pin `url` 2.5.9, which fixes `RUSTSEC-2026-0592`.
+Workspace crates that depend directly on `url` pin 2.5.9, which fixes `RUSTSEC-2026-0592`.
 
 For any future exception, use a specific advisory, reason and bounded expiry in `security/osv-scanner.toml`;
 the contract rejects broad package overrides, expired exceptions and expiry beyond the policy's maximum lifetime.

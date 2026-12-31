@@ -246,12 +246,6 @@ mod surface_scroll;
 pub mod surface_svg_worker;
 #[cfg(windows)]
 pub mod surface_text;
-#[cfg(windows)]
-pub mod surface_text_node;
-#[cfg(windows)]
-pub mod surface_text_styles;
-#[cfg(windows)]
-pub mod surface_viewport;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 pub mod surface_webp_smoke;
 pub mod surface_webp_worker;

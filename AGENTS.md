@@ -138,11 +138,17 @@ formal release.
 
 ## Fast iteration and build-cache discipline
 
-- Start routine local hand-testing with `scripts/build-native-local-fast.ps1`
-  (`-PlanOnly` prints the command). The explicit local-fast profile uses incremental
-  compilation and avoids cross-crate full LTO; it never replaces release builds,
-  package provenance, runtime/performance gates, or CI. Serialize builds and use
-  the existing release script when measuring release behavior.
+- Start routine functional hand-testing with `npm run dev:instant` (append
+  `-- -PlanOnly` to see both outputs). The direct script still defaults to
+  `local-fast` for optimized hand-tests. Neither replaces formal builds,
+  package provenance, runtime/performance gates, or CI. See
+  [native iteration](docs/development/NATIVE_ITERATION.md) for the fixed probes.
+- One coordinator owns edits and builds per checkout. Check active work and WIP
+  first. Independent writers need separate persistent C: worktrees and caches;
+  never borrow another task's uncommitted inputs or target directory implicitly.
+  Use the queued local commands below across trees. Coordinate raw Cargo, other
+  projects and release builds separately; do not stop another writer or create a
+  second cold cache to get around a wait. Overlap waits with read-only work.
 - Batch related file reads, use existing test/build evidence, and verify at the
   lowest owning layer first. Stop when the stated acceptance criteria and required
   gates pass; do not repeat unchanged builds, tests, or broad searches without new
@@ -153,16 +159,27 @@ formal release.
 - Read related Rust modules and build/test scripts in parallel, plan 150-500
   effective-line module splits upfront, and implement each complete vertical
   slice in one coordinated batch so you do not pay a second split-and-relink pass.
-- Preserve the layered Cargo workspace (`native/otter-core` -> `native/otter-media`
-  -> `native/otter-runtime` -> `native/src` host + single-binary
-  `native/tests/integration.rs`); test changes in `otter-core`, `otter-media`, or
-  `otter-runtime` via `-p otter-core` / `-p otter-media` / `-p otter-runtime` first
-  rather than relinking the full `otter-native` host when host code is untouched.
-  When iterating on host (`otter-native`) code, use opt-in scoped test features
-  (`--features test-live`, `test-surface`, `test-save`, `test-capture`, `test-loom`,
-  or `test-canvas`) for fast targeted inner-loop runs while keeping default
-  unflagged full-suite runs able to discover every non-ignored unit test. Daily CI
-  may select only the `slim` tier; see `docs/development/WINDOWS_NATIVE_BUILD.md`.
+- Preserve core -> media -> runtime -> host and core -> updater -> host.
+  For the inner loop use `npm run test:focused -- -Domain <domain> -Filter 'test(...)'`.
+  Choose the owning library (`core`, `media`, `runtime`, `updater`) before the host.
+  Use `prefs-model` for wheel/placement/option policy, `ocr-scan` for OCR word
+  boxes, `beautify` for frame composition and `surface-layout` for DirectWrite,
+  text selection and intrinsic measurement. These are library slices with a
+  default module selector; `-Filter` narrows it. They do not exercise the HWND,
+  settings file or export pipeline. See `docs/development/NATIVE_ITERATION.md`.
+  For the host start with `live`, `surface`, `save`, `capture`, `loom`, `canvas`,
+  or the fixed combinations `export` and `ocr`. Keep the domain stable; batch
+  selectors with `|`. Use `host` only when scope cannot cover the cases. A filter
+  alone does not reduce the compiled suite. Check the actual selected names.
+  Keep the normal CI inventory unscoped (`npm run test:inventory` for full),
+  the single integration target, and all required execution gates above.
+  Local workspace test commands prepare library harnesses before the normal
+  host build. Do not start a second build while the first stage runs.
+  When a full inventory is mandatory and the host feature gates themselves
+  are unchanged, avoid a second host build: use `npm run test:inventory --
+  -Cases 'binary exact::name,binary other::name'`. This verifies each exact
+  row and runs the batch with the same workspace targets. Still exercise a
+  changed scoped gate separately and prove the real CI selector for slim.
 - Respect unified `CARGO_BUILD_JOBS=6` and `CARGO_INCREMENTAL=1` concurrency
   (`~/.cargo/config.toml` enables `lld-link`, `debug = 0`, `build-override`
   `opt-level = 3`, and heavy image/crypto crate `opt-level = 2`); use

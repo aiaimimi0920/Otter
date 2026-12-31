@@ -30,13 +30,16 @@ $versions = [ordered]@{
     "native/Cargo.toml" = $cargoTomlMatch.Groups[1].Value
     "native/Cargo.lock" = $cargoLockMatch.Groups[1].Value
 }
-foreach ($subcrate in @("native/otter-core/Cargo.toml", "native/otter-media/Cargo.toml", "native/otter-runtime/Cargo.toml", "native/hover-hook/Cargo.toml")) {
-    $subPath = Join-Path $repoRoot $subcrate
-    if (Test-Path -LiteralPath $subPath) {
-        $subMatch = [regex]::Match((Get-Content -LiteralPath $subPath -Raw), '(?m)^version\s*=\s*"([^"]+)"')
-        if (-not $subMatch.Success) { throw "Could not read version from $subcrate." }
-        $versions[$subcrate] = $subMatch.Groups[1].Value
-    }
+$subcrates = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'native-candidate/workspace-subcrates.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($entry in $subcrates.PSObject.Properties) {
+    $subcrate = [string]$entry.Value
+    if ($subcrate -cnotmatch '\Anative/[a-z0-9-]+/Cargo\.toml\z') { throw "Invalid native subcrate path: $subcrate" }
+    $manifest = Get-Content -LiteralPath (Join-Path $repoRoot $subcrate) -Raw -Encoding UTF8
+    $name = [regex]::Match($manifest, '(?m)^name\s*=\s*"([^"]+)"')
+    if ($name.Groups[1].Value -cne $entry.Name) { throw "Unexpected package name in $subcrate." }
+    $subMatch = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"')
+    if (-not $subMatch.Success) { throw "Could not read version from $subcrate." }
+    $versions[$subcrate] = $subMatch.Groups[1].Value
 }
 
 $metadataVersion = [string]$packageJson.version

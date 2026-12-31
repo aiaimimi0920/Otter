@@ -68,7 +68,7 @@ fn settle(message: &mut MSG) -> Result<i32> {
     Ok(1)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
 mod tests {
     use super::*;
     use std::{os::windows::io::AsRawHandle, time::Duration};

@@ -53,11 +53,29 @@ Exit codes: `0` success, `1` operation or IPC error, `2` invalid arguments, `3` 
 ### Workspace
 
 Otter is a Windows desktop application built from the `native/Cargo.toml` Cargo workspace (`otter-core`,
-`otter-media`, `otter-runtime`, `otter-live-hover-hook`, and host crate `otter-native`, with unified process contract tests in
+`otter-media`, `otter-runtime`, `otter-updater`, `otter-live-hover-hook`, and host crate `otter-native`, with unified process contract tests in
 `native/tests/integration.rs`). The process uses Win32 windows, WIC image codecs, Direct2D and DirectComposition.
 Rendering uses the available GPU path with bounded fallback and recovery. `neuro-mini-ui` provides shared Win32
 controls from an exact NeuroDesign Git commit. This page describes runtime responsibilities; the
 [ownership map](../development/CODE_ORGANIZATION.md) locates their code.
+
+The standalone updater is a separate library, not a new process or shipped file.
+It shares only core's proxy value model with the settings layer. The host owns
+the update UI, cancellation and exit decision; client tests do not link the host.
+Long capture also separates pure timing and sample decisions (core) from actual
+frame acquisition, window lifetime and input dispatch (desktop).
+
+Preferences keeps the HWND, timers and monitor queries on the desktop. Core
+computes fitted placement, wheel progression and exact menu values. Core also
+locates sensitive spans in source-image OCR boxes; an unreliable scan is not
+a clean scan. The desktop maps these masks into the editable document. Media
+owns the saved frame template and WIC / PBGRA beautification compositor, sharing
+the pixel budget with desktop previews. Only the host persists profile changes.
+
+Surface text layout and intrinsic measurement live beside the layout tree in
+media. The same DirectWrite layout supplies selection geometry, font metrics
+and the prepared text frame. The host re-exports these types and owns scene
+presentation and window lifetime. Media tests do not depend on the host.
 
 Preferences previews Graphite in its own window. Only a successful profile transaction publishes
 `uiTheme` (`system`, `light`, or `dark`; absent means dark). The export footer uses the saved preference.

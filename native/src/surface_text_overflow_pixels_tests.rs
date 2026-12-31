@@ -23,7 +23,7 @@ fn text_overflow_pixels_draw_ellipsis_not_clip_and_keep_content_clip() {
     let ellipsis = frame(scene("ellipsis", 84., 32., text));
     let engine = Engine::new().unwrap();
     let reference = engine
-        .layout(
+        .ellipsis_reference_for_test(
             text,
             Style {
                 whitespace: Whitespace::Nowrap,
@@ -34,20 +34,6 @@ fn text_overflow_pixels_draw_ellipsis_not_clip_and_keep_content_clip() {
         )
         .unwrap();
     unsafe {
-        let sign = engine
-            .factory
-            .CreateEllipsisTrimmingSign(&reference.native)
-            .unwrap();
-        reference
-            .native
-            .SetTrimming(
-                &DWRITE_TRIMMING {
-                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                    ..Default::default()
-                },
-                &sign,
-            )
-            .unwrap();
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
         let bitmap = wic

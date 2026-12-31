@@ -1,6 +1,6 @@
 # Code organization and development rules
 
-`native/src/app_updater_catalog.rs` 负责 AssetLibrary 版本、资源和下载源绑定；`app_updater_owner.rs` 负责本机 Loom 安装识别与更新互斥。`app_updater_stage.rs` 内嵌 `app_updater_catalog.ps1` 校验 ZIP 以及 `app_updater_owner.ps1` 在父进程退出后重新确认管理权。两个脚本均不是外部可配置的命令；跨仓测试入口位于 `app_updater_catalog_tests.rs`。
+`native/otter-updater/src/app_updater_catalog.rs` 负责 AssetLibrary 版本、资源和下载源绑定；`app_updater_owner.rs` 负责本机 Loom 安装识别与更新互斥。`app_updater_stage.rs` 内嵌 `app_updater_catalog.ps1` 读取同一 ZIP 句柄的文件摘要与原始元数据，由 `app_updater_publisher.rs` 有界读取、解析清单并核对签名与提取结果；`app_updater_owner.ps1` 在父进程退出后重新确认管理权。两个脚本均不是外部可配置的命令；跨仓测试入口位于 `app_updater_catalog_tests.rs`。
 
 This page maintains directory and code ownership. See the [current architecture](../architecture/overview.md)
 for runtime boundaries, and the [contribution guide](../../CONTRIBUTING.md#development-and-verification)
@@ -8,14 +8,17 @@ and repository `AGENTS.md` for development and verification requirements.
 
 | Directory | Responsibility |
 | --- | --- |
-| `native/otter-core` | Pure geometry, pixels, brush dynamics, cropping and basic wire-protocol value models; no Win32 window coupling. |
-| `native/otter-media` | Screen and HDR color pipelines, Surface layout/rendering, and primitives for Live input and recovery connections. |
+| `native/otter-core` | Pure geometry, pixels, brush dynamics, cropping, proxy settings/validation and basic wire-protocol value models. `long_capture` owns step, schedule and stable-frame decisions. `preferences_model` owns exact menu values, wheel and placement policy. `sensitive_patterns::ocr` produces source-pixel boxes; coordinate mapping and edits stay in desktop `sensitive_review`. |
+| `native/otter-updater` | Windows standalone update client, publisher verification, staging, embedded PowerShell and client fixtures. Only depends on core within this workspace. `native/src/app_updater.rs` is the compatibility facade. |
+| `native/otter-media` | Screen and HDR color pipelines, Surface layout/rendering, and primitives for Live input and recovery connections. `beautify_template` owns frame values and validation, `export_beautify` owns WIC / PBGRA composition. Desktop `export_beautify` only adapts image types. |
+| `native/otter-media/src/surface_text*`, `surface_viewport` and `surface_native_measure` | DirectWrite layout, selection, inherited styles, viewport conversion, intrinsic size and reflow. Host `surface_text` and `surface_native_measure` re-export the media types and retain presentation, window and raster tests. |
 | `native/otter-runtime` | Vector annotations and editing history, workspace and Loom graph-parameter contracts, WGC window targets, and constrained HLSL/UIA/scrolling child-process runtimes. |
 | `native/src/desktop` | Win32 HWNDs, message routing, visible state and Application lifecycle; external operations go to their owning worker or client. |
 | `native/src` | Session persistence, Loom bridging/workflows, device projection, LiveRelay, Tile presentation, and Surface/Shader host composition; root re-exports keep subcrate call paths consistent. |
 | `native/assets`, `native/build_support` | Application icons, native toolbar SVGs, embedded Fluent language catalogs, versioning and Windows resources. |
 | `native/hover-hook` | Local Live hover-bridge DLL; its build script derives the package/ABI export used by runtime `live_native_hooks` before attachment. |
 | `native/tests/integration.rs`, `native/tests/suites`, adjacent `*_tests.rs` | Single-entry aggregated CLI/process contracts and module regressions; shared wire fixtures live in `native/tests/fixtures` or `protocol/fixtures`. |
+| `scripts/dev`, `scripts/{build-native-local-fast,test-native-focused,run-native-workspace}.ps1`, `scripts/measure-native-iteration.py` | Local admission, worktree cache selection, focused checks and measurements; never release evidence. |
 | `scripts/native-candidate`, `scripts/tests`, `scripts/intro-video`, `scripts/effective-code-lines*.mjs` | Provenance, packaging, isolated runtime, signed plugin and peer acceptance, reproducible intro-video/README animation generation and effective-code-line checks; see [scripts](../../scripts/README.md). Only reproducible output belongs in temporary directories. |
 | `third_party` | Pinned upstream code, patches and verifiable source provenance; no Otter business implementations. |
 

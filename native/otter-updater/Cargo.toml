@@ -1,0 +1,25 @@
+[package]
+name = "otter-updater"
+version = "0.3.9"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Otter standalone update discovery, verification and staged installation"
+
+[features]
+test-support = []
+
+[target.'cfg(windows)'.dependencies]
+otter-core = { path = "../otter-core", version = "=0.3.9" }
+base64 = "=0.22.1"
+ring = "=0.17.14"
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std"] }
+serde_json = { version = "=1.0.157", features = ["raw_value", "float_roundtrip"] }
+sha2 = "=0.10.9"
+url = "=2.5.9"
+uuid = { version = "=1.29.3", default-features = false }
+webpki-roots = "=1.0.12"
+windows = { version = "=0.60.0", features = ["Win32_System_Com", "Win32_System_SystemInformation"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
