@@ -30,6 +30,17 @@ def aggregate_bash(platform=os.name):
 
 
 class BuildGateTests(unittest.TestCase):
+    def test_codeql_init_and_analyze_share_one_pinned_revision(self):
+        workflow = (ROOT / ".github/workflows/codeql.yml").read_text(encoding="utf-8")
+        # Analyze reads version-specific configuration written by init.
+        steps = re.findall(
+            r"(?m)^[ \t]*(?:- )?uses: github/codeql-action/(init|analyze)@(\S+)",
+            job("analyze", workflow),
+        )
+        self.assertEqual([name for name, _ in steps], ["init", "analyze"])
+        self.assertRegex(steps[0][1], r"^[0-9a-f]{40}$")
+        self.assertEqual(steps[0][1], steps[1][1])
+
     def test_windows_shell_never_resolves_the_wsl_launcher(self):
         with patch("subprocess.check_output", return_value="C:/Program Files/Git/mingw64/libexec/git-core"):
             self.assertEqual(aggregate_bash("nt"),
