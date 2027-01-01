@@ -6,21 +6,23 @@ use crate::win_prelude::foundation::*;
 #[cfg(test)]
 pub(super) use clipboard_html::capture_formula_copy;
 pub(super) use clipboard_html::{copy_formula, formula_sequence};
+#[cfg(test)]
+use otter_desktop_kit::clipboard_base::Locked;
 pub(super) use otter_desktop_kit::clipboard_base::{
     dib_size, encode_dib, prepare, publish, publish_prepared_guarded, transfer_guarded, Clipboard,
-    Locked, Prepared,
+    Prepared,
 };
 use otter_desktop_kit::clipboard_text as text;
 #[cfg(test)]
 pub(super) use otter_desktop_kit::clipboard_text::capture_extension_copy;
 pub(super) use otter_desktop_kit::clipboard_text::{
-    copy_checked as copy_text_checked, copy_color,
-    copy_extension_checked as copy_extension_text_checked,
+    copy_checked as copy_text_checked, copy_extension_checked as copy_extension_text_checked,
     copy_extension_guarded as copy_extension_text_guarded,
     copy_full_checked as copy_full_text_checked, copy_palette_checked,
 };
 use windows::core::{Error, Result};
 use windows::Win32::System::DataExchange::*;
+#[cfg(test)]
 use windows::Win32::System::Memory::GlobalLock;
 
 pub(super) unsafe fn copy_image(owner: HWND, image: &Image, rect: RECT) -> Result<()> {

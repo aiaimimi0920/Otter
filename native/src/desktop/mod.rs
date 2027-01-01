@@ -17,16 +17,10 @@ mod annotation_text;
 pub(crate) use annotation_text::measure as measure_annotation_text;
 #[allow(unused_imports)]
 pub use annotation_text::measure_flip_metrics;
-mod annotations;
-mod app_icon;
-#[path = "tile_terminal_host.rs"]
-pub mod tile_terminal;
-#[cfg(test)]
-use otter_surface_ui::tile_window;
-#[cfg(test)]
-pub(crate) use otter_surface_ui::{tile_test_pump, tile_test_window};
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 mod annotation_redaction_label_tests;
+mod annotations;
+mod app_icon;
 mod application;
 mod application_hotkey;
 mod art_local_owner;
@@ -36,6 +30,8 @@ mod blur_default;
 mod blur_input;
 mod blur_numeric;
 mod blur_selection;
+#[path = "tile_terminal_host.rs"]
+pub mod tile_terminal;
 #[cfg(test)]
 use otter_desktop_kit::modal_bitmap_fixture;
 pub(crate) use otter_desktop_kit::{buffered_paint, chrome_skin};
@@ -58,7 +54,6 @@ use otter_capture_ui::{
 mod capture_countdown;
 mod capture_input;
 mod capture_protection;
-use otter_media::capture_selector_input as capture_selection;
 use otter_media::capture_windows;
 mod clipboard;
 mod clipboard_bitmap;

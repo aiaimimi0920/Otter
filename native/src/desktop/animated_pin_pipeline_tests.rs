@@ -185,7 +185,7 @@ fn animated_pin_real_large_open_worker_replay_and_visibility_edges_release_timer
         );
         let pin = Fixture::with_state(State::from_prepared(document).unwrap());
         let h = pin.owner.0;
-        ShowWindow(h, SW_SHOWNOACTIVATE);
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
         player::update(h, &pin.state, Some(false), None);
         player::seek(h, &pin.state, 35, false);
         let deadline = Instant::now() + Duration::from_secs(10);

@@ -10,9 +10,10 @@ use windows::Win32::Foundation::{GetLastError, SetLastError, ERROR_SUCCESS, E_FA
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 
 pub(super) use super::pin_egress_dialog_controls::{
-    checked, enable, failure, index, options, redraw, segment, select, send, set_checked,
-    set_segment, value,
+    checked, enable, failure, index, options, redraw, select, set_checked, value,
 };
+#[cfg(test)]
+pub(super) use super::pin_egress_dialog_controls::{segment, send, set_segment};
 
 pub(super) const PREVIEW: u16 = 100;
 pub(super) const STATUS: u16 = 101;

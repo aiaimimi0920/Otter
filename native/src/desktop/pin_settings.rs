@@ -32,7 +32,9 @@ pub(in crate::desktop) fn snapshot_mode(state: &State) -> bool {
 pub(in crate::desktop) use connections::target_list::tests::Confirmed as ConfirmedTargets;
 pub(in crate::desktop) use connections::translate_targets;
 pub(in crate::desktop) use position::{follow, moving_position};
-pub(in crate::desktop) use tabs::{adopt_layer_document, open_layers, open_node};
+#[cfg(test)]
+pub(in crate::desktop) use tabs::open_node;
+pub(in crate::desktop) use tabs::{adopt_layer_document, open_layers};
 #[path = "pin_settings_text.rs"]
 pub(in crate::desktop) mod text;
 pub(super) use text::{timer as text_timer, TIMER as TEXT_TIMER};

@@ -8,6 +8,7 @@ use std::{
     rc::Rc,
 };
 use windows::core::{Error, Result};
+#[cfg(test)]
 use windows::Win32::Foundation::{SetLastError, WIN32_ERROR};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{InvalidateRect, SetWindowRgn};

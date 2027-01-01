@@ -1,7 +1,5 @@
 //! Crop selection and StripCut/StripInsert gestures; commit once on release, live preview without full-res copies.
 use super::{canvas::Canvas, edit_properties::crop::Mode};
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
-use crate::editor::Tool;
 #[cfg(test)]
 use crate::win_prelude::windowsandmessaging::*;
 use crate::{

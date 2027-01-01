@@ -1,5 +1,5 @@
 //! Host wiring for modal_message: binds the headless toast fallback to silent_capture_toast.
-pub(in crate::desktop) use otter_desktop_kit::modal_message::{show_details, Text, BODY_EDIT_ID};
+pub(in crate::desktop) use otter_desktop_kit::modal_message::{show_details, Text};
 use std::sync::Once;
 use windows::Win32::Foundation::{E_ABORT, HWND};
 use windows::Win32::UI::WindowsAndMessaging::{MESSAGEBOX_RESULT, MESSAGEBOX_STYLE};

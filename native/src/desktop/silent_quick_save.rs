@@ -7,13 +7,9 @@ use super::{
     State,
 };
 use std::{
-    borrow::Cow,
     cell::RefCell,
-    ffi::{OsStr, OsString},
-    os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        fs::MetadataExt,
-    },
+    ffi::OsStr,
+    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };

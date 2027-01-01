@@ -15,7 +15,7 @@ mod default_save;
 #[path = "export_save_dialog.rs"]
 mod options_panel;
 pub(super) use options_panel::preference::Preference as ExportPreference;
-pub(super) use options_panel::watermark::{WatermarkContext, WatermarkKeys};
+pub(super) use options_panel::watermark::WatermarkKeys;
 #[path = "export_art_file.rs"]
 pub(super) mod art_file;
 #[path = "export_original.rs"]

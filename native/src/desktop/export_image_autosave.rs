@@ -15,7 +15,7 @@ use std::{
 use windows::Win32::Foundation::{POINT, RECT};
 pub(super) type Shared = Rc<RefCell<Owner>>;
 pub(super) use otter_desktop_kit::export_archive_directory as directory;
-pub(super) use otter_desktop_kit::export_archive_directory::{grant, grant_default, Target};
+pub(super) use otter_desktop_kit::export_archive_directory::{grant, Target};
 pub(super) use otter_desktop_kit::export_archive_file as archive_file;
 enum Source {
     Document(UnitId, Stamp),

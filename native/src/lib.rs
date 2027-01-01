@@ -38,10 +38,7 @@ pub(crate) use otter_relay_loom::{
     loom_mcp_context_protocol, loom_remote_connection,
 };
 #[cfg(all(test, windows))]
-pub(crate) use otter_relay_loom::{
-    art_cache_fixture, art_offline_store, projection_joint_input, tile_image, tile_shared,
-    tile_tests,
-};
+pub(crate) use otter_relay_loom::{art_cache_fixture, art_offline_store, projection_joint_input};
 pub use otter_relay_loom::{
     art_execution_grant, art_issuer_trust, art_local_requests, art_package_cache,
     live_relay_media_endpoint, live_relay_viewer_business, live_relay_viewer_session,
