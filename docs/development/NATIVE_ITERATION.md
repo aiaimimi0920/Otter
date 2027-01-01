@@ -50,7 +50,7 @@ npm run dev:instant
 
 | Owner | `-Domain` | Compilation boundary |
 | --- | --- | --- |
-| Library | `interaction`, `core`, `media`, `runtime`, `session-store`, `surface-engine`, `relay-loom`, `desktop-kit`, `render-surface`, `preferences-ui`, `surface-ui`, `updater` | Only that library's test target and its dependencies; no host link |
+| Library | `interaction`, `core`, `media`, `runtime`, `session-store`, `surface-engine`, `relay-loom`, `desktop-kit`, `render-surface`, `preferences-ui`, `surface-ui`, `relay-ui`, `capture-ui`, `record-ui`, `updater` | Only that library's test target and its dependencies; no host link |
 | Session persistence, settings documents, capture history and clipboard cache | `session-io`, `settings-doc`, `capture-history`, `clipboard-store` | `otter-session-store`; no host link |
 | Surface workers, image decode extensions and ANGLE shader engine | `surface-workers`, `shader-engine` | `otter-surface-engine`; sibling to `otter-session-store`, no host link |
 | Live Relay, Loom bridge/protocols, Art execution, Device auth, Projection, Barcode and non-desktop Tile runtimes | `relay-protocol` | `otter-relay-loom`; no host desktop link |
@@ -58,6 +58,9 @@ npm run dev:instant
 | DirectComposition/D3D11/D3D12/Software rendering surfaces, retirement and ruler surface | `render-surface-gpu` | `otter-render-surface`; no host link |
 | Direct2D Preferences dialog, Beautify/Watermark modals and blind watermark detector | `preferences-dialog` | `otter-preferences-ui`; no host link |
 | Surface windows, native embedded controls, Tile windows/terminal and Surface batch/recovery runtimes | `surface-window`, `tile-window` | `otter-surface-ui`; no host link |
+| Live Relay viewer windows, sessions, observations and remote trigger UI | `relay-window` | `otter-relay-ui`; no host link |
+| Capture acquisition, region/boolean selector, loupe HUD, wait dialogs and `capture_job` | `capture-selector` | `otter-capture-ui`; no host link |
+| Screen recording HUD, countdown/frame/webcam overlays, export studio dialog and codecs | `record-studio` | `otter-record-ui`; no host link |
 | F4 seconds / export dialog dimensions, wheel, focus reveal and drag math | `delay-input`, `export-layout` | Dependency-free `otter-interaction`; use `interaction` for keyboard and number rules too |
 | Number fields and keyboard traversal | `field-input` | `otter-interaction`; no native controls |
 | Pin and board toolbar stacking, edge snaps and collapse | `toolbar-placement` | `otter-interaction`; no window, monitor query or wall-clock timer |
@@ -243,8 +246,10 @@ hook in host, media and runtime tests. It does not compile or launch Otter.
    Raw Cargo and external projects do not automatically take the mutex. When
    a `rustc` or `lld-link` already commits at least 4 GiB, admission waits for
    available RAM or for the competing compiler to drain, within the same
-   30-minute deadline. The threshold is 18 GiB for host tests, inventory and
-   full tests (based on the first 16.86 GiB run), 6 GiB otherwise. Without
+   30-minute deadline. The threshold is 12 GiB for host tests, inventory and
+   full tests (retuned from 18 GiB in Phase 3 after measured host peak dropped
+   to 5.09 GiB), 8 GiB for Medium UI/media/runtime subcrates, 3 GiB for Light
+   subcrates, and 6 GiB otherwise. Without
    a competing heavy compiler neither threshold blocks a build. A command
    waiting for external capacity releases the idle mutex: at 8 GiB, for
    example, a library may start while a host test waits. After each wakeup
@@ -895,6 +900,68 @@ Changes applied in Phase 2:
 | Scoped `-Domain export` warm peak commit | 11.80 GiB (host) | 5.49 GiB | 4.25 GiB | **3.83 GiB** | **-67.5% vs host** |
 | Isolated `-Domain preferences-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | **Cargo 9.41 s** (wall 44.68 s incl. 33 D2D tests / 31.14 s) / **1.85 GiB** | **-92.9% Cargo / -84.3% mem** |
 | Isolated `-Domain surface-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | **14.77 s** (Cargo **8.01 s**, 17 tests / 2.79 s) / **1.57 GiB** | **-89.1% wall / -86.7% mem** |
+
+## Phase 3: remaining UI crate extraction (`otter-relay-ui`, `otter-capture-ui`, `otter-record-ui`) & `BuildLane` retuning
+
+Same Windows x64 machine (6 cores / 12 threads, 32 GiB, rustc 1.95.0, Nextest
+0.9.152), quiet machine (zero external compilers, 6 build jobs), comparing
+Baseline (`121dbbee`) → Phase 0 (`15c047eb`) → Phase 1 (`5d542702`) → Phase 2
+(`458ae0a3`) → Phase 3.
+
+Changes applied in Phase 3:
+- Relocated 22 host-free Surface/Tile relay test files (**76 active tests**) from
+  `native/src/host_relay_tests.rs` into `otter-surface-ui` (511 → **587** active
+  tests).
+- Promoted pure shared Win32 helpers into `otter-desktop-kit` (`unit_id`,
+  `window_input_event`, `clipboard_text::copy_color`, `clipboard_files`,
+  `shell_path`, `preview_dib`, and generic `export_archive_{directory,file}`;
+  113 → **120** `.rs` files, 160 → **162** active tests).
+- Extracted 3 additional Windows desktop UI workspace crates (`native/src`
+  reduced from 3,665 at Baseline → 2,742 in Phase 1 → 2,233 in Phase 2 →
+  **2,033 `.rs` files**, **-44.5%** vs Baseline / -200 files in Phase 3):
+  - `otter-relay-ui` (58 `.rs` files, 110 active tests): `composition_relay*`,
+    `composition_projection_inbox` and 9 relocated relay/surface runtime host
+    test files, using `TriggerDialogs` hook injection.
+  - `otter-capture-ui` (53 `.rs` files, 90 active tests): capture acquisition,
+    region/boolean selector, loupe HUD, wait dialogs, clean window capture,
+    naming metadata, crop and `capture_dynamic`/`capture_job`, using
+    `install_copy_region` hook injection (updating `capture_uia_probe` test
+    worker entry to its crate-local path).
+  - `otter-record-ui` (70 `.rs` files, 78 active tests): recording HUD,
+    countdown/frame/webcam overlays, burn-in hooks, export studio dialog, codecs,
+    delivery and direct-save toast, using `RecordHooks` injection while keeping
+    thin `State`-coupled `record_entry.rs`, `record_hud_session.rs` and
+    `record_export_studio.rs` in the host.
+- Wired all 3 new crates across `native/Cargo.toml`, `native/.config/nextest.toml`
+  (`win32-serial`), `ui_text_source_tests.rs`, `local-fast-cargo.toml`,
+  `workspace-subcrates.json`, `FocusedDomains.ps1`, `test-native-focused.ps1`,
+  `run-native-workspace.ps1`, `Test-NativeFocused.ps1`, `Test-NativeTestGraph.ps1`
+  (all 12 hover-hook-dependent subcrates), `ci_test_tier.py` and
+  `test_ci_test_tier.py`.
+- Retuned `scripts/dev/BuildLane.ps1` `HeavyHost` headroom threshold from
+  **18 GiB → 12 GiB** (still >2.3× above the measured 5.09 GiB quiet host peak)
+  and updated `scripts/tests/Test-BuildLane.ps1`.
+- Verified full CI workspace inventory: **8,421 active tests** across 18 crates
+  (exact 1:1 reconciliation vs Phase 2, 0 missing, 0 duplicates); `otter-native`
+  lib tests reduced from 6,409 (Baseline) → 4,564 (Phase 1) → 3,766 (Phase 2) →
+  **3,408** (3,304 active + 104 ignored, **-46.8%** vs Baseline).
+- Verified `effective-code-lines.mjs --mode strict`: 5,129 files, **0** files
+  >500 effective lines (`>1500=0, 701-1500=0, 501-700=0`).
+
+| Quiet probe (6 jobs, 0 external compilers) | Baseline (`121dbbee`) | Phase 0 (`15c047eb`) | Phase 1 (`5d542702`) | Phase 2 (`458ae0a3`) | Phase 3 | Phase 3 vs Baseline |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `dev-instant` `ui` (`preferences_scroll.rs`) wall | 37.51 s | 46.47 s | 35.58 s | 22.25 s | **17.52 s** (Cargo **14.58 s**) | **-53.3% (-19.99 s)** |
+| `dev-instant` `ui` peak commit | 5.48 GiB | 3.75 GiB | 2.99 GiB | 2.45 GiB | **2.32 GiB** | **-57.7% (-3.16 GiB)** |
+| `dev-instant` `ocr` (`local_ocr_offline.rs` in host) wall / peak | 37.51 s / 5.48 GiB | 46.47 s / 3.75 GiB | 35.58 s / 2.99 GiB | 27.73 s / 2.61 GiB | **23.95 s** (Cargo **20.60 s**) / **2.40 GiB** | **-36.2% wall / -56.2% mem** |
+| Unscoped `-Domain host` warm wall (Cargo) | 135.81 s (132 s) | 134.14 s (126 s) | 106.29 s (101 s) | 83.14 s (78 s) | **67.41 s** (Cargo **62 s**) | **-50.4% (-68.40 s)** |
+| Unscoped `-Domain host` warm peak commit | 11.80 GiB | 7.62 GiB | 6.10 GiB | 5.41 GiB | **5.09 GiB** | **-56.9% (-6.71 GiB)** |
+| `otter-native` lib tests (active) | 6,409 (~6,263) | 6,409 (~6,263) | 4,564 (4,418) | 3,766 (3,660) | **3,408 (3,304)** | **-46.8% total** |
+| Scoped `-Domain export` compiled tests | 4,225 (prior) | 2,564 | 1,918 | 1,717 | **1,546** | **-63.4% vs prior** |
+| Scoped `-Domain export` warm 1-line edit wall | 135.8 s (host) | 72.89 s (Cargo 68 s) | 49.46 s (Cargo 45.16 s) | 42.52 s (Cargo 38.36 s) | **36.95 s** (Cargo **32.22 s**) | **-72.8% vs host** |
+| Scoped `-Domain export` warm peak commit | 11.80 GiB (host) | 5.49 GiB | 4.25 GiB | 3.83 GiB | **3.53 GiB** | **-70.1% vs host** |
+| Isolated `-Domain capture-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | 83.14 s / 5.41 GiB (in host) | **13.51 s** (Cargo **9.02 s**, 5 tests / 0.33 s) / **1.16 GiB** | **-90.1% wall / -90.2% mem** |
+| Isolated `-Domain relay-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | 83.14 s / 5.41 GiB (in host) | **10.57 s** (Cargo **4.71 s**, 17 tests / 2.02 s) / **1.26 GiB** | **-92.2% wall / -89.3% mem** |
+| Isolated `-Domain record-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | 83.14 s / 5.41 GiB (in host) | **10.37 s** (Cargo **6.69 s**, 1 test / 0.24 s) / **1.21 GiB** | **-92.4% wall / -89.7% mem** |
 
 ## Extraction decisions
 

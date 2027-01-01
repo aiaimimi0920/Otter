@@ -22,7 +22,8 @@ foreach ($kind in 'live', 'surface', 'save', 'capture', 'loom', 'canvas') {
     if ($plan -cne $expected) { throw "Wrong scoped plan for ${kind}: $plan" }
 }
 foreach ($kind in 'core', 'media', 'runtime', 'session-store', 'surface-engine', 'relay-loom',
-                  'desktop-kit', 'render-surface', 'preferences-ui', 'surface-ui', 'updater', 'interaction', 'host') {
+                  'desktop-kit', 'render-surface', 'preferences-ui', 'surface-ui',
+                  'relay-ui', 'capture-ui', 'record-ui', 'updater', 'interaction', 'host') {
     $owner = if ($kind -eq 'host') { 'otter-native' } else { "otter-$kind" }
     $expected = $prefix + "$owner --lib --no-tests=fail --build-jobs 6"
     $plan = (& $entry -Domain $kind -PlanOnly)[1]
@@ -63,8 +64,11 @@ foreach ($case in @(
     @{ name = 'relay-protocol'; owner = 'relay-loom'; root = '(live_relay_|loom_|art_|device_|projection_|tile_|surface_|native_barcode|ai_flow_)' },
     @{ name = 'native-menu-ui'; owner = 'desktop-kit'; root = 'native_menu::' },
     @{ name = 'preferences-dialog'; owner = 'preferences-ui'; root = '(preferences_dialog|watermark_detector)::' },
-    @{ name = 'surface-window'; owner = 'surface-ui'; root = 'surface_' },
-    @{ name = 'tile-window'; owner = 'surface-ui'; root = 'tile_' }
+    @{ name = 'surface-window'; owner = 'surface-ui'; root = '(surface_|tile_surface_isolation_)' },
+    @{ name = 'tile-window'; owner = 'surface-ui'; root = 'tile_' },
+    @{ name = 'relay-window'; owner = 'relay-ui'; root = '(composition_relay|relay_host_tests)' },
+    @{ name = 'capture-selector'; owner = 'capture-ui'; root = 'capture' },
+    @{ name = 'record-studio'; owner = 'record-ui'; root = 'record_entry' }
 )) {
     $base = $prefix + "otter-$($case.owner) --lib --no-tests=fail -E '"
     $scope = "test(/^$($case.root)/)"

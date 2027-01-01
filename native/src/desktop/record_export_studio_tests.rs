@@ -1,7 +1,58 @@
 //! Exercise modeless studio ownership and real hotkey admission on a private desktop.
+use super::codec::Format;
+use super::export_dialog::{layout::ID_FILENAME, State, USER};
 use super::*;
+use crate::capture_job::CaptureJob;
 use crate::desktop::{global_capture, State as Host, Window};
+use otter_record_ui::private_export_process;
+use otter_runtime::record_session::Session;
+use std::cell::Cell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+use windows::Win32::System::Com::CoCreateGuid;
 use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, VK_ESCAPE};
+
+struct Dir(PathBuf, Vec<fs::File>);
+impl Dir {
+    fn new() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pins = crate::install_file_leases::shared_directories(root).unwrap();
+        let p = root.join(format!("record-export-{:?}", unsafe {
+            CoCreateGuid().unwrap()
+        }));
+        fs::create_dir(&p).unwrap();
+        Self(p, pins)
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        assert!(!self.1.is_empty());
+        if !std::thread::panicking() {
+            fs::remove_dir(&self.0).unwrap();
+        }
+    }
+}
+fn movie(d: &Dir, stop: &AtomicBool) -> Recording {
+    let s = Session::start(&d.0, [63, 61], 30, 400, 65536, 0, stop).unwrap();
+    let s = s
+        .tick(0, || Ok([1, 12, 33, 255].repeat(63 * 61).into()))
+        .unwrap();
+    s.tick(100, || Ok([22, 77, 88, 255].repeat(63 * 61).into()))
+        .unwrap()
+        .finish(300)
+        .unwrap()
+}
+unsafe fn confirm_button(h: HWND) {
+    let button = GetDlgItem(Some(h), 1).unwrap();
+    SendMessageW(
+        h,
+        WM_COMMAND,
+        Some(WPARAM(1)),
+        Some(LPARAM(button.0 as isize)),
+    );
+}
 
 const REGION: RECT = RECT {
     left: 40,

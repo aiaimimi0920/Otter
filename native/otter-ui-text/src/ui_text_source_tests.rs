@@ -198,6 +198,9 @@ fn literal_ui_message_references_exist_and_static_lookups_have_no_arguments() {
         &mut count,
     );
     inspect_tree(&root.join("../otter-surface-ui/src"), &catalogs, &mut count);
+    inspect_tree(&root.join("../otter-relay-ui/src"), &catalogs, &mut count);
+    inspect_tree(&root.join("../otter-capture-ui/src"), &catalogs, &mut count);
+    inspect_tree(&root.join("../otter-record-ui/src"), &catalogs, &mut count);
     inspect_tree(&root.join("src"), &catalogs, &mut count);
     assert!(
         count > 300,

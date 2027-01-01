@@ -43,6 +43,8 @@ windows = { version = "=0.60.0", features = [
 neuro-mini-ui = { git = "https://github.com/aiaimimi0920/NeuroDesign", rev = "a7459106da860fc369ceae885dc3dd257e9561b6", version = "=0.1.0" }
 windows-core = "=0.60.1"
 windows = { version = "=0.60.0", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
@@ -51,8 +53,10 @@ windows = { version = "=0.60.0", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_DataExchange",
+    "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Registry",

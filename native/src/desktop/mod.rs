@@ -50,19 +50,15 @@ pub mod capability_job;
 mod capability_parameter_menu;
 mod capability_parameters;
 mod capability_selection;
-pub mod capture;
-mod capture_boolean_mask_delivery;
+pub use otter_capture_ui::capture;
+use otter_capture_ui::{
+    capture_boolean_mask_delivery, capture_crop, capture_loupe_window, capture_monitors,
+    capture_pixel, capture_region, capture_window_clean, capture_window_meta,
+};
 mod capture_countdown;
-mod capture_crop;
 mod capture_input;
-mod capture_loupe_window;
-mod capture_monitors;
-mod capture_pixel;
 mod capture_protection;
-mod capture_region;
 use otter_media::capture_selector_input as capture_selection;
-mod capture_window_clean;
-mod capture_window_meta;
 use otter_media::capture_windows;
 mod clipboard;
 mod clipboard_bitmap;
@@ -412,7 +408,7 @@ mod translation_overrides;
 mod translation_peek_and_wysiwyg_export_tests;
 mod tray;
 mod window_geometry_wake;
-mod window_input_event;
+use otter_desktop_kit::window_input_event;
 mod window_priority;
 #[cfg(test)]
 pub(crate) mod workspace_window_fixture;

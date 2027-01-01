@@ -4,144 +4,34 @@ use super::{
     capture_input, capture_region, capture_windows, desktop_icons::TempHideGuard, file_dialog,
     foundation::*, State,
 };
+use crate::ui_text;
 use crate::win_prelude::gdi::*;
 use crate::win_prelude::windowsandmessaging::*;
-use crate::{capture_job::CaptureJob, ui_text};
 use otter_runtime::{
-    capture_target::Target,
-    capture_wgc::recording as window_capture,
-    live_window_target::Target as WindowTarget,
-    record_session::{
-        audio::{AudioSources, LiveMix, Source},
-        Recording, Session,
-    },
+    capture_wgc::recording as window_capture, live_window_target::Target as WindowTarget,
+    record_session::Recording,
 };
-use std::{
-    io,
-    sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-        Arc, Mutex,
-    },
-    time::{Duration, Instant},
-};
+use std::sync::atomic::Ordering;
 use windows::core::{w, Error, Result, HSTRING};
 
-#[path = "record_appearance.rs"]
-pub(super) mod appearance;
-#[path = "record_burnin_hook.rs"]
-mod burnin_hook;
-#[path = "record_export_codec.rs"]
-pub(super) mod codec;
-#[path = "record_hint_consent.rs"]
-mod consent;
-#[path = "record_direct_toast.rs"]
-mod direct_toast;
-#[path = "record_export_dialog.rs"]
-mod export_dialog;
-pub(super) use export_dialog::studio::Studio;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
-#[path = "record_export_ux_tests.rs"]
-mod export_ux_tests;
+use otter_record_ui::record_entry::{codec, hints};
+pub(super) use otter_record_ui::record_entry::{
+    direct_toast, export_dialog, fail, hud, preview, COMMAND,
+};
+
+#[path = "record_hud_session.rs"]
+mod hud_session;
+#[path = "record_export_studio.rs"]
+mod studio_host;
+pub(super) use studio_host::Studio;
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+#[path = "record_export_studio_tests.rs"]
+mod studio_tests;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
-#[path = "record_follow_webcam_tests.rs"]
-mod follow_webcam_tests;
-#[path = "presentation_input_hud.rs"]
-mod hints;
-#[path = "record_hud_window.rs"]
-mod hud;
-#[path = "record_preview.rs"]
-mod preview;
-#[path = "record_worker.rs"]
-mod recording_worker;
-#[path = "record_export_render.rs"]
-mod render;
-#[path = "record_source_lifetime.rs"]
-mod source_lifetime;
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
-#[path = "record_ux_tests.rs"]
-mod ux_tests;
-#[path = "record_webcam_playback.rs"]
-mod webcam_playback;
-
-use recording_worker::worker;
-
-pub(super) const COMMAND: usize = 0x230b;
-const HUD_REFRESH_MS: u32 = 100;
-
-#[derive(Default)]
-struct Controls {
-    direct_mp4: AtomicBool,
-    auto_zoom_enabled: AtomicBool,
-    smooth_cursor: AtomicBool,
-    burn: consent::Consent,
-    proof: hints::Proof,
-    edges: Mutex<Vec<(u64, Edge)>>,
-    audio: Mutex<Source>,
-    audio_sources: Mutex<AudioSources>,
-    live_mix: LiveMix,
-    burnin: Arc<burnin_hook::BurninBus>,
-    dpi_scale_x100: AtomicU32,
-    pause: source_lifetime::Phase,
-    finish: AtomicBool,
-    elapsed: AtomicU64,
-    staged: AtomicU64,
-    follow_enabled: AtomicBool,
-    follow_locked: AtomicBool,
-    live_origin: AtomicU64,
-    webcam_frame: Arc<otter_media::record_webcam_convert::LatestWebcamFrame>,
-    pip_style: Mutex<otter_core::record_webcam_pip::PipStyle>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Edge {
-    Pause,
-    Resume,
-    Stop,
-}
-
-impl Controls {
-    fn effective_audio_sources(&self) -> AudioSources {
-        if let Ok(src) = self.audio_sources.lock() {
-            if src.any() {
-                return *src;
-            }
-        }
-        self.audio
-            .lock()
-            .map(|s| AudioSources::from_source(*s))
-            .unwrap_or_default()
-    }
-
-    fn dpi_scale(&self) -> f32 {
-        let v = self.dpi_scale_x100.load(Ordering::Acquire);
-        if v == 0 {
-            1.0
-        } else {
-            (v as f32 / 100.0).clamp(0.5, 4.0)
-        }
-    }
-
-    fn edge(&self, edge: Edge) -> Result<()> {
-        if self.effective_audio_sources().any() {
-            let mut q = self
-                .edges
-                .lock()
-                .map_err(|_| fail("record control unavailable"))?;
-            if q.len() >= 32 {
-                return Err(fail("record control queue full"));
-            }
-            q.push((
-                otter_runtime::record_session::audio::now().map_err(fail)?,
-                edge,
-            ));
-        }
-        Ok(())
-    }
-}
-
-fn fail(e: impl ToString) -> Error {
-    Error::new(E_FAIL, e.to_string())
-}
+#[path = "record_toast_dock_tests.rs"]
+mod toast_dock_tests;
 
 pub(super) unsafe fn start(owner: HWND, state: &State) {
     with_recording(state, |icons| {

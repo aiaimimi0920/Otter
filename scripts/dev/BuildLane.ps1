@@ -74,9 +74,9 @@ function Enter-OtterBuildLane {
         [ValidateSet('', 'Light', 'Medium', 'HeavyHost')][string]$Tier = ''
     )
     # Tiered headroom prevents light library tests (< 1 GiB) from stalling behind
-    # a 6-8 GiB floor while giving dev-instant (7.5 GiB) and host tests (16+ GiB)
-    # realistic margins against external compilers.
-    $minimumGiB = if ($HostTests -or $Tier -eq 'HeavyHost') { 18 }
+    # a 6-8 GiB floor while giving dev-instant (2.5-3.5 GiB) and host tests (~5.4 GiB
+    # after Phase 2/3 crate extraction) >2x margins against external compilers.
+    $minimumGiB = if ($HostTests -or $Tier -eq 'HeavyHost') { 12 }
                   elseif ($Tier -eq 'Medium') { 8 }
                   elseif ($Tier -eq 'Light') { 3 }
                   else { 6 }

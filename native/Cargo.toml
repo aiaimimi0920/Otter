@@ -11,7 +11,7 @@ name = "otter"
 path = "src/main.rs"
 
 [workspace]
-members = ["hover-hook", "otter-core", "otter-desktop-kit", "otter-interaction", "otter-media", "otter-preferences-ui", "otter-relay-loom", "otter-render-surface", "otter-runtime", "otter-session-store", "otter-surface-engine", "otter-surface-ui", "otter-ui-text", "otter-updater"]
+members = ["hover-hook", "otter-capture-ui", "otter-core", "otter-desktop-kit", "otter-interaction", "otter-media", "otter-preferences-ui", "otter-record-ui", "otter-relay-loom", "otter-relay-ui", "otter-render-surface", "otter-runtime", "otter-session-store", "otter-surface-engine", "otter-surface-ui", "otter-ui-text", "otter-updater"]
 resolver = "2"
 
 [features]
@@ -27,14 +27,17 @@ test-capture = ["scoped-tests"]
 test-loom = ["scoped-tests"]
 test-canvas = ["scoped-tests"]
 # Self-check subsystem: retained in Debug and unit tests; excluded from normal Release builds unless integration smoke tests are explicitly enabled.
-smoke-test = ["otter-desktop-kit/smoke-test", "otter-render-surface/smoke-test", "otter-surface-engine/smoke-test"]
+smoke-test = ["otter-capture-ui/smoke-test", "otter-desktop-kit/smoke-test", "otter-record-ui/smoke-test", "otter-render-surface/smoke-test", "otter-surface-engine/smoke-test"]
 
 [dependencies]
+otter-capture-ui = { path = "otter-capture-ui", version = "=0.3.9" }
 otter-core = { path = "otter-core", version = "=0.3.9" }
 otter-desktop-kit = { path = "otter-desktop-kit", version = "=0.3.9" }
 otter-media = { path = "otter-media", version = "=0.3.9" }
 otter-preferences-ui = { path = "otter-preferences-ui", version = "=0.3.9" }
+otter-record-ui = { path = "otter-record-ui", version = "=0.3.9" }
 otter-relay-loom = { path = "otter-relay-loom", version = "=0.3.9" }
+otter-relay-ui = { path = "otter-relay-ui", version = "=0.3.9" }
 otter-render-surface = { path = "otter-render-surface", version = "=0.3.9" }
 otter-runtime = { path = "otter-runtime", version = "=0.3.9" }
 otter-session-store = { path = "otter-session-store", version = "=0.3.9" }
@@ -60,11 +63,14 @@ qrcode = { version = "=0.14.1", default-features = false }
 rxing = { git = "https://github.com/rxing-core/rxing", rev = "912b1083ffd164b29e6b244e4845de9df06b107a", version = "=0.9.4", default-features = false, features = ["decoders", "qrcode", "encoding_rs"] }
 
 [dev-dependencies]
+otter-capture-ui = { path = "otter-capture-ui", version = "=0.3.9", features = ["test-support"] }
 otter-core = { path = "otter-core", version = "=0.3.9", features = ["test-support"] }
 otter-desktop-kit = { path = "otter-desktop-kit", version = "=0.3.9", features = ["test-support"] }
 otter-media = { path = "otter-media", version = "=0.3.9", features = ["test-support"] }
 otter-preferences-ui = { path = "otter-preferences-ui", version = "=0.3.9", features = ["test-support"] }
+otter-record-ui = { path = "otter-record-ui", version = "=0.3.9", features = ["test-support"] }
 otter-relay-loom = { path = "otter-relay-loom", version = "=0.3.9", features = ["test-support"] }
+otter-relay-ui = { path = "otter-relay-ui", version = "=0.3.9", features = ["test-support"] }
 otter-render-surface = { path = "otter-render-surface", version = "=0.3.9", features = ["test-support"] }
 otter-runtime = { path = "otter-runtime", version = "=0.3.9", features = ["test-support"] }
 otter-session-store = { path = "otter-session-store", version = "=0.3.9", features = ["test-support"] }
@@ -200,6 +206,15 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.otter-surface-ui]
 # Preserve the host's size policy for Surface/Tile windows, native controls, and recovery runtimes.
+opt-level = "z"
+[profile.release.package.otter-relay-ui]
+# Preserve the host's size policy for Live Relay viewer windows, sessions, and remote trigger UI.
+opt-level = "z"
+[profile.release.package.otter-capture-ui]
+# Preserve the host's size policy for capture acquisition, region/boolean selector, loupe HUD, and wait dialogs.
+opt-level = "z"
+[profile.release.package.otter-record-ui]
+# Preserve the host's size policy for screen recording HUD, overlays, export studio dialog, and codecs.
 opt-level = "z"
 [profile.release.package.otter-core]
 opt-level = 3

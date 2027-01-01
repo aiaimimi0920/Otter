@@ -354,7 +354,12 @@ pub(super) unsafe fn finalize_delivery(
     {
         *remember = remember_rect;
         *origin = origin_pin;
-        *meta = super::capture_window_meta::region(state, origin_pin, image.width, image.height);
+        *meta = super::capture_window_meta::region(
+            &state.naming.borrow(),
+            origin_pin,
+            image.width,
+            image.height,
+        );
     }
 }
 
@@ -385,7 +390,12 @@ pub(super) unsafe fn deliver_long_recording(
             right: origin.x.saturating_add(image.width as i32),
             bottom: origin.y.saturating_add(image.height as i32),
         };
-        let meta = super::capture_window_meta::region(state, origin, image.width, image.height);
+        let meta = super::capture_window_meta::region(
+            &state.naming.borrow(),
+            origin,
+            image.width,
+            image.height,
+        );
         // Promotion must retain the same capture identity as direct pinning.
         quick_access_dock::enqueue_with_source(
             Some(context.metadata(false, false)),
@@ -414,7 +424,12 @@ pub(super) unsafe fn frozen_delivery(
             right: origin.x.saturating_add(image.width as i32),
             bottom: origin.y.saturating_add(image.height as i32),
         };
-        let meta = super::capture_window_meta::region(state, origin, image.width, image.height);
+        let meta = super::capture_window_meta::region(
+            &state.naming.borrow(),
+            origin,
+            image.width,
+            image.height,
+        );
         super::capture_input::dynamic::Delivery::QuickAccess {
             image,
             origin,

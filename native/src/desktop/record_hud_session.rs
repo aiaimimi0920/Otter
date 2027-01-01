@@ -1,6 +1,8 @@
 //! Application-owned recording lifetime. The normal host pump remains available
 //! to dispatch screenshots and create their pins while the worker is recording.
+use super::hud::{proc, template, Hud};
 use super::*;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Clone, Default)]

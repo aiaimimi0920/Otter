@@ -138,6 +138,9 @@ mod temp_root;
 pub(crate) use temp_root::test_temp_root;
 
 #[cfg(all(test, windows))]
+mod surface_relay_tests;
+
+#[cfg(all(test, windows))]
 mod surface_worker_entries {
     #[test]
     #[ignore = "private bounded Shader child entry; invoked by parent fixtures"]

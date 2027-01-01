@@ -29,7 +29,8 @@ try {
     $expected = Get-HookGraph 'otter-native'
     foreach ($owner in 'otter-media', 'otter-runtime', 'otter-session-store', 'otter-surface-engine',
                         'otter-relay-loom', 'otter-desktop-kit', 'otter-render-surface',
-                        'otter-preferences-ui', 'otter-surface-ui') {
+                        'otter-preferences-ui', 'otter-surface-ui', 'otter-relay-ui',
+                        'otter-capture-ui', 'otter-record-ui') {
         $actual = Get-HookGraph $owner
         $delta = Compare-Object $expected $actual -CaseSensitive
         if ($delta) {

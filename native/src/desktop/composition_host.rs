@@ -21,5 +21,4 @@ use windows::Win32::Graphics::Dxgi::*;
 
 #[path = "composition_live.rs"]
 pub mod live;
-#[path = "composition_relay.rs"]
-pub mod relay;
+pub use otter_relay_ui::composition_relay as relay;

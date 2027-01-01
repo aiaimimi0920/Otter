@@ -472,3 +472,7 @@ use annotations::add_annotations;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 #[path = "hit_region_tests.rs"]
 mod tests;
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
+#[path = "hit_region_boolean_tests.rs"]
+mod boolean_mask_hit_region_tests;

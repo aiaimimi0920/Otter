@@ -1,7 +1,9 @@
 //! Shared Windows desktop UI kit: native menus, modal chrome, Graphite theme, color dialog, clipboard base, and test fixtures.
 pub(crate) use otter_core::{byte_budget, long_capture, pixels, stroke_style, viewport};
 #[cfg(windows)]
-pub(crate) use otter_media::{image_decode_core, image_thumbnail, loom_execution_signal};
+pub(crate) use otter_media::{
+    image_decode_core, image_thumbnail, live_input, live_viewport, loom_execution_signal,
+};
 #[cfg(windows)]
 pub(crate) use otter_runtime::edit_worker_budget;
 #[cfg(windows)]
@@ -17,6 +19,8 @@ pub mod clipboard_base;
 #[cfg(windows)]
 pub mod clipboard_dib;
 #[cfg(windows)]
+pub mod clipboard_files;
+#[cfg(windows)]
 pub mod clipboard_text;
 #[cfg(windows)]
 pub mod color_dialog;
@@ -24,6 +28,10 @@ pub mod color_dialog;
 pub mod d2d_dc;
 #[cfg(windows)]
 pub mod dialog_controls;
+#[cfg(windows)]
+pub mod export_archive_directory;
+#[cfg(windows)]
+pub mod export_archive_file;
 #[cfg(windows)]
 pub mod file_dialog;
 #[cfg(windows)]
@@ -44,12 +52,16 @@ pub mod modal_slider;
 pub mod native_menu;
 #[cfg(windows)]
 pub mod popup_frozen_worker;
+#[cfg(windows)]
+pub mod preview_dib;
 #[cfg(all(windows, any(test, feature = "test-support")))]
 pub mod private_desktop;
 #[cfg(windows)]
 pub mod render_frame;
 #[cfg(windows)]
 pub mod session_end;
+#[cfg(windows)]
+pub mod shell_path;
 #[cfg(windows)]
 pub mod smoke_timing;
 #[cfg(windows)]
@@ -59,4 +71,8 @@ pub mod thumbnail_display;
 #[cfg(windows)]
 pub mod tool_panel_font;
 #[cfg(windows)]
+pub mod unit_id;
+#[cfg(windows)]
 pub mod win_prelude;
+#[cfg(windows)]
+pub mod window_input_event;

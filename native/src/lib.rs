@@ -68,13 +68,11 @@ pub use otter_relay_loom::{
 pub use otter_ui_text::ui_text;
 
 #[cfg(windows)]
+pub use otter_capture_ui::{capture_dynamic, capture_job};
+#[cfg(windows)]
 pub use otter_desktop_kit::{native_menu, win_prelude};
 #[cfg(windows)]
 pub mod app_updater;
-#[cfg(windows)]
-pub mod capture_dynamic;
-#[cfg(windows)]
-pub mod capture_job;
 #[cfg(windows)]
 pub mod cli_client;
 #[cfg(windows)]

@@ -218,6 +218,9 @@ class TierDecisionTests(unittest.TestCase):
             ("native/otter-core/src/quick_access_layout.rs", "quick_access_"),
             ("native/src/desktop/quick_access_dispatch.rs", "quick_access_"),
             ("native/src/desktop/record_webcam_playback.rs", "record_"),
+            ("native/otter-record-ui/src/record_webcam_playback.rs", "record_"),
+            ("native/otter-capture-ui/src/capture_region.rs", "capture_"),
+            ("native/otter-relay-ui/src/composition_relay.rs", "live_"),
             ("native/src/desktop/sop_review_fields.rs", "sop_"),
             ("native/src/desktop/record_auto_zoom_export_tests.rs", "record_"),
             ("native/src/desktop/long_capture_sidecar_ui.rs", "long_capture_"),
@@ -322,6 +325,8 @@ class TierDecisionTests(unittest.TestCase):
                      "native/otter-relay-loom/src/lib.rs",
                      "native/otter-desktop-kit/src/lib.rs", "native/otter-render-surface/src/lib.rs",
                      "native/otter-preferences-ui/src/lib.rs", "native/otter-surface-ui/src/lib.rs",
+                     "native/otter-relay-ui/src/lib.rs", "native/otter-capture-ui/src/lib.rs",
+                     "native/otter-record-ui/src/lib.rs",
                      "scripts/ci_test_tier.py", ".github/workflows/public-portable.yml"):
             with self.subTest(path=path):
                 scope = {"docs_only": False, "paths": ["native/src/surface_svg_tests.rs", path]}

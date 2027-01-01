@@ -87,7 +87,10 @@ impl Worker {
     }
     #[cfg(feature = "test-support")]
     pub fn start_selector_fixture_for_test() -> io::Result<Self> {
-        Self::start_with(" --exact desktop::capture_region::release::element::provider_tests::worker_entry --ignored --nocapture", &|| false)
+        Self::start_with(
+            " --exact capture_region::release::element::provider_tests::worker_entry --ignored --nocapture",
+            &|| false,
+        )
     }
     #[cfg(feature = "test-support")]
     pub fn start_product_for_test(exe: &std::path::Path) -> io::Result<Self> {

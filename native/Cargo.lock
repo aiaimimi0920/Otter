@@ -711,6 +711,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "otter-capture-ui"
+version = "0.3.9"
+dependencies = [
+ "neuro-mini-ui",
+ "otter-core",
+ "otter-desktop-kit",
+ "otter-media",
+ "otter-runtime",
+ "otter-session-store",
+ "otter-surface-engine",
+ "otter-ui-text",
+ "serde_json",
+ "thiserror 1.0.69",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "otter-core"
 version = "0.3.9"
 dependencies = [
@@ -783,13 +801,16 @@ dependencies = [
  "base64 0.22.1",
  "image-webp",
  "neuro-mini-ui",
+ "otter-capture-ui",
  "otter-core",
  "otter-desktop-kit",
  "otter-interaction",
  "otter-live-hover-hook",
  "otter-media",
  "otter-preferences-ui",
+ "otter-record-ui",
  "otter-relay-loom",
+ "otter-relay-ui",
  "otter-render-surface",
  "otter-runtime",
  "otter-session-store",
@@ -836,6 +857,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "otter-record-ui"
+version = "0.3.9"
+dependencies = [
+ "image-webp",
+ "neuro-mini-ui",
+ "otter-capture-ui",
+ "otter-core",
+ "otter-desktop-kit",
+ "otter-media",
+ "otter-runtime",
+ "otter-session-store",
+ "otter-surface-engine",
+ "otter-ui-text",
+ "png",
+ "thiserror 1.0.69",
+ "windows",
+ "windows-core",
+ "zeroize",
+]
+
+[[package]]
 name = "otter-relay-loom"
 version = "0.3.9"
 dependencies = [
@@ -864,6 +906,34 @@ dependencies = [
  "windows",
  "windows-core",
  "zeroize",
+]
+
+[[package]]
+name = "otter-relay-ui"
+version = "0.3.9"
+dependencies = [
+ "base64 0.22.1",
+ "neuro-mini-ui",
+ "otter-core",
+ "otter-desktop-kit",
+ "otter-media",
+ "otter-relay-loom",
+ "otter-render-surface",
+ "otter-runtime",
+ "otter-session-store",
+ "otter-surface-engine",
+ "otter-surface-ui",
+ "otter-ui-text",
+ "png",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 1.0.69",
+ "tungstenite",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
@@ -953,6 +1023,7 @@ dependencies = [
 name = "otter-surface-ui"
 version = "0.3.9"
 dependencies = [
+ "base64 0.22.1",
  "neuro-mini-ui",
  "otter-core",
  "otter-desktop-kit",
@@ -965,9 +1036,12 @@ dependencies = [
  "otter-ui-text",
  "png",
  "rcgen",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 1.0.69",
+ "tungstenite",
  "url",
  "windows",
  "windows-core",

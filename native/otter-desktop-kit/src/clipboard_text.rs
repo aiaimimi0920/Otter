@@ -110,6 +110,21 @@ pub unsafe fn copy_extension_guarded(
     }
     publish(owner, prepare_units(units)?, before, after)
 }
+pub unsafe fn copy_color(
+    owner: HWND,
+    rgb: [u8; 3],
+    format: otter_core::color_format::Format,
+) -> Result<()> {
+    let text = format.describe(rgb);
+    let units: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    crate::clipboard_base::publish(owner, 13, units.len() * 2, |bytes| {
+        for (output, unit) in bytes.chunks_exact_mut(2).zip(units) {
+            output.copy_from_slice(&unit.to_le_bytes());
+        }
+        Ok(())
+    })
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CAPTURE: std::cell::RefCell<Option<Vec<Vec<u16>>>> = const { std::cell::RefCell::new(None) };

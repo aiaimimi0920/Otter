@@ -136,7 +136,7 @@ pub(super) unsafe fn prepare(
                     .and_then(|selection| selection.path.parent().map(|path| path.to_owned()))
                     .ok_or_else(|| Error::new(E_FAIL, "Missing native capture profile"))?;
             let meta = crate::desktop::capture_window_meta::region(
-                state,
+                &state.naming.borrow(),
                 origin,
                 screen.right.abs_diff(screen.left),
                 screen.bottom.abs_diff(screen.top),

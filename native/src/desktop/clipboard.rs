@@ -14,7 +14,8 @@ use otter_desktop_kit::clipboard_text as text;
 #[cfg(test)]
 pub(super) use otter_desktop_kit::clipboard_text::capture_extension_copy;
 pub(super) use otter_desktop_kit::clipboard_text::{
-    copy_checked as copy_text_checked, copy_extension_checked as copy_extension_text_checked,
+    copy_checked as copy_text_checked, copy_color,
+    copy_extension_checked as copy_extension_text_checked,
     copy_extension_guarded as copy_extension_text_guarded,
     copy_full_checked as copy_full_text_checked, copy_palette_checked,
 };
@@ -257,13 +258,7 @@ unsafe fn prepare_formats(
         files,
     })
 }
-pub(super) unsafe fn copy_files(owner: HWND, paths: &[std::path::PathBuf]) -> Result<()> {
-    let bytes = super::paste_input::file::encode(paths)?;
-    publish(owner, 15, bytes.len(), |dst| {
-        dst.copy_from_slice(&bytes);
-        Ok(())
-    })
-}
+pub(super) use otter_desktop_kit::clipboard_files::copy_files;
 pub(super) unsafe fn copy_files_checked(
     owner: HWND,
     paths: &[std::path::PathBuf],
@@ -287,22 +282,6 @@ pub(super) unsafe fn copy_files_checked(
         &current,
     )
 }
-pub(super) unsafe fn copy_color(
-    owner: HWND,
-    rgb: [u8; 3],
-    format: crate::color_format::Format,
-) -> Result<()> {
-    let text = format.describe(rgb);
-    let units: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-    publish(owner, 13, units.len() * 2, |bytes| {
-        // CF_UNICODETEXT
-        for (output, unit) in bytes.chunks_exact_mut(2).zip(units) {
-            output.copy_from_slice(&unit.to_le_bytes());
-        }
-        Ok(())
-    })
-}
-
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
 #[path = "clipboard_tests.rs"]
 mod tests;

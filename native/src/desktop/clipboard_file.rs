@@ -4,10 +4,8 @@ use windows::core::{Error, Result};
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS};
 
-pub(super) const MAX_BYTES: usize = 128 * 1024;
-#[path = "clipboard_file_encode.rs"]
-mod output;
-pub(in crate::desktop) use output::encode;
+pub(super) const MAX_BYTES: usize = otter_desktop_kit::clipboard_files::MAX_BYTES;
+pub(in crate::desktop) use otter_desktop_kit::clipboard_files::encode;
 pub(in crate::desktop) fn parse(bytes: &[u8]) -> Result<Vec<PathBuf>> {
     let invalid = || {
         Error::new(
@@ -189,6 +187,19 @@ mod tests {
         );
         assert!(ansi_path(b"\xd6", 936).is_err());
         assert!(ansi_path(&vec![b'a'; 32768], 1252).is_err());
+    }
+    #[test]
+    fn wide_packet_round_trips_unicode_unc_and_multiple_paths_without_disk_access() {
+        let paths = vec![
+            PathBuf::from("C:/不存在/中文 🦦.png"),
+            PathBuf::from(r"\\host\share\image.png"),
+        ];
+        let bytes = encode(&paths).unwrap();
+        assert_eq!(&bytes[..4], &20u32.to_le_bytes());
+        assert_eq!(&bytes[4..16], &[0; 12]);
+        assert_eq!(&bytes[16..20], &1u32.to_le_bytes());
+        assert_eq!(&bytes[bytes.len() - 4..], &[0; 4]);
+        assert_eq!(parse(&bytes).unwrap(), paths);
     }
     #[test]
     fn multi_file_terminator_and_count_are_validated_for_both_encodings() {

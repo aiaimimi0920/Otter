@@ -185,7 +185,12 @@ pub(super) unsafe fn start_ordinary_sdr(
     origin: POINT,
     last: Option<crate::capture_last_region::Last>,
 ) -> Result<()> {
-    let meta = super::capture_window_meta::region(state, origin, image.width, image.height);
+    let meta = super::capture_window_meta::region(
+        &state.naming.borrow(),
+        origin,
+        image.width,
+        image.height,
+    );
     let Input::Captured(captured, _) = capture_input(image, Some(origin)) else {
         unreachable!()
     };

@@ -63,13 +63,13 @@ try {
     Exit-OtterBuildLane $first
     $first = $null
     if ($script:heavy.HasExited) { throw 'Sufficient capacity should not wait' }
-    # The workspace test build has exceeded 16 GiB. A smaller
-    # library is still admissible below that threshold, but not host tests.
-    $script:free = 18MB - 1
+    # The workspace host test build now peaks around ~5 GiB; require 12 GiB headroom
+    # against external compilers while smaller libraries remain admissible below it.
+    $script:free = 12MB - 1
     try { $first = Enter-OtterBuildLane -HostTests -TimeoutSeconds 0; throw 'Host tests admitted without headroom' }
     catch { if ($_.Exception.Message -notmatch 'capacity timed out') { throw } }
     if (($worker.Invoke() -join '') -ne 'acquired' -or $worker.Streams.Error.Count) { throw 'Host timeout leaked the lane' }
-    $script:free = 18MB
+    $script:free = 12MB
     $first = Enter-OtterBuildLane -HostTests -TimeoutSeconds 0
     Exit-OtterBuildLane $first
     $first = $null

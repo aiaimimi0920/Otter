@@ -76,7 +76,10 @@ unsafe fn start_with(hwnd: HWND, state: &State, window: bool, allow_popup: bool)
         if window {
             if let Some(target) = picker::select(hwnd)? {
                 if IsWindow(Some(hwnd)).as_bool() && !state.exit_requested.get() {
-                    let naming = crate::desktop::capture_window_meta::window(state, &target);
+                    let naming = crate::desktop::capture_window_meta::window(
+                        &state.naming.borrow(),
+                        &target,
+                    );
                     *state.live_request.borrow_mut() = Some(Request::Window(target, naming));
                 }
             }
@@ -94,7 +97,7 @@ unsafe fn start_with(hwnd: HWND, state: &State, window: bool, allow_popup: bool)
         };
         if IsWindow(Some(hwnd)).as_bool() && !state.exit_requested.get() {
             if let Request::Window(t, hint) | Request::WindowRegion(t, _, hint) = &mut request {
-                *hint = crate::desktop::capture_window_meta::window(state, t);
+                *hint = crate::desktop::capture_window_meta::window(&state.naming.borrow(), t);
             }
             *state.live_request.borrow_mut() = Some(request);
         }

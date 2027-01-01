@@ -1,13 +1,15 @@
 //! One modeless editor per application. Neither its HWND nor its private recording
 //! belongs to the pin that happened to start the recording.
+use super::export_dialog::{close, deliver, layout, proc, State};
 use super::*;
 use crate::desktop::State as Host;
 use otter_core::wave3_prefs::AutoZoomPrefs;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Clone, Default)]
 pub(in crate::desktop) struct Studio {
-    pub(in crate::desktop::record_entry) recorder: hud::Recorder,
+    pub(in crate::desktop::record_entry) recorder: hud_session::Recorder,
     editor: Rc<RefCell<Option<Editor>>>,
 }
 

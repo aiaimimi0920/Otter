@@ -5,26 +5,7 @@ use windows::{core::Result, Win32::Foundation::HWND};
 #[path = "document_local_art.rs"]
 pub(super) mod local_art;
 
-pub(super) fn new_unit_id() -> Result<crate::workspace_id::UnitId> {
-    let guid = unsafe { windows::Win32::System::Com::CoCreateGuid()? };
-    let tail = guid.data4;
-    let text = format!(
-        "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        guid.data1,
-        guid.data2,
-        guid.data3,
-        tail[0],
-        tail[1],
-        tail[2],
-        tail[3],
-        tail[4],
-        tail[5],
-        tail[6],
-        tail[7]
-    );
-    // Fixed-length ASCII UUIDs necessarily satisfy UnitId's bounded-string contract.
-    Ok(crate::workspace_id::UnitId::parse(&text).expect("generated UUID must be a valid unit ID"))
-}
+pub(super) use otter_desktop_kit::unit_id::new_unit_id;
 
 impl State {
     pub(super) fn is_art(&self) -> bool {

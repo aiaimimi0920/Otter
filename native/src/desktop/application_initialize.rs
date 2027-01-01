@@ -4,6 +4,53 @@ use crate::desktop::{loom_execution_tasks, loom_input_tasks};
 
 impl Application {
     pub fn new(instance: HINSTANCE, mut initial: DocumentWindow) -> Self {
+        otter_relay_ui::install_trigger_dialogs(otter_relay_ui::TriggerDialogs {
+            show_trigger: super::super::shape_dialog::show_trigger,
+            show_local_trigger: super::super::shape_dialog::show_local_trigger,
+        });
+        unsafe fn copy_region_hook(
+            owner: windows::Win32::Foundation::HWND,
+            image: &otter_media::image_decode_core::Image,
+            rect: windows::Win32::Foundation::RECT,
+            origin: windows::Win32::Foundation::POINT,
+        ) -> windows::core::Result<()> {
+            super::super::clipboard::copy_region(owner, image, rect, origin, None)
+        }
+        struct RecordingBoard(super::super::overlay_board_window::OverlayWindowSession);
+        impl otter_record_ui::BoardSession for RecordingBoard {
+            fn canvas_hwnd(&self) -> windows::Win32::Foundation::HWND {
+                self.0.canvas_hwnd()
+            }
+            fn is_closed(&self) -> bool {
+                self.0.is_closed()
+            }
+            unsafe fn set_bounds(&self, next: windows::Win32::Foundation::RECT) {
+                self.0.set_bounds(next)
+            }
+        }
+        unsafe fn spawn_board_hook(
+            owner: windows::Win32::Foundation::HWND,
+            bounds: windows::Win32::Foundation::RECT,
+            show_save_pin: bool,
+            recording: bool,
+            whiteboard: bool,
+        ) -> windows::core::Result<Box<dyn otter_record_ui::BoardSession>> {
+            Ok(Box::new(RecordingBoard(
+                super::super::overlay_board_window::OverlayWindowSession::spawn(
+                    owner,
+                    bounds,
+                    show_save_pin,
+                    recording,
+                    whiteboard,
+                )?,
+            )))
+        }
+        otter_capture_ui::install_copy_region(copy_region_hook);
+        otter_record_ui::install_hooks(otter_record_ui::RecordHooks {
+            spawn_board: spawn_board_hook,
+            open_recording: super::super::pin_anim_extract::open_recording,
+            toast_position: super::super::quick_access_dock::toast_position,
+        });
         let hotkey_enabled = initial.state.hotkey_enabled.clone();
         let shortcut_policy = initial.state.shortcut_policy.clone();
         let shortcut_display = initial.state.shortcut_display.clone();
