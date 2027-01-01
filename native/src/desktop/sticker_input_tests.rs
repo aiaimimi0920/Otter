@@ -1,6 +1,7 @@
 //! Actual files/decoding and shared owners; create unique test files only in linshi, without user data or global input.
 use super::*;
 use crate::desktop::{configuration_stamp, image::Image, Apartment, State};
+use crate::image_decode::ImageDecodeExt as _;
 use std::{path::PathBuf, sync::atomic::Ordering};
 pub(in crate::desktop) fn asset() -> Arc<Asset> {
     let _apartment = Apartment::new().unwrap();

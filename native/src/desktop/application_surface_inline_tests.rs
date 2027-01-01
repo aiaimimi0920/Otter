@@ -1,5 +1,6 @@
 //! Inline images through real authorization/full application polling; image stages must not prepare network configuration.
 use super::*;
+use crate::image_decode::ImageDecodeExt as _;
 fn png_source() -> String {
     use base64::Engine;
     let mut bytes = Vec::new();

@@ -141,21 +141,21 @@ impl Application {
                     .start_direct_viewing(config, lease, selected.identity)
             }
             ViewerHost::Surface(binding) => {
-                let target = binding
-                    .viewer_target(
-                        &selected.identity,
-                        &selected.origin,
-                        lease.device_id(),
-                        binding.node(),
-                        binding.generation(),
+                let target = crate::surface_live_binding_relay::viewer_target(
+                    &binding,
+                    &selected.identity,
+                    &selected.origin,
+                    lease.device_id(),
+                    binding.node(),
+                    binding.generation(),
+                )
+                .map_err(|error| {
+                    crate::ui_text::format1(
+                        "app-viewing-binding-invalid",
+                        "error",
+                        format!("{error:?}"),
                     )
-                    .map_err(|error| {
-                        crate::ui_text::format1(
-                            "app-viewing-binding-invalid",
-                            "error",
-                            format!("{error:?}"),
-                        )
-                    })?;
+                })?;
                 self.remote_sessions
                     .start_viewing(config, lease, target, binding)
             }

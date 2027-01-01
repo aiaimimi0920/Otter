@@ -4,21 +4,7 @@ use super::*;
 use std::{fs, io, path::PathBuf};
 
 fn record() -> Record {
-    Record {
-        origin: "https://localhost:1234".into(),
-        device: "viewer:test".into(),
-        node: "node:test".into(),
-        art: Some("art:test".into()),
-        binding: Some(Hint {
-            instance: "instance:test".into(),
-            attachment: "attachment:test".into(),
-            generation: 1,
-            lifecycle: Some(Lifecycle::Mounted),
-            revision: Some(2),
-        }),
-        uncertain: true,
-        in_flight: false,
-    }
+    Record::test_fixture()
 }
 struct Directory {
     path: PathBuf,
@@ -103,10 +89,10 @@ fn malformed_extended_noncanonical_and_oversized_metadata_fail_closed() {
     assert!(decode(&vec![b' '; MAX_BYTES + 1]).is_err());
     assert!(encode(&vec![record(); MAX_RECORDS + 1]).is_err());
     let mut invalid = record();
-    invalid.origin = "https://localhost:1234/path".into();
+    invalid.test_set_origin("https://localhost:1234/path".into());
     assert!(encode(&[invalid]).is_err());
     let mut invalid = record();
-    invalid.binding.as_mut().unwrap().revision = None;
+    invalid.test_clear_binding_revision();
     assert!(encode(&[invalid]).is_err());
 }
 #[test]

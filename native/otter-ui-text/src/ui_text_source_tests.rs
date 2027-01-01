@@ -171,6 +171,17 @@ fn literal_ui_message_references_exist_and_static_lookups_have_no_arguments() {
     // Call sites stay in the host; read them at test time, not as Cargo build inputs.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     inspect_tree(&root.join("../src"), &catalogs, &mut count);
+    inspect_tree(
+        &root.join("../otter-session-store/src"),
+        &catalogs,
+        &mut count,
+    );
+    inspect_tree(
+        &root.join("../otter-surface-engine/src"),
+        &catalogs,
+        &mut count,
+    );
+    inspect_tree(&root.join("../otter-relay-loom/src"), &catalogs, &mut count);
     inspect_tree(&root.join("src"), &catalogs, &mut count);
     assert!(
         count > 300,

@@ -62,6 +62,10 @@ pub mod extension_visual;
 pub mod file_naming;
 pub mod file_naming_settings;
 #[cfg(windows)]
+pub mod image_decode_core;
+#[cfg(windows)]
+pub mod image_thumbnail;
+#[cfg(windows)]
 pub mod install_file_leases;
 pub mod live_button_gesture;
 pub mod live_frames;

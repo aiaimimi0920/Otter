@@ -157,15 +157,15 @@ unsafe fn frame(
                     delivery.frame.sequence,
                     delivery.frame.resource.width,
                     delivery.frame.resource.height,
-                    IsIconic(protection.source.target.hwnd()).as_bool(),
-                    protection.source.armed.get(),
-                    protection.source.recalled.get(),
-                    protection.source.target.frame_bounds(),
+                    IsIconic(protection.test_target().hwnd()).as_bool(),
+                    protection.test_armed(),
+                    protection.test_recalled(),
+                    protection.test_target().frame_bounds(),
                 );
                 observed += 1;
             }
             if delivery.frame.sequence > after
-                && protection.source.armed.get()
+                && protection.test_armed()
                 && delivery.frame.resource.width == 128
                 && delivery.frame.resource.height == 96
                 && color[3] >= 245
@@ -179,12 +179,12 @@ unsafe fn frame(
         assert!(
             Instant::now() < end,
             "WGC visibility frame timed out; armed={} ready={} iconic={} recalled={} bounds={:?} journal={:?} worker={:?}",
-            protection.source.armed.get(),
-            protection.source.ticket.borrow().ready(),
-            IsIconic(protection.source.target.hwnd()).as_bool(),
-            protection.source.recalled.get(),
-            protection.source.target.frame_bounds(),
-            owner.journal.as_ref().and_then(|journal| journal.fault()),
+            protection.test_armed(),
+            protection.test_ready(),
+            IsIconic(protection.test_target().hwnd()).as_bool(),
+            protection.test_recalled(),
+            protection.test_target().frame_bounds(),
+            owner.test_journal_fault(),
             job.take_ready()
         );
         std::thread::sleep(Duration::from_millis(5));
@@ -227,7 +227,7 @@ fn actual_wgc_hidden_source_updates_and_reclaim_keeps_capture_alive() {
             owner
                 .observe_reclaim(fixture.hwnd.0 as usize, intent.snapshot(11), 11, |_| false)
                 .unwrap();
-            assert!(protection.source.recalled.get());
+            assert!(protection.test_recalled());
             assert_eq!(GetWindowLongPtrW(fixture.hwnd, GWL_EXSTYLE), original_style);
             assert!(IsWindowVisible(fixture.hwnd).as_bool() && !IsIconic(fixture.hwnd).as_bool());
             fixture.redraw(false);

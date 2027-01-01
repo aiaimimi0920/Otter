@@ -7,7 +7,7 @@ pub(in crate::desktop::application) struct Completion {
 impl Completion {
     pub(in crate::desktop::application) fn into_report(
         self,
-    ) -> crate::session_document::workflow_snapshot::batch::dispatch::Report {
+    ) -> crate::session_workflow_dispatch::Report {
         self.delivery.report
     }
     pub(in crate::desktop::application) fn new(
@@ -27,7 +27,7 @@ impl Completion {
     /// Failed and stale results still expose partial-success reports; never pretend remotely confirmed state was rolled back.
     pub(in crate::desktop::application) fn report(
         &self,
-    ) -> &crate::session_document::workflow_snapshot::batch::dispatch::Report {
+    ) -> &crate::session_workflow_dispatch::Report {
         &self.delivery.report
     }
     pub(in crate::desktop::application) unsafe fn current_ready(

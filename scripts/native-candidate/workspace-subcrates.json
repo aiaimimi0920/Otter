@@ -3,6 +3,9 @@
   "otter-interaction": "native/otter-interaction/Cargo.toml",
   "otter-media": "native/otter-media/Cargo.toml",
   "otter-runtime": "native/otter-runtime/Cargo.toml",
+  "otter-session-store": "native/otter-session-store/Cargo.toml",
+  "otter-surface-engine": "native/otter-surface-engine/Cargo.toml",
+  "otter-relay-loom": "native/otter-relay-loom/Cargo.toml",
   "otter-ui-text": "native/otter-ui-text/Cargo.toml",
   "otter-updater": "native/otter-updater/Cargo.toml",
   "otter-live-hover-hook": "native/hover-hook/Cargo.toml"

@@ -278,6 +278,7 @@ fn parse_host_cli(
 
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
+    otter_surface_engine::mark_product_process();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if !args.is_empty() {
         if let Some(result) = try_dispatch_special_cli(&args) {

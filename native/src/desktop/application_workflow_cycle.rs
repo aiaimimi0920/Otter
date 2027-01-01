@@ -1,6 +1,6 @@
 //! Application workflow cycle: prepare again against the new baseline after archive commit; every stage shares the current Record lifetime.
 use super::*;
-use crate::session_document::workflow_snapshot::batch::dispatch::Report;
+use crate::session_workflow_dispatch::Report;
 enum Phase {
     PreparingArchive,
     Archiving(archive::Pending),

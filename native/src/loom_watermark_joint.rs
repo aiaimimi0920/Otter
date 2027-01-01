@@ -1,6 +1,9 @@
 //! Child of Loom's real loopback TLS fixture; no product credential, desktop or external origin.
 use super::*;
-use crate::{device_authorization_lease::Grant, device_identity::Identity};
+use crate::{
+    device_authorization_lease::Grant, device_identity::Identity, device_session_client::Client,
+};
+use base64::Engine;
 use ring::hmac::{Key, HMAC_SHA256};
 use serde::Deserialize;
 use std::{io::Read, path::PathBuf, sync::atomic::AtomicBool};
@@ -62,15 +65,15 @@ fn loom_watermark_receiver_joint() {
             assert!(Instant::now() < deadline, "phase {i} timed out");
             std::thread::sleep(Duration::from_millis(10));
         }
-        exchange = control
-            .exchange_watermark(
-                &input.loom_id,
-                &input.receiver,
-                &input.profile,
-                &revision_key,
-                exchange,
-            )
-            .expect("real watermark exchange");
+        exchange = exchange_watermark(
+            &control,
+            &input.loom_id,
+            &input.receiver,
+            &input.profile,
+            &revision_key,
+            exchange,
+        )
+        .expect("real watermark exchange");
         std::fs::write(input.phases.join(format!("done-{i}")), b"done").unwrap();
     }
 }

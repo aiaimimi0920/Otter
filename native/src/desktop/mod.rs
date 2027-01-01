@@ -13,7 +13,9 @@ mod annotation_rotation;
 mod annotation_serial;
 mod annotation_shapes;
 mod annotation_text;
+#[cfg(test)]
 pub(crate) use annotation_text::measure as measure_annotation_text;
+#[allow(unused_imports)]
 pub use annotation_text::measure_flip_metrics;
 mod annotations;
 mod app_icon;
@@ -249,7 +251,7 @@ mod link_menu;
 #[path = "live_pin_document.rs"]
 mod live_pin_document;
 mod live_pin_snapshot;
-pub mod live_relay_image;
+pub use otter_relay_loom::live_relay_image;
 mod local_ocr_inline;
 mod local_ocr_job;
 pub mod long_capture_source;

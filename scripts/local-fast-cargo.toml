@@ -41,3 +41,12 @@ codegen-units = 256
 [profile.dev-instant.package.otter-ui-text]
 opt-level = 0
 codegen-units = 256
+[profile.dev-instant.package.otter-session-store]
+opt-level = 0
+codegen-units = 256
+[profile.dev-instant.package.otter-surface-engine]
+opt-level = 0
+codegen-units = 256
+[profile.dev-instant.package.otter-relay-loom]
+opt-level = 0
+codegen-units = 256

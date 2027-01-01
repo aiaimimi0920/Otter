@@ -1,7 +1,7 @@
 //! Native save/archive and explicit resend through an isolated Loom bridge.
 use super::*;
 use crate::desktop::{document_window::DocumentWindow, Apartment};
-use crate::session_document::workflow_snapshot::batch::dispatch::Failure;
+use crate::session_workflow_dispatch::Failure;
 use std::{
     fs,
     path::Path,

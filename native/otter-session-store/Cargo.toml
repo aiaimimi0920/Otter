@@ -1,0 +1,63 @@
+[package]
+name = "otter-session-store"
+version = "0.3.9"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Otter local session documents, settings, capture/clipboard history, and collaborative edit persistence"
+
+[features]
+test-support = [
+    "otter-core/test-support",
+    "otter-media/test-support",
+    "otter-runtime/test-support",
+]
+
+[dependencies]
+otter-core = { path = "../otter-core", version = "=0.3.9" }
+otter-media = { path = "../otter-media", version = "=0.3.9" }
+otter-runtime = { path = "../otter-runtime", version = "=0.3.9" }
+otter-ui-text = { path = "../otter-ui-text", version = "=0.3.9" }
+base64 = "=0.22.1"
+png = "=0.18.1"
+ring = "=0.17.14"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["raw_value", "float_roundtrip"] }
+sha2 = "=0.10.9"
+url = "=2.5.9"
+uuid = { version = "=1.30.0", default-features = false }
+
+[dev-dependencies]
+otter-core = { path = "../otter-core", version = "=0.3.9", features = ["test-support"] }
+otter-media = { path = "../otter-media", version = "=0.3.9", features = ["test-support"] }
+otter-runtime = { path = "../otter-runtime", version = "=0.3.9", features = ["test-support"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Mirror the host's tungstenite -> thiserror-impl -> syn 2/default edge for
+# windows-implement and match the hover-hook test graph so running this crate's
+# tests never invalidates host targets.
+thiserror = "=1.0.69"
+windows = { version = "=0.60.0", features = [
+    "Win32_UI_Input_Pointer", "Wdk_Foundation", "Win32_Graphics_Printing",
+    "Win32_Storage_Xps", "Win32_System_Time",
+] }
+
+[target.'cfg(windows)'.dependencies]
+neuro-mini-ui = { git = "https://github.com/aiaimimi0920/NeuroDesign", rev = "a7459106da860fc369ceae885dc3dd257e9561b6", version = "=0.1.0" }
+windows-core = "=0.60.1"
+windows = { version = "=0.60.0", features = [
+    "ApplicationModel_DataTransfer",
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_UI_WindowsAndMessaging",
+] }

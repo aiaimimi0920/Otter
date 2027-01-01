@@ -35,7 +35,7 @@ impl Choice {
             preview: item
                 .thumbnail
                 .clone()
-                .map(|t| Rc::new(t) as Rc<dyn neuro_mini_ui::CardPreview>),
+                .map(|t| Rc::new(ThumbnailCardPreview(t)) as Rc<dyn neuro_mini_ui::CardPreview>),
         }
     }
     pub(in super::super) fn available(&self, state: &State) -> bool {
@@ -175,9 +175,10 @@ pub(in super::super) fn choices(model: &model::Model, state: Option<&State>) -> 
         })
         .collect()
 }
-impl neuro_mini_ui::CardPreview for crate::image_thumbnail::Thumbnail {
+struct ThumbnailCardPreview(crate::image_thumbnail::Thumbnail);
+impl neuro_mini_ui::CardPreview for ThumbnailCardPreview {
     unsafe fn paint(&self, dc: HDC, rect: RECT) {
-        crate::image_thumbnail::draw::draw_cover(dc, rect, self, theme::panel().empty);
+        crate::image_thumbnail::draw::draw_cover(dc, rect, &self.0, theme::panel().empty);
     }
 }
 pub(in super::super) unsafe fn draw(ui: &Ui, item: &DRAWITEMSTRUCT) -> bool {

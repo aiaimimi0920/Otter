@@ -18,15 +18,15 @@ fn binding() -> Binding {
 }
 fn target() -> Target {
     let snapshot=crate::live_relay_viewer_identity::Snapshot::parse(br#"{"session":{"protocolVersion":"loom.live.v1","sessionId":"live:1","sourceDeviceId":"source:1","sourceHookId":"hook:1","revision":1,"viewerDevices":[]},"epoch":1,"closed":false}"#,"live:1").unwrap();
-    binding()
-        .viewer_target(
-            snapshot.identity(),
-            "https://localhost:9",
-            "device-1",
-            "node:1",
-            1,
-        )
-        .unwrap()
+    crate::surface_live_binding_relay::viewer_target(
+        &binding(),
+        snapshot.identity(),
+        "https://localhost:9",
+        "device-1",
+        "node:1",
+        1,
+    )
+    .unwrap()
 }
 fn lease() -> Lease {
     let mut grant = Grant::new(crate::device_session_client::tests::session(

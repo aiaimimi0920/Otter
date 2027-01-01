@@ -1,0 +1,72 @@
+[package]
+name = "otter-surface-engine"
+version = "0.3.9"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Otter Surface presentation, QuickJS subset engine, SVG/WebP/Shader workers, and image decode extensions"
+
+[features]
+test-support = [
+    "otter-core/test-support",
+    "otter-media/test-support",
+    "otter-runtime/test-support",
+]
+smoke-test = []
+
+[dependencies]
+otter-core = { path = "../otter-core", version = "=0.3.9" }
+otter-media = { path = "../otter-media", version = "=0.3.9" }
+otter-runtime = { path = "../otter-runtime", version = "=0.3.9" }
+base64 = "=0.22.1"
+png = "=0.18.1"
+image-webp = "=0.2.5"
+tiny-webp = { version = "=0.1.1", default-features = false }
+resvg = { version = "=0.48.1", default-features = false, features = ["text"] }
+svgtypes = "=0.16.1"
+skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
+moxcms = { version = "=0.8.1", default-features = false, features = ["lut"] }
+sha2 = "=0.10.9"
+ring = "=0.17.14"
+zeroize = "=1.9.2"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["raw_value", "float_roundtrip"] }
+url = "=2.5.9"
+
+[dev-dependencies]
+otter-core = { path = "../otter-core", version = "=0.3.9", features = ["test-support"] }
+otter-media = { path = "../otter-media", version = "=0.3.9", features = ["test-support"] }
+otter-runtime = { path = "../otter-runtime", version = "=0.3.9", features = ["test-support"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Mirror the host's tungstenite -> thiserror-impl -> syn 2/default edge for
+# windows-implement and match the hover-hook test graph so running this crate's
+# tests never invalidates host targets.
+thiserror = "=1.0.69"
+windows = { version = "=0.60.0", features = [
+    "Win32_UI_Input_Pointer", "Wdk_Foundation", "Win32_Graphics_Printing",
+    "Win32_Storage_Xps", "Win32_System_Time",
+] }
+
+[target.'cfg(windows)'.dependencies]
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
+windows-core = "=0.60.1"
+windows = { version = "=0.60.0", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_WindowsAndMessaging",
+] }

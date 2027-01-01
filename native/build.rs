@@ -1,10 +1,7 @@
 //! The native host and tests use the same Common Controls v6 activation context.
-#[path = "build_support/js_bootstrap.rs"]
-mod js_bootstrap;
 #[path = "build_support/windows_resources.rs"]
 mod windows_resources;
 fn main() {
-    js_bootstrap::generate();
     println!("cargo:rerun-if-changed=windows.manifest");
     println!("cargo:rerun-if-changed=assets/branding/icon.ico");
     println!("cargo:rerun-if-env-changed=CARGO_MANIFEST_DIR");

@@ -144,7 +144,14 @@ impl Application {
                 self.execution_wake.callback(),
                 "otter-watermark-report",
                 move |control| {
-                    control.exchange_watermark(&loom, &receiver, &root, &revision_key, exchange)
+                    crate::loom_watermark_http::exchange_watermark(
+                        control,
+                        &loom,
+                        &receiver,
+                        &root,
+                        &revision_key,
+                        exchange,
+                    )
                 },
             )
             .ok();

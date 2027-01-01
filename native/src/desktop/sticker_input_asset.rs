@@ -1,5 +1,6 @@
 //! The sole file worker reads files only after user selection; inline restore treats neither filenames nor URLs as read permission.
 use super::super::{image::Image, Apartment};
+use crate::image_decode::ImageDecodeExt as _;
 use crate::sticker_image_params::{checked_image, InlineImage, MAX_FILENAME_BYTES, MAX_FILE_BYTES};
 use crate::ui_text::text as tr;
 use base64::{engine::general_purpose::STANDARD, Engine};

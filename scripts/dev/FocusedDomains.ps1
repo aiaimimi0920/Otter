@@ -37,6 +37,13 @@ $slices = [ordered]@{
     'anim-media' = @('otter-media', 'anim_', 'anim_[a-z0-9_]+')
     'record-runtime' = @('otter-runtime', 'record_', 'record_[a-z0-9_]+')
     'pin-layers' = @('otter-runtime', '(pin_layer|editor_pin_layers|editor_scene)', '(pin_layer|editor_pin_layers|editor_scene)[a-z0-9_]*')
+    'session-io' = @('otter-session-store', 'session_', 'session_[a-z0-9_]+')
+    'settings-doc' = @('otter-session-store', '(app_settings|settings_|unit_node_settings)', '(app_settings|settings_|unit_node_settings)[a-z0-9_]*')
+    'capture-history' = @('otter-session-store', '(capture_history|capture_file)', '(capture_history|capture_file)[a-z0-9_]*')
+    'clipboard-store' = @('otter-session-store', '(clipboard_|cache_policy)', '(clipboard_|cache_policy)[a-z0-9_]*')
+    'shader-engine' = @('otter-surface-engine', 'shader_', 'shader_[a-z0-9_]+')
+    'surface-workers' = @('otter-surface-engine', '(surface_|image_decode|software_dib)', '(surface_|image_decode|software_bitmap)[a-z0-9_]*')
+    'relay-protocol' = @('otter-relay-loom', '(live_relay_|loom_|art_|device_|projection_|tile_|surface_|native_barcode|ai_flow_)', '(live_relay_|live_visibility_|loom_|art_|device_|projection_|tile_|surface_|native_barcode|ai_flow_|media_websocket|minified_transition|session_workflow_)[a-z0-9_]*')
 }
 
 function Get-OtterChangedSlices([string]$Root) {

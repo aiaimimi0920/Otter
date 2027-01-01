@@ -7,10 +7,16 @@ use std::{
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 pub(crate) fn test_temp_root() -> PathBuf {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repository root")
-        .join(".tmp");
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = if manifest.file_name().and_then(|n| n.to_str()) == Some("native") {
+        manifest.parent().expect("repository root")
+    } else {
+        manifest
+            .parent()
+            .and_then(|parent| parent.parent())
+            .expect("repository root")
+    };
+    let root = repo_root.join(".tmp");
     // Create only the leaf; never follow an existing .tmp junction into another tree.
     match fs::create_dir(&root) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {

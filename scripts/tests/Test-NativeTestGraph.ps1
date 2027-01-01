@@ -9,20 +9,25 @@ function Get-HookGraph([string]$Owner) {
     # so an earlier path to the binding cannot hide a dependency change.
     $tree = & cargo tree --locked --offline --manifest-path native/Cargo.toml -p $Owner -e normal,dev --prefix depth --no-dedupe --format '{p}|{f}'
     if ($LASTEXITCODE -ne 0) { throw "Failed to resolve $Owner test graph" }
-    $inside = $false
+    $hookDepth = $null
     $graph = foreach ($line in $tree) {
-        if ($line -cmatch '^1otter-live-hover-hook v') { $inside = $true; continue }
-        if (-not $inside) { continue }
-        if ($line -cmatch '^[01]\D') { break }
-        $line
+        if ($null -eq $hookDepth) {
+            if ($line -cmatch '^(\d+)otter-live-hover-hook v') { $hookDepth = [int]$Matches[1] }
+            continue
+        }
+        if ($line -cmatch '^(\d+)(.+)$') {
+            $depth = [int]$Matches[1]
+            if ($depth -le $hookDepth) { break }
+            "$($depth - $hookDepth)$($Matches[2])"
+        }
     }
-    if (-not ($graph -cmatch '^2windows v')) { throw "Missing hover-hook binding in $Owner" }
+    if (-not ($graph -cmatch '^1windows v')) { throw "Missing hover-hook binding in $Owner" }
     return $graph | Sort-Object -Unique
 }
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '../..')
 try {
     $expected = Get-HookGraph 'otter-native'
-    foreach ($owner in 'otter-media', 'otter-runtime') {
+    foreach ($owner in 'otter-media', 'otter-runtime', 'otter-session-store', 'otter-surface-engine', 'otter-relay-loom') {
         $actual = Get-HookGraph $owner
         $delta = Compare-Object $expected $actual -CaseSensitive
         if ($delta) {

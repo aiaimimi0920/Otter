@@ -1,7 +1,46 @@
 //! Legacy ANGLE test child -> Canvas alpha bridge -> PNG; the oracle comes from an independently decoded real-browser matrix.
-use super::*;
-use crate::desktop::shader_image::{self, tests as oracle};
-use std::{io::Read, sync::atomic::AtomicBool};
+use crate::{
+    bounded_worker_process as process,
+    desktop::shader_image::{self, tests as oracle},
+    shader_angle::{self as angle, Backend, Frame, Request, Texture, Uniform},
+    shader_process::{Failure, Invocation, TrustedBundle, CAPACITY, CHILD_LIMIT},
+};
+use std::{
+    io::{self, Read},
+    os::windows::io::OwnedHandle,
+    path::PathBuf,
+    sync::atomic::AtomicBool,
+    time::Instant,
+};
+
+fn bundle() -> TrustedBundle {
+    TrustedBundle::new(
+        &PathBuf::from(
+            std::env::var_os("OTTER_SHADER_ANGLE_FIXTURE")
+                .expect("Set OTTER_SHADER_ANGLE_FIXTURE to the isolated verified two-DLL fixture"),
+        ),
+        angle::tests::fixture_identity(),
+    )
+    .unwrap()
+}
+fn spawn(endpoint: OwnedHandle, deadline: Instant) -> io::Result<process::Child> {
+    process::start(
+        endpoint,
+        deadline,
+        &|| false,
+        process::Policy {
+            suffix: " --exact surface_worker_entries::shader_worker_entry --ignored --nocapture",
+            maximum: CHILD_LIMIT,
+            pool: &CAPACITY,
+            environment: process::Environment::SystemRoot,
+        },
+    )
+}
+fn execute(value: Invocation<'_>) -> (Result<Frame, Failure>, usize) {
+    let result = crate::shader_process::render(value, &|| false);
+    let _ = spawn as fn(OwnedHandle, Instant) -> io::Result<process::Child>;
+    (result, 0)
+}
 
 fn browser_matrix() -> Vec<u8> {
     let root = std::env::var_os("OTTER_SHADER_ALPHA_FIXTURE")

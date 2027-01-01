@@ -1,7 +1,7 @@
 //! TLS/WS end-to-end checks using real prepared results, synchronous workers, and per-item UI replies; no user services.
 use super::*;
 use crate::desktop::session_candidate::{WorkflowInput, WorkflowJob, WorkflowSyncJob};
-use crate::session_document::workflow_snapshot::batch::dispatch::Failure;
+use crate::session_workflow_dispatch::Failure;
 use std::sync::mpsc;
 use tungstenite::Message;
 

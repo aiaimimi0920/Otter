@@ -2,7 +2,7 @@
 use super::Ready;
 use crate::{
     byte_budget::Budget, desktop::loom_execution_signal::CompletionSignal,
-    loom_bridge_identity::Identity, session_document::workflow_snapshot::batch::dispatch,
+    loom_bridge_identity::Identity, session_workflow_dispatch as dispatch,
 };
 use otter_core::{
     channel::{self as mpsc, Receiver, SyncSender},

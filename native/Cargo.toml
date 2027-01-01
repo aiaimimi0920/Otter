@@ -11,13 +11,13 @@ name = "otter"
 path = "src/main.rs"
 
 [workspace]
-members = ["hover-hook", "otter-core", "otter-interaction", "otter-media", "otter-runtime", "otter-ui-text", "otter-updater"]
+members = ["hover-hook", "otter-core", "otter-interaction", "otter-media", "otter-relay-loom", "otter-runtime", "otter-session-store", "otter-surface-engine", "otter-ui-text", "otter-updater"]
 resolver = "2"
 
 [features]
 # Enable the locked decoder's dependency-free 2D readers. Its optional 1D derive is not locked.
-default = ["barcode-multiple", "rxing/datamatrix", "rxing/pdf417"]
-barcode-multiple = ["rxing/multi_barcode_readers"]
+default = ["barcode-multiple", "otter-relay-loom/default"]
+barcode-multiple = ["otter-relay-loom/barcode-multiple", "rxing/multi_barcode_readers"]
 # Keep scoped-tests disabled by default so normal/CI builds run all unit tests; targeted iteration can enable a domain feature to compile only its tests.
 scoped-tests = []
 test-live = ["scoped-tests"]
@@ -27,21 +27,21 @@ test-capture = ["scoped-tests"]
 test-loom = ["scoped-tests"]
 test-canvas = ["scoped-tests"]
 # Self-check subsystem: retained in Debug and unit tests; excluded from normal Release builds unless integration smoke tests are explicitly enabled.
-smoke-test = []
+smoke-test = ["otter-surface-engine/smoke-test"]
 
 [dependencies]
 otter-core = { path = "otter-core", version = "=0.3.9" }
 otter-media = { path = "otter-media", version = "=0.3.9" }
+otter-relay-loom = { path = "otter-relay-loom", version = "=0.3.9" }
 otter-runtime = { path = "otter-runtime", version = "=0.3.9" }
+otter-session-store = { path = "otter-session-store", version = "=0.3.9" }
+otter-surface-engine = { path = "otter-surface-engine", version = "=0.3.9" }
 otter-ui-text = { path = "otter-ui-text", version = "=0.3.9" }
 base64 = "=0.22.1"
 png = "=0.18.1"
 image-webp = "=0.2.5"
 tiny-webp = { version = "=0.1.1", default-features = false }
 resvg = { version = "=0.48.1", default-features = false, features = ["text"] }
-svgtypes = "=0.16.1"
-skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
-moxcms = { version = "=0.8.1", default-features = false, features = ["lut"] }
 sha2 = "=0.10.9"
 uuid = { version = "=1.30.0", default-features = false }
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"] }
@@ -51,7 +51,6 @@ tungstenite = { version = "=0.24.0", default-features = false, features = ["hand
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["raw_value", "float_roundtrip"] }
 url = "=2.5.9"
-ureq = { version = "=3.6.1", default-features = false }
 qrcode = { version = "=0.14.1", default-features = false }
 # Pin the upstream chrono-optional fix until it reaches a registry release.
 rxing = { git = "https://github.com/rxing-core/rxing", rev = "912b1083ffd164b29e6b244e4845de9df06b107a", version = "=0.9.4", default-features = false, features = ["decoders", "qrcode", "encoding_rs"] }
@@ -59,7 +58,10 @@ rxing = { git = "https://github.com/rxing-core/rxing", rev = "912b1083ffd164b29e
 [dev-dependencies]
 otter-core = { path = "otter-core", version = "=0.3.9", features = ["test-support"] }
 otter-media = { path = "otter-media", version = "=0.3.9", features = ["test-support"] }
+otter-relay-loom = { path = "otter-relay-loom", version = "=0.3.9", features = ["test-support"] }
 otter-runtime = { path = "otter-runtime", version = "=0.3.9", features = ["test-support"] }
+otter-session-store = { path = "otter-session-store", version = "=0.3.9", features = ["test-support"] }
+otter-surface-engine = { path = "otter-surface-engine", version = "=0.3.9", features = ["test-support"] }
 rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
 
 [target.'cfg(windows)'.dev-dependencies]
@@ -71,7 +73,6 @@ otter-interaction = { path = "otter-interaction", version = "=0.3.9" }
 otter-updater = { path = "otter-updater", version = "=0.3.9" }
 otter-live-hover-hook = { path = "hover-hook", version = "=0.3.9" }
 neuro-mini-ui = { git = "https://github.com/aiaimimi0920/NeuroDesign", rev = "a7459106da860fc369ceae885dc3dd257e9561b6", version = "=0.1.0" }
-rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 windows-core = "=0.60.1"
 windows = { version = "=0.60.0", features = [
     "ApplicationModel_DataTransfer",
@@ -170,6 +171,15 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.otter-ui-text]
 # Preserve the host's size policy for the embedded catalog and formatters.
+opt-level = "z"
+[profile.release.package.otter-session-store]
+# Preserve the host's size policy for session/settings JSON and history persistence.
+opt-level = "z"
+[profile.release.package.otter-surface-engine]
+# Preserve the host's size policy for Surface orchestration while codec/VM crates remain at opt-level 3.
+opt-level = "z"
+[profile.release.package.otter-relay-loom]
+# Preserve the host's size policy for Live Relay, Loom, Art, Projection, Device, and Tile runtimes.
 opt-level = "z"
 [profile.release.package.otter-core]
 opt-level = 3

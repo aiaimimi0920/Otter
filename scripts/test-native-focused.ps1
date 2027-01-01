@@ -4,12 +4,15 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('live', 'surface', 'save', 'capture', 'loom', 'canvas', 'ocr', 'export', 'host',
-                 'core', 'media', 'runtime', 'updater', 'interaction', 'prefs-model', 'ocr-scan', 'ocr-formula',
+                 'core', 'media', 'runtime', 'session-store', 'surface-engine', 'relay-loom', 'updater', 'interaction',
+                 'prefs-model', 'ocr-scan', 'ocr-formula',
                  'delay-input', 'export-layout', 'beautify', 'surface-layout', 'menu-layout', 'field-input',
                  'capture-model', 'capture-native', 'pin-geometry', 'pin-native', 'pin-edge', 'export-split', 'export-naming',
                  'ui-text', 'session-vectors', 'editor-model', 'annotation-input', 'toolbar-placement',
                  'updater-client', 'long-capture', 'inpaint-core', 'record-model', 'anim-model', 'translation-model',
-                 'palette-contrast', 'record-media', 'anim-media', 'record-runtime', 'pin-layers', 'changed')]
+                 'palette-contrast', 'record-media', 'anim-media', 'record-runtime', 'pin-layers',
+                 'session-io', 'settings-doc', 'capture-history', 'clipboard-store',
+                 'shader-engine', 'surface-workers', 'relay-protocol', 'changed')]
     [string]$Domain,
     [string]$Filter,
     [switch]$Headless,
@@ -76,7 +79,7 @@ if ($name -eq 'changed' -or $slices.Contains($name)) {
     }
     $scope = if ($name -eq 'changed') { '(' + ($clauses -join ' | ') + ')' } else { $clauses }
     $Filter = if ($Filter) { "$scope & ($Filter)" } else { $scope }
-} elseif ($name -in 'core', 'media', 'runtime', 'updater', 'interaction') { $package = "otter-$name" }
+} elseif ($name -in 'core', 'media', 'runtime', 'session-store', 'surface-engine', 'relay-loom', 'updater', 'interaction') { $package = "otter-$name" }
 elseif ($name -eq 'export') { $features = 'test-capture,test-save' }
 elseif ($name -eq 'ocr') {
     # Silent/local OCR fixtures use test-loom; capture history and the silent
@@ -97,6 +100,8 @@ if ($Filter) { $arguments += @('-E', $Filter) }
 if ($Timings) { $arguments += '--timings' }
 $isHost = $package -contains 'otter-native'
 $tier = if ($isHost) { 'HeavyHost' }
-        elseif (($package -contains 'otter-media') -or ($package -contains 'otter-runtime')) { 'Medium' }
+        elseif (($package -contains 'otter-media') -or ($package -contains 'otter-runtime') -or
+                ($package -contains 'otter-session-store') -or ($package -contains 'otter-surface-engine') -or
+                ($package -contains 'otter-relay-loom')) { 'Medium' }
         else { 'Light' }
 Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments -PlanOnly:$PlanOnly -HostTests:$isHost -Tier $tier

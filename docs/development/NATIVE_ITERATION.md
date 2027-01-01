@@ -50,7 +50,10 @@ npm run dev:instant
 
 | Owner | `-Domain` | Compilation boundary |
 | --- | --- | --- |
-| Library | `interaction`, `core`, `media`, `runtime`, `updater` | Only that library's test target and its dependencies; no host link |
+| Library | `interaction`, `core`, `media`, `runtime`, `session-store`, `surface-engine`, `relay-loom`, `updater` | Only that library's test target and its dependencies; no host link |
+| Session persistence, settings documents, capture history and clipboard cache | `session-io`, `settings-doc`, `capture-history`, `clipboard-store` | `otter-session-store`; no host link |
+| Surface workers, image decode extensions and ANGLE shader engine | `surface-workers`, `shader-engine` | `otter-surface-engine`; sibling to `otter-session-store`, no host link |
+| Live Relay, Loom bridge/protocols, Art execution, Device auth, Projection, Barcode and non-desktop Tile runtimes | `relay-protocol` | `otter-relay-loom`; no host desktop link |
 | F4 seconds / export dialog dimensions, wheel, focus reveal and drag math | `delay-input`, `export-layout` | Dependency-free `otter-interaction`; use `interaction` for keyboard and number rules too |
 | Number fields and keyboard traversal | `field-input` | `otter-interaction`; no native controls |
 | Pin and board toolbar stacking, edge snaps and collapse | `toolbar-placement` | `otter-interaction`; no window, monitor query or wall-clock timer |
@@ -125,7 +128,7 @@ Choose **one** route for the current edit, not a sequence of gates:
 | Existing pin/board routing, rendering or OCR lifecycle | `npm run test:batch -- -Flow annotation` | Runtime plus 33 host cases |
 | Existing pin/Live wiring and presentation | `npm run test:batch -- -Flow pin` | Core and media plus 28 host cases |
 | Existing toolbar windows, drag cancellation and owner motion | `npm run test:batch -- -Flow toolbar` | 7 interaction + 23 host cases |
-| Existing language changes and menu accessibility | `npm run test:batch -- -Flow locale` | 14 text contracts + 22 host cases |
+| Existing language changes and menu accessibility | `npm run test:batch -- -Flow locale` | 14 text contracts + 3 relay-loom + 19 host cases |
 | Menu geometry with cascade, accessibility and panel consumers | `npm run test:batch -- -Flow menu` | 7 media + 17 host cases |
 | Mandatory host discovery | `npm run test:inventory -- -LocalChanges -Flow annotation` | CI tier list, then the exact flow; substitute `pin` or `-Cases` as appropriate |
 
@@ -787,6 +790,51 @@ scoped `-Domain export` warm edit time to **72.89 s**, while confirming that
 unscoped host wall time (134 s) and `dev-instant` frontend time (24.7 s) remain
 bound by `otter-native`'s raw 3,665-file crate size and require Phase 1–2 crate
 extraction to drop further.
+
+## Phase 1: non-desktop crate extraction (`otter-session-store`, `otter-surface-engine`, `otter-relay-loom`)
+
+Same Windows x64 machine (6 cores / 12 threads, 32 GiB, rustc 1.95.0, Nextest
+0.9.152), quiet machine (zero external compilers, 6 build jobs), comparing
+Baseline (`121dbbee`) → Phase 0 (`15c047eb`) → Phase 1 using the same 1-line
+`preferences_scroll.rs` `black_box(pos)` probe (plus a 1-line `session_write.rs`
+probe inside `otter-session-store`).
+
+Changes applied in Phase 1:
+- Extracted pure WIC decoding (`image_decode_core`, `image_thumbnail`) into
+  `otter-media` so `otter-session-store` and `otter-surface-engine` compile as
+  parallel siblings without depending on each other.
+- Extracted 3 non-desktop workspace crates (`native/src` reduced from 3,665 to
+  2,742 `.rs` files, -923 files / -25.2%):
+  - `otter-session-store` (160 `.rs` files, 336 active tests): session
+    documents/assets/crops/windows/art/capture/history/clipboard/settings and
+    projection snapshots/edit journals.
+  - `otter-surface-engine` (249 `.rs` files + 30 JS modules, 541 active tests):
+    Surface presentation/layout/paint/scroll, software DIB, image decode
+    extensions, QuickJS (`rquickjs`), SVG, WebP and ANGLE shader workers.
+  - `otter-relay-loom` (530 `.rs` files, 896 active tests): Live Relay
+    HTTP/WSS, Loom bridge/compute/MCP/locale/shortcut/pin-interaction, Art
+    execution/cache, Device pairing/leases, Projection delivery/account,
+    barcode decoding, AI flow and non-desktop Tile runtimes.
+- Aligned `[profile.release.package.*]` (`opt-level = "z"`),
+  `[profile.dev-instant.package.*]` (`opt-level = 0, codegen-units = 256`),
+  `workspace-subcrates.json`, `FocusedDomains.ps1`, `ci_test_tier.py`,
+  `Test-NativeTestGraph.ps1` (all 5 hover-hook-dependent subcrates),
+  `ui_text_source_tests.rs`, and `scripts/dev/test-flows/locale.txt`.
+- Verified full CI workspace inventory: 8,421 active tests across 11 crates
+  (0 lost tests, 0 duplicate paths); `otter-native` lib tests reduced from
+  6,409 to 4,564 (4,418 active + 146 ignored, -28.8%).
+
+| Quiet probe (6 jobs, 0 external compilers) | Baseline (`121dbbee`) | Phase 0 (`15c047eb`) | Phase 1 | Phase 1 vs Baseline |
+| --- | ---: | ---: | ---: | --- |
+| `dev-instant` `ui` peak commit | 5.48 GiB | 3.75 GiB | **2.99 GiB** | **-45.4% (-2.49 GiB)** |
+| `dev-instant` `ui` wall (FE / CG) | 37.51 s (24.2 / 8.5 s) | 46.47 s (24.7 / 13.8 s) | **35.58 s** (**15.58** / 11.83 s; Cargo 30.89 s) | **-5.1% wall (-35.6% FE)** |
+| Unscoped `-Domain host` warm peak commit | 11.80 GiB | 7.62 GiB | **6.10 GiB** | **-48.3% (-5.70 GiB)** |
+| Unscoped `-Domain host` warm wall (Cargo) | 135.81 s (132 s) | 134.14 s (126 s) | **106.29 s** (Cargo **101 s**) | **-21.7% (-29.52 s)** |
+| `otter-native` lib tests / warnings | 6,409 / 33 | 6,409 / 32 | **4,564** (4,418 active) / **23** | **-28.8% tests / -30.3% warn** |
+| Scoped `-Domain export` compiled tests | 4,225 (prior) | 2,564 | **1,918** | **-54.6% vs prior** |
+| Scoped `-Domain export` warm 1-line edit wall | 135.8 s (host) / 279.4 s (prior) | 72.89 s (Cargo 68 s) | **49.46 s** (Cargo **45.16 s**) | **-63.6% vs host** |
+| Scoped `-Domain export` warm peak commit | 11.80 GiB (host) / 14.27 GiB (prior) | 5.49 GiB | **4.25 GiB** | **-64.0% vs host** |
+| Isolated `otter-session-store` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | **14.16 s** (Cargo **5.83 s**) / **1.15 GiB** | **-89.6% wall / -90.3% mem** |
 
 ## Extraction decisions
 

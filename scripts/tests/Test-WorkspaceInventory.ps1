@@ -56,7 +56,7 @@ foreach ($bad in $two, 'otter-native::bin/otter main', 'otter-unknown foo') {
     Assert-Failure { & $entry -Action Batch -Cases "$one,$bad" -PlanOnly } 'library tests only'
 }
 foreach ($sample in @(
-    @{ Flow = 'locale'; HostCount = 22; Packages = @{ 'otter-ui-text' = 14 } },
+    @{ Flow = 'locale'; HostCount = 19; Packages = @{ 'otter-ui-text' = 14; 'otter-relay-loom' = 3 } },
     @{ Flow = 'menu'; HostCount = 17; Packages = @{ 'otter-media' = 7 } },
     @{ Flow = 'annotation'; HostCount = 33; Packages = @{ 'otter-runtime' = 8 } },
     @{ Flow = 'toolbar'; HostCount = 23; Packages = @{ 'otter-interaction' = 7 } },

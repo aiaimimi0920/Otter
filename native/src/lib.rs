@@ -2,251 +2,116 @@
 pub use otter_core::*;
 pub use otter_media::*;
 pub use otter_runtime::*;
+pub use otter_session_store::{
+    app_settings_document, cache_policy, capture_file, capture_history, clipboard_cache,
+    clipboard_history, loom_base64, session_append, session_art, session_art_batch,
+    session_art_write, session_assets, session_capture, session_capture_original,
+    session_coordinates, session_crop, session_crop_write, session_document, session_file_guard,
+    session_file_replace, session_file_write, session_library, session_minified,
+    session_projection_scope, session_source, session_window, session_window_write, session_write,
+    settings_source, settings_update, unit_node_settings,
+};
+#[cfg(all(test, windows))]
+pub use otter_surface_engine::shader_worker;
+#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
+pub use otter_surface_engine::surface_webp_smoke;
+#[cfg(windows)]
+pub use otter_surface_engine::{
+    image_decode, shader_angle, shader_candidate, shader_process, surface_image_paint,
+    surface_image_worker_session, surface_javascript_event, surface_javascript_worker,
+    surface_native_measure, surface_text,
+};
+#[cfg(windows)]
+pub(crate) use otter_surface_engine::{
+    shader_worker_wire, software_dib, surface_javascript_wire, surface_scroll,
+};
+pub use otter_surface_engine::{
+    surface_action_ack, surface_click_event, surface_click_route, surface_confirmation,
+    surface_embedded_control, surface_image_worker_host, surface_image_worker_process,
+    surface_input_event, surface_live_binding, surface_presentation, surface_svg_worker,
+    surface_webp_worker,
+};
 
 #[cfg(windows)]
-pub(crate) mod ai_flow_contract;
+pub(crate) use otter_relay_loom::{
+    ai_flow_contract, ai_flow_scene, ai_flow_verify, art_live_trigger, loom_compute,
+    loom_image_task, loom_local_connection, loom_locale_runtime, loom_mcp_context_client,
+    loom_mcp_context_protocol, loom_remote_connection, surface_control_connection,
+    tile_identification, tile_shared, tile_surface_owner, tile_surface_wire,
+};
+#[cfg(all(test, windows))]
+pub(crate) use otter_relay_loom::{
+    art_cache_fixture, art_offline_store, projection_joint_input, tile_image, tile_live_packet,
+    tile_live_socket, tile_surface_action_dispatch, tile_surface_worker, tile_tests,
+};
+pub use otter_relay_loom::{
+    art_execution_grant, art_issuer_trust, art_local_requests, art_package_cache,
+    live_relay_media_endpoint, live_relay_viewer_business, live_relay_viewer_session,
+    loom_art_control, loom_art_exchange, loom_discovery, loom_discovery_manifest,
+    loom_execution_signal, loom_extension_session, loom_handshake_exchange, loom_locale_protocol,
+    loom_media_target, loom_output_leases, loom_pin_interaction_protocol, loom_shortcut_protocol,
+    minified_transition, projection_edit, session_workflow_dispatch, session_workflow_exchange,
+    surface_activation, surface_convergence, surface_decision_runtime, surface_event_runtime,
+    surface_recovery_record, surface_resource_snapshot, surface_result_commit,
+    surface_result_ports,
+};
 #[cfg(windows)]
-pub(crate) mod ai_flow_grid;
-#[cfg(windows)]
-pub(crate) mod ai_flow_polish;
-#[cfg(windows)]
-pub(crate) mod ai_flow_scene;
-#[cfg(windows)]
-mod ai_flow_semantics_prompt;
-#[cfg(all(
-    windows,
-    test,
-    any(not(feature = "scoped-tests"), feature = "test-loom")
-))]
-mod ai_flow_semantics_tests;
-#[cfg(all(
-    windows,
-    test,
-    any(not(feature = "scoped-tests"), feature = "test-loom")
-))]
-mod ai_flow_tests;
-#[cfg(windows)]
-pub(crate) mod ai_flow_verify;
-pub mod app_settings_document;
+pub use otter_relay_loom::{
+    device_approval, device_authorization_config, device_authorization_lease,
+    device_authorization_owner, device_authorization_runtime, device_pairing,
+    device_session_client, live_relay_catalog_runtime, live_relay_control_owner,
+    live_relay_control_runtime, live_relay_http, live_relay_media_pipeline,
+    live_relay_media_socket, live_relay_media_transport, live_relay_media_worker,
+    live_relay_source_runtime, live_relay_viewer_runtime, live_visibility_owner, native_barcode,
+    projection_account, projection_delivery, projection_delivery_runtime, surface_attach_runtime,
+    surface_javascript, surface_lifecycle_owner, surface_lifecycle_runtime,
+    surface_recovery_runtime, surface_resource_runtime, tile_runtime,
+};
+pub(crate) use otter_relay_loom::{
+    surface_live_binding_relay, tile_surface_actions, tile_surface_activity, tile_surface_click,
+    tile_surface_edit, tile_surface_focus, tile_surface_geometry, tile_surface_hit,
+    tile_surface_local, tile_surface_scrollbar, tile_surface_slider, tile_surface_text,
+    tile_surface_value,
+};
+pub use otter_ui_text::ui_text;
+
 #[cfg(windows)]
 pub mod app_updater;
-#[cfg(all(test, windows))]
-mod art_cache_fixture;
-pub mod art_execution_grant;
-pub mod art_issuer_trust;
-#[cfg(windows)]
-mod art_live_trigger;
-pub mod art_local_requests;
-mod art_offline_store;
-pub mod art_package_cache;
-mod art_package_content;
-pub mod cache_policy;
 #[cfg(windows)]
 pub mod capture_dynamic;
-#[cfg(windows)]
-pub mod capture_file;
-#[cfg(windows)]
-mod capture_history;
 #[cfg(windows)]
 pub mod capture_job;
 #[cfg(windows)]
 pub mod cli_client;
 #[cfg(windows)]
-pub mod clipboard_cache;
-#[cfg(windows)]
-pub mod clipboard_history;
-#[cfg(windows)]
 pub mod desktop;
-#[cfg(windows)]
-pub mod device_approval;
-#[cfg(windows)]
-pub mod device_authorization_config;
-#[cfg(windows)]
-pub mod device_authorization_lease;
-#[cfg(windows)]
-pub mod device_authorization_owner;
-#[cfg(windows)]
-pub mod device_authorization_runtime;
-#[cfg(windows)]
-pub mod device_pairing;
-#[cfg(windows)]
-pub mod device_session_client;
-#[cfg(windows)]
-pub mod image_decode;
-#[cfg(windows)]
-pub mod image_thumbnail;
+#[cfg(all(test, windows))]
+mod host_relay_tests;
 #[cfg(windows)]
 pub mod live_job;
-#[cfg(windows)]
-pub mod live_relay_catalog_runtime;
-#[cfg(windows)]
-pub mod live_relay_control_owner;
-#[cfg(windows)]
-pub mod live_relay_control_runtime;
-#[cfg(windows)]
-pub mod live_relay_http;
-pub mod live_relay_media_endpoint;
-#[cfg(windows)]
-pub mod live_relay_media_pipeline;
-#[cfg(windows)]
-pub mod live_relay_media_socket;
-#[cfg(windows)]
-pub mod live_relay_media_transport;
-#[cfg(windows)]
-pub mod live_relay_media_worker;
-#[cfg(windows)]
-pub mod live_relay_source_runtime;
-pub mod live_relay_viewer_business;
-#[cfg(windows)]
-pub mod live_relay_viewer_runtime;
-pub mod live_relay_viewer_session;
-#[cfg(windows)]
-pub mod live_visibility_owner;
-pub mod loom_art_control;
-pub mod loom_art_exchange;
-pub mod loom_base64;
 pub mod loom_bridge_client;
 #[cfg(windows)]
-pub(crate) mod loom_compute;
-pub mod loom_discovery;
-pub mod loom_discovery_manifest;
-pub mod loom_extension_session;
-pub mod loom_handshake_exchange;
-#[cfg(windows)]
-mod loom_image_task;
-#[cfg(windows)]
-mod loom_local_connection;
-pub mod loom_locale_protocol;
-#[cfg(windows)]
-pub(crate) mod loom_locale_runtime;
-#[cfg(windows)]
-mod loom_mcp_context_client;
-#[cfg(windows)]
-mod loom_mcp_context_protocol;
-pub mod loom_media_target;
-pub mod loom_output_leases;
-pub mod loom_pin_interaction_protocol;
-#[cfg(windows)]
-mod loom_remote_connection;
-mod loom_selected_connection;
-pub mod loom_shortcut_protocol;
-#[cfg(windows)]
-mod media_websocket;
-pub mod minified_transition;
-#[cfg(windows)]
-pub mod native_barcode;
+pub(crate) mod loom_watermark_http;
 #[cfg(windows)]
 pub mod native_menu;
-#[cfg(windows)]
-pub mod projection_account;
-#[cfg(windows)]
-pub mod projection_delivery;
-#[cfg(windows)]
-pub mod projection_delivery_runtime;
-pub mod projection_edit;
-#[cfg(all(test, windows))]
-mod projection_joint_input;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 mod runtime_host_tests;
-pub mod session_append;
-pub mod session_art;
-pub mod session_art_batch;
-pub mod session_art_write;
-pub mod session_assets;
-pub mod session_capture;
-#[cfg(windows)]
-pub(crate) mod session_capture_original;
-pub mod session_coordinates;
-pub mod session_crop;
-pub mod session_crop_write;
-pub mod session_document;
-#[cfg(windows)]
-pub mod session_file_guard;
-#[cfg(windows)]
-pub mod session_file_replace;
-#[cfg(windows)]
-pub mod session_file_write;
-pub mod session_library;
-pub mod session_minified;
-pub mod session_projection_scope;
-pub mod session_source;
-pub mod session_window;
-pub mod session_window_write;
-pub mod session_write;
-pub mod settings_source;
-#[cfg(windows)]
-pub mod settings_update;
-#[cfg(windows)]
-pub mod shader_angle;
-#[cfg(windows)]
-pub mod shader_candidate;
-#[cfg(windows)]
-pub mod shader_process;
-#[cfg(all(windows, test))]
-pub mod shader_worker;
-#[cfg(windows)]
-mod shader_worker_wire;
-#[cfg(windows)]
-#[path = "desktop/software_bitmap.rs"]
-pub(crate) mod software_dib;
-pub mod surface_action_ack;
-pub mod surface_activation;
-#[cfg(windows)]
-pub mod surface_attach_runtime;
+#[cfg(all(
+    test,
+    windows,
+    any(not(feature = "scoped-tests"), feature = "test-save")
+))]
+mod session_library_candidate_job_tests;
+#[cfg(all(
+    test,
+    windows,
+    any(not(feature = "scoped-tests"), feature = "test-loom")
+))]
+mod shader_image_runtime_tests;
 pub mod surface_batch_decision_runtime;
-pub mod surface_click_event;
-pub mod surface_click_route;
-pub mod surface_confirmation;
-#[cfg(windows)]
-mod surface_control_connection;
-pub mod surface_convergence;
-pub mod surface_decision_runtime;
-pub mod surface_embedded_control;
 pub mod surface_event_batch_runtime;
 pub mod surface_event_record;
-pub mod surface_event_runtime;
-#[cfg(windows)]
-pub mod surface_image_paint;
-pub mod surface_image_worker_host;
-#[path = "surface_webp_process.rs"]
-pub mod surface_image_worker_process;
-#[cfg(windows)]
-pub mod surface_image_worker_session;
-pub mod surface_input_event;
-#[cfg(windows)]
-pub mod surface_javascript;
-#[cfg(windows)]
-pub mod surface_javascript_event;
-#[cfg(windows)]
-mod surface_javascript_wire;
-#[cfg(windows)]
-pub mod surface_javascript_worker;
-#[cfg(windows)]
-pub mod surface_lifecycle_owner;
-#[cfg(windows)]
-pub mod surface_lifecycle_runtime;
-#[cfg(windows)]
-pub mod surface_live_binding;
-#[cfg(windows)]
-pub mod surface_native_measure;
-mod surface_paint_frame;
-pub mod surface_presentation;
-pub mod surface_recovery_record;
-#[cfg(windows)]
-pub mod surface_recovery_runtime;
 pub mod surface_recovery_store;
-#[cfg(windows)]
-pub mod surface_resource_runtime;
-pub mod surface_resource_snapshot;
-pub mod surface_result_commit;
-pub mod surface_result_ports;
-mod surface_scroll;
-pub mod surface_svg_worker;
-#[cfg(windows)]
-pub mod surface_text;
-#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
-pub mod surface_webp_smoke;
-pub mod surface_webp_worker;
 #[cfg(all(test, windows))]
 #[path = "../tests/support/temp_root.rs"]
 mod temp_root;
@@ -255,46 +120,6 @@ mod temp_root;
 mod test_process;
 #[cfg(all(test, windows))]
 pub(crate) use temp_root::test_temp_root;
-#[cfg(windows)]
-mod tile_assets;
-#[cfg(windows)]
-mod tile_identification;
-#[cfg(windows)]
-mod tile_image;
-#[cfg(windows)]
-mod tile_live_packet;
-#[cfg(windows)]
-mod tile_live_queue;
-#[cfg(windows)]
-mod tile_live_socket;
-#[cfg(windows)]
-pub mod tile_runtime;
-#[cfg(windows)]
-mod tile_shared;
-mod tile_surface_action_dispatch;
-mod tile_surface_actions;
-mod tile_surface_activity;
-mod tile_surface_click;
-mod tile_surface_edit;
-mod tile_surface_edits;
-mod tile_surface_focus;
-mod tile_surface_geometry;
-mod tile_surface_hit;
-mod tile_surface_local;
-#[cfg(windows)]
-mod tile_surface_owner;
-mod tile_surface_scrollbar;
-mod tile_surface_slider;
-mod tile_surface_text;
-mod tile_surface_value;
-#[cfg(windows)]
-mod tile_surface_wire;
-#[cfg(windows)]
-mod tile_surface_worker;
-#[cfg(all(windows, test))]
-mod tile_tests;
-pub use otter_ui_text::ui_text;
-pub mod unit_node_settings;
 #[cfg(windows)]
 pub(crate) mod win_prelude;
 #[cfg(all(test, windows))]
@@ -337,5 +162,68 @@ mod runtime_worker_entries {
     #[ignore = "private helper launched only by recovery Client fixtures"]
     fn recovery_client_fixture_entry() {
         crate::live_recovery_client::run_fixture_child();
+    }
+}
+#[cfg(all(test, windows))]
+mod surface_worker_entries {
+    #[test]
+    #[ignore = "private bounded Shader child entry; invoked by parent fixtures"]
+    fn shader_worker_entry() {
+        std::process::exit(if crate::shader_worker::run_inherited().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
+    #[test]
+    #[ignore = "private bounded JavaScript worker; parent fixtures only"]
+    fn javascript_worker_entry() {
+        std::process::exit(
+            if crate::surface_javascript_worker::run_inherited().is_ok() {
+                0
+            } else {
+                1
+            },
+        );
+    }
+    #[test]
+    #[ignore = "private SVG child invoked by bounded parent tests"]
+    fn svg_worker_entry() {
+        std::process::exit(if crate::surface_svg_worker::run_inherited().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
+    #[test]
+    #[ignore = "private SVG session child invoked by bounded parent tests"]
+    fn svg_session_worker_entry() {
+        std::process::exit(
+            if crate::surface_svg_worker::run_session_inherited().is_ok() {
+                0
+            } else {
+                1
+            },
+        );
+    }
+    #[test]
+    #[ignore = "private pipe child entry; invoked by bounded parent tests"]
+    fn webp_worker_entry() {
+        std::process::exit(if crate::surface_webp_worker::run_inherited().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
+    #[test]
+    #[ignore = "private session pipe child entry; invoked by bounded parent tests"]
+    fn webp_session_worker_entry() {
+        std::process::exit(
+            if crate::surface_webp_worker::run_session_inherited().is_ok() {
+                0
+            } else {
+                1
+            },
+        );
     }
 }

@@ -64,7 +64,7 @@ impl Owner {
                     ));
                 }
                 // node is this host mapping's identity; historical UnitId values need not meet the network identifier character set.
-                let view = crate::surface_live_binding::Binding::local_art(
+                let view = crate::surface_live_binding_relay::local_art(
                     prepared.binding(),
                     &entry.instance,
                     &entry.token.id.to_string(),

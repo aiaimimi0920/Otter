@@ -318,6 +318,8 @@ class TierDecisionTests(unittest.TestCase):
                 self.assertEqual(TIER.decide_tier(bad, version, [])["tier"], "full")
         for path in ("native/Cargo.toml", "native/Cargo.lock", "native/build.rs", "native/src/lib.rs",
                      "native/otter-core/src/lib.rs", "native/otter-updater/src/lib.rs", "native/otter-updater/Cargo.toml",
+                     "native/otter-session-store/src/lib.rs", "native/otter-surface-engine/src/lib.rs",
+                     "native/otter-relay-loom/src/lib.rs",
                      "scripts/ci_test_tier.py", ".github/workflows/public-portable.yml"):
             with self.subTest(path=path):
                 scope = {"docs_only": False, "paths": ["native/src/surface_svg_tests.rs", path]}

@@ -67,12 +67,11 @@ unsafe fn verify_current(
                     candidate.receipt,
                     crate::desktop::session_candidate::WorkflowDelivery {
                         ready: candidate.ready,
-                        report:
-                            crate::session_document::workflow_snapshot::batch::dispatch::Report {
-                                acknowledged: 1,
-                                failure: None,
-                                may_have_reached_remote: false,
-                            },
+                        report: crate::session_workflow_dispatch::Report {
+                            acknowledged: 1,
+                            failure: None,
+                            may_have_reached_remote: false,
+                        },
                     },
                 );
                 app.restored_session.as_mut().unwrap().workflow_delivery = Some(Ok(completion));
