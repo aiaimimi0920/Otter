@@ -1,0 +1,69 @@
+[package]
+name = "otter-preferences-ui"
+version = "0.3.9"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Otter Windows Direct2D Preferences window, Beautify/Watermark modals, and blind watermark detector"
+
+[features]
+test-support = [
+    "otter-core/test-support",
+    "otter-media/test-support",
+    "otter-session-store/test-support",
+    "otter-surface-engine/test-support",
+    "otter-updater/test-support",
+    "otter-desktop-kit/test-support",
+]
+
+[dependencies]
+otter-core = { path = "../otter-core", version = "=0.3.9" }
+otter-media = { path = "../otter-media", version = "=0.3.9" }
+otter-session-store = { path = "../otter-session-store", version = "=0.3.9" }
+otter-surface-engine = { path = "../otter-surface-engine", version = "=0.3.9" }
+otter-ui-text = { path = "../otter-ui-text", version = "=0.3.9" }
+otter-desktop-kit = { path = "../otter-desktop-kit", version = "=0.3.9" }
+image-webp = "=0.2.5"
+
+[dev-dependencies]
+png = "=0.18.1"
+otter-core = { path = "../otter-core", version = "=0.3.9", features = ["test-support"] }
+otter-media = { path = "../otter-media", version = "=0.3.9", features = ["test-support"] }
+otter-session-store = { path = "../otter-session-store", version = "=0.3.9", features = ["test-support"] }
+otter-surface-engine = { path = "../otter-surface-engine", version = "=0.3.9", features = ["test-support"] }
+otter-desktop-kit = { path = "../otter-desktop-kit", version = "=0.3.9", features = ["test-support"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+otter-updater = { path = "../otter-updater", version = "=0.3.9", features = ["test-support"] }
+# Mirror the host's tungstenite -> thiserror-impl -> syn 2/default edge for
+# windows-implement and match the hover-hook test graph so running this crate's
+# tests never invalidates host targets.
+thiserror = "=1.0.69"
+windows = { version = "=0.60.0", features = [
+    "Win32_UI_Input_Pointer", "Wdk_Foundation", "Win32_Graphics_Printing",
+    "Win32_Storage_Xps", "Win32_System_Time",
+] }
+
+[target.'cfg(windows)'.dependencies]
+otter-updater = { path = "../otter-updater", version = "=0.3.9" }
+neuro-mini-ui = { git = "https://github.com/aiaimimi0920/NeuroDesign", rev = "a7459106da860fc369ceae885dc3dd257e9561b6", version = "=0.1.0" }
+windows-core = "=0.60.1"
+windows = { version = "=0.60.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

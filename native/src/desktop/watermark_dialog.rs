@@ -74,6 +74,24 @@ pub(in crate::desktop) struct WatermarkContext {
     deferred: Option<Mark>,
 }
 
+impl otter_preferences_ui::WatermarkContext for WatermarkContext {
+    fn update(&mut self, mark: &Mark, diagnostic: bool) {
+        self.update(mark, diagnostic);
+    }
+    fn poll(&mut self) -> bool {
+        self.poll()
+    }
+    fn save_default(&mut self, mark: &Mark) -> Result<(), String> {
+        self.save_default(mark)
+    }
+    fn lens_labels(&self, enabled: bool, valid: bool, xray: bool) -> (String, String) {
+        self.lens_labels(enabled, valid, xray)
+    }
+    fn image(&self, xray: bool) -> Option<&Image> {
+        self.image(xray)
+    }
+}
+
 impl WatermarkContext {
     pub(in crate::desktop) fn update(&mut self, mark: &Mark, diagnostic: bool) {
         if diagnostic {

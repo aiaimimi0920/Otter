@@ -108,6 +108,7 @@ pub mod local_ocr_formula;
 pub mod loom_address_resolver;
 pub mod loom_bridge_identity;
 pub mod loom_bridge_stream;
+pub mod loom_execution_signal;
 pub mod loom_extension_snapshot;
 #[cfg(windows)]
 pub mod loom_http_transport;

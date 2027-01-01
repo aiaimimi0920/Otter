@@ -31,6 +31,6 @@ otter-native desktop::application::locale_remote::tests::locale_target_switch_an
 otter-relay-loom loom_locale_protocol::tests::locale_request_deadline_uses_monotonic_request_start_not_remote_clock
 otter-relay-loom loom_locale_protocol::tests::locale_response_byte_budget_and_request_shape_are_enforced
 otter-relay-loom loom_locale_protocol::tests::locale_wire_binds_actual_device_loom_generation_and_language
-otter-native native_menu::accessibility::tests::names_shortcuts_and_flags_are_separate_from_command_identity
-otter-native native_menu::uia::tests::com_tree_names_geometry_identity_and_invoke_follow_snapshot_lifetime
-otter-native native_menu::uia::tests::status::status_reflects_known_marks_without_inventing_patterns_or_actions
+otter-desktop-kit native_menu::accessibility::tests::names_shortcuts_and_flags_are_separate_from_command_identity
+otter-desktop-kit native_menu::uia::tests::com_tree_names_geometry_identity_and_invoke_follow_snapshot_lifetime
+otter-desktop-kit native_menu::uia::tests::status::status_reflects_known_marks_without_inventing_patterns_or_actions

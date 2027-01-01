@@ -149,3 +149,46 @@ pub(crate) struct Exchange {
     // Keep the exact post-publication observation paired with its receipt for idempotent retry.
     pub completed: Option<(Outcome, Option<Snapshot>)>,
 }
+
+#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-save")))]
+mod local_watermark_roundtrip_tests {
+    use super::profile::write_local_settings;
+    use crate::desktop::export::watermark::Settings as WatermarkSettings;
+    use otter_core::invisible_watermark::{Algorithm, Config as InvisibleConfig, Strength};
+
+    #[test]
+    fn local_watermark_write_round_trips_both_visible_and_invisible_config() {
+        let dir = std::env::temp_dir().join(format!("otter-wm-local-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let desired = WatermarkSettings {
+            enabled: true,
+            pattern: "Otter {date}".into(),
+            position: 0,
+            angle: -20,
+            step: [180, 120],
+            size: 28,
+            rgb: 0x38BDF8,
+            opacity: 45,
+            invisible: InvisibleConfig {
+                enabled: true,
+                algorithm: Algorithm::Dwt,
+                pattern: "OtterTrace".into(),
+                strength: Strength::Robust,
+                key: "k123".into(),
+            },
+        };
+        let initial = WatermarkSettings::default();
+        let change = write_local_settings(&dir, &initial, &desired).unwrap();
+        assert!(write_local_settings(&dir, &initial, &initial).is_err());
+        let loaded = crate::desktop::export_job::ExportPreference::load(Some(&dir)).unwrap();
+        assert_eq!(loaded.mark, desired);
+        let path = dir.join("static-export-policy.json");
+        let published = std::fs::read(&path).unwrap();
+        std::fs::rename(&path, dir.join("old.json")).unwrap();
+        std::fs::write(&path, &published).unwrap();
+        assert!(change.rollback().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), published);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

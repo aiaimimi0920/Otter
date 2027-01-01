@@ -320,6 +320,8 @@ class TierDecisionTests(unittest.TestCase):
                      "native/otter-core/src/lib.rs", "native/otter-updater/src/lib.rs", "native/otter-updater/Cargo.toml",
                      "native/otter-session-store/src/lib.rs", "native/otter-surface-engine/src/lib.rs",
                      "native/otter-relay-loom/src/lib.rs",
+                     "native/otter-desktop-kit/src/lib.rs", "native/otter-render-surface/src/lib.rs",
+                     "native/otter-preferences-ui/src/lib.rs", "native/otter-surface-ui/src/lib.rs",
                      "scripts/ci_test_tier.py", ".github/workflows/public-portable.yml"):
             with self.subTest(path=path):
                 scope = {"docs_only": False, "paths": ["native/src/surface_svg_tests.rs", path]}

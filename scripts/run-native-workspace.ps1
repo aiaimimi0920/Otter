@@ -55,9 +55,10 @@ function New-OtterInventorySelection([string]$Value) {
 function Get-OtterBatchTargets($Selection) {
     if ($null -eq $Selection) { throw 'Batch requires -Cases or -Flow.' }
     foreach ($owner in $Selection.Owners) {
-        if ($owner -cnotin 'otter-native', 'otter-core', 'otter-interaction', 'otter-media',
-                'otter-runtime', 'otter-session-store', 'otter-surface-engine', 'otter-relay-loom',
-                'otter-ui-text', 'otter-updater', 'otter-live-hover-hook') {
+        if ($owner -cnotin 'otter-native', 'otter-core', 'otter-desktop-kit', 'otter-interaction', 'otter-media',
+                'otter-preferences-ui', 'otter-render-surface', 'otter-runtime', 'otter-session-store',
+                'otter-surface-engine', 'otter-surface-ui', 'otter-relay-loom', 'otter-ui-text', 'otter-updater',
+                'otter-live-hover-hook') {
             throw "Batch accepts workspace library tests only: $owner"
         }
     }

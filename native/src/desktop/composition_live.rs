@@ -105,7 +105,7 @@ impl Surface {
         flags: chrome::ChromeFlags,
     ) -> Result<()> {
         self.composition.ensure_attached()?;
-        let size = self.composition.state.size;
+        let size = self.composition.size();
         let viewport = crate::live_viewport::Viewport::fit(
             [self.frame.resource.width, self.frame.resource.height],
             [size.width, size.height],
@@ -191,7 +191,7 @@ fn bitmap(composition: &Composition, frame: &Texture) -> Result<ID2D1Bitmap1> {
         // `live_texture::copy_pooled` now flushes `CopyResource` on the background capture thread right after recording
         // it, so the UI `WM_PAINT` path no longer needs to acquire the `ID3D11Multithread` lock and call `Flush()` here.
         let surface: IDXGISurface = frame.texture().cast()?;
-        composition.state.context.CreateBitmapFromDxgiSurface(
+        composition.context().CreateBitmapFromDxgiSurface(
             &surface,
             Some(&D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {

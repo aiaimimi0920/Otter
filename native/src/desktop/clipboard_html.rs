@@ -150,7 +150,7 @@ unsafe fn capture_prepared(
 ) -> Result<()> {
     unsafe fn read(data: Prepared, size: usize) -> Result<Vec<u8>> {
         let handle = data.memory.as_ref().unwrap().0;
-        assert!(GlobalSize(handle) >= size);
+        assert!(windows::Win32::System::Memory::GlobalSize(handle) >= size);
         let ptr = GlobalLock(handle);
         if ptr.is_null() {
             return Err(Error::from_win32());

@@ -205,6 +205,7 @@ pub(super) unsafe fn create_hud(
         return Err(e);
     }
     ACTIVE.set(Some(hwnd));
+    super::strip_theme::register_refresh(refresh_theme);
     Ok(hud)
 }
 

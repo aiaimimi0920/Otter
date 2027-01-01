@@ -257,7 +257,7 @@ impl Host {
             // No submitted source pixels: snapshots and input must remain unavailable.
             return Ok(false);
         };
-        if surface.composition.state.size != size {
+        if surface.composition.size() != size {
             // ResizeBuffers replaces the old backbuffer; coordinates cannot be reused even if dimensions later revert.
             self.presented.clear();
             surface.resize(size)?;

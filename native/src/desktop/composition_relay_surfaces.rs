@@ -319,3 +319,16 @@ impl Sessions {
         self.surface_outcomes.pop()
     }
 }
+
+impl otter_surface_ui::surface_windows::RemoteSurfaceSessions for Sessions {
+    fn deliver_surface(
+        &mut self,
+        deliver: impl FnMut(SurfaceOutcome) -> std::result::Result<(), Box<SurfaceOutcome>>,
+    ) -> bool {
+        Sessions::deliver_surface(self, deliver)
+    }
+
+    fn surface_cleanup_pending(&self) -> bool {
+        Sessions::surface_cleanup_pending(self)
+    }
+}

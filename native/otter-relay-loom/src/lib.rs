@@ -9,6 +9,8 @@ pub(crate) use otter_session_store::{
 };
 #[cfg(test)]
 pub(crate) use otter_session_store::{session_window_write, settings_update};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use otter_surface_engine::surface_click_route;
 #[cfg(windows)]
 pub(crate) use otter_surface_engine::{
     image_decode, surface_image_paint, surface_javascript_event, surface_javascript_wire,
@@ -22,7 +24,7 @@ pub(crate) use otter_surface_engine::{
 };
 #[cfg(test)]
 pub(crate) use otter_surface_engine::{
-    surface_click_route, surface_embedded_control, surface_svg_worker, surface_webp_worker,
+    surface_embedded_control, surface_svg_worker, surface_webp_worker,
 };
 pub(crate) use otter_ui_text::ui_text;
 
@@ -100,7 +102,7 @@ pub mod loom_bridge_client;
 pub mod loom_compute;
 pub mod loom_discovery;
 pub mod loom_discovery_manifest;
-pub mod loom_execution_signal;
+pub use otter_media::loom_execution_signal;
 pub mod loom_extension_session;
 pub mod loom_handshake_exchange;
 #[cfg(windows)]

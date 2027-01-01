@@ -1,6 +1,7 @@
 //! Pin-only edit strip. Resident and non-pinned documents own no auxiliary HWND.
 use super::{tool_panel_availability::Availability, State, Window};
 use crate::win_prelude::windowsandmessaging::*;
+pub(super) use otter_desktop_kit::tool_panel_font as font;
 use windows::core::Result;
 #[cfg(test)]
 use windows::Win32::Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE};
@@ -8,8 +9,6 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[cfg(test)]
 use windows::{core::w, Win32::System::LibraryLoader::GetModuleHandleW};
-#[path = "tool_panel_font.rs"]
-pub(super) mod font;
 #[path = "tool_panel_keyboard.rs"]
 mod keyboard;
 #[path = "edit_strip_popup.rs"]

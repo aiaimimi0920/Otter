@@ -50,3 +50,15 @@ codegen-units = 256
 [profile.dev-instant.package.otter-relay-loom]
 opt-level = 0
 codegen-units = 256
+[profile.dev-instant.package.otter-desktop-kit]
+opt-level = 0
+codegen-units = 256
+[profile.dev-instant.package.otter-render-surface]
+opt-level = 0
+codegen-units = 256
+[profile.dev-instant.package.otter-preferences-ui]
+opt-level = 0
+codegen-units = 256
+[profile.dev-instant.package.otter-surface-ui]
+opt-level = 0
+codegen-units = 256

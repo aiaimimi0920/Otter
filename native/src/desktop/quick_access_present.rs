@@ -9,6 +9,7 @@ pub(in crate::desktop) fn refresh_theme() {
 }
 
 pub(in crate::desktop) fn sync_windows() {
+    super::super::strip_theme::register_refresh(refresh_theme);
     // Moving/hiding HWNDs may synchronously dispatch mouse-leave messages. While
     // owners are checked out, a nested render must not create another stack.
     if DOCK.with_borrow_mut(|d| {

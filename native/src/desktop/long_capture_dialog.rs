@@ -22,8 +22,7 @@ mod layout;
 mod movement;
 #[path = "long_capture_outline.rs"]
 mod outline;
-#[path = "long_capture_dialog_preview.rs"]
-pub(in crate::desktop) mod preview;
+pub(in crate::desktop) use otter_desktop_kit::thumbnail_display as preview;
 #[path = "long_capture_dialog_controls.rs"]
 mod ui;
 use ui::{

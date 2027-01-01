@@ -13,35 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, GWLP_USERDATA, WM_CREATE, WM_DESTROY, WM_NCDESTROY,
 };
 
-pub(super) struct Apartment;
-impl Apartment {
-    pub(super) fn new() -> windows::core::Result<Self> {
-        unsafe {
-            use windows::Win32::System::Com::*;
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        }
-        Ok(Self)
-    }
-}
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        unsafe {
-            windows::Win32::System::Com::CoUninitialize();
-        }
-    }
-}
-
-// Owned by the creating thread; Drop after explicit destruction must not destroy HWND again.
-pub(super) struct Window(pub(super) HWND);
-impl Drop for Window {
-    fn drop(&mut self) {
-        unsafe {
-            if IsWindow(Some(self.0)).as_bool() {
-                let _ = super::smoke_timing::run("window-destroy", || DestroyWindow(self.0));
-            }
-        }
-    }
-}
+pub(super) use otter_desktop_kit::host_apartment::{Apartment, Window};
 
 /// Fix HWND identity before routing into State; duplicate candidates install no pointer, and failure cleanup must not touch original documents.
 pub(super) unsafe fn attach(hwnd: HWND, lp: LPARAM) -> bool {

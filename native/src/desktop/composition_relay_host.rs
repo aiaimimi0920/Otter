@@ -165,9 +165,9 @@ impl Host {
 // Shared by application fixtures even when the Live-only suites are disabled.
 #[cfg(test)]
 pub(super) unsafe fn sample(composition: &Composition, x: usize, y: usize) -> [u8; 4] {
-    let device: ID3D11Device = composition.state.chain.GetDevice().unwrap();
+    let device: ID3D11Device = composition.chain_for_test().GetDevice().unwrap();
     let context = device.GetImmediateContext().unwrap();
-    let source: ID3D11Texture2D = composition.state.chain.GetBuffer(0).unwrap();
+    let source: ID3D11Texture2D = composition.chain_for_test().GetBuffer(0).unwrap();
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     source.GetDesc(&mut desc);
     desc.Usage = D3D11_USAGE_STAGING;

@@ -44,6 +44,12 @@ $slices = [ordered]@{
     'shader-engine' = @('otter-surface-engine', 'shader_', 'shader_[a-z0-9_]+')
     'surface-workers' = @('otter-surface-engine', '(surface_|image_decode|software_dib)', '(surface_|image_decode|software_bitmap)[a-z0-9_]*')
     'relay-protocol' = @('otter-relay-loom', '(live_relay_|loom_|art_|device_|projection_|tile_|surface_|native_barcode|ai_flow_)', '(live_relay_|live_visibility_|loom_|art_|device_|projection_|tile_|surface_|native_barcode|ai_flow_|media_websocket|minified_transition|session_workflow_)[a-z0-9_]*')
+    'native-menu-ui' = @('otter-desktop-kit', 'native_menu::', 'native_menu(_[a-z0-9_]+)?')
+    'desktop-chrome' = @('otter-desktop-kit', '(buffered_paint|chrome_skin|clipboard_|color_dialog|dialog_controls|file_dialog|modal_|popup_frozen_worker|render_frame|session_end|smoke_timing|strip_theme|thumbnail_display|tool_panel_font)::', '(buffered_paint|chrome_skin|clipboard_|color_dialog|color_picker_|d2d_dc|dialog_controls|export_dialog_|file_dialog|folder_dialog|modal_|modeless_theme|panel_theme_tests|popup_frozen_worker|render_frame|session_end|smoke_timing|strip_theme|thumbnail_display|tool_panel_font)[a-z0-9_]*')
+    'render-surface-gpu' = @('otter-render-surface', '(composition|render_surface|render_window_visibility|ruler_surface|software_surface)', '(click_through_styles|composition|pin_click_composition|presentation_readback|render_software|render_surface|render_window_visibility|ruler_surface|software_)[a-z0-9_]*')
+    'preferences-dialog' = @('otter-preferences-ui', '(preferences_dialog|watermark_detector)::', '(preferences_|watermark_)[a-z0-9_]*')
+    'surface-window' = @('otter-surface-ui', 'surface_', 'surface_[a-z0-9_]+')
+    'tile-window' = @('otter-surface-ui', 'tile_', 'tile_[a-z0-9_]+')
 }
 
 function Get-OtterChangedSlices([string]$Root) {

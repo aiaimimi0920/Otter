@@ -7,13 +7,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 unsafe fn pixel(surface: &Surface) -> [u8; 4] {
     let bytes = pixels(surface);
-    let offset = (8 * surface.composition.state.size.width as usize + 8) * 4;
+    let offset = (8 * surface.composition.size().width as usize + 8) * 4;
     bytes[offset..offset + 4].try_into().unwrap()
 }
 unsafe fn pixels(surface: &Surface) -> Vec<u8> {
-    let device: ID3D11Device = surface.composition.state.chain.GetDevice().unwrap();
+    let device: ID3D11Device = surface.composition.chain_for_test().GetDevice().unwrap();
     let context = device.GetImmediateContext().unwrap();
-    let back: ID3D11Texture2D = surface.composition.state.chain.GetBuffer(0).unwrap();
+    let back: ID3D11Texture2D = surface.composition.chain_for_test().GetBuffer(0).unwrap();
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     back.GetDesc(&mut desc);
     desc.Usage = D3D11_USAGE_STAGING;
@@ -288,7 +288,7 @@ fn hidden_live_surface_draws_shared_gpu_pixels_reuses_bitmap_and_retains_budget_
             .unwrap();
         surface.draw().unwrap();
         assert_eq!(pixel(&surface), [255, 0, 0, 255]);
-        crate::desktop::composition::tests::retire(&mut surface.composition);
+        crate::desktop::composition::retire_for_test(&mut surface.composition);
         assert!(surface.draw().is_err());
         assert!(surface.present().is_err());
     }

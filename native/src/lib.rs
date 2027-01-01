@@ -22,9 +22,7 @@ pub use otter_surface_engine::{
     surface_native_measure, surface_text,
 };
 #[cfg(windows)]
-pub(crate) use otter_surface_engine::{
-    shader_worker_wire, software_dib, surface_javascript_wire, surface_scroll,
-};
+pub(crate) use otter_surface_engine::{shader_worker_wire, software_dib, surface_javascript_wire};
 pub use otter_surface_engine::{
     surface_action_ack, surface_click_event, surface_click_route, surface_confirmation,
     surface_embedded_control, surface_image_worker_host, surface_image_worker_process,
@@ -32,17 +30,17 @@ pub use otter_surface_engine::{
     surface_webp_worker,
 };
 
+pub(crate) use otter_relay_loom::surface_live_binding_relay;
 #[cfg(windows)]
 pub(crate) use otter_relay_loom::{
     ai_flow_contract, ai_flow_scene, ai_flow_verify, art_live_trigger, loom_compute,
     loom_image_task, loom_local_connection, loom_locale_runtime, loom_mcp_context_client,
-    loom_mcp_context_protocol, loom_remote_connection, surface_control_connection,
-    tile_identification, tile_shared, tile_surface_owner, tile_surface_wire,
+    loom_mcp_context_protocol, loom_remote_connection,
 };
 #[cfg(all(test, windows))]
 pub(crate) use otter_relay_loom::{
-    art_cache_fixture, art_offline_store, projection_joint_input, tile_image, tile_live_packet,
-    tile_live_socket, tile_surface_action_dispatch, tile_surface_worker, tile_tests,
+    art_cache_fixture, art_offline_store, projection_joint_input, tile_image, tile_shared,
+    tile_tests,
 };
 pub use otter_relay_loom::{
     art_execution_grant, art_issuer_trust, art_local_requests, art_package_cache,
@@ -67,14 +65,10 @@ pub use otter_relay_loom::{
     surface_javascript, surface_lifecycle_owner, surface_lifecycle_runtime,
     surface_recovery_runtime, surface_resource_runtime, tile_runtime,
 };
-pub(crate) use otter_relay_loom::{
-    surface_live_binding_relay, tile_surface_actions, tile_surface_activity, tile_surface_click,
-    tile_surface_edit, tile_surface_focus, tile_surface_geometry, tile_surface_hit,
-    tile_surface_local, tile_surface_scrollbar, tile_surface_slider, tile_surface_text,
-    tile_surface_value,
-};
 pub use otter_ui_text::ui_text;
 
+#[cfg(windows)]
+pub use otter_desktop_kit::{native_menu, win_prelude};
 #[cfg(windows)]
 pub mod app_updater;
 #[cfg(windows)]
@@ -92,8 +86,6 @@ pub mod live_job;
 pub mod loom_bridge_client;
 #[cfg(windows)]
 pub(crate) mod loom_watermark_http;
-#[cfg(windows)]
-pub mod native_menu;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 mod runtime_host_tests;
 #[cfg(all(
@@ -108,10 +100,11 @@ mod session_library_candidate_job_tests;
     any(not(feature = "scoped-tests"), feature = "test-loom")
 ))]
 mod shader_image_runtime_tests;
-pub mod surface_batch_decision_runtime;
-pub mod surface_event_batch_runtime;
-pub mod surface_event_record;
-pub mod surface_recovery_store;
+#[cfg(windows)]
+pub use otter_surface_ui::{
+    surface_batch_decision_runtime, surface_event_batch_runtime, surface_event_record,
+    surface_recovery_store,
+};
 #[cfg(all(test, windows))]
 #[path = "../tests/support/temp_root.rs"]
 mod temp_root;
@@ -120,8 +113,6 @@ mod temp_root;
 mod test_process;
 #[cfg(all(test, windows))]
 pub(crate) use temp_root::test_temp_root;
-#[cfg(windows)]
-pub(crate) mod win_prelude;
 #[cfg(all(test, windows))]
 mod runtime_worker_entries {
     #[test]

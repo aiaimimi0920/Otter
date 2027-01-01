@@ -74,7 +74,7 @@ fn loom_pin_interaction_receiver_joint() {
         .unwrap();
     let mut grant = Grant::new(session);
     let now = || crate::desktop::surface_windows::now_ms().unwrap();
-    let _apartment = unsafe { crate::desktop::Apartment::new().unwrap() };
+    let _apartment = crate::desktop::Apartment::new().unwrap();
     let mut app = application(&input.profile);
     let mut generation = None;
     let mut result = None;

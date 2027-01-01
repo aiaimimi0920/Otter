@@ -4,7 +4,8 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('live', 'surface', 'save', 'capture', 'loom', 'canvas', 'ocr', 'export', 'host',
-                 'core', 'media', 'runtime', 'session-store', 'surface-engine', 'relay-loom', 'updater', 'interaction',
+                 'core', 'media', 'runtime', 'session-store', 'surface-engine', 'relay-loom',
+                 'desktop-kit', 'render-surface', 'preferences-ui', 'surface-ui', 'updater', 'interaction',
                  'prefs-model', 'ocr-scan', 'ocr-formula',
                  'delay-input', 'export-layout', 'beautify', 'surface-layout', 'menu-layout', 'field-input',
                  'capture-model', 'capture-native', 'pin-geometry', 'pin-native', 'pin-edge', 'export-split', 'export-naming',
@@ -12,7 +13,9 @@ param(
                  'updater-client', 'long-capture', 'inpaint-core', 'record-model', 'anim-model', 'translation-model',
                  'palette-contrast', 'record-media', 'anim-media', 'record-runtime', 'pin-layers',
                  'session-io', 'settings-doc', 'capture-history', 'clipboard-store',
-                 'shader-engine', 'surface-workers', 'relay-protocol', 'changed')]
+                 'shader-engine', 'surface-workers', 'relay-protocol',
+                 'native-menu-ui', 'desktop-chrome', 'render-surface-gpu', 'preferences-dialog', 'surface-window', 'tile-window',
+                 'changed')]
     [string]$Domain,
     [string]$Filter,
     [switch]$Headless,
@@ -79,7 +82,8 @@ if ($name -eq 'changed' -or $slices.Contains($name)) {
     }
     $scope = if ($name -eq 'changed') { '(' + ($clauses -join ' | ') + ')' } else { $clauses }
     $Filter = if ($Filter) { "$scope & ($Filter)" } else { $scope }
-} elseif ($name -in 'core', 'media', 'runtime', 'session-store', 'surface-engine', 'relay-loom', 'updater', 'interaction') { $package = "otter-$name" }
+} elseif ($name -in 'core', 'media', 'runtime', 'session-store', 'surface-engine', 'relay-loom',
+                     'desktop-kit', 'render-surface', 'preferences-ui', 'surface-ui', 'updater', 'interaction') { $package = "otter-$name" }
 elseif ($name -eq 'export') { $features = 'test-capture,test-save' }
 elseif ($name -eq 'ocr') {
     # Silent/local OCR fixtures use test-loom; capture history and the silent
@@ -102,6 +106,8 @@ $isHost = $package -contains 'otter-native'
 $tier = if ($isHost) { 'HeavyHost' }
         elseif (($package -contains 'otter-media') -or ($package -contains 'otter-runtime') -or
                 ($package -contains 'otter-session-store') -or ($package -contains 'otter-surface-engine') -or
-                ($package -contains 'otter-relay-loom')) { 'Medium' }
+                ($package -contains 'otter-relay-loom') -or ($package -contains 'otter-desktop-kit') -or
+                ($package -contains 'otter-render-surface') -or ($package -contains 'otter-preferences-ui') -or
+                ($package -contains 'otter-surface-ui')) { 'Medium' }
         else { 'Light' }
 Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments -PlanOnly:$PlanOnly -HostTests:$isHost -Tier $tier

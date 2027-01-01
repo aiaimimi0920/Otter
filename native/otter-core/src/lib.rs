@@ -128,6 +128,7 @@ pub mod unit_attachment_json;
 pub mod unwind;
 pub mod viewport;
 pub mod watermark_layout;
+pub mod watermark_settings;
 pub mod watermark_text;
 pub mod wave2_prefs;
 pub mod wave3_prefs;

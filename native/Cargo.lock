@@ -725,6 +725,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "otter-desktop-kit"
+version = "0.3.9"
+dependencies = [
+ "neuro-mini-ui",
+ "otter-core",
+ "otter-media",
+ "otter-runtime",
+ "otter-surface-engine",
+ "otter-ui-text",
+ "png",
+ "thiserror 1.0.69",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "otter-interaction"
 version = "0.3.9"
 
@@ -768,13 +784,17 @@ dependencies = [
  "image-webp",
  "neuro-mini-ui",
  "otter-core",
+ "otter-desktop-kit",
  "otter-interaction",
  "otter-live-hover-hook",
  "otter-media",
+ "otter-preferences-ui",
  "otter-relay-loom",
+ "otter-render-surface",
  "otter-runtime",
  "otter-session-store",
  "otter-surface-engine",
+ "otter-surface-ui",
  "otter-ui-text",
  "otter-updater",
  "png",
@@ -794,6 +814,25 @@ dependencies = [
  "windows",
  "windows-core",
  "zeroize",
+]
+
+[[package]]
+name = "otter-preferences-ui"
+version = "0.3.9"
+dependencies = [
+ "image-webp",
+ "neuro-mini-ui",
+ "otter-core",
+ "otter-desktop-kit",
+ "otter-media",
+ "otter-session-store",
+ "otter-surface-engine",
+ "otter-ui-text",
+ "otter-updater",
+ "png",
+ "thiserror 1.0.69",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
@@ -825,6 +864,20 @@ dependencies = [
  "windows",
  "windows-core",
  "zeroize",
+]
+
+[[package]]
+name = "otter-render-surface"
+version = "0.3.9"
+dependencies = [
+ "otter-core",
+ "otter-desktop-kit",
+ "otter-media",
+ "otter-runtime",
+ "otter-surface-engine",
+ "thiserror 1.0.69",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
@@ -894,6 +947,30 @@ dependencies = [
  "windows",
  "windows-core",
  "zeroize",
+]
+
+[[package]]
+name = "otter-surface-ui"
+version = "0.3.9"
+dependencies = [
+ "neuro-mini-ui",
+ "otter-core",
+ "otter-desktop-kit",
+ "otter-media",
+ "otter-relay-loom",
+ "otter-render-surface",
+ "otter-runtime",
+ "otter-session-store",
+ "otter-surface-engine",
+ "otter-ui-text",
+ "png",
+ "rcgen",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "url",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -50,10 +50,14 @@ npm run dev:instant
 
 | Owner | `-Domain` | Compilation boundary |
 | --- | --- | --- |
-| Library | `interaction`, `core`, `media`, `runtime`, `session-store`, `surface-engine`, `relay-loom`, `updater` | Only that library's test target and its dependencies; no host link |
+| Library | `interaction`, `core`, `media`, `runtime`, `session-store`, `surface-engine`, `relay-loom`, `desktop-kit`, `render-surface`, `preferences-ui`, `surface-ui`, `updater` | Only that library's test target and its dependencies; no host link |
 | Session persistence, settings documents, capture history and clipboard cache | `session-io`, `settings-doc`, `capture-history`, `clipboard-store` | `otter-session-store`; no host link |
 | Surface workers, image decode extensions and ANGLE shader engine | `surface-workers`, `shader-engine` | `otter-surface-engine`; sibling to `otter-session-store`, no host link |
 | Live Relay, Loom bridge/protocols, Art execution, Device auth, Projection, Barcode and non-desktop Tile runtimes | `relay-protocol` | `otter-relay-loom`; no host desktop link |
+| Native menus, modal chrome, Graphite strip/modeless theme, color picker, file/folder dialogs and clipboard base | `native-menu-ui`, `desktop-chrome` | `otter-desktop-kit`; real Win32 test HWNDs, no host link |
+| DirectComposition/D3D11/D3D12/Software rendering surfaces, retirement and ruler surface | `render-surface-gpu` | `otter-render-surface`; no host link |
+| Direct2D Preferences dialog, Beautify/Watermark modals and blind watermark detector | `preferences-dialog` | `otter-preferences-ui`; no host link |
+| Surface windows, native embedded controls, Tile windows/terminal and Surface batch/recovery runtimes | `surface-window`, `tile-window` | `otter-surface-ui`; no host link |
 | F4 seconds / export dialog dimensions, wheel, focus reveal and drag math | `delay-input`, `export-layout` | Dependency-free `otter-interaction`; use `interaction` for keyboard and number rules too |
 | Number fields and keyboard traversal | `field-input` | `otter-interaction`; no native controls |
 | Pin and board toolbar stacking, edge snaps and collapse | `toolbar-placement` | `otter-interaction`; no window, monitor query or wall-clock timer |
@@ -124,12 +128,12 @@ Choose **one** route for the current edit, not a sequence of gates:
 | --- | --- | --- |
 | Shared draft or snapping logic | `npm run test:batch -- -Flow annotation -LibrariesOnly` | 8 runtime cases, no host |
 | Edge and wheel controllers | `npm run test:batch -- -Flow pin -LibrariesOnly` | 10 core + 7 media cases, no host |
-| Pin settings dimensions, placement, field display and applied edits | `npm run test:batch -- -Flow pin-settings` | two core geometry + ten existing host regressions |
+| Pin settings dimensions, placement, field display and applied edits | `npm run test:batch -- -Flow pin-settings` | 2 core + 1 surface-ui + 9 host regressions |
 | Existing pin/board routing, rendering or OCR lifecycle | `npm run test:batch -- -Flow annotation` | Runtime plus 33 host cases |
 | Existing pin/Live wiring and presentation | `npm run test:batch -- -Flow pin` | Core and media plus 28 host cases |
 | Existing toolbar windows, drag cancellation and owner motion | `npm run test:batch -- -Flow toolbar` | 7 interaction + 23 host cases |
-| Existing language changes and menu accessibility | `npm run test:batch -- -Flow locale` | 14 text contracts + 3 relay-loom + 19 host cases |
-| Menu geometry with cascade, accessibility and panel consumers | `npm run test:batch -- -Flow menu` | 7 media + 17 host cases |
+| Existing language changes and menu accessibility | `npm run test:batch -- -Flow locale` | 14 text contracts + 3 relay-loom + 3 desktop-kit + 16 host cases |
+| Menu geometry with cascade, accessibility and panel consumers | `npm run test:batch -- -Flow menu` | 7 media + 17 desktop-kit cases, no host |
 | Mandatory host discovery | `npm run test:inventory -- -LocalChanges -Flow annotation` | CI tier list, then the exact flow; substitute `pin` or `-Cases` as appropriate |
 
 The [annotation](../../scripts/dev/test-flows/annotation.txt),
@@ -835,6 +839,62 @@ Changes applied in Phase 1:
 | Scoped `-Domain export` warm 1-line edit wall | 135.8 s (host) / 279.4 s (prior) | 72.89 s (Cargo 68 s) | **49.46 s** (Cargo **45.16 s**) | **-63.6% vs host** |
 | Scoped `-Domain export` warm peak commit | 11.80 GiB (host) / 14.27 GiB (prior) | 5.49 GiB | **4.25 GiB** | **-64.0% vs host** |
 | Isolated `otter-session-store` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | **14.16 s** (Cargo **5.83 s**) / **1.15 GiB** | **-89.6% wall / -90.3% mem** |
+
+## Phase 2: desktop UI crate extraction (`otter-desktop-kit`, `otter-render-surface`, `otter-preferences-ui`, `otter-surface-ui`)
+
+Same Windows x64 machine (6 cores / 12 threads, 32 GiB, rustc 1.95.0, Nextest
+0.9.152), quiet machine (zero external compilers, 6 build jobs), comparing
+Baseline (`121dbbee`) → Phase 0 (`15c047eb`) → Phase 1 (`5d542702`) → Phase 2.
+`preferences_scroll.rs` (`ui` probe) now lives in `otter-preferences-ui`, while
+host-side probes (`ocr`, unscoped `-Domain host`, scoped `-Domain export`) use
+the documented 1-line `local_ocr_offline.rs` `black_box(&*doc)` probe inside
+remaining `native/src/desktop/`.
+
+Changes applied in Phase 2:
+- Moved pure `watermark_settings` into `otter-core` and `loom_execution_signal`
+  into `otter-media` to keep the 4 new UI crates completely cycle-free.
+- Extracted 4 Windows desktop UI workspace crates (`native/src` reduced from
+  3,665 at Baseline → 2,742 in Phase 1 → **2,233 `.rs` files**, -39.1% vs
+  Baseline / -509 files in Phase 2):
+  - `otter-desktop-kit` (113 `.rs` files, 160 active tests): `win_prelude`,
+    `native_menu` (54 files), buffered paint, chrome skin, clipboard base/DIB/text,
+    color picker, D2D DC, dialog controls, file/folder dialogs, apartments,
+    modal message/shell/slider, private test desktops, render frame, session end,
+    strip/modeless theme and tool panel font.
+  - `otter-render-surface` (38 `.rs` files, 49 active tests): DirectComposition,
+    D3D11/D3D12/software surfaces, composition retirement/present status,
+    click-through styles, render/ruler surfaces and window visibility.
+  - `otter-preferences-ui` (57 `.rs` files, 38 active tests): Direct2D
+    Preferences window/sheets, Beautify/Watermark modals (via `WatermarkContext`
+    trait) and blind watermark detector.
+  - `otter-surface-ui` (317 `.rs` files, 511 active tests): Surface windows,
+    native embedded controls, Tile windows/terminal and Surface batch/recovery
+    runtimes.
+- Embedded `native/windows.manifest` (ComCtl32 v6) in each new UI crate's
+  `build.rs`, registered all 4 crates in `nextest.toml` `win32-serial`,
+  `[profile.release.package.*]` (`opt-level = "z"`),
+  `[profile.dev-instant.package.*]` (`opt-level = 0, codegen-units = 256`),
+  `workspace-subcrates.json`, `FocusedDomains.ps1`, `ci_test_tier.py`,
+  `Test-NativeTestGraph.ps1` (all 9 hover-hook-dependent subcrates),
+  `ui_text_source_tests.rs`, and `test-flows/{menu,locale,pin-settings}.txt`.
+- Verified full CI workspace inventory: **8,421 active tests** across 15 crates
+  (exact 1:1 match vs Phase 1, 0 missing, 0 duplicates); `otter-native` lib
+  tests reduced from 6,409 (Baseline) → 4,564 (Phase 1) → **3,766** (3,660
+  active + 106 ignored, **-41.2%** vs Baseline).
+
+| Quiet probe (6 jobs, 0 external compilers) | Baseline (`121dbbee`) | Phase 0 (`15c047eb`) | Phase 1 (`5d542702`) | Phase 2 | Phase 2 vs Baseline |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `dev-instant` `ui` (`preferences_scroll.rs`) wall | 37.51 s | 46.47 s | 35.58 s | **22.25 s** (Cargo **18.70 s**) | **-40.7% (-15.26 s)** |
+| `dev-instant` `ui` peak commit | 5.48 GiB | 3.75 GiB | 2.99 GiB | **2.45 GiB** | **-55.3% (-3.03 GiB)** |
+| `dev-instant` `ocr` (remaining host `local_ocr_offline.rs`) wall / peak | 37.51 s / 5.48 GiB | 46.47 s / 3.75 GiB | 35.58 s / 2.99 GiB | **27.73 s** (Cargo 23.98 s; FE **12.12 s**) / **2.61 GiB** | **-26.1% wall / -52.4% mem** |
+| Unscoped `-Domain host` warm wall (Cargo) | 135.81 s (132 s) | 134.14 s (126 s) | 106.29 s (101 s) | **83.14 s** (Cargo **78 s**) | **-38.8% (-52.67 s)** |
+| Unscoped `-Domain host` warm peak commit | 11.80 GiB | 7.62 GiB | 6.10 GiB | **5.41 GiB** | **-54.2% (-6.39 GiB)** |
+| `otter-native` lib tests (active) | 6,409 (~6,263) | 6,409 (~6,263) | 4,564 (4,418) | **3,766 (3,660)** | **-41.2% total** |
+| Scoped `-Domain export` compiled tests | 4,225 (prior) | 2,564 | 1,918 | **1,717** | **-59.4% vs prior** |
+| Scoped `-Domain export` warm 1-line edit wall | 135.8 s (host) | 72.89 s (Cargo 68 s) | 49.46 s (Cargo 45.16 s) | **42.52 s** (Cargo **38.36 s**) | **-68.7% vs host** |
+| Scoped `-Domain export` warm peak commit | 11.80 GiB (host) | 5.49 GiB | 4.25 GiB | **3.83 GiB** | **-67.5% vs host** |
+| Isolated `-Domain preferences-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | **Cargo 9.41 s** (wall 44.68 s incl. 33 D2D tests / 31.14 s) / **1.85 GiB** | **-92.9% Cargo / -84.3% mem** |
+| Isolated `-Domain surface-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | **14.77 s** (Cargo **8.01 s**, 17 tests / 2.79 s) / **1.57 GiB** | **-89.1% wall / -86.7% mem** |
 
 ## Extraction decisions
 

@@ -19,19 +19,12 @@ pub(crate) use annotation_text::measure as measure_annotation_text;
 pub use annotation_text::measure_flip_metrics;
 mod annotations;
 mod app_icon;
+#[path = "tile_terminal_host.rs"]
 pub mod tile_terminal;
-mod tile_window;
 #[cfg(test)]
-pub(crate) fn tile_test_window(
-    shared: std::sync::Arc<crate::tile_shared::Shared>,
-    output: &crate::tile_outputs::TileOutput,
-) -> tile_window::Window {
-    tile_window::Window::new(shared, output).unwrap()
-}
+use otter_surface_ui::tile_window;
 #[cfg(test)]
-pub(crate) fn tile_test_pump() {
-    tile_terminal::pump().unwrap();
-}
+pub(crate) use otter_surface_ui::{tile_test_pump, tile_test_window};
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-canvas")))]
 mod annotation_redaction_label_tests;
 mod application;
@@ -43,7 +36,13 @@ mod blur_default;
 mod blur_input;
 mod blur_numeric;
 mod blur_selection;
-pub(crate) mod buffered_paint;
+#[cfg(test)]
+use otter_desktop_kit::modal_bitmap_fixture;
+pub(crate) use otter_desktop_kit::{buffered_paint, chrome_skin};
+use otter_desktop_kit::{
+    clipboard_dib, color_dialog, dialog_controls, file_dialog, foundation, modal_shell,
+    modal_slider, popup_frozen_worker, render_frame, smoke_timing, strip_theme,
+};
 mod cache_input;
 mod canvas;
 mod capability_catalog;
@@ -67,20 +66,18 @@ mod capture_window_meta;
 use otter_media::capture_windows;
 mod clipboard;
 mod clipboard_bitmap;
-mod clipboard_dib;
 mod clipboard_editable;
 mod clipboard_input;
 mod clipboard_placement;
-mod color_dialog;
+#[path = "composition_host.rs"]
 pub mod composition;
-mod composition_creation;
-pub mod composition_d3d12;
-#[path = "composition_d3d12_lifetime.rs"]
-mod composition_lifetime;
-mod composition_present_status;
-mod composition_retirement;
-#[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
-mod composition_software_transition_tests;
+use otter_render_surface::{
+    composition_creation, composition_retirement, render_surface, render_window_visibility,
+    ruler_surface,
+};
+pub use otter_render_surface::{composition_d3d12, software_surface};
+#[cfg(test)]
+use otter_render_surface::{composition_lifetime, presentation_readback_test};
 mod configuration_stamp;
 mod context_menu;
 mod copy_job;
@@ -95,7 +92,6 @@ mod crop_smoke;
 mod crop_window;
 mod desktop_icons;
 mod device_authorization_ui;
-mod dialog_controls;
 pub mod display_composition;
 mod display_edit;
 mod display_frame;
@@ -114,9 +110,8 @@ mod loom_mcp_push_dialog;
 mod loom_mcp_push_entry;
 #[cfg(test)]
 mod loom_mcp_push_options;
+#[path = "modal_message_host.rs"]
 mod modal_message;
-mod modal_shell;
-mod modal_slider;
 mod overlay_board;
 mod overlay_board_callout;
 mod overlay_board_dock;
@@ -155,7 +150,6 @@ mod pin_print_raster;
 mod pin_print_spooler;
 mod pin_print_work;
 mod pixel_ruler_hud;
-mod popup_frozen_worker;
 mod quick_access_actions;
 mod quick_access_card;
 mod quick_access_dock;
@@ -166,7 +160,6 @@ mod quick_access_paint;
 #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-capture")))]
 mod quick_access_tests;
 mod record_entry;
-mod ruler_surface;
 mod sop_capture_hud;
 mod sop_capture_icons;
 mod sop_capture_session;
@@ -181,13 +174,11 @@ mod tray_groups_flyout;
 mod tray_groups_flyout_paint;
 mod tray_library_flyout;
 mod vault_export;
-mod watermark_detector;
 mod whiteboard_overlay;
 use capture_input::thumbnail_display;
 mod ai_clipboard_handoff;
 mod art_bundled;
 mod button_visual_scheme;
-pub(crate) mod chrome_skin;
 mod drag_batch_prepare;
 pub mod drag_prepare;
 pub mod drag_preview;
@@ -228,7 +219,6 @@ mod extension_overlay;
 mod extension_shortcuts;
 mod extension_structured_input;
 mod extension_visuals;
-mod file_dialog;
 mod file_drop;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 mod file_drop_smoke;
@@ -329,8 +319,6 @@ mod pin_shake_input;
 mod pin_test_memory;
 mod pin_window;
 mod popup_menu;
-#[cfg(test)]
-mod presentation_readback_test;
 mod priority_input;
 mod procedure;
 mod procedure_shortcut;
@@ -339,9 +327,6 @@ mod property_panel_captions;
 mod rasterize;
 mod rasterize_input;
 mod render_commands;
-mod render_frame;
-mod render_surface;
-mod render_window_visibility;
 mod resize_input;
 mod rotate_input;
 mod rotation_handle;
@@ -358,6 +343,7 @@ pub mod session_binding;
 mod session_blur_resources;
 pub mod session_candidate;
 mod session_coordinate_dialog;
+#[path = "session_end_host.rs"]
 mod session_end;
 pub mod session_image;
 pub mod session_image_file;
@@ -383,32 +369,19 @@ mod silent_capture_job;
 mod silent_capture_toast;
 mod silent_ocr_job;
 mod silent_quick_save;
-mod smoke_timing;
-pub mod software_surface;
 #[cfg(any(test, debug_assertions, feature = "smoke-test"))]
 mod startup_smoke;
 mod sticker_input;
 mod sticker_propagation;
-mod strip_theme;
 mod style_input;
-pub mod surface_authorized_window;
-pub(crate) mod surface_capabilities;
-mod surface_control_color;
-mod surface_control_colors;
-#[path = "surface_select_font.rs"]
-mod surface_control_font;
-pub mod surface_edit_control;
-mod surface_edit_geometry;
-mod surface_edit_messages;
-mod surface_edit_mount;
-pub mod surface_edit_session;
-pub mod surface_host;
-mod surface_scroll_input;
-mod surface_scroll_repeat;
-pub mod surface_select_control;
-pub mod surface_slider_control;
-pub mod surface_window;
-pub mod surface_windows;
+pub(crate) use otter_surface_ui::surface_capabilities;
+#[cfg(test)]
+use otter_surface_ui::surface_edit_messages;
+pub use otter_surface_ui::{
+    surface_authorized_window, surface_edit_control, surface_edit_session, surface_host,
+    surface_select_control, surface_slider_control, surface_window, surface_windows,
+};
+use otter_surface_ui::{surface_control_colors, surface_edit_mount};
 mod text_collation;
 mod text_font;
 mod text_input;
@@ -444,19 +417,6 @@ mod window_priority;
 #[cfg(test)]
 pub(crate) mod workspace_window_fixture;
 
-// Keep the namespace inherited via `use super::*` small. Foundation exports
-// thousands of names; importing all of them here multiplies rustc's visibility
-// work across the desktop tree. Import specialized APIs at their owners.
-mod foundation {
-    #[cfg(test)]
-    pub(super) use windows::Win32::Foundation::WAIT_OBJECT_0;
-    pub(super) use windows::Win32::Foundation::{
-        GetLastError, COLORREF, ERROR_CLASS_ALREADY_EXISTS, E_ABORT, E_ACCESSDENIED, E_FAIL,
-        E_HANDLE, E_INVALIDARG, E_OUTOFMEMORY, E_UNEXPECTED, HANDLE, HINSTANCE, HWND, LPARAM,
-        LRESULT, POINT, RECT, SIZE, S_OK, WPARAM,
-    };
-}
-
 use canvas::Canvas;
 use foundation::*;
 mod startup_entry;
@@ -477,9 +437,9 @@ use windows::Win32::UI::HiDpi::{
 mod capture_history_ui;
 #[path = "frozen_library_ui.rs"]
 mod frozen_library_ui;
+use otter_preferences_ui::preferences_dialog;
 #[cfg(test)]
-mod modal_bitmap_fixture;
-mod preferences_dialog;
+use otter_preferences_ui::watermark_detector;
 #[path = "reference_ui.rs"]
 mod reference_ui;
 mod window_state;

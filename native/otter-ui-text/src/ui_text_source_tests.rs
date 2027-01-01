@@ -182,6 +182,22 @@ fn literal_ui_message_references_exist_and_static_lookups_have_no_arguments() {
         &mut count,
     );
     inspect_tree(&root.join("../otter-relay-loom/src"), &catalogs, &mut count);
+    inspect_tree(
+        &root.join("../otter-desktop-kit/src"),
+        &catalogs,
+        &mut count,
+    );
+    inspect_tree(
+        &root.join("../otter-render-surface/src"),
+        &catalogs,
+        &mut count,
+    );
+    inspect_tree(
+        &root.join("../otter-preferences-ui/src"),
+        &catalogs,
+        &mut count,
+    );
+    inspect_tree(&root.join("../otter-surface-ui/src"), &catalogs, &mut count);
     inspect_tree(&root.join("src"), &catalogs, &mut count);
     assert!(
         count > 300,
