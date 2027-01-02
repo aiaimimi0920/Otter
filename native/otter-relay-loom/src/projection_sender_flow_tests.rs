@@ -114,7 +114,8 @@ fn sender_preparation_uses_original_four_slots_until_all_completed_jobs_are_reap
 fn sender_ui_join_never_rereads_outbox_but_later_validation_still_requires_baseline() {
     use std::os::windows::fs::OpenOptionsExt;
     for prepare in [false, true] {
-        let (listener, client, tls, pem) = crate::device_session_client::tests::fixture_with_pem();
+        let (listener, client, tls, pem) =
+            crate::device_session_client::tests::resolved_localhost_fixture();
         let (directory, _store, request) = prepared(&client);
         let expected = response(&request);
         let peer = std::thread::spawn(move || {

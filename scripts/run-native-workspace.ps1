@@ -7,13 +7,11 @@ param(
     [switch]$LocalChanges,
     [switch]$LibrariesOnly,
     [ValidateSet('annotation', 'pin', 'pin-settings', 'toolbar', 'locale', 'menu')][string]$Flow,
-    [string]$Cases,
-    [switch]$Measure
+    [string]$Cases
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'dev/BuildLane.ps1')
-. (Join-Path $PSScriptRoot 'dev/NativeMeasurement.ps1')
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $cache = if ($Action -eq 'Check') { 'native/target-nightly-check' } else { 'native/target' }
 
@@ -62,10 +60,8 @@ function Get-OtterBatchTargets($Selection) {
             throw "Batch accepts workspace library tests only: $owner"
         }
     }
-    # Preserve the feature graph of inventory preparation for unscoped host
-    # tests. A pure library batch must never pull in the host harness.
-    if ($Selection.Owners.Contains('otter-native')) { '--workspace' }
-    else { foreach ($owner in ($Selection.Owners | Sort-Object)) { '-p'; $owner } }
+    # Keep the unscoped host when requested, not all sibling test harnesses.
+    foreach ($owner in ($Selection.Owners | Sort-Object)) { '-p'; $owner }
     '--lib'
 }
 
@@ -131,7 +127,7 @@ if ($Flow -or $PSBoundParameters.ContainsKey('Cases')) {
     }
     $selection = New-OtterInventorySelection $Cases
 }
-$hostTests = $Action -ne 'Check'
+$tier = if ($Action -eq 'Check') { '' } else { 'HeavyHost' }
 if ($Action -eq 'Batch') {
     $targets = @(Get-OtterBatchTargets $selection)
     if ($LibrariesOnly) {
@@ -142,13 +138,13 @@ if ($Action -eq 'Batch') {
         $targets = @(Get-OtterBatchTargets $selection)
         Write-Host "Libraries only: $($localRows.Count) cases; host tests excluded."
     }
-    $hostTests = $targets -contains '--workspace'
+    $tier = Get-OtterTestTier @($selection.Owners)
 }
 $saved = @($env:CARGO_BUILD_JOBS, $env:CARGO_TARGET_DIR, $env:RUSTFLAGS)
 $lease = $null
 $pushed = $false
 try {
-    if (-not $PlanOnly) { $lease = Enter-OtterBuildLane -HostTests:$hostTests }
+    if (-not $PlanOnly) { $lease = Enter-OtterBuildLane -Tier $tier }
     Assert-OtterLocalTarget $repo $cache
     Push-Location -LiteralPath $repo
     $pushed = $true

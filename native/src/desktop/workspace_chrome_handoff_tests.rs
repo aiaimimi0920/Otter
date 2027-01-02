@@ -28,15 +28,20 @@ unsafe extern "system" fn observe(
 
 #[test]
 fn idle_zoom_and_drag_keep_the_same_border_hwnd_visible_without_handoff() {
+    // Keep this on the interactive desktop: a non-switched desktop can return
+    // DXGI_STATUS_OCCLUDED even when all HWND and region assertions pass.
     unsafe {
         for renderer in [
             None,
             Some(desktop::render_commands::SOFTWARE),
             Some(desktop::render_commands::COMPATIBILITY),
         ] {
+            let mut devices = None;
             for mode in [Mode::All, Mode::Border, Mode::None] {
                 for dragging in [false, true] {
-                    let mut app = visible_app();
+                    // Start with the requested chrome. The mode-cycle tests exercise
+                    // hiding previously painted strips; here we need a fresh handoff.
+                    let mut app = visible_app_in(mode);
                     let ui = app.chrome.ui.clone();
                     let doc = &app.documents[0];
                     {
@@ -58,8 +63,11 @@ fn idle_zoom_and_drag_keep_the_same_border_hwnd_visible_without_handoff() {
                             .unwrap();
                     }
                     desktop::pin_window::fit(doc.window.0, &doc.state);
-                    ui.mode.set(mode);
                     app.sync_workspace_chrome(true);
+                    assert_eq!(ui.mode.get(), mode);
+                    for (hwnd, _, _) in ui.input_windows.borrow().iter() {
+                        assert_eq!(IsWindowVisible(*hwnd).as_bool(), mode == Mode::All);
+                    }
                     let doc = &app.documents[0];
                     let host = doc.window.0;
                     let choice = doc.state.canvas.borrow().render_choice();
@@ -119,7 +127,7 @@ fn idle_zoom_and_drag_keep_the_same_border_hwnd_visible_without_handoff() {
                     if dragging {
                         SendMessageW(host, WM_EXITSIZEMOVE, None, None);
                     } else {
-                        desktop::pin_window::animation::settle(host, &doc.state);
+                        desktop::pin_window::animation::settle_after_idle(host, &doc.state);
                     }
                     // Retained frames are the normal idle path; continue protecting explicit-edit/cancel handoff here.
                     desktop::pin_window::animation::stop(host, &doc.state);
@@ -156,6 +164,11 @@ fn idle_zoom_and_drag_keep_the_same_border_hwnd_visible_without_handoff() {
                     assert!(
                         IsWindowVisible(border_handle(&ui, 1)).as_bool() == (mode != Mode::None)
                     );
+                    // The first automatic row starts cold. Retain no app, HWND,
+                    // context or swap chain; release before manual backend rows.
+                    if renderer.is_none() && devices.is_none() {
+                        devices = Some(desktop::composition::retain_test_devices());
+                    }
                     app.shutdown();
                 }
             }

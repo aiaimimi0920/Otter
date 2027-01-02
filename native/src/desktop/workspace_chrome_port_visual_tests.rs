@@ -2,7 +2,7 @@
 use super::*;
 #[test]
 fn expanded_port_hit_region_and_link_endpoint_follow_the_outer_anchor_without_new_windows() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         // At 150% the expanded output reaches the second pin in visible_app's
         // fixed-pixel row. Keep both HWNDs but leave the first pin's row clear.
@@ -67,7 +67,7 @@ fn expanded_port_hit_region_and_link_endpoint_follow_the_outer_anchor_without_ne
         }
         assert_eq!(ui.handles(), handles);
         app.shutdown();
-    }
+    });
 }
 
 // Paint into a private DIB, bypassing the HWND region: a good mask must not hide

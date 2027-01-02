@@ -80,7 +80,22 @@ pub(super) unsafe fn exercise(
                 assert!(app.remote_sessions.stop_viewer(key));
             }
             6 => {}
-            8 => app.local_arts.reset(),
+            8 => {
+                // The peer records a POST before replying. Reset only after the viewer
+                // applied both inputs (initial cursor 7 + acquire + key + mouse), not
+                // during the in-flight POST's mandatory proof revalidation.
+                spin(app, root, |app| {
+                    matches!(app.remote_sessions.test_viewer_control(key), Some((_, 10)))
+                });
+                assert!(
+                    app.remote_sessions
+                        .test_viewer_input(key)
+                        .unwrap()
+                        .1
+                        .enabled
+                );
+                app.local_arts.reset();
+            }
             10 => {
                 SendMessageW(
                     hwnd,

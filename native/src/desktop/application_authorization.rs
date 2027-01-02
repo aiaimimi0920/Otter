@@ -10,6 +10,11 @@ mod events;
 #[path = "application_authorization_requests.rs"]
 mod requests;
 
+// Erase the caller's closure type before it fans out into the projection and
+// Live pumps. The lookup borrows its caller's state for this turn only.
+pub(super) type ConfigLookup<'a> =
+    dyn FnMut(&str) -> std::result::Result<Config, crate::device_authorization_config::Error> + 'a;
+
 impl Application {
     pub(super) fn process_authorization(&mut self) {
         if !crate::elevation_status::allows_desktop_integrations() {
@@ -18,18 +23,21 @@ impl Application {
             return;
         }
         let stop_preference_failed = self.process_local_loom();
-        self.process_authorization_with_projection_status(Config::from_env, stop_preference_failed);
+        self.process_authorization_with_projection_status(
+            &mut Config::from_env,
+            stop_preference_failed,
+        );
         self.process_loom_compute();
     }
     #[cfg(test)]
     pub(super) fn process_authorization_with_projection(
         &mut self,
-        config: impl FnMut(
+        mut config: impl FnMut(
             &str,
         )
             -> std::result::Result<Config, crate::device_authorization_config::Error>,
     ) {
-        self.process_authorization_with_projection_status(config, false);
+        self.process_authorization_with_projection_status(&mut config, false);
     }
     fn sync_projection_recovery(&mut self) {
         self.projection_profile.sync(
@@ -40,10 +48,7 @@ impl Application {
 
     fn process_authorization_with_projection_status(
         &mut self,
-        mut config: impl FnMut(
-            &str,
-        )
-            -> std::result::Result<Config, crate::device_authorization_config::Error>,
+        mut config: &mut ConfigLookup<'_>,
         stop_preference_failed: bool,
     ) {
         self.poll_authorization_front(&mut config);

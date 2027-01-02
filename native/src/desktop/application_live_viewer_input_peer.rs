@@ -116,7 +116,10 @@ pub(super) fn serve(
                 .filter(|event: &&Value| event["sequence"].as_u64().unwrap() > after)
                 .cloned()
                 .collect();
-            std::thread::sleep(Duration::from_millis(5));
+            // Pace empty polls only; an available event completes a long poll immediately.
+            if batch.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             json!({"protocolVersion":"loom.live.v1","reset":false,"next":sequence,"events":batch})
         } else {
             let body = if local_art {

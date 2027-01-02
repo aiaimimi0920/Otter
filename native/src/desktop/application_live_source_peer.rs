@@ -67,7 +67,7 @@ impl Peer {
             for stage in 0..2 {
                 let mut stream = StreamOwned::new(
                     ServerConnection::new(tls.clone()).unwrap(),
-                    accept(&listener),
+                    live_accept(&listener),
                 );
                 let (head, _) = request(&mut stream);
                 assert!(head.starts_with(if stage == 0 {
@@ -80,7 +80,7 @@ impl Peer {
             }
             let mut stream = StreamOwned::new(
                 ServerConnection::new(tls.clone()).unwrap(),
-                accept(&listener),
+                live_accept(&listener),
             );
             let (head, body) = request(&mut stream);
             assert!(head.starts_with("POST /v1/live/sessions "));

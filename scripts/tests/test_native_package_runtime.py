@@ -20,9 +20,43 @@ COMPARE_SPEC = importlib.util.spec_from_file_location(
     "ci_compare_runtime", Path(__file__).resolve().parents[1] / "ci_compare_runtime.py")
 COMPARE = importlib.util.module_from_spec(COMPARE_SPEC)
 COMPARE_SPEC.loader.exec_module(COMPARE)
+HOOK_SPEC = importlib.util.spec_from_file_location(
+    "live_hook_package", Path(__file__).with_name("live-hook-package.py"))
+HOOK = importlib.util.module_from_spec(HOOK_SPEC)
+HOOK_SPEC.loader.exec_module(HOOK)
 
 
 class PackageRuntimeTests(unittest.TestCase):
+    def test_live_matrix_stages_each_case_with_its_own_library_and_the_same_dll(self):
+        cases = []
+
+        def record(exe, layout, name, *, ignored=True):
+            owner = exe.read_text(encoding="ascii")
+            self.assertEqual(exe.parent.name, layout)
+            dll = exe.parent / "otter_live_hover_hook.dll"
+            expected = {"missing": None, "damaged": b"MZ truncated", "old": b"old", "matched": b"current"}
+            self.assertEqual(dll.read_bytes() if dll.exists() else None, expected[layout])
+            self.assertEqual(ignored, owner == "runtime")
+            cases.append((layout, owner, name.split("::")[0]))
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(HOOK, "run", record):
+            def source(name):
+                path = Path(directory) / name
+                path.write_bytes(name.encode("ascii"))
+                return str(path)
+
+            args = ["live-hook-package.py", source("runtime"), source("current"), source("old"),
+                    "--old-sha256", hashlib.sha256(b"old").hexdigest(), "--native-test", source("native")]
+            with patch("sys.argv", args), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                HOOK.main()
+            self.assertEqual(cases, [])
+            with patch("sys.argv", args + ["--capture-test", source("capture"), "--relay-test", source("relay")]):
+                HOOK.main()
+        expected = [(layout, owner, module) for layout in ("missing", "damaged", "old", "matched")
+                    for owner, module in (("runtime", "live_native_hooks"), ("capture", "capture_region"),
+                                          ("capture", "capture_region"), ("native", "desktop"), ("relay", "live_relay_image"))]
+        self.assertCountEqual(cases, expected + [("matched", "runtime", "live_recovery_client")])
+
     def test_release_profile_preserves_panic_recovery(self):
         manifest = Path(__file__).resolve().parents[2] / "native/Cargo.toml"
         with manifest.open("rb") as source:

@@ -58,14 +58,14 @@ foreach ($case in @(
     @{ name = 'updater-client'; owner = 'updater'; root = 'app_updater' },
     @{ name = 'long-capture'; owner = 'core'; root = 'long_capture' },
     @{ name = 'record-model'; owner = 'core'; root = 'record_' },
-    @{ name = 'pin-layers'; owner = 'runtime'; root = '(pin_layer|editor_pin_layers|editor_scene)' },
+    @{ name = 'pin-layers'; owner = 'runtime'; root = '(pin_layer|editor::(layered|scene_tree|pin_history)::)' },
     @{ name = 'session-io'; owner = 'session-store'; root = 'session_' },
     @{ name = 'shader-engine'; owner = 'surface-engine'; root = 'shader_' },
-    @{ name = 'relay-protocol'; owner = 'relay-loom'; root = '(live_relay_|loom_|art_|device_|projection_|tile_|surface_|native_barcode|ai_flow_)' },
+    @{ name = 'relay-protocol'; owner = 'relay-loom'; root = '(live_relay_|live_visibility_|loom_|art_|device_|projection_|tile_|surface_|native_barcode|ai_flow_|media_websocket|minified_transition|session_workflow_)' },
     @{ name = 'native-menu-ui'; owner = 'desktop-kit'; root = 'native_menu::' },
     @{ name = 'preferences-dialog'; owner = 'preferences-ui'; root = '(preferences_dialog|watermark_detector)::' },
     @{ name = 'surface-window'; owner = 'surface-ui'; root = '(surface_|tile_surface_isolation_)' },
-    @{ name = 'tile-window'; owner = 'surface-ui'; root = 'tile_' },
+    @{ name = 'tile-window'; owner = 'surface-ui'; root = '(tile_|surface_relay_tests::tile_host::)' },
     @{ name = 'relay-window'; owner = 'relay-ui'; root = '(composition_relay|relay_host_tests)' },
     @{ name = 'capture-selector'; owner = 'capture-ui'; root = 'capture' },
     @{ name = 'record-studio'; owner = 'record-ui'; root = 'record_entry' }
@@ -86,6 +86,23 @@ function python {
     return $delta
 }
 $gitResult = 0
+# An unrelated match in the same crate must not mask a missed module alias.
+foreach ($row in @(
+    'desktop-kit clipboard_text clipboard_text::tests::cached_full_text_is_not_truncated_at_selection_or_extension_command_limits',
+    'desktop-kit modal_aa modal_shell::aa::square_outline_keeps_edges_and_preserves_the_center',
+    'runtime record_capture_stream capture_wgc::recording::stream::tests::persistent_recording_driver_opens_once_drains_bursts_reuses_static_and_fails_closed',
+    'relay-loom live_visibility_owner live_visibility_owner::tests::shared_source_uses_one_registration_and_last_session_restores_and_reaps',
+    'relay-loom session_workflow_exchange session_workflow_exchange::tests::terminal_reply_already_read_is_not_erased_by_cancellation',
+    'relay-loom minified_transition minified_transition::tests::dragged_target_and_unsaved_fallback_keep_distinct_persistence',
+    'surface-ui tile_http_tests surface_relay_tests::tile_host::tile::exact_https_routes_device_nonce_and_image_digest_are_preserved'
+)) {
+    $owner, $stem, $test = $row.Split(' ')
+    $delta = ConvertTo-Json -Compress -InputObject @("native/otter-$owner/src/$stem.rs")
+    $plan = (& $entry -Domain changed -PlanOnly)[1]
+    if ($plan -cnotmatch "package\(otter-$owner\) & test\(/(.*?)/\)" -or $test -cnotmatch $Matches[1]) {
+        throw "Missed $test in $plan"
+    }
+}
 $delta = '["native/otter-media/src/native_menu_layout.rs","native/otter-media/src/native_menu_panel_columns.rs","native/otter-media/src/native_menu_scrollbar.rs"]'
 $plan = (& $entry -Domain changed -PlanOnly)[1]
 if ($plan -cne ($prefix + "otter-media --lib --no-tests=fail -E '((package(otter-media) & test(/^native_menu_layout::/)))' --build-jobs 6")) {

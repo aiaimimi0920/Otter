@@ -8,8 +8,28 @@ const { javascriptLicenses } = require('./javascript_licenses.cjs');
 const { fluentLicenses } = require('./fluent_licenses.cjs');
 const design = require('./design-source.cjs');
 const rxing = require('./rxing-source.cjs');
+const { execFileSync } = require('node:child_process');
 const licenseName = /^(licen[sc]es?|copying|copyright|notice)([._-]|$)/i;
 const safeName = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.+-]*$/.test(value);
+
+// Metadata unifies workspace dev features, so an optional normal edge can
+// appear active solely because another crate tests against `test-support`.
+// Ask Cargo for the same roots as the candidate, never a package denylist.
+function productionTree() {
+  const tree = execFileSync('cargo', ['tree', '--locked', '--offline', '--manifest-path', 'native/Cargo.toml',
+    '-p', 'otter-native', '-p', 'otter-live-hover-hook', '--target', 'all', '-e', 'normal,build',
+    '--prefix', 'none', '--format', '{p}', '--color', 'never'], {
+    cwd: path.resolve(__dirname, '../..'), encoding: 'utf8', timeout: 60000, windowsHide: true,
+  });
+  const names = new Set();
+  for (const line of tree.trim().split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const match = /^([\w-]+) v([\w.+-]+)(?: |$)/.exec(line);
+    if (!match) throw new Error('Invalid production Cargo tree');
+    names.add(`${match[1]}@${match[2]}`);
+  }
+  return names;
+}
 
 function selectedPackages(metadata) {
   const packages = new Map(metadata.packages.map(p => [p.id, p]));
@@ -17,6 +37,8 @@ function selectedPackages(metadata) {
   if (packages.size !== metadata.packages.length || nodes.size !== metadata.resolve.nodes.length ||
       packages.get(metadata.resolve.root)?.name !== 'otter-native') throw new Error('Invalid native license graph');
   const selected = new Set();
+  let production;
+  const key = pkg => `${pkg.name}@${pkg.version}`;
   const pending = [metadata.resolve.root];
   while (pending.length) {
     const id = pending.pop();
@@ -29,10 +51,27 @@ function selectedPackages(metadata) {
         throw new Error('Invalid native dependency kind');
       }
       // Conservatively include normal/build edges for all platforms, without claiming an exact linked-component set.
-      if (dependency.dep_kinds.some(k => k.kind !== 'dev')) pending.push(dependency.pkg);
+      if (!dependency.dep_kinds.some(k => k.kind !== 'dev')) continue;
+      const owner = packages.get(id);
+      const target = packages.get(dependency.pkg);
+      if (!target || !nodes.has(dependency.pkg)) throw new Error('Incomplete native license graph');
+      if (metadata.workspace_members?.includes(id) && dependency.dep_kinds.some(k => k.kind === 'dev') &&
+          owner.dependencies.some(d => d.name === target.name && d.kind === null && d.optional)) {
+        production ??= productionTree();
+        if (!production.has(key(owner))) throw new Error('Missing production Cargo owner');
+        if (!production.has(key(target))) continue;
+      }
+      pending.push(dependency.pkg);
     }
   }
-  return [...selected].map(id => packages.get(id)).sort((a, b) => a.id.localeCompare(b.id));
+  const result = [...selected].map(id => packages.get(id));
+  if (production) {
+    const included = new Set(result.map(key));
+    for (const name of production) {
+      if (!included.has(name)) throw new Error(`Incomplete production license graph: ${name}`);
+    }
+  }
+  return result.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function licenseFiles(directory) {

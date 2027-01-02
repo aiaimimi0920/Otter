@@ -56,7 +56,7 @@ unsafe fn sync(app: &mut Application) {
 }
 #[test]
 fn actual_eye_click_changes_only_visibility_and_keeps_the_open_row_and_connection_anchor() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         for side in [Side::Input, Side::Output] {
             let mut app = visible();
             expand(&app, side);
@@ -98,11 +98,11 @@ fn actual_eye_click_changes_only_visibility_and_keeps_the_open_row_and_connectio
             assert!(!save.matches_model(&app));
             app.shutdown();
         }
-    }
+    });
 }
 #[test]
 fn hidden_rows_return_with_tab_expansion_and_collapsed_rows_hide_without_deleting_the_link() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible();
         app.add_window(false).unwrap();
         let catalog = Catalog::capture(&app.documents, &app.live_sessions, &app.workspace);
@@ -137,11 +137,11 @@ fn hidden_rows_return_with_tab_expansion_and_collapsed_rows_hide_without_deletin
         assert!(app.chrome.ui.point(target(Side::Output)).is_none());
         assert_eq!(app.workspace.links(), [link]);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn dragged_or_released_outside_eye_does_not_toggle_disclosure_or_start_linking() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible();
         expand(&app, Side::Output);
         let p = action(&app, Side::Output);
@@ -165,7 +165,7 @@ fn dragged_or_released_outside_eye_does_not_toggle_disclosure_or_start_linking()
         let unit = &app.documents[0].state.unit_id;
         assert!(app.workspace.port_visibility(unit).is_empty());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn queued_visibility_rejects_changed_owner_catalog_collapse_and_global_gates() {
@@ -179,7 +179,7 @@ fn queued_visibility_rejects_changed_owner_catalog_collapse_and_global_gates() {
         Collapsed,
         Exit,
     }
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         for gate in [
             Gate::Locked,
             Gate::Hidden,
@@ -229,5 +229,5 @@ fn queued_visibility_rejects_changed_owner_catalog_collapse_and_global_gates() {
             app.exit_requested.set(false);
             app.shutdown();
         }
-    }
+    });
 }

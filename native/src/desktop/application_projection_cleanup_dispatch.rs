@@ -120,6 +120,11 @@ impl Application {
             }
         }
         let Some(ticket) = selected else { return };
+        // The pump can run before WM_QUIT collects destroyed HWNDs and again
+        // during the empty checkpoint. Only a live host can own a new unlink.
+        if !self.documents.iter().any(|doc| unsafe { doc.is_alive() }) {
+            return;
+        }
         let prepared = config(origin);
         drop(view);
         let started = prepared.ok().is_some_and(|config| {

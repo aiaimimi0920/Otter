@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn collapsed_endpoint_setting_hides_real_strips_and_tab_reveals_them_again() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let handles = app.chrome.handles();
         let unit = app.documents[0].state.unit_id.clone();
@@ -58,11 +58,11 @@ fn collapsed_endpoint_setting_hides_real_strips_and_tab_reveals_them_again() {
             .all(|port| port.node != 0));
         assert_eq!(app.chrome.handles(), handles);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn each_node_setting_invalidates_save_receipt_without_dirtying_editor() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         for action in [
             desktop::node_settings::Action::Endpoints,
@@ -89,5 +89,5 @@ fn each_node_setting_invalidates_save_receipt_without_dirtying_editor() {
             assert!(editor.matches(&app.documents[0].state.canvas.borrow().editor));
         }
         app.shutdown();
-    }
+    });
 }

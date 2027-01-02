@@ -247,7 +247,7 @@ class BuildGateTests(unittest.TestCase):
         callers = re.search(r"(?ms)^\$captureUiaWorkers = @\(\n(.*?)^\) -join ' \| '$", launcher)
         self.assertIsNotNone(callers, "missing exact capture UIA worker filter")
         expected = (
-            "desktop::capture_region::release::element::provider_tests::owned_list_rows_refine_the_quick_selector_and_crop_current_row",
+            "capture_region::release::element::provider_tests::owned_list_rows_refine_the_quick_selector_and_crop_current_row",
             "capture_uia_probe::tests::owned_offscreen_control_returns_geometry_not_content",
             "capture_uia_probe::tests::stalled_geometry_child_times_out_and_releases_job_capacity",
         )
@@ -274,29 +274,221 @@ class BuildGateTests(unittest.TestCase):
     def test_nextest_profiles_parallelize_pure_tests_and_serialize_win32_handles(self):
         config = tomllib.loads((ROOT / "native/.config/nextest.toml").read_text(encoding="utf-8"))
         self.assertEqual(config["test-groups"]["win32-serial"]["max-threads"], 1)
-        for profile_name, min_threads in (("default", 6), ("ci", 4)):
+        for profile_name, min_threads in (("default", 6), ("ci", 4), ("headless", 6)):
             profile = config["profile"][profile_name]
             self.assertFalse(profile["fail-fast"])
-            self.assertNotIn("default-filter", profile)
+            if profile_name != "headless":
+                self.assertNotIn("default-filter", profile)
             self.assertGreaterEqual(profile["test-threads"], min_threads)
-            priority = [entry for entry in profile["overrides"] if "priority" in entry]
-            self.assertEqual(len(priority), 1)
-            self.assertEqual(priority[0]["priority"], 100)
-            serial = [entry for entry in profile["overrides"] if entry.get("test-group") == "win32-serial"]
-            self.assertEqual(len(serial), 1)
-            # Pure otter-native tests must not be blanket-forced into max-threads=1; desktop/Win32 suites must stay serialized.
-            self.assertNotIn("package(otter-native)", serial[0]["filter"])
-            for guarded in ("binary(integration)", "desktop::", "clipboard", "capture", "window", "focus", "uia"):
-                self.assertIn(guarded, serial[0]["filter"])
-        for profile in config["profile"].values():
-            groups = [row for row in profile["overrides"] if row.get("test-group") == "win32-serial"]
-            self.assertEqual(len(groups), 1)
-            for scope in ("native_protocol::tests::layer_transfer",
-                          "device_session_client::tests::live_control::source_runtime::reconnect"):
-                self.assertIn(f"test(/^{scope}::/)", groups[0]["filter"])
-            nested_topmost = ("native_protocol::tests::nested::"
-                              "nested_completion_keeps_parent_menu_topmost_until_parent_returns")
-            self.assertIn(f"test(={nested_topmost})", groups[0]["filter"])
+            # Nextest checks profile-specific overrides before inherited default settings.
+            if profile_name != "default":
+                self.assertFalse(any("test-group" in row or "priority" in row
+                                     for row in profile.get("overrides", [])))
+        overrides = config["profile"]["default"]["overrides"]
+        priority = [row for row in overrides if "priority" in row]
+        self.assertEqual([row["priority"] for row in priority], [100])
+        self.assertIn("uia_select_system_relocation_preserves_selection_expand_and_change_queue", priority[0]["filter"])
+        self.assertIn("javascript_foreground_guard_restores_owned_foreground_on_unwind", priority[0]["filter"])
+        groups = [row for row in overrides if "test-group" in row]
+        self.assertEqual([row["test-group"] for row in groups],
+                         ["@global", "@global", "@global", "private-auth",
+                          "@global", "private-auth", "@global", "private-auth",
+                          "win32-serial", "private-auth", "private-auth", "private-auth", "win32-serial"])
+        self.assertEqual(config["test-groups"]["private-auth"]["max-threads"], 3)
+        serial = groups[-1]["filter"]
+        self.assertNotIn("package(otter-native)", serial)
+        for package in ("desktop-kit", "render-surface", "preferences-ui", "surface-ui", "relay-ui",
+                        "capture-ui", "record-ui"):
+            self.assertIn(f"package(otter-{package})", serial)
+        for guarded in ("binary(integration)", "desktop::", "clipboard", "capture", "window", "focus", "uia",
+                        "foreground", "surface_javascript", "stale_pool_size_delivers_full_static_frame"):
+            self.assertIn(guarded, serial)
+        for scope in ("native_protocol::tests::layer_transfer",
+                      "device_session_client::tests::live_control::source_runtime::reconnect"):
+            self.assertIn(f"test(/^{scope}::/)", serial)
+        nested_topmost = ("native_protocol::tests::nested::"
+                          "nested_completion_keeps_parent_menu_topmost_until_parent_returns")
+        self.assertIn(f"test(={nested_topmost})", serial)
+
+    def test_parallel_exceptions_are_binary_scoped_and_exclude_real_desktop_siblings(self):
+        config = tomllib.loads((ROOT / "native/.config/nextest.toml").read_text(encoding="utf-8"))
+        groups = [row["filter"].strip() for row in config["profile"]["default"]["overrides"]
+                  if "test-group" in row]
+        # Keep each exception a positive, anchored binary/module pair, not a name substring.
+        expected = {
+            "otter-core": ("long_capture", "capture_selection", "capture_boolean_region"),
+            "otter-interaction": ("capture_delay_seconds", "export_panel"),
+            "otter-media": ("native_menu_layout", "capture_color"),
+            "otter-session-store": ("capture_history", "clipboard_cache", "clipboard_history"),
+            "otter-surface-engine": ("surface_javascript_wire",),
+            "otter-desktop-kit": ("clipboard_dib",),
+            "otter-native": ("desktop::export",),
+        }
+        rows = re.split(r"\s+\|\s+", groups[0])
+        self.assertEqual(len(rows), len(expected))
+        for row in rows:
+            match = re.fullmatch(r"\(binary_id\(=([\w-]+)\) & test\(/\^\(([:\w|]+)\)::/\)\)", row)
+            self.assertIsNotNone(match, row)
+            self.assertCountEqual(match[2].split("|"), expected.pop(match[1]))
+        worker = re.fullmatch(
+            r"binary_id\(=otter-surface-engine\) & \(\s*"
+            r"test\(=surface_javascript_worker::tests::javascript_private_mode_is_exclusive\)\s*"
+            r"\| \(test\(/\^surface_javascript_worker::engine::/\) & !test\(/(.+?)/\)\)\s*\)", groups[1])
+        self.assertIsNotNone(worker)
+        for name in ("javascript_css_projection_profile_phase_attribution",
+                     "javascript_css_hover_engine_256_nodes_16_rules_use_original_budget",
+                     "javascript_nth_child_engine_multiple_rules_use_original_operation_budget",
+                     "javascript_service_engine_mounts_stock_monitor_package_with_native_layout_and_raster"):
+            self.assertRegex(name, worker[1])
+
+        # Fixture allowlists must end at a direct test, not cover arbitrary nested suites.
+        def fixture_patterns(binary, expression, count=2):
+            test = r"test\(/(\^.+\$)/\)"
+            alternatives = r"\s*\| ".join([test] * count)
+            match = re.fullmatch(rf"binary_id\(={binary}\) & \(\s*{alternatives}\s*\)", expression)
+            self.assertIsNotNone(match, expression)
+            return re.compile("|".join(match.groups()))
+
+        surface = fixture_patterns("otter-surface-ui", groups[2])
+        edit = "surface_window::tests::edit_tests::"
+        for prefix in ("tile_window::render::art::scroll::memory::tests", "tile_window::render::local_tests",
+                       edit + "fonts", edit + "number::paste", edit + "number::erase"):
+            self.assertRegex(prefix + "::example", surface)
+        for prefix in ("tile_window::render::presented_tests", "tile_window::keyboard", "surface_window::uia",
+                       "surface_window::switch_tests", edit + "navigation", edit + "number::filter",
+                       edit + "number::spinner", edit + "fonts::unknown", "other::" + edit + "limits"):
+            self.assertNotRegex(prefix + "::example", surface)
+
+        auth = fixture_patterns("otter-native", groups[3])
+        sender = "desktop::application::projection_sender::tests::"
+        root = "desktop::application::authorization::tests::"
+        inbox = root + "projection_inbox::"
+        owner = inbox + "receive_owner::"
+        for name in (root + "cancellation_preserves_stop_failure_by_state_not_translated_text",
+                     root + "projection_policy::receive_policy_shared_native_menu_persists_and_survives_service_reset",
+                     inbox + "projection_peer_read_timeout_does_not_prove_disconnect",
+                     inbox + "guard::duplicate_refresh_does_not_clear_an_active_request_or_candidates",
+                     owner + "projection_receive_owner_cannot_retarget_ready_to_equal_bytes_in_a_new_source",
+                     owner + "lifecycle::example", owner + "poll::example", inbox + "targets::example",
+                     owner + "fixture::example", owner + "lifecycle::persistence::example",
+                     sender + "geometry::example", sender + "updates::example",
+                     sender + "collaboration::automation::example", sender + "collaboration::guard::example",
+                     sender + "collaboration::example", sender + "collaboration::default_collaboration::example",
+                     sender + "groups::stopping::guard::example", sender + "source::png_legacy::example",
+                     sender + "tls::native_sender_menu_create_checkpoint_and_restart_keep_stable_binding"):
+            self.assertRegex(name, auth)
+        for name in (owner + "visible::projection_offline_visible_false_receipt_preserves_image_and_original_journal",
+                     owner + "display_recovery::projection_display_recovery_denied_read_never_reaccepts_or_reports",
+                     owner + "unknown::example", owner + "reattach::example", owner + "lifecycle::persistence::visible::example",
+                     sender + "joint::example", sender + "joint::collaboration::focus::example",
+                     sender + "collaboration::unknown::example", sender + "geometry::visible::example",
+                     sender + "source::unknown::example", sender + "groups::stopping::visible::example",
+                     "desktop::export_job::options_panel::tests::example",
+                     "desktop::application::tray_tests::example"):
+            self.assertNotRegex(name, auth)
+
+        cpu = fixture_patterns("otter-native", groups[4])
+        private = fixture_patterns("otter-native", groups[5])
+        models = fixture_patterns("otter-native", groups[6])
+        naming = fixture_patterns("otter-native", groups[7])
+        self.assertEqual(groups[8], "binary_id(=otter-native) & test(=desktop::application::chrome::keyboard::tests::"
+                         "external_focus_and_host_destruction_retire_without_changing_foreground)")
+        isolated = fixture_patterns("otter-native", groups[9], count=4)
+        history_pins = fixture_patterns("otter-native", groups[10])
+        panels_sync = fixture_patterns("otter-native", groups[11])
+        app_patterns = (auth, cpu, private, models, naming, isolated, history_pins, panels_sync)
+        app = "desktop::application::"
+        checkpoint = "workspace_checkpoint::tests"
+        remote = "remote_live::resources::tests"
+        settings = "naming_import::tests"
+        autosave = settings + "::save_tests::update_tests::autosave_tests"
+        art = settings + "::local_art_tests"
+        snapshot = "projection_sender::scope::snapshot"
+        windows = "chrome::tests::window_tests"
+        drag = windows + "::move_tests::drag_tests"
+        freeze = "live::freeze::tests::"
+        receiver = "authorization::tests::projection_inbox::receive_owner::"
+        continuous = receiver + "display_recovery::continuous"
+        for name in (app + windows + "::refresh_tests::moving_one_host_does_not_reset_stationary_port_regions",
+                     app + windows + "::stationary_tests::parked_pin_hands_composite_to_host_before_annotation_press",
+                     owner + "visible::presentation::projection_present_hidden_group_cannot_authorize_displayed"):
+            self.assertRegex(name, panels_sync)
+        for name in (app + drag + "::connection_cache_redraws_changed_endpoints_and_clears_removed_lines",
+                     app + freeze + "menu_freezes_current_pixels_with_same_identity_and_stops_only_after_publish",
+                     app + freeze + "save::live_save_receipt_rechecks_geometry_after_worker_delivery",
+                     app + freeze + "recycle::live_recycle_explicit_discard_can_close_unframed_old_workspace_without_library_write",
+                     app + freeze + "checkpoint::first_frame_is_saved_once_stream_changes_do_not_write_and_static_recovery_keeps_graph",
+                     app + freeze + "checkpoint::autosave::file_autosave_waits_for_first_frame_then_saves_only_model_changes",
+                     app + "live::shutdown::tests::shutdown_pumps_synchronous_worker_messages_and_preserves_quit",
+                     app + remote + "::real_loom::descriptor_accepts_limit_and_rejects_larger_input",
+                     owner + "visible::presentation::projection_present_first_frame_binds_empty_rulers_without_invalidating_saved_pixels"):
+            self.assertRegex(name, isolated)
+        for pattern, modules in (
+            (cpu, ["live::tests", "live::surface_shutdown::tests", "live::surface_journal::tests",
+                   "live::wait::tests", "live::freeze::job::tests", "live::freeze::tests::cpu_save",
+                   "save_snapshot::assemble::tests::extensions", "save_snapshot::images::cache",
+                   "save_snapshot::assemble::roundtrip_tests::high_zoom", "save_snapshot::job::tests"]),
+            (private, [checkpoint, checkpoint + "::session_end", checkpoint + "::scope",
+                       checkpoint + "::projection_receive::checkpoint::cleanup",
+                       remote, remote + "::inline", remote + "::attach_images"]),
+            (models, ["chrome::model::tests", "chrome::draw::frame_tests", "chrome::tests",
+                      "projection_sender::continuous::schedule::tests", "projection_sender::cleanup::tests",
+                      "projection_sender::scope::content::tests", snapshot + "::provenance_tests",
+                      snapshot + "::protected_source::tests"]),
+            (naming, [settings, settings + "::art_issuer_tests", settings + "::save_tests",
+                      autosave, autosave + "::profile_tests", autosave + "::cache_tests", art,
+                      art + "::images_tests::canvas_tests", art + "::ports_tests::visibility",
+                      art + "::offline_tests", art + "::trigger_tests"]),
+            (isolated, [windows, windows + "::close_tests", windows + "::move_tests", windows + "::atomic_tests",
+                        "chrome::tests::wipe", "chrome::keyboard::tests", "chrome::disclosure::tests",
+                        "chrome::parameter_rail::tests::backdrops",
+                        freeze + "display", freeze + "refresh", freeze + "workspace",
+                        freeze + "group_name", freeze + "checkpoint::lifecycle",
+                        freeze + "checkpoint::exit", freeze + "checkpoint::exit::failure", freeze + "checkpoint::exit::intent",
+                        "live::freeze::tests::links", remote + "::live_source"]),
+            (history_pins, ["history::tests", "history::worker::tests", "history::restore_tests",
+                            "history::window::drag::tests", "history::window::viewport_tests",
+                            "pin_arrange::tests::stitch_entry", "pin_arrange::compare::window::tests::art",
+                            "pin_arrange::compare::spatial_tests::hwnd_tests",
+                            "pin_arrange::compare::spatial_exec::settle::status_tests"]),
+            (panels_sync, ["chrome::parameter_rail::tests", "chrome::ports::tests::inline",
+                           "chrome::drawer::tests::pin_settings", "chrome::candidate_auxiliary::tests",
+                           "chrome::parameter_rail::disclosure_windows", "chrome::ports::dialog::tests",
+                           receiver + "visible::cleanup", receiver + "display_recovery::activity", continuous,
+                           continuous + "::polling", continuous + "::editing::submit::resolution"]),
+        ):
+            for module in modules:
+                name = app + module + "::example"
+                self.assertEqual([p for p in app_patterns if re.search(p, name)], [pattern], name)
+                for candidate in app_patterns:
+                    self.assertNotRegex("other::" + name, candidate)
+                    self.assertNotRegex(app + module + "::unknown::example", candidate)
+        for module in (drag, windows + "::cursor_tests", windows + "::refresh_tests", windows + "::handoff_tests",
+                       "chrome::parameter_rail::disclosure_windows::reentry",
+                       windows + "::stationary_tests", "history::window::clipboard", "pin_arrange::compare::joint",
+                       receiver + "display_recovery", receiver + "visible", receiver + "reattach",
+                       settings + "::shortcut_transactions", art + "::live_source_tests", art + "::ports_tests",
+                       art + "::package_tests", art + "::package_tests::sdk_tests", "projection_sender::tests::joint",
+                       "live::shutdown::tests", "live::freeze::tests", freeze + "checkpoint::crash",
+                       freeze + "save", freeze + "recycle", freeze + "checkpoint",
+                       freeze + "checkpoint::autosave", freeze + "add_art", freeze + "groups", freeze + "pin",
+                       "save_snapshot::assemble::pin_layer_tests::perf", checkpoint + "::text_card",
+                       checkpoint + "::geometry", checkpoint + "::crash", checkpoint + "::exit_scene",
+                       remote + "::forms", remote + "::javascript", remote + "::javascript_input",
+                       remote + "::live_source::interaction", remote + "::live_source::observation",
+                       remote + "::live_viewer", remote + "::live_viewer::interaction", remote + "::real_loom",
+                       "authorization::tests::projection_inbox::receive_owner::visible::presentation"):
+            for pattern in app_patterns:
+                self.assertNotRegex(app + module + "::example", pattern)
+        for name in (owner + "visible::presentation::projection_present_old_frame_cannot_authorize_replaced_image",
+                     app + freeze + "save::live_save_receipt_rechecks_opacity_after_worker_delivery",
+                     app + freeze + "recycle::live_recycle_close_and_menu_preserve_frame_until_commit_and_restore_from_library",
+                     app + freeze + "checkpoint::checkpoint_does_not_change_manual_target_or_dirty_and_new_static_edit_takes_current_frame",
+                     app + freeze + "freeze_uses_commit_time_image_region_after_live_move_and_resize",
+                     app + windows + "::refresh_tests::default_renderer_zoom_preserves_current_viewport_and_border_surface",
+                     app + windows + "::stationary_tests::translucent_idle_reuses_one_frame_and_refreshes_opacity_without_blocking_save"):
+            for pattern in app_patterns:
+                self.assertNotRegex(name, pattern)
 
 
 if __name__ == "__main__":

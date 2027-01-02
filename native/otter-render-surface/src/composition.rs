@@ -4,6 +4,8 @@ pub use retirement::{Stage as RetirementStage, Status as RetirementStatus};
 use std::mem::ManuallyDrop;
 #[path = "composition_device.rs"]
 mod devices;
+#[cfg(any(test, feature = "test-support"))]
+pub use devices::retain_test_devices;
 pub use devices::CaptureWarmup;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "composition_readback_test.rs"]

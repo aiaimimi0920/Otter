@@ -131,7 +131,7 @@ pub(super) unsafe fn links_below_nodes(ui: &Ui) {
 }
 #[test]
 fn moving_and_resizing_shared_chrome_never_repositions_an_old_redirected_frame() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let probe = Probe::new(ui.drawing.get());
@@ -165,7 +165,7 @@ fn moving_and_resizing_shared_chrome_never_repositions_an_old_redirected_frame()
         );
         drop(probe);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn shared_frames_respect_overlapping_pin_content_and_keep_upper_border() {
@@ -232,7 +232,7 @@ fn shared_frames_respect_overlapping_pin_content_and_keep_upper_border() {
 #[test]
 fn capture_resume_and_new_node_publish_complete_stationary_frames_without_repositioning_old_pixels()
 {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let probe = Probe::new(ui.drawing.get());
@@ -273,11 +273,11 @@ fn capture_resume_and_new_node_publish_complete_stationary_frames_without_reposi
             ui.surface.borrow().is_none(),
             "closing the chrome owner releases its bounded bitmap"
         );
-    }
+    });
 }
 #[test]
 fn connected_and_preview_links_stay_below_unlinked_pins_in_every_mode() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let catalog = Catalog::capture(&app.documents, &app.live_sessions, &app.workspace);
         let link = catalog.make_link(0, 1, 0, 0).unwrap().unwrap();
@@ -307,11 +307,11 @@ fn connected_and_preview_links_stay_below_unlinked_pins_in_every_mode() {
             links_below_nodes(&ui);
         }
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn pure_pin_reordering_lowers_only_links_before_return_without_a_geometry_refresh() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let probe = Probe::new(ui.drawing.get());
@@ -349,5 +349,5 @@ fn pure_pin_reordering_lowers_only_links_before_return_without_a_geometry_refres
         );
         drop(probe);
         app.shutdown();
-    }
+    });
 }

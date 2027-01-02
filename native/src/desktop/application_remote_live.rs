@@ -21,6 +21,14 @@ impl Application {
             crate::device_authorization_config::Error,
         >,
     ) -> Result<()> {
+        self.poll_remote_live_using(visible, &mut config)
+    }
+
+    unsafe fn poll_remote_live_using(
+        &mut self,
+        visible: bool,
+        mut config: &mut authorization::ConfigLookup<'_>,
+    ) -> Result<()> {
         let mut warnings = Vec::new();
         let result = self.settle_remote_live_with(visible, &mut config, &mut warnings);
         if warnings.is_empty() {

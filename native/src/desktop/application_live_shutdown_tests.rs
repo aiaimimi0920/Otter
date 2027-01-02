@@ -249,6 +249,10 @@ fn confirmed_system_end_still_pumps_worker_and_destroys_live_owner() {
 #[test]
 fn application_error_exit_still_pumps_and_reaps_live_workers() {
     use crate::desktop::document_window::DocumentWindow;
+    use crate::loom_extension_session::test_peer as peer;
+    let _serial = crate::desktop::extension_catalog_job::tests::SERIAL
+        .lock()
+        .unwrap();
     let _apartment = Apartment::new().unwrap();
     unsafe {
         let instance = crate::desktop::workspace_window_fixture::register();
@@ -276,8 +280,30 @@ fn application_error_exit_still_pumps_and_reaps_live_workers() {
         let observed = Arc::new(AtomicUsize::new(0));
         app.live_sessions
             .push(waiting_session(target.0, &active, &observed));
+        // Start the real catalog worker against an owned subscription. Startup
+        // must not discover the user's Loom or wait out a stale connect timeout.
+        let (sent, ready) = mpsc::channel();
+        let (identity, server) = peer::peer(move |socket| {
+            peer::handshake(socket, peer::handshake_data());
+            sent.send(()).unwrap();
+            assert!(socket.read().is_err());
+        });
+        app.extensions
+            .test_start(crate::desktop::capability_job::Source::Fixed(identity));
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The catalog peer does not own the independent local auto-connect task.
+        let cancelled = app
+            .local_loom
+            .test_pending_connect(app.execution_wake.callback());
         PostQuitMessage(7);
         let result = app.run(None);
+        let cancellation = cancelled.try_recv();
+        server.join().unwrap();
+        assert_eq!(
+            cancellation,
+            Ok(true),
+            "run must cancel the pending connection before returning"
+        );
         assert!(result
             .unwrap_err()
             .message()

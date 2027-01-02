@@ -67,6 +67,14 @@ function Get-OtterBlockingCompiler([double]$MinimumGiB) {
     }
 }
 
+function Get-OtterTestTier([string[]]$Packages) {
+    if ($Packages -contains 'otter-native') { return 'HeavyHost' }
+    foreach ($owner in $Packages) {
+        if ($owner -notin 'otter-core', 'otter-interaction', 'otter-updater', 'otter-ui-text') { return 'Medium' }
+    }
+    return 'Light'
+}
+
 function Enter-OtterBuildLane {
     param(
         [ValidateRange(0, 7200)][int]$TimeoutSeconds = 1800,

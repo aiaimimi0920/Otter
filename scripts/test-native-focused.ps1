@@ -106,12 +106,5 @@ if ($features) { $arguments += @('--features', $features) }
 if ($Filter) { $arguments += @('-E', $Filter) }
 if ($Timings) { $arguments += '--timings' }
 $isHost = $package -contains 'otter-native'
-$tier = if ($isHost) { 'HeavyHost' }
-        elseif (($package -contains 'otter-media') -or ($package -contains 'otter-runtime') -or
-                ($package -contains 'otter-session-store') -or ($package -contains 'otter-surface-engine') -or
-                ($package -contains 'otter-relay-loom') -or ($package -contains 'otter-desktop-kit') -or
-                ($package -contains 'otter-render-surface') -or ($package -contains 'otter-preferences-ui') -or
-                ($package -contains 'otter-surface-ui') -or ($package -contains 'otter-relay-ui') -or
-                ($package -contains 'otter-capture-ui') -or ($package -contains 'otter-record-ui')) { 'Medium' }
-        else { 'Light' }
+$tier = Get-OtterTestTier $package
 Invoke-OtterFocusedRun -Root $repo -CargoArgs $arguments -PlanOnly:$PlanOnly -HostTests:$isHost -Tier $tier

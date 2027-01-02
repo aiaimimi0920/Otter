@@ -180,7 +180,7 @@ fn cancellation_preserves_stop_failure_by_state_not_translated_text() {
                 view.status = "opaque stop failure".into();
             }
             app.process_authorization_with_projection_status(
-                |_| panic!("untrusted cancellation must not prepare a client"),
+                &mut |_| panic!("untrusted cancellation must not prepare a client"),
                 failed,
             );
             assert!(app.authorization.borrow().request.is_none());

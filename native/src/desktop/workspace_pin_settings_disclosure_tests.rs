@@ -99,7 +99,7 @@ unsafe fn tab(app: &mut Application) {
 
 #[test]
 fn real_pin_settings_and_both_endpoint_sides_exclude_each_other_synchronously() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = fixture();
         app.add_window(false).unwrap();
         let _ = ShowWindow(app.documents[1].window.0, SW_SHOWNOACTIVATE);
@@ -134,12 +134,12 @@ fn real_pin_settings_and_both_endpoint_sides_exclude_each_other_synchronously() 
             settings::close(&app.documents[0].state);
         }
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn parameter_focus_restores_existing_draft_and_closes_real_settings_only() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = fixture();
         art(&mut app);
         tab(&mut app);
@@ -179,7 +179,7 @@ fn parameter_focus_restores_existing_draft_and_closes_real_settings_only() {
         assert_eq!(GetFocus(), edit);
         assert!(app.documents[0].state.pending_start.borrow().is_none());
         app.shutdown();
-    }
+    });
 }
 
 #[test]

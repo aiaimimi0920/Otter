@@ -69,11 +69,25 @@ unsafe fn tick(app: &mut Application) {
     app.pending_workspace_save_with(|_, _, message, warning| assert!(!warning, "{message}"));
 }
 unsafe fn ready(app: &Application) {
-    let end = Instant::now() + Duration::from_secs(5);
-    while !app.save_job.as_ref().unwrap().1.is_ready() {
-        assert!(Instant::now() < end, "Live save deadline");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    app.save_job.as_ref().unwrap().1.test_wait_finished();
+}
+// The notification can arrive before JoinHandle::is_finished. Like the real
+// pump, allow only a published worker's reap deadline or a queued message to
+// advance the test. The outer safety deadline must never drive settlement.
+unsafe fn dispatch_wake(app: &Application, deadline: Instant) {
+    let wake = app
+        .save_reap_deadline()
+        .into_iter()
+        .chain(app.live_freeze_reap_deadline())
+        .fold(deadline, Instant::min);
+    let mut message = MSG::default();
+    let status =
+        crate::desktop::application::live::wait::next_until(&[], &mut message, Some(wake)).unwrap();
+    assert!(Instant::now() < deadline, "missing internal Live wake");
+    assert_eq!(status, 1);
+    assert_ne!(message.message, WM_QUIT);
+    let _ = TranslateMessage(&message);
+    DispatchMessageW(&message);
 }
 unsafe fn settle_auto(app: &mut Application) {
     let end = Instant::now() + Duration::from_secs(5);
@@ -82,8 +96,8 @@ unsafe fn settle_auto(app: &mut Application) {
         if app.save_job.is_none() {
             return;
         }
+        ready(app);
         assert!(Instant::now() < end, "Live autosave deadline");
-        std::thread::sleep(Duration::from_millis(1));
     }
 }
 unsafe fn save_manual(app: &mut Application, path: PathBuf) {

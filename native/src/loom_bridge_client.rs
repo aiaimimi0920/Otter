@@ -1,5 +1,5 @@
 //! Host facade over `otter_relay_loom::loom_bridge_client` preserving desktop-coupled test submodules.
-pub use otter_relay_loom::loom_bridge_client::{connect, Error};
+pub use otter_relay_loom::loom_bridge_client::{connect, BridgeSocket, Error};
 
 #[cfg(test)]
 pub(crate) mod tests {

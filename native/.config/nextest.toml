@@ -1,5 +1,5 @@
 # Run each test in a separate process to prevent cascaded PoisonError failures from in-process SERIAL locks.
-# Run six pure algorithm/protocol tests concurrently; serialize desktop-window/clipboard/capture/Live focus tests to avoid global-handle contention.
+# ci and headless inherit the ordered default overrides. First match wins per setting.
 
 [profile.default]
 test-threads = 6
@@ -11,11 +11,162 @@ final-status-level = "flaky"
 [test-groups.win32-serial]
 max-threads = 1
 
+[test-groups.private-auth]
+# Private HWNDs, loopback TLS and profile workers: bound CPU and handle pressure.
+max-threads = 3
+
 [[profile.default.overrides]]
 # Detect an unavailable real foreground/UIA environment before the long suite.
 # Priority changes order only; the full default inventory and serial group remain.
 filter = 'test(uia_select_system_relocation_preserves_selection_expand_and_change_queue) or test(javascript_foreground_guard_restores_owned_foreground_on_unwind)'
 priority = 100
+
+[[profile.default.overrides]]
+# Overlap Source's 500 ms UIA sampling intervals with the initial parallel
+# render burst rather than starting the serial Chrome windows alongside it.
+# Order only: the real target windows still require win32-serial.
+filter = 'binary_id(=otter-native) & test(/^desktop::application::remote_live::resources::tests::live_source::observation::/)'
+priority = 1
+
+[[profile.default.overrides]]
+# Let short parallel HWND jobs drain before the 18-row desktop presentation
+# matrix. Order only: keep the win32-serial fallback and all worker slots.
+filter = 'binary_id(=otter-native) & test(=desktop::application::chrome::tests::window_tests::handoff_tests::idle_zoom_and_drag_keep_the_same_border_hwnd_visible_without_handoff)'
+priority = -1
+
+[[profile.default.overrides]]
+# No live desktop: synthetic pixels, layout, private files/providers, wire frames and
+# offscreen WIC/D2D. Match the exact harness, never a similarly named integration test.
+filter = '''
+   (binary_id(=otter-core) & test(/^(long_capture|capture_boolean_region|capture_selection)::/))
+ | (binary_id(=otter-interaction) & test(/^(capture_delay_seconds|export_panel)::/))
+ | (binary_id(=otter-media) & test(/^(native_menu_layout|capture_color)::/))
+ | (binary_id(=otter-session-store) & test(/^(clipboard_cache|capture_history|clipboard_history)::/))
+ | (binary_id(=otter-surface-engine) & test(/^(surface_javascript_wire)::/))
+ | (binary_id(=otter-desktop-kit) & test(/^(clipboard_dib)::/))
+ | (binary_id(=otter-native) & test(/^(desktop::export)::/))
+'''
+test-group = '@global'
+
+[[profile.default.overrides]]
+# In-process QuickJS and argument parsing only. Preserve the serial fallback for
+# explicit profiling/budget probes, the stock fixture and inherited-pipe entries.
+filter = '''
+binary_id(=otter-surface-engine) & (
+   test(=surface_javascript_worker::tests::javascript_private_mode_is_exclusive)
+ | (test(/^surface_javascript_worker::engine::/) & !test(/_profile_|_engine_256_nodes_|_engine_multiple_rules_|_mounts_stock_monitor_/))
+)
+'''
+test-group = '@global'
+
+[[profile.default.overrides]]
+# Offscreen Tile renders and hidden, process-owned EDITs. Paste uses injected
+# snapshots and erase restores thread-local keys. No focus, capture or presentation.
+filter = '''
+binary_id(=otter-surface-ui) & (
+   test(/^tile_window::render::(art::scroll::(memory::)?tests|art_tests|tests|local_tests|identification::tests)::[a-z0-9_]+$/)
+ | test(/^surface_window::tests::edit_tests::(number::(erase|paste)|alignment|border|fonts|limits|textarea_box)::[a-z0-9_]+$/)
+)
+'''
+test-group = '@global'
+
+[[profile.default.overrides]]
+# Both directions share the same three slots. Direct test functions only:
+# reattach can present after checkpoint; visible, display_recovery and real Loom
+# stay serial. Sender geometry resizes only hidden pins without activation/Z-order.
+filter = '''
+binary_id(=otter-native) & (
+   test(/^desktop::application::authorization::tests::(projection_policy::|projection_inbox::((guard|policy_reject|recovery|targets|receive_owner|receive_owner::(abandonment|fixture|lifecycle(::persistence)?|policy_lifecycle|poll))::)?)?[a-z0-9_]+$/)
+ | test(/^desktop::application::projection_sender::tests::(tls|offline|guard|stop|target|geometry|updates|collaboration(::(automation|default_collaboration|guard))?|groups(::(guard|stopping|stopping::guard))?|source(::(png_blur|png_cross|png_entry|png_legacy|png_legacy_owner))?)::[a-z0-9_]+$/)
+)
+'''
+test-group = 'private-auth'
+
+[[profile.default.overrides]]
+# Per-process WIC/CPU data, GUID session directories, thread messages and
+# hidden workers. Not Live WARP frames, interactive shutdown or 4K perf probes.
+filter = '''
+binary_id(=otter-native) & (
+   test(/^desktop::application::save_snapshot::(assemble::(tests(::(extensions|frame_tests|mirror_tests|node_settings_tests))?|pin_layer_tests|roundtrip_tests(::high_zoom)?|ports_tests|output_image_tests|sticker_tests)|images::(cache|tests|flip_tests)|job::tests)::[a-z0-9_]+$/)
+ | test(/^desktop::application::live::(tests|surface_journal::tests|surface_shutdown::tests|wait::tests|freeze::(job::tests|tests::cpu_save))::[a-z0-9_]+$/)
+)
+'''
+test-group = '@global'
+
+[[profile.default.overrides]]
+# Share the existing worker budget, not three more slots per module. Private
+# checkpoint profiles and hidden Surface image polls only. Forms/JS may show
+# windows, text cards use focus, and geometry and crash probes stay serialized.
+filter = '''
+binary_id(=otter-native) & (
+   test(/^desktop::application::workspace_checkpoint::tests::((scope|collaboration|projection_receive(::checkpoint(::cleanup)?)?|annotation_domain|paths|output|sender|projection_profile|recycle|session_end)::)?[a-z0-9_]+$/)
+ | test(/^desktop::application::remote_live::resources::tests::((inline|attach_images)::)?[a-z0-9_]+$/)
+)
+'''
+test-group = 'private-auth'
+
+[[profile.default.overrides]]
+# Chrome models, memory DIBs and hidden link transactions; sender snapshots,
+# private outboxes and fixed clocks. No chrome strips, focus or presentation.
+filter = '''
+binary_id(=otter-native) & (
+   test(/^desktop::application::chrome::(model::tests|draw::frame_tests|tests)::[a-z0-9_]+$/)
+ | test(/^desktop::application::projection_sender::(cleanup::tests|continuous::schedule::tests|scope::(content::tests|snapshot::(protected_source::tests|provenance_tests)))::[a-z0-9_]+$/)
+)
+'''
+test-group = '@global'
+
+[[profile.default.overrides]]
+# GUID settings, injected paths, hidden Art workers and private TLS peers.
+# Shortcut registration, Live input frames and package presentation stay serial.
+filter = '''
+binary_id(=otter-native) & (
+   test(/^desktop::application::naming_import::tests::((art_issuer_tests|save_tests(::update_tests(::autosave_tests(::(cache_tests|profile_tests))?)?)?)::)?[a-z0-9_]+$/)
+ | test(/^desktop::application::naming_import::tests::local_art_tests::((cache_tests|images_tests(::canvas_tests)?|node_tests|offline_tests|ports_tests::visibility|result_tests|trigger_tests|viewer_tests)::)?[a-z0-9_]+$/)
+)
+'''
+test-group = 'private-auth'
+
+[[profile.default.overrides]]
+# Even on a private desktop this test compares foreground snapshots.
+filter = 'binary_id(=otter-native) & test(=desktop::application::chrome::keyboard::tests::external_focus_and_host_destruction_retire_without_changing_foreground)'
+test-group = 'win32-serial'
+
+[[profile.default.overrides]]
+# Owned chrome HWNDs on private desktops; hidden Live fixtures share the same
+# three slots. Freeze commits and restores below pass visible=false. Keep
+# capture gestures, crash children, Alt-wheel opacity and real presentation serial.
+filter = '''
+binary_id(=otter-native) & (
+   test(/^desktop::application::live::freeze::tests::((display|refresh|workspace|group_name|checkpoint::(exit(::(failure|intent))?|lifecycle))::[a-z0-9_]+|checkpoint::(first_frame_is_saved_once_stream_changes_do_not_write_and_static_recovery_keeps_graph|autosave::file_autosave_waits_for_first_frame_then_saves_only_model_changes)|recycle::live_recycle_explicit_discard_can_close_unframed_old_workspace_without_library_write|save::live_save_receipt_rechecks_geometry_after_worker_delivery)$/)
+ | test(/^desktop::application::live::freeze::tests::(empty_live_client_rejects_freeze_without_stopping_source|menu_freezes_current_pixels_with_same_identity_and_stops_only_after_publish|no_frame_closed_origin_and_changed_workspace_never_publish_stale_pixels|tray_clear_pins_stops_standalone_live_pins_and_discards_an_inflight_freeze|workspace_replacement_before_request_rejects_old_live_and_failed_admission_keeps_it_alive)$/)
+ | test(/^desktop::application::chrome::((keyboard::tests|disclosure::tests|parameter_rail::tests::backdrops|tests::wipe|tests::window_tests(::(atomic_tests|border_tests|close_tests|move_tests|node_settings_tests|occlusion|port_visual_tests|stack_tests))?)::[a-z0-9_]+|tests::window_tests::move_tests::drag_tests::(connection_cache_redraws_changed_endpoints_and_clears_removed_lines|unlinked_far_corner_pins_allocate_only_1x1_drawing_surface_until_connected))$/)
+ | test(/^desktop::application::(live::shutdown::tests::(shutdown_drains_remote_control_owner_and_releases_wait_handles|shutdown_pumps_synchronous_worker_messages_and_preserves_quit|confirmed_system_end_still_pumps_worker_and_destroys_live_owner)|live::freeze::tests::(execution|links|unlink)::[a-z0-9_]+|remote_live::resources::tests::(live_source::[a-z0-9_]+|real_loom::descriptor_accepts_limit_and_rejects_larger_input|live_viewer::joint::local_trigger::local_art_restore_wait_publishes_and_honors_an_expired_deadline)|authorization::tests::projection_inbox::receive_owner::visible::presentation::projection_present_first_frame_binds_empty_rulers_without_invalidating_saved_pixels)$/)
+)
+'''
+test-group = 'private-auth'
+
+[[profile.default.overrides]]
+# Hidden history clients, private profiles and joined, non-switched input desktops.
+# Drag authorization uses injected callbacks; it does not open the clipboard.
+filter = '''
+binary_id(=otter-native) & (
+   test(/^desktop::application::history::(tests|restore_tests|worker::tests|window::(tests|library_tests|viewport_tests|drag::tests|search::tests))::[a-z0-9_]+$/)
+ | test(/^desktop::application::pin_arrange::(tests(::stitch_entry)?|compare::(spatial_exec::(cleanup::tests|settle::status_tests)|spatial_tests(::(hwnd_tests|move_tests))?|window::tests(::(alignment|art))?))::[a-z0-9_]+$/)
+)
+'''
+test-group = 'private-auth'
+
+[[profile.default.overrides]]
+# Only thread-local chrome focus, hidden sync/cleanup and pre-presentation guards.
+# Actual receipts, renderer matrices, foreground and Viewer input remain serial.
+filter = '''
+binary_id(=otter-native) & (
+   test(/^desktop::application::chrome::((candidate_auxiliary::tests|drawer::tests(::pin_settings)?|parameter_rail::(tests|disclosure_windows)|ports::(dialog::tests|tests(::inline)?))::[a-z0-9_]+|tests::window_tests::(refresh_tests::(moving_host_prepares_border_before_position_changed_notification|moving_one_host_does_not_reset_stationary_port_regions|capture_keeps_visible_chrome_frozen_and_resumes_without_hide_show)|stationary_tests::(parked_pin_hands_composite_to_host_before_annotation_press|shared_border_releases_clipped_old_mosaic_only_after_submitting_new_pixels|shared_border_begin_submit_failure_rolls_back_without_exposing_old_mosaic|parked_refresh_failure_retires_stale_redaction_and_locked_parked_pin_syncs_badge)))$/)
+ | test(/^desktop::application::authorization::tests::projection_inbox::receive_owner::(display_recovery::(activity|paint_trace|continuous(::(guards|persistence|polling|editing(::(attach|submit(::(automation|resolution))?))?))?)::[a-z0-9_]+|visible::(cleanup::[a-z0-9_]+|presentation::projection_(accept_confirmation_requires_same_arc_and_live_requester_without_borrowing_view|present_zero_dimensions_do_not_confirm_a_frame_or_create_a_render_target|present_(hidden_group|zero_opacity)_cannot_authorize_displayed|present_revoked_original_grant_cannot_show_or_report_saved_image)))$/)
+)
+'''
+test-group = 'private-auth'
 
 [[profile.default.overrides]]
 # Layer transfers and nested menu completion share Win32 Z-order; Source recovery shares WARP capacity.
@@ -34,14 +185,6 @@ final-status-level = "flaky"
 path = "junit.xml"
 store-failure-output = false
 
-[[profile.ci.overrides]]
-filter = 'test(uia_select_system_relocation_preserves_selection_expand_and_change_queue) or test(javascript_foreground_guard_restores_owned_foreground_on_unwind)'
-priority = 100
-
-[[profile.ci.overrides]]
-filter = 'binary(integration) or package(otter-desktop-kit) or package(otter-render-surface) or package(otter-preferences-ui) or package(otter-surface-ui) or package(otter-relay-ui) or package(otter-capture-ui) or package(otter-record-ui) or test(/clipboard|capture|window|focus|popup|hover|uia|foreground|desktop::|native_menu|live_visibility|surface_javascript|runtime_host_tests|live_window_target::input_|stale_pool_size_delivers_full_static_frame/) or test(/^native_protocol::tests::layer_transfer::/) or test(=native_protocol::tests::nested::nested_completion_keeps_parent_menu_topmost_until_parent_returns) or test(/^device_session_client::tests::live_control::source_runtime::reconnect::/)'
-test-group = 'win32-serial'
-
 [profile.headless]
 # Exclude interactive input-focus tests on a locked/UAC/noninteractive desktop when OpenInputDesktop returns SecureDesktop.
 test-threads = 6
@@ -50,7 +193,3 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 status-level = "fail"
 final-status-level = "flaky"
 default-filter = 'not test(/live_window_target::input_|live_browser_scroll::refresh::tests::|live_source_uia::process::tests::source_uia_owned_edit/)'
-
-[[profile.headless.overrides]]
-filter = 'binary(integration) or package(otter-desktop-kit) or package(otter-render-surface) or package(otter-preferences-ui) or package(otter-surface-ui) or package(otter-relay-ui) or package(otter-capture-ui) or package(otter-record-ui) or test(/clipboard|capture|window|focus|popup|hover|uia|foreground|desktop::|native_menu|live_visibility|surface_javascript|runtime_host_tests|stale_pool_size_delivers_full_static_frame/) or test(/^native_protocol::tests::layer_transfer::/) or test(=native_protocol::tests::nested::nested_completion_keeps_parent_menu_topmost_until_parent_returns) or test(/^device_session_client::tests::live_control::source_runtime::reconnect::/)'
-test-group = 'win32-serial'

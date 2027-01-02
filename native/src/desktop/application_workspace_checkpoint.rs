@@ -364,6 +364,8 @@ impl Application {
         self.flush_projection_sender()?;
         self.projection_receive
             .shutdown(&mut self.projection_cleanup);
+        // Direct joins bypass the normal completion that clears the receiver UI.
+        self.authorization.borrow_mut().projection.busy = false;
         self.projection_profile.finish_open();
         self.projection_profile.refresh(); // A direct terminal join must also synchronize newly created intent instead of pruning it using old entries.
         self.projection_cleanup.resolve(&self.projection_profile);
@@ -373,6 +375,8 @@ impl Application {
                 format!("Cannot persist projection cleanup: {error:?}"),
             )
         })?;
+        // A synchronous flush can mark the intent after the pre-flush snapshot.
+        self.projection_profile.refresh();
         // This is application terminal state only; never wait synchronously for encoding in an individual HWND callback or while documents remain.
         self.cancel_restore();
         self.restore_job.take();

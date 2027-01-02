@@ -34,7 +34,7 @@ unsafe fn rank(hwnd: HWND) -> usize {
 
 #[test]
 fn tab_sides_follow_their_pin_across_an_independent_window_and_topmost_changes() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         for doc in &app.documents {
@@ -93,12 +93,12 @@ fn tab_sides_follow_their_pin_across_an_independent_window_and_topmost_changes()
         }
         DestroyWindow(foreign).unwrap();
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn port_focus_preview_and_reshow_keep_the_entire_connection_group_below_unchanged_pins() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         for endpoint in [0, 1, 0] {
@@ -138,12 +138,12 @@ fn port_focus_preview_and_reshow_keep_the_entire_connection_group_below_unchange
             assert!(ui.failure.borrow().is_none());
         }
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn embedded_child_focus_keeps_ports_and_curves_below_pins_without_waiting_for_refresh() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let (strip, _, _) = port(&ui, 0, Side::Input);
@@ -175,12 +175,12 @@ fn embedded_child_focus_keeps_ports_and_curves_below_pins_without_waiting_for_re
         assert!(ui.failure.borrow().is_none());
         DestroyWindow(child).unwrap();
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn a_raised_port_is_lowered_with_curves_even_when_the_curve_window_is_already_below_pins() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let before = pin_order(&ui);
@@ -199,7 +199,7 @@ fn a_raised_port_is_lowered_with_curves_even_when_the_curve_window_is_already_be
         atomic_tests::links_below_nodes(&ui);
         assert_eq!(pin_order(&ui), before);
         app.shutdown();
-    }
+    });
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn one_order_transaction_demotes_every_topmost_member_without_reordering_pins() 
 
 #[test]
 fn a_legal_shared_curve_layer_is_not_raised_above_an_independent_window() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let lowest = *pin_order(&ui).last().unwrap();
@@ -308,12 +308,12 @@ fn a_legal_shared_curve_layer_is_not_raised_above_an_independent_window() {
         atomic_tests::links_below_nodes(&ui);
         DestroyWindow(foreign).unwrap();
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn closing_a_pin_hides_its_ports_immediately_without_destroying_the_other_connection_group() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let drawing = ui.drawing.get();
@@ -352,5 +352,5 @@ fn closing_a_pin_hides_its_ports_immediately_without_destroying_the_other_connec
         app.shutdown();
         assert!(!IsWindow(Some(drawing)).as_bool());
         assert!(retained.iter().all(|h| !IsWindow(Some(*h)).as_bool()));
-    }
+    });
 }

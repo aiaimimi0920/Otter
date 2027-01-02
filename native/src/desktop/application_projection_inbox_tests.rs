@@ -2,7 +2,9 @@
 use super::*;
 use crate::{
     desktop::device_authorization_ui::{self as authorization_ui, projection as ui},
-    device_session_client::tests::{accept, fixture_with_pem, pairing::Files, reply, request},
+    device_session_client::tests::{
+        accept, pairing::Files, reply, request, resolved_localhost_fixture as fixture_with_pem,
+    },
 };
 use rustls::{ServerConnection, StreamOwned};
 use std::{

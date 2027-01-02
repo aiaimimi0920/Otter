@@ -4,7 +4,8 @@ use crate::device_authorization_config::{Config, Error as PrepareError};
 
 #[test]
 fn configured_runtime_loads_scoped_ca_and_runs_join_without_identity_store() {
-    let (listener, client, tls, pem) = fixture_with_pem();
+    let (listener, client, tls, pem) =
+        crate::device_session_client::tests::resolved_localhost_fixture();
     let root = crate::test_temp_root().join(format!(
         "otter-live-config-{:?}",
         unsafe { windows::Win32::System::Com::CoCreateGuid() }.unwrap()
@@ -24,7 +25,6 @@ fn configured_runtime_loads_scoped_ca_and_runs_join_without_identity_store() {
     let lease = grant.lease(&client.origin, 0).unwrap();
     let peer = std::thread::spawn(move || joined(&listener, &tls));
     let mut runtime = Runtime::start_configured(config, lease, target(), |_| Err(())).unwrap();
-    // System localhost may first resolve to unserved IPv6; each of four requests has its own two-second address-fallback budget.
     // Wait for the whole join chain here; this does not relax cancellation-latency assertions.
     assert_eq!(
         unsafe {

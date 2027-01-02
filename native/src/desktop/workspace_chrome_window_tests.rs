@@ -30,6 +30,9 @@ mod stack_tests;
 #[path = "workspace_chrome_stationary_tests.rs"]
 mod stationary_tests;
 unsafe fn visible_app() -> Application {
+    visible_app_in(Mode::All)
+}
+unsafe fn visible_app_in(mode: Mode) -> Application {
     let mut app = app();
     app.add_window(false).unwrap();
     for (index, doc) in app.documents.iter().enumerate() {
@@ -46,6 +49,7 @@ unsafe fn visible_app() -> Application {
         let _ = ShowWindow(doc.window.0, SW_SHOWNOACTIVATE);
     }
     app.sync_link_menus();
+    app.chrome.ui.mode.set(mode);
     app.sync_workspace_chrome(true);
     // Layered endpoints remain click-through until first actual paint, matching ordinary-pump input prerequisites after initial display.
     for hwnd in app.chrome.handles() {
@@ -108,7 +112,7 @@ fn port(ui: &Ui, node: usize, side: Side) -> (HWND, Port, Point) {
 }
 #[test]
 fn owned_sparse_regions_affinity_and_three_modes_keep_only_declared_input_areas() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = &app.chrome.ui;
         let mut title = [0; 64];
@@ -148,11 +152,11 @@ fn owned_sparse_regions_affinity_and_three_modes_keep_only_declared_input_areas(
             }
         }
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn geometry_moves_without_application_polling_and_same_catalog_reuses_the_graph() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let first = app.chrome.ui.scene.borrow().clone().unwrap();
         for _ in 0..100 {
@@ -182,12 +186,12 @@ fn geometry_moves_without_application_polling_and_same_catalog_reuses_the_graph(
         GetWindowRect(strip, &mut bounds).unwrap();
         assert!(Rect::from(bounds).contains(point));
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn host_moves_paint_current_frame_and_ports_before_returning_without_a_message_pump() {
-    let _apartment = desktop::Apartment::new().unwrap();
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
+        let _apartment = desktop::Apartment::new().unwrap();
         let mut app = visible_app();
         // WS_EX_TRANSPARENT waits for underlying same-thread windows' initial painting; actual dragging begins from displayed pins.
         for doc in &app.documents {
@@ -247,11 +251,11 @@ fn host_moves_paint_current_frame_and_ports_before_returning_without_a_message_p
         assert!(IsWindowVisible(ui.drawing.get()).as_bool());
         assert!(ui.redraw_after_capture.get());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn click_discloses_and_drag_cancel_retains_topology_and_expands_preview_bounds() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = &app.chrome.ui;
         let (hwnd, source, point) = port(ui, 0, Side::Output);
@@ -285,7 +289,7 @@ fn click_discloses_and_drag_cancel_retains_topology_and_expands_preview_bounds()
         assert_ne!(GetCapture(), hwnd);
         assert!(app.workspace.links().is_empty());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn actual_drop_queues_once_and_reconnect_cancel_preserves_original_edge() {
@@ -397,7 +401,7 @@ fn actual_drop_queues_once_and_reconnect_cancel_preserves_original_edge() {
 }
 #[test]
 fn capture_retires_gestures_without_hiding_and_host_destruction_retires_every_chrome_hwnd() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let (hwnd, _, point) = port(&app.chrome.ui, 0, Side::Output);
         mouse(&app.chrome.ui, hwnd, WM_LBUTTONDOWN, point);
@@ -422,11 +426,11 @@ fn capture_retires_gestures_without_hiding_and_host_destruction_retires_every_ch
         assert!(app.chrome.ui.node(0).is_none());
         app.shutdown();
         assert!(handles.iter().all(|h| !IsWindow(Some(*h)).as_bool()));
-    }
+    });
 }
 #[test]
 fn first_scene_while_target_hidden_keeps_links_for_same_catalog_restore() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let catalog = app
             .chrome
@@ -455,7 +459,7 @@ fn first_scene_while_target_hidden_keeps_links_for_same_catalog_restore() {
         ));
         assert_eq!(app.chrome.ui.nodes.borrow().len(), 2);
         app.shutdown();
-    }
+    });
 }
 struct Keys([u8; 256]);
 impl Keys {
@@ -479,7 +483,7 @@ impl Drop for Keys {
 }
 #[test]
 fn exact_thread_local_chord_cycles_once_repeat_and_extra_modifiers_do_not_toggle() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let mut message = MSG {
             hwnd: app.documents[0].window.0,
@@ -503,5 +507,5 @@ fn exact_thread_local_chord_cycles_once_repeat_and_extra_modifiers_do_not_toggle
             assert_eq!(app.chrome.ui.mode.get(), Mode::All);
         }
         app.shutdown();
-    }
+    });
 }

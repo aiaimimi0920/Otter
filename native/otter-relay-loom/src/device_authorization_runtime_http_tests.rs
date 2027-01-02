@@ -123,7 +123,7 @@ fn renewal_and_approval_missing_identity_never_create_or_connect() {
 fn configured_renewal_loads_scoped_ca_and_resolves_in_the_background_task() {
     use crate::device_authorization_config::{Action, Config};
     let (files, _, _) = super::pairing::Files::new();
-    let (listener, client, server_config, pem) = fixture_with_pem();
+    let (listener, client, server_config, pem) = resolved_localhost_fixture();
     let origin = client.origin.clone();
     let ca_file = files.root().join("fixture-ca.pem");
     std::fs::write(&ca_file, pem.as_bytes()).unwrap();

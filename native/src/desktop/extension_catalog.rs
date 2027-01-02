@@ -54,6 +54,11 @@ impl Owner {
             notify,
         }
     }
+    #[cfg(test)]
+    pub(super) fn test_start(&mut self, source: super::capability_job::Source) {
+        self.view.borrow_mut().requested = true;
+        assert!(self.process_with(|| source));
+    }
     pub(super) fn process(&mut self) -> bool {
         self.process_with(|| {
             super::capability_job::Source::Discovery(crate::loom_discovery::Config::from_env())

@@ -48,6 +48,16 @@ thread_local! {
     static SOFTWARE: RefCell<Weak<Device>> = const { RefCell::new(Weak::new()) };
     static STARTING: RefCell<std::sync::Weak<Hardware>> = const { RefCell::new(std::sync::Weak::new()) };
 }
+/// Keep only already-selected devices alive across a test matrix on one UI
+/// thread. Each row still negotiates its own backend and owns all window state.
+#[cfg(any(test, feature = "test-support"))]
+pub fn retain_test_devices() -> impl Sized {
+    (
+        HARDWARE.with(|slot| slot.borrow().upgrade()),
+        SOFTWARE.with(|slot| slot.borrow().upgrade()),
+    )
+}
+
 struct Hardware {
     launch: Once,
     result: OnceLock<Result<ID3D11Device>>,
@@ -59,6 +69,26 @@ struct Hardware {
 pub struct CaptureWarmup(Arc<Hardware>);
 
 impl CaptureWarmup {
+    /// Overlap only the free-threaded driver start with independent fixture work.
+    /// The scope joins on unwind too. Publish on the UI thread only when requested,
+    /// leaving normal hardware validation and fallback to `automatic_device`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scoped_for_test<'s>(
+        scope: &'s std::thread::Scope<'s, '_>,
+    ) -> impl FnOnce() -> Self + 's {
+        assert!(Self::current().is_none());
+        let worker = scope.spawn(|| unsafe { create_device(D3D_DRIVER_TYPE_HARDWARE) });
+        move || {
+            let result = worker.join().expect("test driver startup panicked");
+            assert!(Self::current().is_none());
+            let warmup = Self::for_pin().expect("fixture already acquired a device");
+            warmup.0.launch.call_once(|| {
+                warmup.0.result.set(result).unwrap();
+            });
+            warmup
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn current() -> Option<Self> {
         STARTING.with(|slot| slot.borrow().upgrade().map(Self))

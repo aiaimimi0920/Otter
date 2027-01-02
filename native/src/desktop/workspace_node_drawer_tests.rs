@@ -137,7 +137,7 @@ unsafe fn pinned_app() -> Application {
 
 #[test]
 fn bottom_triangle_drawer_is_retired_and_tab_3_node_grid_controls_pin_and_art_settings() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = pinned_app();
         let doc_hwnd = app.documents[0].window.0;
         selection::observe(&app.documents[0].state.chrome, doc_hwnd, WM_LBUTTONDOWN);
@@ -282,7 +282,7 @@ fn bottom_triangle_drawer_is_retired_and_tab_3_node_grid_controls_pin_and_art_se
         assert!(app.documents[0].state.pending_start.borrow().is_some());
 
         app.shutdown();
-    }
+    });
 }
 
 unsafe fn check_edit_brush(inspector: HWND, edit: HWND, field: u32, ink: u32) {
@@ -346,7 +346,7 @@ unsafe fn check_live_node(inspector: HWND, edit: HWND) {
 
 #[test]
 fn node_tab_single_rows_edit_parameters_and_front_eye_toggles_port_visibility() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _language = desktop::modal_bitmap_fixture::access_language();
         let mut app = pinned_app();
         art(&mut app);
@@ -473,5 +473,5 @@ fn node_tab_single_rows_edit_parameters_and_front_eye_toggles_port_visibility() 
         );
 
         app.shutdown();
-    }
+    });
 }

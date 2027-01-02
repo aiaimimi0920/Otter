@@ -6,17 +6,22 @@ use std::{io, path::PathBuf};
 
 impl Application {
     pub(in crate::desktop::application) fn persist_surface_recovery(&mut self) -> Result<()> {
+        #[cfg(not(test))]
+        let write = save_in_profile;
+        #[cfg(test)]
+        let write = |records, events| {
+            if let Some(root) = &self.surface_journal_root {
+                return save(root.clone(), records, events).map(|_| ());
+            }
+            save_in_profile(records, events)
+        };
         let current = persist(
             self.surface_windows.recovery_records(),
             self.remote_sessions.surface_recovery_bundle(),
-            save_in_profile,
+            write,
         );
         // Retired hints do not consume the file budget for unsettled records; failure of either batch does not block the other's attempt.
-        finish_retired(
-            current,
-            self.surface_windows.retired_records(),
-            save_in_profile,
-        )
+        finish_retired(current, self.surface_windows.retired_records(), write)
     }
 }
 

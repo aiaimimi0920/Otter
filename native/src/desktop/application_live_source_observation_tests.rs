@@ -3,7 +3,9 @@ use super::*;
 use crate::desktop::composition::live::window::publication::PUBLISH_OBSERVE;
 use crate::live_source_uia_test_window::Window;
 fn run(mode: u8) {
-    let _com = Apartment::new().unwrap();
+    with_first_frame(mode, run_with_frame);
+}
+fn run_with_frame(mode: u8, frame: FirstFrame<'_>) {
     let (files, store, _) = Files::new();
     let (listener, client, tls, pem) =
         crate::device_session_client::tests::fixture_with_host("127.0.0.1");
@@ -30,7 +32,7 @@ fn run(mode: u8) {
             app.authorization_owner.poll().as_slice(),
             [crate::device_authorization_owner::Event::Authorized { .. }]
         ));
-        let active = capture(&mut app);
+        let active = capture(&mut app, frame);
         app.live_sessions[0]
             .test_input_target(crate::live_window_target::Target::bind(target.hwnd).unwrap());
         let identity = app.live_sessions[0].input_identity();
@@ -44,10 +46,6 @@ fn run(mode: u8) {
                 .any(|v| v["state"] == "stable" && v["value"]["value"]["text"] == "value-seven")
         });
         assert!(peer.received.load(Ordering::Acquire));
-        let values = peer.observations.lock().unwrap().clone();
-        assert!(!serde_json::to_string(&values)
-            .unwrap()
-            .contains("password-secret"));
         if mode == 0 {
             target.value("value-eight");
             spin(&mut app, files.root(), |_| {
@@ -76,6 +74,13 @@ fn run(mode: u8) {
         app.poll_live_sources_with(&mut |o| fixture::config(o, files.root()));
         assert_eq!(peer.observations.lock().unwrap().len(), count);
         peer.finish();
+        // Inspect the full wire history, including changes and shutdown races.
+        let values = peer.observations.lock().unwrap();
+        assert_eq!(values.len(), count);
+        assert!(!serde_json::to_string(&*values)
+            .unwrap()
+            .contains("password-secret"));
+        drop(values);
         app.shutdown_live().unwrap();
         assert_eq!(active.load(Ordering::Acquire), 0);
     }

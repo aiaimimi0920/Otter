@@ -274,6 +274,20 @@ pub(in crate::desktop) unsafe fn dispatch(
     Some(LRESULT(0))
 }
 #[cfg(test)]
+pub(in crate::desktop) unsafe fn settle_after_idle(hwnd: HWND, state: &State) {
+    // Chrome matrices test frame ownership, not elapsed time. Age only this
+    // wheel input; still require a real WM_TIMER, WndProc, and normal cleanup.
+    // Require the original registration before rearming for the earliest OS
+    // tick. Dedicated timing tests use settle() with both timings unchanged.
+    if let Some(mut motion) = state.pin_animation.motion.get() {
+        KillTimer(Some(hwnd), TIMER).expect("wheel did not register its idle timer");
+        motion.received -= IDLE;
+        state.pin_animation.motion.set(Some(motion));
+        assert_ne!(SetTimer(Some(hwnd), TIMER, 10, None), 0);
+    }
+    settle(hwnd, state);
+}
+#[cfg(test)]
 pub(in crate::desktop) unsafe fn settle(hwnd: HWND, state: &State) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while wheel_spinning(state) {

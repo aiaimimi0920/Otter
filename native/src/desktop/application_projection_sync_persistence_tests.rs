@@ -1,4 +1,5 @@
 //! Source-pixel proofs across real save/reopen: missing history or unproven old Binding must not overwrite unknown local images.
+use super::sync_fixture::cycle_at_wake as cycle;
 use super::*;
 unsafe fn reopened(mode: u8) {
     let _serial = crate::loom_bridge_client::tests::execution_job::SERIAL

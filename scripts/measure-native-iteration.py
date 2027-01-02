@@ -12,7 +12,7 @@ if sys.platform == "win32":
     import build_job as job
 
 SCENARIOS = ("cold", "noop", "ui", "test", "ocr", "core", "exe", "host", "updater", "reuse", "full")
-USAGE = "measure-native-iteration.py {" + ",".join(SCENARIOS) + "} -- PROGRAM [ARG ...]"
+USAGE = "measure-native-iteration.py {" + ",".join(SCENARIOS) + "} [--low-load] -- PROGRAM [ARG ...]"
 
 
 def executable(name):
@@ -37,7 +37,7 @@ def executable(name):
     raise FileNotFoundError("Local executable not found")
 
 
-def measure(arguments, report):
+def measure(arguments, report, guard=None):
     # Reuse the existing suspended launch, restricted handle inheritance, and
     # kill-on-close lifetime. The extra non-inheritable handle retains totals
     # after run_job has drained all children (including short-lived linkers).
@@ -50,8 +50,11 @@ def measure(arguments, report):
         result = job.run_job(
             [executable(arguments[0]), *arguments[1:]], Path.cwd(), os.environ,
             sys.stdout, sys.stderr, timeout=90 * 60, max_log=sys.maxsize, on_assigned=assigned,
+            on_poll=(lambda _: guard.observe(retained)) if guard else None,
         )
         report.update(status=result["status"], exitCode=result["exitCode"])
+        if guard:
+            guard.observe(retained, final=True)
         accounting, limits = job.Accounting(), job.JobLimits()
         for kind, record in ((1, accounting), (9, limits)):
             job.require(job.query_job(retained, kind, C.byref(record), C.sizeof(record), None))
@@ -69,13 +72,23 @@ def main(args):
     if args == ["--help"]:
         print(USAGE)
         return 0
+    quiet = args[1:2] == ["--low-load"]
+    if quiet and args[0] in ("test", "reuse"):
+        args = [args[0], *args[2:]]
     if sys.platform != "win32" or len(args) < 3 or args[0] not in SCENARIOS or args[1] != "--":
         print("Windows only: " + USAGE, file=sys.stderr)
         return 2
-    start = time.perf_counter()
+    start = None
     report = dict(scenario=args[0], exitCode=None, cpuSeconds=None, peakCommitBytes=None, processCount=None)
     try:
-        measure(args[2:], report)
+        guard = None
+        if quiet:
+            sys.path.insert(0, str(Path(__file__).resolve().parent / "dev"))
+            from iteration_load import LoadGuard
+            guard = LoadGuard(report)
+            guard.admit()
+        start = time.perf_counter()
+        measure(args[2:], report, guard)
     except KeyboardInterrupt:
         report.update(status="interrupted")
         return 130
@@ -83,14 +96,17 @@ def main(args):
         # Never echo command arguments, environment or exception text in the receipt.
         report.update(error=type(error).__name__, winError=getattr(error, "winerror", None))
         if report["exitCode"] is None:
-            report.update(status="measurement-failed")
+            timed_out = start is None and isinstance(error, TimeoutError)
+            report.update(status="admission-timeout" if timed_out else "measurement-failed")
             return 125
         report["metricsUnavailable"] = True
     finally:
-        report["wallSeconds"] = round(time.perf_counter() - start, 6)
+        report["wallSeconds"] = None if start is None else round(time.perf_counter() - start, 6)
         # Keep a complete JSON line even if the child omitted a trailing newline.
         print("\n" + json.dumps(report, separators=(",", ":")), flush=True)
     # The Windows exit status is a DWORD; SystemExit accepts a signed C int.
+    if quiet and report["exitCode"] == 0 and (not report["lowLoad"] or report.get("metricsUnavailable")):
+        return 125
     return C.c_int32(report["exitCode"]).value
 
 

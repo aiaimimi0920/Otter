@@ -39,6 +39,18 @@ fn abrupt_exit_restores_only_successfully_committed_live_snapshot_not_capture_pe
         for (mode, code) in [("staged", 83), ("committed", 84)] {
             let directory = Directory::new();
             let mut app = app(&environment);
+            // Restore the same static PNG alongside the Live snapshots, but don't
+            // project it to the default 1000x720 editor on every parent/child load.
+            SetWindowPos(
+                app.documents[0].window.0,
+                None,
+                0,
+                0,
+                160,
+                120,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .unwrap();
             let (_, id) = live(&mut app, true);
             install(&mut app, &directory, false);
             settle_auto(&mut app);
@@ -75,6 +87,10 @@ fn abrupt_exit_restores_only_successfully_committed_live_snapshot_not_capture_pe
             );
             let mut restored = self::super::app(&environment);
             install(&mut restored, &directory, true);
+            assert_eq!(
+                restored.documents.len(),
+                if mode == "committed" { 3 } else { 2 }
+            );
             assert!(restored.live_sessions.is_empty());
             assert!(restored
                 .documents

@@ -2,7 +2,8 @@
 use super::*;
 #[test]
 fn sender_configured_worker_reads_scoped_ca_and_dns_without_repairing_identity() {
-    let (listener, client, tls, pem) = crate::device_session_client::tests::fixture_with_pem();
+    let (listener, client, tls, pem) =
+        crate::device_session_client::tests::resolved_localhost_fixture();
     let (directory, _store, request) = prepared(&client);
     let identity = directory.identity().join("device-identity.json");
     let before = std::fs::read(&identity).unwrap();

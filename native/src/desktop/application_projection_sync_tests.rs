@@ -246,9 +246,10 @@ fn projection_sync_terminal_is_read_even_when_destructive_edit_cannot_be_rebased
             canvas.editor.layers().unwrap().base.clone()
         };
         let rx = sync_peer(&mut fixture, vec![4, 2]);
-        cycle(&mut fixture, &rx);
+        // Test rejection followed by terminal delivery, not the wall-clock cadence.
+        sync_fixture::cycle_at_wake(&mut fixture, &rx);
         assert_eq!(binding(&fixture)["revision"], 5);
-        cycle(&mut fixture, &rx);
+        sync_fixture::cycle_at_wake(&mut fixture, &rx);
         joined(&mut fixture);
         assert_eq!(binding(&fixture)["stopped"], true);
         let doc = fixture

@@ -103,7 +103,7 @@ unsafe fn notifications(aux: HWND) -> usize {
 #[test]
 fn total_tab_attaches_candidate_grid_after_outputs_with_actual_parent_region_and_shared_transaction(
 ) {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app(2, false);
         let grid = grid(&app);
         let aux = GetParent(grid).unwrap();
@@ -161,12 +161,12 @@ fn total_tab_attaches_candidate_grid_after_outputs_with_actual_parent_region_and
         );
         app.shutdown();
         assert!(!IsWindow(Some(grid)).as_bool());
-    }
+    });
 }
 #[test]
 fn candidates_without_public_parameters_or_outputs_still_have_one_document_owner_and_disabled_cards(
 ) {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app(2, true);
         assert_eq!(app.chrome.ui.rails.borrow().len(), 1);
         let grid = grid(&app);
@@ -174,11 +174,11 @@ fn candidates_without_public_parameters_or_outputs_still_have_one_document_owner
         assert!(app.documents[0].parameters.is_some());
         app.shutdown();
         assert!(!IsWindow(Some(grid)).as_bool());
-    }
+    });
 }
 #[test]
 fn collapsed_tab_and_configuration_change_retire_queued_candidate_clicks_without_execution() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         for change_config in [false, true] {
             let mut app = app(2, false);
             let grid = grid(&app);
@@ -229,11 +229,11 @@ fn collapsed_tab_and_configuration_change_retire_queued_candidate_clicks_without
             );
             app.shutdown();
         }
-    }
+    });
 }
 #[test]
 fn right_grid_scroll_is_local_and_moving_the_pin_moves_the_same_child_tree() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app(20, false);
         let grid = grid(&app);
         let button = GetDlgItem(Some(grid), 20).unwrap();
@@ -279,11 +279,11 @@ fn right_grid_scroll_is_local_and_moving_the_pin_moves_the_same_child_tree() {
         );
         assert_eq!(self::grid(&app), grid);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn escape_from_candidate_button_closes_parameters_and_restores_pin_focus_without_deletion() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app(2, false);
         let button = GetDlgItem(Some(grid(&app)), 1).unwrap();
         let host = app.documents[0].window.0;
@@ -307,5 +307,5 @@ fn escape_from_candidate_button_closes_parameters_and_restores_pin_focus_without
         assert!(IsWindow(Some(host)).as_bool());
         assert!(!app.documents[0].state.parameters_ui.expanded.get());
         app.shutdown();
-    }
+    });
 }

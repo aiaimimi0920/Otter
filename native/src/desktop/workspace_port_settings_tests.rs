@@ -33,7 +33,7 @@ unsafe fn queued(app: &Application) -> Draft {
 }
 #[test]
 fn document_menu_routes_single_slot_and_close_releases_open() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible();
         let doc = &app.documents[0];
         let menu = CreatePopupMenu().unwrap();
@@ -45,11 +45,11 @@ fn document_menu_routes_single_slot_and_close_releases_open() {
         app.chrome.close();
         assert!(app.chrome.idle());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn commit_changes_only_appearance_and_rejects_stale_owner_catalog_or_global_gate() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         for invalid in 0..6 {
             let mut app = visible();
             let draft = queued(&app);
@@ -86,11 +86,11 @@ fn commit_changes_only_appearance_and_rejects_stale_owner_catalog_or_global_gate
             app.capture_active.set(false);
             app.shutdown();
         }
-    }
+    });
 }
 #[test]
 fn catalog_masks_do_not_delete_edges_or_change_menu_execution_permissions() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible();
         app.add_window(false).unwrap();
         let catalog = Catalog::capture(&app.documents, &app.live_sessions, &app.workspace);
@@ -128,11 +128,11 @@ fn catalog_masks_do_not_delete_edges_or_change_menu_execution_permissions() {
         assert!(app.chrome.ui.point(port).is_some());
         assert_eq!(app.workspace.links(), [link]);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn appearance_invalidates_save_stamp_and_restore_guard_but_noop_does_not() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = super::super::tests::app();
         let stamp = crate::desktop::application::save_state::Stamp::capture(&app).unwrap();
         let guard =
@@ -148,5 +148,5 @@ fn appearance_invalidates_save_stamp_and_restore_guard_but_noop_does_not() {
             .unwrap();
         assert!(!stamp.matches_model(&app) && !guard.matches(&app));
         app.shutdown();
-    }
+    });
 }

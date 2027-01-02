@@ -15,7 +15,12 @@ fn enabled(value: Option<&OsStr>) -> bool {
     value == Some(OsStr::new("1"))
 }
 /// Preserve original waiting behavior; record actual waits only for explicit diagnostics, never equating a requested 1 ms with elapsed time.
-#[cfg(any(test, debug_assertions, feature = "smoke-test"))]
+#[cfg(any(
+    test,
+    debug_assertions,
+    feature = "smoke-test",
+    feature = "test-support"
+))]
 pub fn sleep(duration: std::time::Duration) {
     let _: Result<(), std::convert::Infallible> = run("worker-pause", || {
         std::thread::sleep(duration);

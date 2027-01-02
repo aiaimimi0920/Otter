@@ -152,8 +152,8 @@ Use a focused domain instead when you need the entire module or a scoped gate.
 
 Batch checks each row against a filtered default-profile list before running
 it. A missing or ignored case blocks the run. It selects only the requested
-library packages or, with host tests, the unscoped `--workspace --lib` graph
-used by inventory preparation. It does not request the normal host library for
+library packages (`-p` per owner, `--lib`), including the unscoped host only
+when named. It does not request unrelated test harnesses or the normal host library for
 product EXE/integration targets. It can still rebuild the large host harness.
 `-LibrariesOnly` is explicit and only valid on named batches. Neither mode is
 CI discovery, an EXE check, or real desktop acceptance. Preview with `-PlanOnly`.
@@ -224,8 +224,11 @@ do **not** need this expensive workspace command.
 For changes to these local tools, run `npm run test:dev-tools -- -FixtureRoot <directory>`
 with an existing disposable C: directory outside the checkout. The suite uses
 an isolated junction, a private mutex and short child processes. On Windows
-it also compares the locked, offline `cargo tree` subgraphs below the hover
-hook in host, media and runtime tests. It does not compile or launch Otter.
+it compares the locked, offline `cargo tree` subgraphs below the hover hook
+in the host and its dependent test packages. It follows deduplicated `(*)`
+edges by package and feature set, including proc macros first encountered
+under another parent. It also checks the host's default and no-default barcode
+features. It does not compile or launch Otter.
 
 ## Concurrent tasks and cache ownership
 
@@ -244,12 +247,12 @@ hook in host, media and runtime tests. It does not compile or launch Otter.
    Jobs are selected **after** admission: six normally, three with competing
    compilers or less than 6 GiB available, also three on unavailable readings.
    Raw Cargo and external projects do not automatically take the mutex. When
-   a `rustc` or `lld-link` already commits at least 4 GiB, admission waits for
+   `rustc` and `lld-link` commit at least 4 GiB together or one commits 3 GiB, admission waits for
    available RAM or for the competing compiler to drain, within the same
    30-minute deadline. The threshold is 12 GiB for host tests, inventory and
    full tests (retuned from 18 GiB in Phase 3 after measured host peak dropped
    to 5.09 GiB), 8 GiB for Medium UI/media/runtime subcrates, 3 GiB for Light
-   subcrates, and 6 GiB otherwise. Without
+   subcrates, and 6 GiB otherwise. Batch uses the highest tier among its selected owners. Without
    a competing heavy compiler neither threshold blocks a build. A command
    waiting for external capacity releases the idle mutex: at 8 GiB, for
    example, a library may start while a host test waits. After each wakeup
@@ -962,6 +965,643 @@ Changes applied in Phase 3:
 | Isolated `-Domain capture-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | 83.14 s / 5.41 GiB (in host) | **13.51 s** (Cargo **9.02 s**, 5 tests / 0.33 s) / **1.16 GiB** | **-90.1% wall / -90.2% mem** |
 | Isolated `-Domain relay-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | 83.14 s / 5.41 GiB (in host) | **10.57 s** (Cargo **4.71 s**, 17 tests / 2.02 s) / **1.26 GiB** | **-92.2% wall / -89.3% mem** |
 | Isolated `-Domain record-ui` warm 1-line edit | 135.81 s / 11.80 GiB (in host) | 134.14 s / 7.62 GiB (in host) | 106.29 s / 6.10 GiB (in host) | 83.14 s / 5.41 GiB (in host) | **10.37 s** (Cargo **6.69 s**, 1 test / 0.24 s) / **1.21 GiB** | **-92.4% wall / -89.7% mem** |
+
+## Phase 4: sharing host code across test callbacks
+
+An incremental change to one toast duration rebuilt just one host object, yet
+the unscoped test binary still linked hundreds of MiB of host objects. A separate
+`-Ztime-passes` diagnostic and a symbol census showed why: each test's configuration
+closure specialized the authorization/projection or remote Live call tree again.
+Keep generic convenience methods thin. Borrow a `ConfigLookup` at the entry to
+each shared implementation; do not cache configuration, change poll order or
+replace the individual tests with a common stub.
+
+With the normal compiler flags, the host test incremental directory went from
+390.4 to 246.7 MiB of `.o` files and from 209,475 to 132,842 defined `T` symbols
+(`llvm-nm --defined-only`). The linked test EXE went from 164.5 to 117.9 MiB.
+These are test artifacts, not the size of the shipping EXE.
+
+Probe on `b8333af2` plus the pending review fixes, rustc 1.95.0, Windows x64,
+six jobs, warm incremental caches. In `desktop/modal_message_host.rs`, change
+`Some(5000)` to `Some(5500)` and back. Measure `dev-instant` and separately
+`-Domain host -Timings -Filter 'test(=desktop::modal_message::startup_routes_first_ownerless_kit_notice_without_a_host_dialog)'`
+with the meter above. Each measured build rewrote one host object. Exclude
+overlapping compilers and reduced job counts; the two retained host directions
+after the change came from separate runs. Link time is the observed `lld-link`
+process lifetime, already included in wall time.
+
+| Unscoped host probe (edit / restore) | Before | Shared callback |
+| --- | ---: | ---: |
+| End to end, seconds | 47.53 / 36.18 | 31.92 / 32.28 |
+| Cargo, seconds | 44.13 / 32.93 | 28.73 / 28.14 |
+| Link, seconds | 6.40 / 3.44 | 3.38 / 2.22 |
+| Peak job commit, GiB | 4.72 / 4.67 | 4.26 / 4.26 |
+
+Do not extrapolate to the hand-test EXE: `dev-instant` took 14.75–14.83 s
+before (two samples) and 14.12–22.95 s after (five samples, including after
+heavy memory pressure). Production uses one lookup rather than hundreds of
+test closures. No reliable EXE speedup was observed. A separate run spent
+351.71 s waiting for memory versus 39.62 s in Cargo; keep admission separate
+from compile time. No build flags, test gates or serial groups changed here.
+
+## Phase 5: Nextest resource groups
+
+Audit with `cargo nextest show-config test-groups --show-default` against the
+same workspace binaries and `native/.config/nextest.toml` for `default`, `ci`
+and `headless`. They share the ordered default overrides. The first matching
+group wins; a profile-specific override would take precedence. Keep one process
+per test. Do not infer isolation from a process-local mutex or a test name.
+
+- `@global`: synthetic capture buffers, pure layout and wire data, in-memory
+  DIB/DataPackage and fake history providers, GUID-private storage, and offscreen
+  `desktop::export` rendering. This does **not** include `desktop::export_job`
+  dialogs, system clipboard publication or live capture.
+- `private-auth` (three slots within the normal thread budget): direct tests
+  with hidden, owned HWNDs, private profiles and ephemeral loopback listeners.
+  Do not add visible or focus-sensitive fixtures here. Nested `receive_owner`
+  suites such as `visible` and `display_recovery` stay serialized.
+- Keep real desktop interactions, integration, layer transfer and WARP recovery
+  in `win32-serial` (one slot). Check each new exception in the actual inventory
+  and keep a neighboring shared-resource case as a negative control.
+
+Windows x64, `b8333af2` plus pending changes, Nextest 0.9.152. Freeze the union
+of the two parallel override filters as one `-E` expression **before** comparing
+configs. Reuse `--cargo-metadata` and `--binaries-metadata` for both runs with
+`--profile default --no-tests=fail --status-level pass`. Compare `(binary_id,
+test name)` and pass multiplicity, not just counts. Of 508 cases, 472 moved to
+the general pool, 34 to `private-auth` and two were already parallel.
+
+| Same 508 cases, six threads | Before | After |
+| --- | ---: | ---: |
+| Nextest execution | 236.054 s | 58.043 s |
+| Wall time including load sampling, excluding admission and inventory | 237.779 s | 59.559 s |
+| Passed exactly once | 508 | 508 |
+
+This is a targeted local comparison with varying background compiler load, not
+a workspace or CI speedup estimate. The default/CI inventory stayed at 8,422
+active and 357 ignored; `win32-serial` went from 5,288 to 4,782 active cases.
+As a separate isolation check, the local four-thread `ci` profile ran the same
+508 alongside all 13 `native_protocol::tests::layer_transfer::` cases. All 521
+passed once (70.339 s execution); the 13 remained in the single-slot group.
+
+## Phase 6: projection, Surface and Tile isolation
+
+Compared the Phase 5 inventory across all 16 serial harnesses. The four priority
+modules accounted for 1,544 of 4,782 active serial cases. In the two measured
+batches, the 105 Application cases accounted for 281.133 s of summed baseline
+test times, versus 14.116 s for 127 JavaScript worker cases. Counts alone would
+have prioritized the wrong bottleneck.
+
+| Active serial cases | Before | After | Newly parallel work |
+| --- | ---: | ---: | --- |
+| `desktop::application` | 1,038 | 936 | 102 hidden projection sender/receiver fixtures share the existing three `private-auth` slots |
+| `surface_window` | 276 | 255 | 21 hidden EDIT cases, including injected paste and thread-local keyboard state with restoration |
+| `tile_window` | 103 | 86 | 17 offscreen pixels, scroll state and identification renders |
+| `surface_javascript_worker` | 127 | 0 | QuickJS engine and private-argument parsing, not the child entry points or profiling fixtures |
+
+The latter three use the normal global pool. Do not promote the parent window
+modules: `switch_tests` and Number `filter` include focus changes, `reattach`
+can present after checkpoint, and Tile presentation touches real Z-order. All
+25 switch, filter and direct reattach controls stayed in the timed comparison.
+No other active case moved. The three profiles retained their original sets
+(8,422 default/CI, 8,371 headless); all 357 ignored CI group assignments also
+matched. This is a group inventory check, not full workspace execution.
+
+Same checkout, binaries, metadata and timing method as Phase 5. Freeze the
+selected names before switching configs: the first batch contains the new
+engine, Tile and direct projection cases plus the 25 controls. The second
+contains the hidden EDIT cases and nested sender `groups` and `source` cases.
+Each `(binary_id, test name)` passed exactly once on each side of the comparison.
+
+| Default, six threads | Before | After |
+| --- | ---: | ---: |
+| First 245, Nextest execution | 227.194 s | 69.715 s |
+| Additional 47, Nextest execution | 75.455 s | 28.173 s |
+| Sum of both executions | 302.649 s | 97.888 s |
+| Sum of both wall times, excluding admission and inventory | 304.821 s | 100.122 s |
+
+An earlier parallel trial was **not** clean (244/245): the abandonment cancel
+fixture returned `Write` from `bind_and_save` in `device_pairing_http_tests.rs`
+before projection began. The GUID-private store did not retain the OS cause.
+No retries or timeout changes were added. Five stress iterations of 19 cases
+including that failure passed (95/95); the underlying write failure remains
+unexplained. A separate local four-thread `ci` run combined the 292 with the
+previous 34 private cases and 13 serial layer transfers (339/339, 125.911 s).
+
+## Phase 7: Application image fetches, checkpoints and saves
+
+The four priority modules accounted for 308 of 936 serial Application tests.
+The direct Remote Live resource and `attach_images` cases alone took 51.71 s
+summed across eight tests. On this Windows host `localhost` preferred `::1`;
+the IPv4-only peer cost a failed two-second connection per resolved request.
+For this Surface fixture only, bind the first resolved loopback on an OS-assigned
+port. Keep the actual `localhost` origin, SNI, trust checks, subsequent Config
+resolution, real TLS peer, request assertions and all deadlines. Do not change
+production address order or replace the general IPv4 listener fixture. With
+the old groups those same eight cases took 3.164 s after the fixture change.
+
+| Active serial cases | Before | After | Boundary |
+| --- | ---: | ---: | --- |
+| `remote_live` | 84 | 67 | Hidden image polls only, shared `private-auth`; Forms and JS can show windows |
+| `workspace_checkpoint` | 68 | 17 | GUID profiles and hidden HWNDs, same three slots; no text-card focus, geometry or crash probes |
+| `live` | 97 | 78 | Private message queues, worker shutdown, CPU save and journals; keep WARP, interactive and recovery fixtures serial |
+| `save_snapshot` | 59 | 0 | WIC, in-process caches, isolated session files and workers; not ignored 4K performance fixtures |
+
+The last two rows use the normal pool. The three profile inventories changed
+only these 146 assignments (936 to 790 in Application, 4,515 to 4,369 in
+default/CI overall). No change to any of the 357 ignored CI assignments.
+
+| Default, six threads | Before | New fixture, old groups | New fixture and groups |
+| --- | ---: | ---: | ---: |
+| Main 178, Nextest execution | 135.072 s | 51.337 s | 13.988 s |
+| Extra 10 (`surface_journal` and `extensions`) | 1.166 s | — | 0.386 s |
+| Both runs, wall time excluding admission and list | 138.412 s | — | 16.209 s |
+
+Both batches matched by binary ID and exact test name, one pass each, including
+42 still-serial controls. The first baseline overlapped unrelated compiler
+activity. The last two main measurements used the same rebuilt binaries and
+no compiler at either endpoint; the group-only reduction was 72.8%. These are
+targeted measurements, not a workspace-wide speedup or real-desktop acceptance.
+The local four-thread `ci` profile ran both batches with 46 controls including
+the previous abandonment failure, DNS, TLS, identity and serial layer transfers
+(234/234 in 30.520 s).
+
+The Phase 6 `Write` was downstream of the store lock and freshness checks.
+Holding a reader without delete sharing reproduced `Write` at `MoveFileExW`
+(`stage=replace hresult=0x80070005` here), preserving both the loaded and
+stored identity and reclaiming staging. The historical cause is unproven:
+the original abandonment case plus three image-attach cases passed 40 stress
+iterations (160/160). Test builds now report only the failing stage and error
+kind/OS code or HRESULT, not identity data. No retry or lock relaxation.
+
+## Phase 8: configured loopback peers and Application scheduling
+
+The configured renewal and Live join took 4.110 and 8.180 s respectively
+before the change, versus 0.136 and 0.152 s with the original grouping.
+Bind the resolver's first loopback for configured renewal, join, inbox and
+sender fixtures that resolve the name again. Keep the actual DNS name, TLS,
+scoped CA, deadlines and request counts. Prepared clients already know the
+address. Keep the IPv4-only configured delivery probe for real fallback on
+IPv6-first hosts (2.103 vs 2.191 s here).
+
+Faster peers exposed an extra connection during last-Unit drain even under
+the old groups. WM_QUIT can arrive after an authorization poll but before
+destroyed windows are collected. Require a live host to dispatch a new unlink,
+clear the busy state on direct join and refresh the journal after local flush.
+Online and offline tests check no extra connection and renewed eligibility
+when a hidden resident returns. A separate serial recovery case caught
+`stage=replace hresult=0x80070005` in pairing setup. The denying party is
+unknown. Publish a fresh protected, already-bound fixture once and reload it;
+the registration and store tests still exercise first binding and replacement.
+No production persistence changes or retries.
+
+| Active serial cases | Before | After | Released work |
+| --- | ---: | ---: | --- |
+| `chrome` | 127 | 109 | 18 models, memory frames and hidden transactions |
+| `authorization` | 107 | 97 | 10 private receiver fixture and persistence cases |
+| `naming_import` | 68 | 11 | 57 private settings, save and hidden Art cases |
+| `projection_sender` | 46 | 1 | 13 model/outbox cases and 32 hidden sender cases |
+
+The 31 lightweight cases use the normal pool; 99 share the existing three
+`private-auth` slots. Keep focus, shown windows, shortcuts, Live input and
+package presentation serial. All 130 moves matched in default, ci and headless.
+Application went from 790 to 660 serial, default/ci from 4,369 to 4,239.
+CI inventory was unchanged (8,422 active, 357 ignored, no ignored moves).
+
+| Same 345, default, six threads | Before | Fixes, old groups | Fixes, new groups |
+| --- | ---: | ---: | ---: |
+| Nextest execution | 130.138 s | 91.261 s | 52.406 s |
+| Wall excluding build, admission and list | 131.148 s | 92.336 s | 53.672 s |
+
+Matched binary IDs and exact names, one pass each, including 57 retained
+serial controls. The last two measurements reused identical binaries (42.6%
+less execution time from grouping alone). The retained serial controls took
+52.342 s summed (48 Chrome, nine naming/import). The local four-thread `ci`
+profile passed 498/498 in 135.898 s, including the 345, all 97 retained
+receiver cases, identity, resolver, checkpoint and desktop controls.
+This is a targeted comparison, not a workspace or release measurement.
+
+## Phase 9: private chrome windows and serial fixture costs
+
+The initial 351-case serial pass covered all 109 Chrome, 97 authorization,
+78 Live and 67 remote Live cases. In three paired `visible_app` probes,
+`sync_workspace_chrome` took 144–185 ms on the original desktop vs 33–40 ms
+on a private desktop. Move 45 more owned-window tests to the existing joined
+private desktop fixture. Keep real HWNDs, painting, capture, keyboard state and
+Z-order assertions. Do not use a private desktop as proof of DXGI presentation.
+
+| Active serial cases | Before | After | Released work in the existing three `private-auth` slots |
+| --- | ---: | ---: | --- |
+| `chrome` | 109 | 54 | Private desktop cases only; keep the foreground snapshot, cursor, timing and renderer matrices serial |
+| `authorization` | 97 | 96 | Private software first frame; keep display recovery and visible receipt paths serial |
+| `live` | 78 | 60 | Hidden synthetic frames for save, execution and links, plus three owned drain cases |
+| `remote_live` | 67 | 58 | Seven hidden sources, descriptor limits and empty restore deadline; not viewer input, UIA or real Loom |
+
+All three profiles changed only those 83 assignments. Application went from
+660 to 577 serial, default/ci from 4,239 to 4,156. The full CI inventory still
+has 8,422 active and 357 ignored cases, with no ignored assignment changes.
+
+For serial collaboration content and stale-result matrices, poll the application
+and pass the published wake instant to the sync scheduler. Keep the actual TLS
+exchange, worker, wait handle and reap checks. First attach (12 fixtures) fell
+from 10.370 to 1.282 s. Automatic cycles and the slow inbox still use real
+time (slow inbox 4.073 vs 4.075 s). For chrome frame ownership, age only the
+pending wheel timestamp; still dispatch the real timer. All 18 handoff cases
+and the independent wall-clock wheel test remain. The 261 retained serial
+controls in the timing batch fell from 196.997 to 145.359 s summed with
+the old grouping.
+
+| Same 344, default, six threads | Before | Fixtures, old groups | Fixtures, new groups |
+| --- | ---: | ---: | ---: |
+| Nextest execution | 230.414 s | 168.595 s | 148.701 s |
+| Wall excluding build, admission and list | 231.515 s | 169.617 s | 149.695 s |
+
+Each run passed the same exact binary IDs and test names once, using one
+executable location and identical rebuilt binaries for the last two runs.
+These are targeted local runs, not a full-suite estimate. Parallel case
+durations overlap and can grow under contention; compare elapsed time.
+In a separate Chrome-only comparison, the same 109/109 passed in 72.823 s
+before and 46.762 s after (73.844 vs 47.715 s wall, excluding admission and list).
+The local four-thread `ci` mix passed 159/159 in 53.744 s, including all
+83 moves, schedule and timer controls, and the cleanup marker below.
+
+Seven cases were verified separately, not disabled or reclassified. The
+cleanup-marker guard twice failed the old no-extra-connection assertion:
+an unrelated eligible unlink could start before the recovery check. Reject
+configuration for that unlink, assert one attempt and a free slot, then
+check the original denial, journal and socket invariants. The fixed case
+also passed 10/10 stress iterations. Six JavaScript focus, hover and pointer
+cases failed before and after (`SetForegroundWindow` returned false).
+They still require the real interactive foreground; do not change the user's
+foreground lock timeout or count these as passing.
+
+### Viewer teardown and remaining application groups
+
+The repeated 2.7–2.8 s Surface Viewer input cost was not a loopback connect
+delay. In a timed menu-release run, input and peer completion took 685 ms;
+shutdown ended at 2,743 ms with `Surface shutdown grace period expired`.
+The synthetic mounting fixture acknowledged Active but had no lifecycle
+endpoint to acknowledge Inactive. After the Viewer has released input and
+been reaped, finish the synthetic mount using the same lifecycle handshake
+as the independent-viewing cases. Keep the real TLS/WSS peer, HWNDs, frame,
+editor, worker and shutdown checks. Cancel with an already revoked mount
+must still report unresolved state, not receive a synthetic success.
+
+Read back the real shutdown journal in the case's private pairing directory.
+Previously, ignoring the shutdown error also hid exhausted append-only slots
+in the default profile. Do not clear existing records, shorten the production
+grace period or alter the 128-file quota.
+
+History uses private storage and injected copy/drag operations. Pin arrangement
+uses owned windows and fixture pixels. Chrome focus and capture use joined
+private input desktops, never a switch of the interactive desktop. Keep the
+three disclosure reentry cases on the original serial desktop: a parallel
+trial failed `CloseDesktop` with `0x800700AA` after thread exit. Keep real
+presentation receipts, renderer matrices, foreground and Viewer input serial.
+Check hidden documents at projection save/reopen. Drive only the edit-rejection
+and terminal-delivery case at published scheduler wakes; slow inbox, automatic
+polling and backoff timing controls still run against real time.
+
+The pin arrangement modal driver now gets the dialog HWND from its owner's
+first `WM_ENTERIDLE` instead of polling thread windows before the dialog is
+ready. Under load the worker used to panic before the dialog opened, leaving
+it without a closer until Nextest killed the process at 90 s. Keep the worker
+and real commands, verify visible dialog and disabled owner, request close
+before asserting, join, then verify both layout scopes, DPI gap and undo.
+
+The same 176 cases moved to the three-slot `private-auth` group in default,
+ci and headless: authorization 61, chrome 39, history 38, pin_arrange 38.
+Application serial membership fell from 577 to 401, default/ci from 4,156 to
+3,980. Full CI inventory: 8,422 active, 357 ignored; no membership or ignored
+assignment changes. No cases moved into unrestricted parallel execution.
+
+| Same 246, default | Before | New fixtures, old groups | New fixtures, new groups |
+| --- | ---: | ---: | ---: |
+| Nextest execution | 134.961 s | 239.883 s | 130.023 s |
+| Wall excluding admission, build and list | 136.068 s | 241.269 s | 131.851 s |
+| Six serial Surface input cases, summed | 16.717 s | 11.983 s | 6.522 s |
+| Unchanged 18-row renderer control | 8.545 s | 13.995 s | 25.073 s |
+
+All three runs matched exact binary IDs and case names, once each. The last
+two columns use the same rebuilt binary. These are observations under varying
+machine load, **not** a controlled speedup estimate: the unchanged renderer
+alone varied almost threefold. Heavy compilation and desktop contention also
+produced timeouts and UI failures in earlier trials, including one Local Art
+timeout with the original grouping. Do not relax deadlines or discard those
+signals. The final local four-thread `ci` mix passed 264/264 in 135.857 s,
+including the 246 and 18 shutdown, profile and recovery controls. This is not
+a full-suite execution or physical cross-device evidence.
+
+## Phase 11: renderer lifetime and Live waits
+
+For a local test-only comparison, prepare both sets of binaries and metadata
+before measuring. Use the same filter, profile, fresh disposable profile roots
+and exact `(binary-id, test name)` inventory. Run sequentially outside build
+admission; `$selection` below contains `--cargo-metadata`, `--binaries-metadata`,
+`--config-file`, `--profile` and `-E` with their values for one side.
+
+```powershell
+python -B -I scripts/measure-native-iteration.py test --low-load -- cargo nextest run @selection --status-level pass --no-tests=fail
+```
+
+`--low-load` is opt-in for `test` and `reuse`, not a CI gate. Wait up to 15 min
+for three consecutive one-second CPU samples at or below 35%, at least 6 GiB
+available and no `rustc`, `lld-link`, `cl` or `link`. `admissionSeconds` is not
+part of `wallSeconds`. During execution sample about once per second, subtracting
+Job CPU (including exited children). Reject background average above 35%, peak
+above 55%, detected compilers, insufficient available memory or missing counters.
+Sampling cannot rule out short spikes or GPU contention. The meter never retries
+or interrupts a test on load changes. Exit 125 indicates no usable measurement
+on admission failure or a contaminated successful run; retain actual test failure
+codes. Require complete metrics, `lowLoad: true` and exact pass membership on
+both sides; do not compare against an older isolated best time.
+
+Keep the 3 × 3 × 2 chrome handoff matrix serial on the interactive desktop.
+A private desktop passed all HWND assertions but returned `DXGI_STATUS_OCCLUDED`
+on all 12 D3D11 presents. Hold only the UI thread's existing device leases
+between automatic rows: every row still creates and destroys its own application,
+two documents, chrome, surfaces and gesture state. No production cache changes.
+In diagnostic traces the six D3D11 surface starts originally took 2.57 s in
+total. With retention the cold start took 464 ms and the next five 7–21 ms
+each; 12/12 presents were confirmed. This isolates a repeated cost, not the
+entire matrix time: window creation, DWM, input and teardown still vary.
+
+The application error-exit probe spent about 2.03 s joining extension discovery
+versus 5 ms draining Live. Use an owned TLS catalog subscription and join its
+peer after the real `run` error. Wait for worker handles, actual queued messages,
+TLS listener readiness and the attach request rather than fixed polling sleeps.
+Keep observation stability intervals, revocation, cancellation and input checks.
+The checkpoint pump uses the same published save/freeze reap deadlines as
+the host: a worker can post its completion before its thread exits. The outer
+test deadline is never a settlement event. Reset a Local Art host with held
+input only after the viewer has applied both inputs, not just after the peer
+recorded the requests before replying and client-side proof revalidation.
+
+Move 36 hidden Live cases into the existing three-slot `private-auth` group.
+Keep Alt-wheel opacity cases serial, including three previously parallel save
+cases: hidden windows alone did not prevent a restoration opacity mismatch in
+mixed execution. Keep capture gestures, crash children, real presentation and
+Viewer input in `win32-serial`. Default/ci serial counts: 3,980 → 3,947
+(Application 401 → 368); headless 3,930 → 3,897. CI inventory stays 8,422
+active and 357 ignored.
+
+Local diagnostic only (not a speedup claim): both default runs passed the same
+150 exact tests, 111.628 s before and 110.193 s after. Estimated background CPU
+was 93% / 94%, with minimum available memory 1.77 / 0.42 GiB. The matrix went
+from 24.080 to 32.695 s under that pressure; the exit case went from 2.458 to
+0.357 s. Three separate 15-minute admission windows expired before baseline
+launch. The final local `ci` mix passed all 168 cases (same 150 plus catalog
+and device controls) in 92.861 s.
+
+### Low-load follow-up (Windows laptop, 2027-01-02)
+
+Use one machine for both sides. Stage hash-checked prebuilt test binaries,
+Nextest, the meter, manifests, metadata and each side's configuration on local
+`C:`. Use a standard, interactive foreground session (not the SSH desktop),
+fresh profile and temp directories per run, and no concurrent desktop tests.
+`native/tests/support/temp_root.rs` also uses the **compile-time** repository
+path. Verify its parent and provision the ordinary repository root on the test
+machine before running; remapping Nextest metadata does not relocate `.tmp`.
+Do not redirect it through a junction. The initial attempt without that root
+failed 41/150 with OS error 3. Exclude it, not the affected tests.
+
+On a Ryzen 7 4800H, 1920 × 1080 interactive desktop, compare A (original
+binary and groups) with B (final binary and groups) in order AB, BA, BA, AB.
+Verify exact names, ignored flags and group membership on the target. All eight
+`default` runs passed the same 150 cases once each (14 Chrome, 97 Live, 39
+remote Live). Serial / private-auth / unrestricted counts changed from
+98 / 33 / 19 to 65 / 66 / 19. No change to the three-slot limit.
+
+| Median of four runs per side | A | B |
+| --- | ---: | ---: |
+| Wall, excluding build, transfer and admission | 41.451 s | 35.435 s |
+| Nextest execution | 41.247 s | 35.236 s |
+| Process-tree CPU | 39.398 s | 40.164 s |
+| Chrome 18-row matrix in the mix | 5.403 s | 5.800 s |
+| Live error exit in the mix | 2.127 s | 2.139 s |
+
+Wall time fell 14.5% (5.63–6.27 s saved in each pair), not a reduction in
+total CPU work. The final `ci` selection passed 168/168 in 36.882 s Nextest,
+37.091 s wall, including 13 catalog and five device controls. All nine runs
+had complete low-load receipts: 14.17–17.34% average background CPU, peak
+45.02%, at least 7.34 GiB available and no compiler detected. These are
+focused test runs, not a full suite, build benchmark or cross-device test.
+
+Two additional low-load runs of the final binary with the **original** groups
+passed 150/150 in 42.095 and 42.355 s wall. The batch gain depends on the
+new scheduling, not just the fixture edits. To check the matrix slowdown,
+run only the matrix and error exit with `--test-threads 1` (AB, BA). The
+matrix took 4.190 / 4.269 s before and 3.808 / 3.616 s after. Separate
+diagnostic traces confirmed 12/12 D3D11 presents on both sides; six surface
+starts totaled 435 → 128 ms. The isolated gain did not survive the higher
+concurrency of the mix. Error exit still took 2.126–2.144 s in isolation;
+the earlier fast exit on the development machine did not reproduce here.
+
+## Phase 12: isolate error exit and schedule the render matrix
+
+The catalog subscription and local Loom auto-connect are independent. On the
+same laptop, a diagnostic run attributed 1.999 s of a 2.137 s error exit to
+`local_loom.shutdown()` joining the connection task; Live drain took 2.8 ms.
+The ordinary message pump can start discovery before consuming `WM_QUIT`.
+The identity HTTP request has a two-second timeout and checks cancellation
+after the request. With the unchanged binary, pausing auto-connect **only in
+the disposable profile** took 0.123–0.135 s versus 2.129–2.147 s enabled.
+A private loopback manifest recorded `GET /v1/otter/identity` and answered
+immediately (0.153 s). Neither diagnostic override is needed in the final run.
+
+Give the test its own pending local connection via `test-support`. Use the
+real task, wake, cancellation and join path without contacting a user's Loom.
+Require cancellation by the time `run` returns, in addition to the existing
+catalog handshake/disconnect, error, UI pump and worker-count assertions.
+This does not shorten production HTTP timeouts or measure real network exit.
+
+The instrumented matrix took 3.790 s alone versus 5.894 s in the mix. Across
+18 rows `visible_app` grew from 1.726 to 2.948 s, including 0.933 → 1.624 s
+in initial menu/chrome sync. On the same uninstrumented binary, changing only
+matrix priority moved its completion from 78th to 150th and cut it from
+5.796 to 3.534 s. Give just this case priority `-1` so short parallel jobs can
+drain first. Priority is not an exclusivity guarantee: keep `win32-serial`,
+the interactive desktop, all renderer/mode/gesture rows and fresh windows.
+
+Repeat Phase 11's laptop protocol (2027-01-02, AB, BA, BA, AB) with the
+Phase 11 final build as A. All eight runs passed the identical 150 cases
+(65 serial, 66 private-auth, 19 unrestricted). Both separate graphics traces
+confirmed 12/12 D3D11 presents with `S_OK`.
+
+| Median of four runs per side | A (.35) | B (.36) |
+| --- | ---: | ---: |
+| Wall, excluding build, transfer and admission | 35.312 s | 32.836 s |
+| Nextest execution | 35.119 s | 32.651 s |
+| Process-tree CPU | 40.219 s | 39.703 s |
+| Live error exit in the mix | 2.144 s | 0.129 s |
+| Chrome matrix in the mix | 5.938 s | 3.6495 s |
+| Sum of 14 Chrome durations per run | 15.0195 s | 13.7445 s |
+
+Wall fell 7.0% (2.44–3.16 s saved per pair). The matrix finished 76th–78th
+before and last after. Some contention shifted: the other 13 Chrome durations
+summed to 9.082 → 10.071 s at median, so do not add individual savings.
+The final `ci` selection passed 168/168 in 34.243 s Nextest, 34.439 s wall.
+All nine low-load receipts had 15.16–17.96% average background CPU, at least
+7.28 GiB available and no compiler. Workspace inventory (8,422 active, 357
+ignored) and group assignments were unchanged; this was not a full-suite run.
+
+## Phase 13: overlap observation waits with parallel rendering
+
+On the same laptop, moving all seven serial Chrome tests behind the initial
+parallel work reduced their summed duration by 1.72 s, but the other serial
+Live cases outside remote Live grew by 1.34 s. Wall only moved from 32.550
+to 32.406 s (same .36 binary, BAAB). Instead give just the three Source
+observation tests priority `1`. Their sampling waits overlap the first burst
+of parallel work. Keep the foreground probes first, the matrix at `-1` and
+all real-window isolation rules. Do not front-load Source input as well:
+those eight tests grew from 1.72 to 2.27 s in a scheduling-only trial.
+
+The 2.394 s stable/change/stop trace contained four real UIA scans (234,
+125, 125, 127 ms) and three inter-scan waits (510, 508, 501 ms). Stop to
+reap took 32 ms, capture shutdown 3 ms. Keep the production 500 ms cadence,
+two-sample stability, restricted child and TLS acknowledgements. Wake the
+Source fixture for synchronous UIA messages instead of sleeping after each
+drain; retain the 1 ms fallback for peer atomics and the absolute deadline.
+Check password masking and no late publication through peer join. A broader
+message/socket change slowed the six Viewer input cases in isolation (3.129
+to 3.446 s summed); discard it and leave the input fixtures unchanged.
+
+With the **same .36 schedule** and `--test-threads 1`, run Source observation
+and interaction plus Viewer interaction (17 exact tests, ABBA). All passed
+in the same order. Median wall was 9.803 → 8.914 s; the stable/change/stop
+case took 2.384 → 2.024 s. Repeating Phase 11's mixed protocol on 2027-01-02
+with the final schedule gave smaller per-observation gains under contention:
+
+| Median of four runs per side | A (.36) | B (.37) |
+| --- | ---: | ---: |
+| Wall, excluding build, transfer and admission | 32.892 s | 30.9125 s |
+| Nextest execution | 32.7125 s | 30.726 s |
+| Process-tree CPU | 39.586 s | 38.508 s |
+| Sum of six serial Chrome cases outside the matrix | 6.094 s | 4.4665 s |
+| Sum of all 13 Chrome cases outside the matrix | 10.1295 s | 7.994 s |
+| Chrome matrix | 3.622 s | 3.6315 s |
+| Source stable/change/stop | 2.3875 s | 2.3285 s |
+| Sum of all Source cases | 7.918 s | 7.9375 s |
+
+All eight 150-case runs passed (65 serial, 66 private-auth, 19 unrestricted).
+Wall fell 6.02%, saving 1.798–2.061 s per pair. Source overall was flat;
+do not add overlapping test durations or infer a suite-wide gain. Separate
+traces confirmed 12/12 D3D11 presents on each side. Final `ci` selection:
+168/168 in 32.191 s Nextest, 32.399 s wall. All nine low-load runs had
+14.76–17.09% average background CPU, at least 7.32 GiB free and no compiler.
+The workspace inventory and all group assignments were unchanged.
+
+## Phase 14: measure real window setup and Live startup
+
+On the same Windows laptop (2027-01-02), use separate, untimed-for-comparison
+diagnostic builds. With one test thread, the 18 Chrome handoffs spent 1.660 s
+in two-document setup, including 0.898 s in the first Chrome sync. The first
+automatic D3D11 device took only 58 ms in a second trace. Start each row in
+its requested mode rather than showing and painting All first. Still create
+four endpoint HWNDs and verify visibility; keep real paint, both documents,
+all 18 gestures and the interactive serial group. Check already-painted strip
+and border mode changes separately with the existing mode-cycle cases.
+
+For Viewer, showing the window and obtaining the first frame took 3.229 s
+summed; peer join and application shutdown together took only 0.165 s. In
+two cold probes D3D11 creation took 42 and 114 ms. Only input/observation
+fixtures overlap a fresh free-threaded device start with TLS and host setup.
+Join even on unwind, publish on the UI thread through the existing warmup
+path, and release the extra reference after the pixel check. Keep cold join,
+cancel, close-before-Ready, hardware validation, fallback and actual window
+resources intact. Only empty event batches need the fixture's poll delay.
+
+Four Checkpoint loads spent 142–208 ms each awaiting prepared sessions,
+versus 13–17 ms for state, hidden windows and publication. The 32×32 companion
+PNG was restored at 1000×720. Size only its seed window to 160×120, retaining
+both real 64×64 Live windows, WARP frames, disk and OS lease recovery, abrupt
+child exits 83/84 and all prior assertions. Also verify the restored document
+count (two staged, three committed).
+
+Compare uninstrumented .37 (A) and .38 (B) with identical Nextest config.
+Select all 21 Viewer tests, the matrix and the abrupt exit case from Phase
+11's filter with `--test-threads 1` (BA, AB). All four runs passed in the
+same order. Median wall fell 15.848 → 13.197 s (16.73%); matrix 3.623 →
+3.231 s, summed Viewer 10.635 → 9.003 s, crash 1.297 → 0.688 s.
+
+Repeat the Phase 11 mixed protocol (AB, BA, BA, AB), not a comparison with
+the previous day's best. All eight runs passed exactly 150 cases each.
+
+| Median of four runs per side | A (.37) | B (.38) |
+| --- | ---: | ---: |
+| Wall, excluding load admission | 31.207 s | 28.567 s |
+| Nextest execution | 31.015 s | 28.3765 s |
+| Process-tree CPU | 38.6875 s | 38.0938 s |
+| Chrome matrix | 3.7355 s | 3.250 s |
+| Sum of 21 Viewer cases | 10.5745 s | 9.092 s |
+| Checkpoint abrupt exit | 1.2825 s | 0.665 s |
+| Sum of 13 other Chrome cases | 7.978 s | 8.0855 s |
+
+Wall fell 8.46% (2.364–2.716 s per pair); other Chrome cases were slightly
+slower in aggregate. Do not sum overlapping durations. Both separate traces
+confirmed 12/12 D3D11 presents with `S_OK`. Final `ci`: 168/168 in 29.944 s
+Nextest, 30.142 s wall. Across those nine low-load runs, average background
+CPU was 16.13–19.46%, with at least 7.29 GiB free and no compiler. The four
+additional mode-cycle tests passed with the same build and a host-only binary
+filter (the first unscoped listing required unstaged crate directories).
+Workspace inventory and group assignments were unchanged; not a full run.
+
+## Phase 15: Source first frames and Chrome zoom ownership
+
+On the same Windows laptop (2027-01-02), instrument eight cases separately
+from the comparisons. In the stable/change/stop case, the four real UIA
+scans took 124, 29, 30 and 30 ms with one test thread. Three inter-scan
+waits took 504, 514 and 515 ms; stopping and reaping took 40 ms and capture
+shutdown 4 ms. The long pole is the two samples per value, not a shutdown
+timeout. Keep the real 500 ms cadence, restricted child, TLS acknowledgements,
+password exclusion, lease cancellation and no-late-publication checks.
+
+The 2×2 WARP input took 30–33 ms to produce. Start each constant texture
+independently during TLS and window setup, joining the scoped worker even
+on unwind. The original LiveJob still publishes and retires it. Joint and
+streaming cases still create their own textures on the capture worker.
+
+Across the two six-step zoom tests and three four-step translucent rows,
+waiting for the idle timer alone cost 1.043 s (median 41 ms per wheel).
+In the ownership-only fixture, require the original timer registration and
+rearm it for the earliest OS tick after aging the motion. Still dispatch
+real WM_TIMER messages, paint the host, flush DWM and verify the same border
+and frame ownership. Leave production timing and the dedicated timer tests
+unchanged. Overlap fresh hardware startup only for the automatic zoom rows.
+Separate traces showed D3D11 surface setup of 73 → 16 ms for default zoom
+and 103 → 26 ms for translucent idle; both builds confirmed 1 and 2 S_OK
+presents respectively, and neither used D3D11 for the software resize case.
+
+Compare uninstrumented .38 (A) and .39 (B) with identical Nextest settings.
+From Phase 11's filter select `::live_source::`, `::refresh_tests::` and
+`::stationary_tests::` with `--test-threads 1` (BA, AB). All four runs
+passed the same 31 cases in identical order. Median wall fell 13.904 →
+12.453 s (10.43%). Stable/change/stop took 2.020 → 1.977 s, the three
+observation cases summed to 3.8625 → 3.753 s and the other 15 Source cases
+to 3.264 → 2.7985 s. Do not compare these isolated times to mixed timings.
+
+Repeat the Phase 11 mixed protocol (AB, BA, BA, AB). Each of eight runs
+passed exactly the same 150 cases: 65 serial, 66 private-auth and 19 global.
+
+| Median of four runs per side | A (.38) | B (.39) |
+| --- | ---: | ---: |
+| Wall, excluding load admission | 28.5095 s | 27.2204 s |
+| Nextest execution | 28.325 s | 27.0375 s |
+| Process-tree CPU | 37.9453 s | 37.8359 s |
+| Source stable/change/stop | 2.4085 s | 2.372 s |
+| Sum of 18 Source cases | 7.8565 s | 7.3765 s |
+| Default zoom | 0.8685 s | 0.6735 s |
+| Software resize | 0.8725 s | 0.741 s |
+| Translucent idle | 1.626 s | 1.223 s |
+| Chrome handoff matrix | 3.3005 s | 3.046 s |
+
+Wall fell 4.52% (1.234–1.303 s per pair); process CPU was nearly flat.
+Do not add overlapping durations. The separate matrix traces confirmed
+12/12 D3D11 presents with S_OK on each side. Final `ci`: 168/168 in
+28.703 s Nextest, 28.907 s wall. All nine runs met low-load admission,
+with 16.85–19.93% average background CPU, at least 7.29 GiB free and no
+compiler. All six separate wheel animation cases passed on the laptop.
+Workspace inventory and group assignments were unchanged; not a full run.
 
 ## Extraction decisions
 

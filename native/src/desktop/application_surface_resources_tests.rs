@@ -2,7 +2,9 @@
 use super::*;
 use crate::{
     desktop::Apartment,
-    device_session_client::tests::{accept, fixture_with_pem, pairing::Files, reply, request},
+    device_session_client::tests::{
+        accept, pairing::Files, reply, request, resolved_localhost_fixture as fixture_with_pem,
+    },
 };
 use rustls::{ServerConnection, StreamOwned};
 use sha2::{Digest, Sha256};
@@ -25,6 +27,39 @@ mod live_source;
 mod live_viewer;
 #[path = "application_surface_real_loom_tests.rs"]
 mod real_loom;
+
+// Each Live peer is the sole acceptor on its own nonblocking loopback socket.
+// Wait for incoming TLS connections, not one timer quantum per protocol step.
+fn live_accept(listener: &std::net::TcpListener) -> crate::loom_bridge_stream::BridgeStream {
+    use std::os::windows::io::AsRawSocket;
+    use std::time::{Duration, Instant};
+    use windows::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, SOCKET, WSAPOLLFD};
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut socket = WSAPOLLFD {
+        fd: SOCKET(listener.as_raw_socket() as usize),
+        events: POLLRDNORM,
+        revents: Default::default(),
+    };
+    loop {
+        match listener.accept() {
+            Ok((tcp, _)) => {
+                return crate::loom_bridge_stream::BridgeStream::new(tcp, deadline).unwrap()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let ms = remaining.as_nanos().div_ceil(1_000_000) as i32;
+                assert!(ms > 0, "Live TLS accept deadline");
+                assert_eq!(
+                    unsafe { WSAPoll(&mut socket, 1, ms) },
+                    1,
+                    "Live TLS listener"
+                );
+                assert!(socket.revents.contains(POLLRDNORM), "{:?}", socket.revents);
+            }
+            Err(e) => panic!("Live TLS accept: {e}"),
+        }
+    }
+}
 
 fn run(corrupt: bool, close_before_delivery: bool, encoding: Option<&str>) {
     let _com = Apartment::new().unwrap();

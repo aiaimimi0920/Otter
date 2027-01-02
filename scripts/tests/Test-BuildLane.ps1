@@ -4,6 +4,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $laneScript = Join-Path $PSScriptRoot '..\dev\BuildLane.ps1'
 . $laneScript
+if ((Get-OtterTestTier @('otter-ui-text', 'otter-core')) -ne 'Light' -or
+    (Get-OtterTestTier @('otter-ui-text', 'otter-runtime')) -ne 'Medium' -or
+    (Get-OtterTestTier @('otter-runtime', 'otter-native')) -ne 'HeavyHost') {
+    throw 'A batch must reserve for its heaviest owner.'
+}
 $name = 'Local\Otter.LaneFixture.' + [guid]::NewGuid().ToString('N')
 function Get-OtterBuildLaneName { return $name }
 $script:free = 5MB

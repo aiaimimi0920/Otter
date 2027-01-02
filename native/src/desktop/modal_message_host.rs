@@ -48,3 +48,41 @@ pub(in crate::desktop) unsafe fn show<T: Text, C: Text>(
     ensure_headless_notice();
     otter_desktop_kit::modal_message::show(owner, text, caption, style)
 }
+
+#[cfg(all(test, not(feature = "scoped-tests")))]
+#[test]
+fn startup_routes_first_ownerless_kit_notice_without_a_host_dialog() {
+    use super::silent_capture_toast as toast;
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK};
+
+    struct Cleanup;
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            unsafe { toast::shutdown() };
+        }
+    }
+    let _cleanup = Cleanup;
+    super::settings_startup::Loaded {
+        source: None,
+        default_target: None,
+    }
+    .install_startup_ui()
+    .unwrap();
+    // Call the library directly, as capture and preferences do before host show().
+    let result = unsafe {
+        otter_desktop_kit::modal_message::show(
+            None,
+            "fixture body",
+            "Otter test",
+            MB_OK | MB_ICONWARNING,
+        )
+    };
+    assert_eq!(result.0, 0);
+    toast::TOAST.with_borrow(|state| {
+        assert!(!state.hwnd.is_invalid());
+        assert_eq!(state.tone, toast::Tone::Warning);
+        assert_eq!(state.title, "Otter test");
+        assert_eq!(state.subtitle, "fixture body");
+        assert!(matches!(state.action, toast::Action::None));
+    });
+}

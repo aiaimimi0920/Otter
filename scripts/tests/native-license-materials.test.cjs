@@ -48,6 +48,12 @@ test('actual native metadata produces byte-bound texts and rejects host path esc
   assert.equal(inventory.legalClearance, false);
   assert.equal(inventory.packages.length, selectedPackages(metadata).length);
   assert.ok(!inventory.packages.some(p => p.name === 'rcgen' || p.name === 'yasna'));
+  // A dev feature may add an optional edge, but it must never mask a real
+  // package disappearing from the supplied metadata's production closure.
+  const incomplete = structuredClone(metadata);
+  const reader = incomplete.packages.find(p => p.name === 'rxing');
+  for (const node of incomplete.resolve.nodes) node.deps = node.deps.filter(d => d.pkg !== reader.id);
+  assert.throws(() => selectedPackages(incomplete), /Incomplete production license graph: rxing@/);
   for (const pkg of inventory.packages) {
     assert.ok(pkg.files.length > 0);
     for (const file of pkg.files) {

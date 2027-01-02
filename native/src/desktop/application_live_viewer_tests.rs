@@ -13,6 +13,7 @@ mod joint;
 mod observation;
 #[path = "application_live_viewer_peer.rs"]
 mod peer;
+#[track_caller]
 unsafe fn spin(
     app: &mut Application,
     root: &std::path::Path,
@@ -20,6 +21,7 @@ unsafe fn spin(
 ) {
     assert!(spin_result(app, root, ready).is_none());
 }
+#[track_caller]
 unsafe fn spin_result(
     app: &mut Application,
     root: &std::path::Path,
@@ -37,7 +39,7 @@ unsafe fn spin_result(
         }
         assert!(
             Instant::now() < deadline,
-            "viewer phase timed out: {}",
+            "viewer phase timed out: {}; failure: {failure:?}",
             app.authorization.borrow().live.status
         );
         let mut message = MSG::default();
@@ -63,9 +65,26 @@ unsafe fn close_surface(app: &mut Application) {
 fn run(mode: u8) {
     run_host(mode, false);
 }
+fn verify_journal(files: &Files, origin: &str) {
+    // Only retire the one validated attachment in this case's GUID directory.
+    let dir = files.root().join("surface-recovery");
+    let path = dir.join("surface-000.json");
+    let records = crate::surface_recovery_store::load(&path).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].origin(), origin);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
 fn run_host(mode: u8, local_art: bool) {
     let _javascript = local_art.then(|| crate::surface_javascript::fixture::SERIAL.lock().unwrap());
     let _com = Apartment::new().unwrap();
+    std::thread::scope(|scope| run_scoped(scope, mode, local_art));
+}
+fn run_scoped<'s>(scope: &'s std::thread::Scope<'s, '_>, mode: u8, local_art: bool) {
+    // Keep cold join/cancel and pre-Ready closure intact on both host types.
+    // Input cases can start their own device during TLS and host setup.
+    let startup =
+        (mode >= 3).then(|| crate::desktop::composition::CaptureWarmup::scoped_for_test(scope));
     let (files, store, _) = Files::new();
     let (listener, client, tls, pem) =
         crate::device_session_client::tests::fixture_with_host("127.0.0.1");
@@ -87,6 +106,8 @@ fn run_host(mode: u8, local_art: bool) {
     };
     unsafe {
         let mut app = fixture::application();
+        // Never consume append-only recovery slots in the developer's profile.
+        app.surface_journal_root = Some(files.root().to_owned());
         if local_art {
             // Signed ports may be installed only in a Local Art host restored from a session; ordinary pins must not be upgraded into Art.
             app.restore_local_art_fixture("vendor/viewer");
@@ -173,11 +194,7 @@ fn run_host(mode: u8, local_art: bool) {
         app.process_authorization_with_projection(|origin| fixture::config(origin, files.root()));
         assert_eq!(app.remote_sessions.viewers().len(), 1);
         let key = app.remote_sessions.viewers().pop().unwrap().key;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !peer.attached.load(std::sync::atomic::Ordering::Acquire) {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        peer.attached.recv_timeout(Duration::from_secs(5)).unwrap();
         if mode == 2 {
             if local_art {
                 app.local_arts.reset();
@@ -191,6 +208,7 @@ fn run_host(mode: u8, local_art: bool) {
             });
             assert_eq!(peer.streams.load(std::sync::atomic::Ordering::Acquire), 0);
         } else {
+            let device = startup.map(|finish| finish());
             spin(&mut app, files.root(), |app| {
                 app.remote_sessions.viewers()[0].shown
                     && peer.streams.load(std::sync::atomic::Ordering::Acquire) == 2
@@ -208,6 +226,7 @@ fn run_host(mode: u8, local_art: bool) {
                 (1, 1, 1)
             );
             assert_eq!(pixel, [17, 83, 211, 255]);
+            drop(device);
             assert_ne!(
                 GetForegroundWindow(),
                 FindWindowW(w!("Otter.Native.Relay"), None).unwrap()
@@ -217,39 +236,57 @@ fn run_host(mode: u8, local_art: bool) {
                     observation::exercise(&mut app, files.root(), &key, &peer);
                 } else {
                     interaction::exercise(&mut app, files.root(), &key, &peer, mode);
+                    // The synthetic mount has no lifecycle endpoint. Pair its Active ack
+                    // with Inactive only after real Viewer input, release and reap.
+                    if !local_art {
+                        close_surface(&mut app);
+                    }
                 }
-                peer.finish();
-                assert_eq!(app.remote_sessions.wait_handles().count(), 0);
-                app.shutdown();
-                assert!(app.remote_sessions.finished());
-                return;
-            }
-            // Closing the initiating Surface after Ready does not revoke independent viewing; only explicit stop/revocation closes the window.
-            if local_art {
-                app.local_arts.reset();
             } else {
-                close_surface(&mut app);
+                // Closing the initiating host after Ready must not revoke independent viewing.
+                if local_art {
+                    app.local_arts.reset();
+                } else {
+                    close_surface(&mut app);
+                }
+                app.settle_live_viewers().unwrap();
+                assert!(!app.remote_sessions.viewers()[0].stopping);
+                app.authorization.borrow_mut().request = Some(if mode == 0 {
+                    Request::StopLive(key.clone())
+                } else {
+                    Request::Cancel
+                });
+                app.process_authorization_with_projection(|origin| {
+                    fixture::config(origin, files.root())
+                });
+                assert!(app.remote_sessions.viewers()[0].stopping);
+                spin(&mut app, files.root(), |app| {
+                    app.remote_sessions.viewers().is_empty()
+                });
+                assert!(app.remote_sessions.test_frame(&key).unwrap().is_none());
             }
-            app.settle_live_viewers().unwrap();
-            assert!(!app.remote_sessions.viewers()[0].stopping);
-            app.authorization.borrow_mut().request = Some(if mode == 0 {
-                Request::StopLive(key.clone())
-            } else {
-                Request::Cancel
-            });
-            app.process_authorization_with_projection(|origin| {
-                fixture::config(origin, files.root())
-            });
-            assert!(app.remote_sessions.viewers()[0].stopping);
-            spin(&mut app, files.root(), |app| {
-                app.remote_sessions.viewers().is_empty()
-            });
-            assert!(app.remote_sessions.test_frame(&key).unwrap().is_none());
         }
         peer.finish();
         assert_eq!(app.remote_sessions.wait_handles().count(), 0);
         app.shutdown();
+        if mode == 9 && !local_art {
+            // Cancel revoked the live mount: never forge a successful ack after revocation.
+            let error = app
+                .error
+                .as_ref()
+                .expect("missing unresolved Surface evidence");
+            assert_eq!(error.code(), E_FAIL);
+            assert_eq!(
+                error.message(),
+                "Surface shutdown has unresolved attachment state"
+            );
+        } else {
+            assert!(app.error.is_none(), "Viewer shutdown: {:?}", app.error);
+        }
         assert!(app.remote_sessions.finished());
+        if !local_art {
+            verify_journal(&files, &origin);
+        }
     }
 }
 #[test]

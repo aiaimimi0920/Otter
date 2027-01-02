@@ -11,7 +11,7 @@ unsafe fn origin(hwnd: HWND) -> (i32, i32) {
 
 #[test]
 fn cached_frame_moves_both_ports_in_the_same_batch_without_waiting_for_chrome_refresh() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let doc = &app.documents[0];
         {
@@ -54,5 +54,5 @@ fn cached_frame_moves_both_ports_in_the_same_batch_without_waiting_for_chrome_re
         }
         SendMessageW(host, WM_CANCELMODE, None, None);
         app.shutdown();
-    }
+    });
 }

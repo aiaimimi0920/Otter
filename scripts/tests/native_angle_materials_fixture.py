@@ -48,7 +48,7 @@ def materials_fixture():
             record[channel + "Sha256"] = file_hash(path)
         commands.append(record)
     save(build / "gn-trace.json", {"traceEvents": [{"name": name, "cat": "script_exec"} for name in SCRIPTS]})
-    api = Path(__file__).resolve().parents[2] / "native/src/shader_angle_api.rs"
+    api = Path(__file__).resolve().parents[2] / "native/otter-surface-engine/src/shader_angle_api.rs"
     profile = read_json(stage / "profile/profile.json")
     receipt = {"schemaVersion": 1, "kind": "otter-angle-fixed-dll-build", "profile": staged["profile"],
         "stageSha256": expected_stage, "sourceSha256": own_sources(), "requiredApiSha256": file_hash(api),

@@ -49,7 +49,24 @@ pub fn fixture_with_pem() -> (TcpListener, Client, Arc<ServerConfig>, String) {
 }
 /// Targeted repeated-configuration-resolution tests may select an explicit loopback IP; defaults still cover localhost/SNI contracts without extending deadlines.
 pub fn fixture_with_host(host: &str) -> (TcpListener, Client, Arc<ServerConfig>, String) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    fixture_on(host, TcpListener::bind("127.0.0.1:0").unwrap())
+}
+
+/// Configured workers resolve localhost again instead of using the fixture's
+/// prepared client. Bind their preferred loopback to avoid a failed first dial.
+/// Keep the DNS name for SNI and CA scoping; never listen on a nonlocal address.
+pub fn resolved_localhost_fixture() -> (TcpListener, Client, Arc<ServerConfig>, String) {
+    let cancel = crate::device_request_cancel::Cancel::new();
+    let addresses = crate::loom_address_resolver::resolve("localhost", 443, &cancel).unwrap();
+    assert!(addresses.iter().all(|addr| addr.ip().is_loopback()));
+    let listener = TcpListener::bind((addresses[0].ip(), 0)).unwrap();
+    fixture_on("localhost", listener)
+}
+
+fn fixture_on(
+    host: &str,
+    listener: TcpListener,
+) -> (TcpListener, Client, Arc<ServerConfig>, String) {
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
     let rcgen::CertifiedKey { cert, key_pair } =

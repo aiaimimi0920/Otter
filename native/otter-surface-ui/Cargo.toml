@@ -24,7 +24,7 @@ otter-media = { path = "../otter-media", version = "=0.3.9" }
 otter-runtime = { path = "../otter-runtime", version = "=0.3.9" }
 otter-session-store = { path = "../otter-session-store", version = "=0.3.9" }
 otter-surface-engine = { path = "../otter-surface-engine", version = "=0.3.9" }
-otter-relay-loom = { path = "../otter-relay-loom", version = "=0.3.9" }
+otter-relay-loom = { default-features = false, path = "../otter-relay-loom", version = "=0.3.9" }
 otter-ui-text = { path = "../otter-ui-text", version = "=0.3.9" }
 otter-desktop-kit = { path = "../otter-desktop-kit", version = "=0.3.9" }
 otter-render-surface = { path = "../otter-render-surface", version = "=0.3.9" }
@@ -37,7 +37,7 @@ otter-media = { path = "../otter-media", version = "=0.3.9", features = ["test-s
 otter-runtime = { path = "../otter-runtime", version = "=0.3.9", features = ["test-support"] }
 otter-session-store = { path = "../otter-session-store", version = "=0.3.9", features = ["test-support"] }
 otter-surface-engine = { path = "../otter-surface-engine", version = "=0.3.9", features = ["test-support"] }
-otter-relay-loom = { path = "../otter-relay-loom", version = "=0.3.9", features = ["test-support"] }
+otter-relay-loom = { default-features = false, path = "../otter-relay-loom", version = "=0.3.9", features = ["test-support"] }
 otter-desktop-kit = { path = "../otter-desktop-kit", version = "=0.3.9", features = ["test-support"] }
 otter-render-surface = { path = "../otter-render-surface", version = "=0.3.9", features = ["test-support"] }
 base64 = "=0.22.1"

@@ -144,7 +144,7 @@ unsafe extern "system" fn observe(
 }
 #[test]
 fn moving_host_prepares_border_before_position_changed_notification() {
-    unsafe {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let hwnd = app.documents[0].window.0;
         let probe = Probe::new(hwnd, true);
@@ -167,11 +167,11 @@ fn moving_host_prepares_border_before_position_changed_notification() {
         assert_eq!(probe.visibility.get(), 0);
         drop(probe);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn moving_one_host_does_not_reset_stationary_port_regions() {
-    unsafe {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let (strip, _, _) = port(&app.chrome.ui, 1, Side::Output);
         let probe = Probe::new(strip, false);
@@ -202,11 +202,11 @@ fn moving_one_host_does_not_reset_stationary_port_regions() {
         assert_eq!(probe.visibility.get(), 0);
         drop(probe);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn capture_keeps_visible_chrome_frozen_and_resumes_without_hide_show() {
-    unsafe {
+    desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let probes: Vec<_> = ui
@@ -234,7 +234,7 @@ fn capture_keeps_visible_chrome_frozen_and_resumes_without_hide_show() {
             .all(|p| IsWindowVisible(p.hwnd).as_bool() == p.initially_visible));
         drop(probes);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn captured_pin_delivery_keeps_previous_hosts_and_chrome_visible() {
@@ -293,9 +293,22 @@ fn bound_chrome_resize_never_paints_the_previous_viewport_in_the_new_client() {
 fn default_renderer_zoom_preserves_current_viewport_and_border_surface() {
     check_zoom_chrome(None);
 }
+// Only the automatic zoom fixtures need a fresh hardware device. Keep all
+// window creation, target binding, paint and fallback on the original thread.
+pub(super) unsafe fn zoom_app(
+    command: Option<usize>,
+) -> (Application, Option<desktop::composition::CaptureWarmup>) {
+    std::thread::scope(|scope| {
+        let start = command
+            .is_none()
+            .then(|| desktop::composition::CaptureWarmup::scoped_for_test(scope));
+        let app = visible_app();
+        (app, start.map(|finish| finish()))
+    })
+}
 fn check_zoom_chrome(command: Option<usize>) {
     unsafe {
-        let mut app = visible_app();
+        let (mut app, warmup) = zoom_app(command);
         let doc = &app.documents[0];
         {
             let mut canvas = doc.state.canvas.borrow_mut();
@@ -313,6 +326,7 @@ fn check_zoom_chrome(command: Option<usize>) {
             desktop::render_commands::execute(doc.window.0, &doc.state, command).unwrap();
         }
         let _ = UpdateWindow(doc.window.0);
+        drop(warmup);
         let probe = Probe::new(doc.window.0, true);
         let chrome_dc = app.chrome.ui.surface.borrow().as_ref().unwrap().dc();
         let confirmed = doc.state.canvas.borrow().confirmed_paints;
@@ -325,7 +339,7 @@ fn check_zoom_chrome(command: Option<usize>) {
                 WPARAM((delta as u16 as usize) << 16),
                 LPARAM(280 | (220 << 16)),
             );
-            desktop::pin_window::animation::settle(doc.window.0, &doc.state);
+            desktop::pin_window::animation::settle_after_idle(doc.window.0, &doc.state);
             desktop::pin_window::animation::stop(doc.window.0, &doc.state);
             assert!(doc.state.error.borrow().is_none());
             assert_eq!(

@@ -33,7 +33,7 @@ def reviewed_build(stage, stage_sha256, build, build_sha256):
     config = manifest["config"]
     if create_manifest(config) != manifest or file_hash(stage / "profile/environment.json") != receipt["environmentSha256"]:
         raise ValueError("ANGLE toolchain anchors or environment changed")
-    api = Path(__file__).resolve().parents[2] / "native/src/shader_angle_api.rs"
+    api = Path(__file__).resolve().parents[2] / "native/otter-surface-engine/src/shader_angle_api.rs"
     if file_hash(api) != receipt["requiredApiSha256"]:
         raise ValueError("ANGLE required API changed")
     commands = receipt["commands"]

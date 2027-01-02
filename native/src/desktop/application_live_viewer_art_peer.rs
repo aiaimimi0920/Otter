@@ -27,7 +27,7 @@ pub(super) fn mount(listener: &TcpListener, tls: &Arc<ServerConfig>) {
     for stage in 0..2 {
         let mut stream = StreamOwned::new(
             ServerConnection::new(tls.clone()).unwrap(),
-            accept(listener),
+            live_accept(listener),
         );
         let (head, body) = request(&mut stream);
         assert!(head

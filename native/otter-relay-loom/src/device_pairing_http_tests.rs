@@ -15,7 +15,7 @@ impl Files {
     pub fn store(&self) -> Store {
         Store::new(&self.0).unwrap()
     }
-    pub fn new() -> (Self, Store, Loaded) {
+    fn directory() -> Self {
         let root = crate::test_temp_root().join("otter-native-pairing-tests");
         std::fs::create_dir_all(&root).unwrap();
         let root = root.join(format!(
@@ -23,10 +23,28 @@ impl Files {
             unsafe { windows::Win32::System::Com::CoCreateGuid() }.unwrap()
         ));
         std::fs::create_dir(&root).unwrap();
-        let store = Store::new(&root).unwrap();
-        let mut loaded = store.load_or_create().unwrap();
-        store.bind_and_save(&mut loaded, "device-old").unwrap();
-        (Self(root), store, loaded)
+        Self(root)
+    }
+    pub fn new() -> (Self, Store, Loaded) {
+        // Most callers need an already paired device, not a create/replace race
+        // with readers of the newly published file. Never reuse keys across cases.
+        let files = Self::directory();
+        let mut identity = crate::device_identity::Identity::generate().unwrap();
+        identity.bind("device-old").unwrap();
+        crate::device_identity_file::write(
+            &files.root().join("device-identity.json"),
+            &identity.protected_document().unwrap(),
+            false,
+        )
+        .unwrap();
+        let store = files.store();
+        let loaded = store.load_existing().unwrap();
+        assert_eq!(loaded.identity().device_id(), Some("device-old"));
+        assert_eq!(
+            loaded.identity().public_key().unwrap(),
+            identity.public_key().unwrap()
+        );
+        (files, store, loaded)
     }
     fn bytes(&self) -> Vec<u8> {
         std::fs::read(self.0.join("device-identity.json")).unwrap()
@@ -73,7 +91,11 @@ fn registry_peer(
 #[cfg(test)]
 #[test]
 fn actual_registration_saves_matching_pending_or_existing_id_without_changing_keys() {
-    let (_files, store, mut loaded) = Files::new();
+    // Exercise the real first binding and subsequent replacement here.
+    let files = Files::directory();
+    let store = files.store();
+    let mut loaded = store.load_or_create().unwrap();
+    store.bind_and_save(&mut loaded, "device-old").unwrap();
     let public = loaded.identity().public_key().unwrap();
     for (field, expected_changed) in [("pending", true), ("devices", false)] {
         let (listener, client, config) = fixture();

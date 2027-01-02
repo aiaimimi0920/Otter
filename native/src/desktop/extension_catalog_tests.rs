@@ -21,10 +21,6 @@ impl Owner {
         assert!(!self.job.is_busy());
         self.notify = notify;
     }
-    pub(in crate::desktop) fn test_start(&mut self, source: super::super::capability_job::Source) {
-        self.view.borrow_mut().requested = true;
-        assert!(self.process_with(|| source));
-    }
     pub(in crate::desktop) fn test_wait_finished(&self) {
         self.job.test_wait_finished();
     }

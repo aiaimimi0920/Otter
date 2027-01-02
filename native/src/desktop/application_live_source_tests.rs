@@ -27,6 +27,10 @@ unsafe fn spin(
     root: &std::path::Path,
     ready: impl Fn(&Application) -> bool,
 ) {
+    use windows::Win32::Foundation::WAIT_FAILED;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MsgWaitForMultipleObjectsEx, MWMO_INPUTAVAILABLE, QS_ALLINPUT,
+    };
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         app.poll_remote_live_with(false, |origin| fixture::config(origin, root))
@@ -39,31 +43,52 @@ unsafe fn spin(
             "source Application deadline: {}",
             app.authorization.borrow().live.status
         );
+        // Service synchronous UIA calls as they arrive. The peer also publishes
+        // atomics without a window message, so retain the original poll bound.
+        assert_ne!(
+            MsgWaitForMultipleObjectsEx(None, 1, QS_ALLINPUT, MWMO_INPUTAVAILABLE),
+            WAIT_FAILED
+        );
         let mut message = MSG::default();
         while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        std::thread::sleep(Duration::from_millis(1));
     }
 }
-pub(super) fn capture(app: &mut Application) -> Arc<AtomicUsize> {
-    capture_size(app, [2, 2])
+type FirstFrame<'s> = std::thread::ScopedJoinHandle<'s, crate::live_texture::Texture>;
+
+fn with_first_frame(mode: u8, test: fn(u8, FirstFrame<'_>)) {
+    let _com = Apartment::new().unwrap();
+    // Only the owned constant WARP input is independent of TLS and HWND setup.
+    // Join on unwind too; the LiveJob still publishes and retires the frame.
+    std::thread::scope(|scope| {
+        let frame = scope.spawn(|| {
+            crate::live_relay_source_runtime::test_texture::texture([2, 2], [17, 83, 211, 255])
+        });
+        test(mode, frame);
+    });
 }
-pub(super) fn capture_size(app: &mut Application, size: [u32; 2]) -> Arc<AtomicUsize> {
-    capture_kind(app, size, false, None, Duration::from_secs(10))
+fn capture(app: &mut Application, frame: FirstFrame<'_>) -> Arc<AtomicUsize> {
+    capture_kind(
+        app,
+        [2, 2],
+        Some(frame.join().unwrap()),
+        None,
+        Duration::from_secs(10),
+    )
 }
 pub(super) fn capture_joint(app: &mut Application, size: [u32; 2]) -> Arc<AtomicUsize> {
     // The parent fixture still bounds the entire joint test; keep the source texture alive until publication truly stops and capture liveness is asserted.
-    capture_kind(app, size, false, None, Duration::from_secs(30))
+    capture_kind(app, size, None, None, Duration::from_secs(30))
 }
 pub(super) fn capture_stream(app: &mut Application, color: Arc<AtomicUsize>) -> Arc<AtomicUsize> {
-    capture_kind(app, [2, 2], true, Some(color), Duration::from_secs(15))
+    capture_kind(app, [2, 2], None, Some(color), Duration::from_secs(15))
 }
 fn capture_kind(
     app: &mut Application,
     size: [u32; 2],
-    streaming: bool,
+    first: Option<crate::live_texture::Texture>,
     color: Option<Arc<AtomicUsize>>,
     lifetime: Duration,
 ) -> Arc<AtomicUsize> {
@@ -79,12 +104,14 @@ fn capture_kind(
                 }))
                 .unwrap();
             source
-                .publish(crate::live_relay_source_runtime::test_texture::texture(
-                    size,
-                    [17, 83, 211, 255],
-                ))
+                .publish(first.unwrap_or_else(|| {
+                    crate::live_relay_source_runtime::test_texture::texture(
+                        size,
+                        [17, 83, 211, 255],
+                    )
+                }))
                 .unwrap();
-            if streaming {
+            if let Some(color) = color {
                 let deadline = Instant::now() + lifetime;
                 loop {
                     match wait.recv_timeout(Duration::from_millis(100)) {
@@ -95,10 +122,7 @@ fn capture_kind(
                             match source.publish(
                                 crate::live_relay_source_runtime::test_texture::texture(
                                     size,
-                                    if color
-                                        .as_ref()
-                                        .is_some_and(|c| c.load(Ordering::Acquire) == 1)
-                                    {
+                                    if color.load(Ordering::Acquire) == 1 {
                                         [193, 29, 71, 255]
                                     } else {
                                         [17, 83, 211, 255]
@@ -137,7 +161,9 @@ fn capture_kind(
     active
 }
 fn run(mode: u8) {
-    let _com = Apartment::new().unwrap();
+    with_first_frame(mode, run_with_frame);
+}
+fn run_with_frame(mode: u8, frame: FirstFrame<'_>) {
     let (files, store, _) = Files::new();
     let (listener, client, tls, pem) =
         crate::device_session_client::tests::fixture_with_host("127.0.0.1");
@@ -166,7 +192,7 @@ fn run(mode: u8) {
             app.authorization_owner.poll().as_slice(),
             [crate::device_authorization_owner::Event::Authorized { .. }]
         ));
-        let active = capture(&mut app);
+        let active = capture(&mut app, frame);
         let source_id = app.live_sessions[0].input_identity();
         let hwnd = app.live_sessions[0].group_dialog_owner().unwrap();
         SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(PUBLISH)), None);

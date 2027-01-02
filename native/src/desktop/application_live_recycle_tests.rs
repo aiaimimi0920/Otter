@@ -35,8 +35,10 @@ pub(super) unsafe fn settle_recycle(app: &mut Application) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.save_job.is_some() {
         app.process_reference(false)?;
+        if let Some((_, job)) = &app.save_job {
+            job.test_wait_finished();
+        }
         assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(1));
     }
     Ok(())
 }

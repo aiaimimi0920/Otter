@@ -190,8 +190,10 @@ unsafe fn settle(app: &mut Application) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.live_freeze_job.is_some() {
         app.process_live_freeze(false)?;
+        if let Some(pending) = &app.live_freeze_job {
+            pending.job.test_wait_finished();
+        }
         assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(1));
     }
     Ok(())
 }

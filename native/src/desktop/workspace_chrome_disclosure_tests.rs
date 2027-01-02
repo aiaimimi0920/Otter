@@ -70,7 +70,7 @@ unsafe fn tab(app: &mut Application, node: usize) {
 
 #[test]
 fn tab_sets_all_rows_then_each_anchor_can_fold_and_reopen_without_changing_other_rows() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let a = port(0, Side::Output);
         let b = port(1, Side::Output);
@@ -100,12 +100,12 @@ fn tab_sets_all_rows_then_each_anchor_can_fold_and_reopen_without_changing_other
         assert!(!layout(&app, input).expanded);
         assert!(layout(&app, a).expanded);
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn a_locally_folded_hidden_row_disappears_until_the_next_tab_expansion_edge() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let unit = app.documents[0].state.unit_id.clone();
         app.workspace
@@ -133,12 +133,12 @@ fn a_locally_folded_hidden_row_disappears_until_the_next_tab_expansion_edge() {
             Some(false)
         );
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn body_clicks_and_short_releases_outside_the_anchor_do_not_toggle_or_start_a_link() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let target = port(0, Side::Output);
         click(&app, target);
@@ -191,7 +191,7 @@ fn body_clicks_and_short_releases_outside_the_anchor_do_not_toggle_or_start_a_li
         click(&app, target);
         assert!(!layout(&app, target).expanded);
         app.shutdown();
-    }
+    });
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn a_real_drop_on_a_body_is_rejected_but_the_same_drop_on_its_anchor_uses_the_gr
 
 #[test]
 fn keyboard_focus_does_not_expand_a_row_and_enter_space_really_toggle_its_geometry() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let target = port(0, Side::Output);
         keyboard::restore(&app.chrome.ui, target);
@@ -262,12 +262,12 @@ fn keyboard_focus_does_not_expand_a_row_and_enter_space_really_toggle_its_geomet
         assert!(!layout(&app, target).expanded);
         assert_eq!(app.chrome.ui.keyboard.focused(), Some(target));
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn both_local_states_rebind_by_field_but_not_across_host_identity_or_tab_edges() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let ui = &app.chrome.ui;
         ui.disclosed.borrow_mut().insert(port(0, Side::Input), true);
@@ -310,5 +310,5 @@ fn both_local_states_rebind_by_field_but_not_across_host_identity_or_tab_edges()
         sync(ui, &next, &nodes);
         assert!(ui.disclosed.borrow().is_empty());
         app.shutdown();
-    }
+    });
 }

@@ -128,7 +128,7 @@ unsafe fn key(app: &Application, key: u16, repeat: bool) -> bool {
 }
 #[test]
 fn local_row_is_inside_the_strip_with_only_real_controls_in_its_hit_region() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let hwnd = open(&mut app, "text", true);
         let parent = GetParent(hwnd).unwrap();
@@ -168,11 +168,11 @@ fn local_row_is_inside_the_strip_with_only_real_controls_in_its_hit_region() {
         assert!(app.chrome.idle());
         app.shutdown();
         assert!(!IsWindow(Some(hwnd)).as_bool());
-    }
+    });
 }
 #[test]
 fn dirty_local_row_commits_through_the_document_owner_and_preserves_disclosure() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let hwnd = open(&mut app, "text", false);
         SetWindowTextW(edit(&app, "text"), &HSTRING::from("中文🙂")).unwrap();
@@ -189,11 +189,11 @@ fn dirty_local_row_commits_through_the_document_owner_and_preserves_disclosure()
         assert_eq!(text(edit(&app, "text")), "中文🙂");
         assert!(app.chrome.idle());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn f2_f6_and_two_stage_escape_keep_the_pin_and_restore_the_corresponding_port() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         keyboard::restore(&app.chrome.ui, port(&app, "text"));
         assert!(key(&app, VK_F2.0, false));
@@ -221,11 +221,11 @@ fn f2_f6_and_two_stage_escape_keep_the_pin_and_restore_the_corresponding_port() 
         assert!(key(&app, VK_F6.0, true));
         assert!(app.documents[0].is_alive());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn independent_local_rows_and_tab_share_one_owner_without_focus_theft() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let host = app.documents[0].window.0;
         let hwnd = open(&mut app, "text", false);
@@ -262,11 +262,11 @@ fn independent_local_rows_and_tab_share_one_owner_without_focus_theft() {
         assert_eq!(edit(&app, "text"), child);
         assert!(app.documents[0].state.parameters_ui.expanded.get());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn folding_all_local_rows_keeps_dirty_drafts_and_the_idle_gate_until_reopened() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let hwnd = open(&mut app, "text", false);
         let child = edit(&app, "text");
@@ -285,11 +285,11 @@ fn folding_all_local_rows_keeps_dirty_drafts_and_the_idle_gate_until_reopened() 
         tick(&mut app);
         assert_eq!(value(&app, "text"), "保留草稿");
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn stale_config_hidden_locked_capture_and_modal_changes_reject_queued_drafts() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         for variant in 0..5 {
             let mut app = app();
             open(&mut app, "text", false);
@@ -317,11 +317,11 @@ fn stale_config_hidden_locked_capture_and_modal_changes_reject_queued_drafts() {
             app.documents[0].state.file_dialog.set(false);
             app.shutdown();
         }
-    }
+    });
 }
 #[test]
 fn local_edit_blur_uses_the_same_valid_commit_as_the_full_tab_form() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         open(&mut app, "text", true);
         SetWindowTextW(edit(&app, "text"), &HSTRING::from("失焦提交")).unwrap();
@@ -329,5 +329,5 @@ fn local_edit_blur_uses_the_same_valid_commit_as_the_full_tab_form() {
         tick(&mut app);
         assert_eq!(value(&app, "text"), "失焦提交");
         app.shutdown();
-    }
+    });
 }

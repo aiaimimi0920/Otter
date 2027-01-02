@@ -1,4 +1,5 @@
 //! Continuous read does not lock user saves/actual workspace replacement; late results cannot cross old source/authorization/modal boundaries.
+use super::sync_fixture::cycle_at_wake as cycle;
 use super::*;
 use crate::desktop::device_authorization_ui::Request;
 unsafe fn prepare_save(

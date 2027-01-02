@@ -296,6 +296,8 @@ class TierDecisionTests(unittest.TestCase):
             "native/otter-media/src/extension_visual_formulas.rs",
             "native/otter-media/src/extension_visual_structured_tests.rs",
             "native/src/surface_selection_ocr.rs",
+            "native/otter-surface-engine/src/surface_selection_ocr.rs",
+            "native/otter-surface-engine/src/surface_selection_ocr_geometry.rs",
             "native/src/desktop/ocr_selection_formula.rs",
             "native/src/desktop/ocr_selection_formula_work.rs",
             "native/src/desktop/extension_visual_input_tests.rs",
@@ -311,6 +313,12 @@ class TierDecisionTests(unittest.TestCase):
                 pattern = re.search(r"test\(/(.*?)/\)", filt)[1]
                 for name in consumers:
                     self.assertRegex(name, pattern)
+
+    def test_projection_inbox_keeps_live_and_host_projection_consumers(self):
+        filt = TIER.slim_filter_for_paths(["native/otter-relay-ui/src/composition_projection_inbox.rs"])
+        pattern = re.search(r"test\(/(.*?)/\)", filt)[1]
+        self.assertRegex("desktop::application::authorization::tests::projection_inbox::desktop_menu_inbox_and_reject_wait_for_recorded_receipt_without_creating_identity", pattern)
+        self.assertIn("live_", pattern)
 
     def test_uncertain_scope_and_mixed_shared_inputs_force_full(self):
         version = {"publicVersion": "0.3.1", "internalRevision": 11}

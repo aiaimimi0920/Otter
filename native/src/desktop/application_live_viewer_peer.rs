@@ -20,7 +20,7 @@ mod observation;
 pub(super) struct Peer {
     done: Arc<AtomicBool>,
     pub viewer_closing: Arc<AtomicBool>,
-    pub attached: Arc<AtomicBool>,
+    pub attached: std::sync::mpsc::Receiver<()>,
     pub streams: Arc<std::sync::atomic::AtomicUsize>,
     pub controls: Arc<std::sync::atomic::AtomicUsize>,
     pub inputs: Arc<std::sync::Mutex<Vec<Value>>>,
@@ -80,8 +80,7 @@ impl Peer {
         let stop = done.clone();
         let viewer_closing = Arc::new(AtomicBool::new(false));
         let closing = viewer_closing.clone();
-        let attached = Arc::new(AtomicBool::new(false));
-        let notice = attached.clone();
+        let (notice, attached) = std::sync::mpsc::channel();
         let streams = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let opened = streams.clone();
         let controls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -97,7 +96,7 @@ impl Peer {
                 }
                 let mut stream = StreamOwned::new(
                     ServerConnection::new(tls.clone()).unwrap(),
-                    accept(&listener),
+                    live_accept(&listener),
                 );
                 let (head, body) = request(&mut stream);
                 if stage >= 2 {
@@ -132,7 +131,7 @@ impl Peer {
                             body["envelope"]["payload"]["responderDeviceId"],
                             "device-old"
                         );
-                        notice.store(true, Ordering::Release);
+                        notice.send(()).unwrap();
                         if hold_attach {
                             while !stop.load(Ordering::Acquire) {
                                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -185,7 +184,7 @@ impl Peer {
             }
             let mut children = Vec::new();
             for _ in 0..2 {
-                let stream = accept(&listener);
+                let stream = live_accept(&listener);
                 let tls = tls.clone();
                 let stop = stop.clone();
                 let opened = opened.clone();

@@ -18,7 +18,7 @@ $restrictedMedia = 'test(/^image_decode::surface::tests::svg::/) | test(=image_d
 $restrictedUia = 'test(/::live_source::observation::source_observation_/) | test(/^live_source_uia::process::tests::source_uia_(owned_edit|stalled_child)_/)'
 # These callers launch the restricted geometry child but do not have "worker" in their names.
 $captureUiaWorkers = @(
-    'test(=desktop::capture_region::release::element::provider_tests::owned_list_rows_refine_the_quick_selector_and_crop_current_row)'
+    'test(=capture_region::release::element::provider_tests::owned_list_rows_refine_the_quick_selector_and_crop_current_row)'
     'test(=capture_uia_probe::tests::owned_offscreen_control_returns_geometry_not_content)'
     'test(=capture_uia_probe::tests::stalled_geometry_child_times_out_and_releases_job_capacity)'
 ) -join ' | '

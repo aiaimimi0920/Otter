@@ -138,6 +138,8 @@ impl Application {
             live_freeze_job: None,
             remote_sessions: Default::default(),
             surface_windows: Default::default(),
+            #[cfg(test)]
+            surface_journal_root: None,
             live_visibility: Default::default(),
             display_cache: Default::default(),
             display_composition: Default::default(),

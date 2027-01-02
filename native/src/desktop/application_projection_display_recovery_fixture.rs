@@ -3,6 +3,16 @@ use super::*;
 use crate::desktop::device_authorization_ui::projection as ui;
 use crate::projection_delivery::accept::tests as png;
 
+// Continuous sync owns hidden documents. Only explicit display recovery may
+// proceed to a real presentation; keep those tests on the serial desktop.
+unsafe fn assert_hidden(fixture: &Fixture) {
+    assert!(fixture
+        .app
+        .documents
+        .iter()
+        .all(|doc| !IsWindowVisible(doc.window.0).as_bool()));
+}
+
 pub(super) unsafe fn saved(fixture: &mut Fixture) {
     fixture.accepted(true);
     until(&mut fixture.app, |app| !app.projection_receive.preparing());
@@ -13,6 +23,7 @@ pub(super) unsafe fn saved(fixture: &mut Fixture) {
     fixture.app.reset_projection_inbox();
     // A newly saved scope starts local account-journal reconciliation; settle it through the message pump before driving explicit operations.
     until(&mut fixture.app, |app| !app.account_projection.busy());
+    assert_hidden(fixture);
     assert!(!fixture.app.projection_receive.busy());
     assert!(fixture
         .app
@@ -218,4 +229,5 @@ pub(super) unsafe fn reopen_workspace(fixture: &mut Fixture) {
     fixture.ticket = Some(fixture.store.pending().unwrap().pop().unwrap());
     fixture.app.authorization.borrow_mut().origin = Some(fixture.origin.clone());
     fixture.app.defer_projection_poll_for_test(&fixture.origin);
+    assert_hidden(fixture);
 }

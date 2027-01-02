@@ -44,7 +44,9 @@ unsafe fn pump(
     }
 }
 fn run(mode: u8) {
-    let _com = Apartment::new().unwrap();
+    with_first_frame(mode, run_with_frame);
+}
+fn run_with_frame(mode: u8, frame: FirstFrame<'_>) {
     let (files, store, _) = Files::new();
     let (listener, client, tls, pem) =
         crate::device_session_client::tests::fixture_with_host("127.0.0.1");
@@ -122,7 +124,7 @@ fn run(mode: u8) {
             app.authorization_owner.poll().as_slice(),
             [crate::device_authorization_owner::Event::Authorized { .. }]
         ));
-        let active = capture(&mut app);
+        let active = capture(&mut app, frame);
         app.live_sessions[0].test_input_target(target);
         let identity = app.live_sessions[0].input_identity();
         let hwnd = app.live_sessions[0].group_dialog_owner().unwrap();

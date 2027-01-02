@@ -17,7 +17,7 @@ pub(super) unsafe fn contains(hwnd: HWND, point: Point) -> bool {
 
 #[test]
 fn both_ports_keep_only_outer_half_at_scaled_negative_and_minified_geometry() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let host = app.documents[0].window.0;
@@ -71,7 +71,7 @@ fn both_ports_keep_only_outer_half_at_scaled_negative_and_minified_geometry() {
             }
         }
         app.shutdown();
-    }
+    });
 }
 
 unsafe fn place(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {

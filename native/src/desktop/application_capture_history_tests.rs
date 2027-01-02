@@ -217,7 +217,7 @@ fn capture_edit_intent_shows_one_new_pin_with_prepared_edit_strip() {
 #[test]
 fn committed_capture_records_original_size_and_reuse_creates_only_240_thumbnail_without_reentering_history(
 ) {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let environment = Environment::new();
         let mut app = environment.app();
         let origin = crate::desktop::capture_history_ui::origin(&app.documents[0].state);
@@ -287,11 +287,11 @@ fn committed_capture_records_original_size_and_reuse_creates_only_240_thumbnail_
         app.capture_history.shutdown();
         assert_eq!(app.capture_history.view.borrow().data.screenshots.len(), 1);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn failed_staging_ordinary_import_and_stale_origin_never_add_history_or_windows() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let environment = Environment::new();
         let mut app = environment.app();
         let last =
@@ -353,7 +353,7 @@ fn failed_staging_ordinary_import_and_stale_origin_never_add_history_or_windows(
         assert!(rejected);
         assert_eq!(fallback, Some(app.documents[1].window.0));
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn failed_edit_strip_preparation_keeps_the_entire_import_unpublished() {
@@ -400,7 +400,7 @@ fn failed_edit_strip_preparation_keeps_the_entire_import_unpublished() {
 }
 #[test]
 fn visible_capture_starts_in_free_mode_without_opening_the_edit_strip() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let environment = Environment::new();
         let mut app = environment.app();
         app.documents[0]
@@ -419,11 +419,11 @@ fn visible_capture_starts_in_free_mode_without_opening_the_edit_strip() {
         assert!(IsWindowVisible(app.documents.last().unwrap().panel.0).as_bool());
         assert!(!IsWindowVisible(app.documents[1].panel.0).as_bool());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn color_reuse_is_nonfatal_on_copy_failure_and_delete_only_removes_the_clicked_entry() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let environment = Environment::new();
         let mut app = environment.app();
         let origin = crate::desktop::capture_history_ui::origin(&app.documents[0].state);
@@ -475,11 +475,11 @@ fn color_reuse_is_nonfatal_on_copy_failure_and_delete_only_removes_the_clicked_e
             480
         );
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn open_or_focus_keeps_open_window_alive_while_toggle_closes_it() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let environment = Environment::new();
         let mut app = environment.app();
         crate::desktop::capture_history_ui::open_or_focus(&app.documents[0].state);
@@ -500,5 +500,5 @@ fn open_or_focus_keeps_open_window_alive_while_toggle_closes_it() {
         app.process_capture_history(false);
         assert!(app.history_window.is_none());
         app.shutdown();
-    }
+    });
 }

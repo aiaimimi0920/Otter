@@ -230,7 +230,7 @@ fn shared_frame_and_toolbar_do_not_visit_old_positions_during_each_drag_step() {
 
 #[test]
 fn connection_cache_redraws_changed_endpoints_and_clears_removed_lines() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let catalog = Catalog::capture(&app.documents, &app.live_sessions, &app.workspace);
         let link = catalog.make_link(0, 1, 0, 0).unwrap().unwrap();
@@ -332,12 +332,12 @@ fn connection_cache_redraws_changed_endpoints_and_clears_removed_lines() {
         window::refresh_drawing(ui).unwrap();
         assert_eq!(count(), cleared);
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn unlinked_far_corner_pins_allocate_only_1x1_drawing_surface_until_connected() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
         let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -413,5 +413,5 @@ fn unlinked_far_corner_pins_allocate_only_1x1_drawing_surface_until_connected() 
         window::refresh_drawing(&ui).unwrap();
         assert!(ui.surface.borrow().is_none());
         app.shutdown();
-    }
+    });
 }

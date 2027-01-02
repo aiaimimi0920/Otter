@@ -157,7 +157,7 @@ fn translucent_idle_reuses_one_frame_and_refreshes_opacity_without_blocking_save
             Some(desktop::render_commands::SOFTWARE),
             Some(desktop::render_commands::COMPATIBILITY),
         ] {
-            let mut app = visible_app();
+            let (mut app, warmup) = refresh_tests::zoom_app(backend);
             let doc = &app.documents[0];
             let host = doc.window.0;
             {
@@ -179,6 +179,7 @@ fn translucent_idle_reuses_one_frame_and_refreshes_opacity_without_blocking_save
             }
             desktop::pin_window::fit(host, &doc.state);
             let _ = UpdateWindow(host);
+            drop(warmup);
             app.sync_workspace_chrome(true);
             let doc = &app.documents[0];
             let choice = doc.state.canvas.borrow().render_choice();
@@ -193,7 +194,7 @@ fn translucent_idle_reuses_one_frame_and_refreshes_opacity_without_blocking_save
                 );
                 assert_eq!(preview::handle(&doc.state), Some(border));
                 assert!(masked(host));
-                animation::settle(host, &doc.state);
+                animation::settle_after_idle(host, &doc.state);
                 assert!(stationary::active(&doc.state));
                 assert!(
                     !animation::busy(&doc.state),
@@ -262,7 +263,7 @@ fn hiding_chrome_restores_parked_content_before_hiding_decorations() {
             WPARAM(120 << 16),
             LPARAM(280 | (220 << 16)),
         );
-        animation::settle(host, &doc.state);
+        animation::settle_after_idle(host, &doc.state);
         assert!(stationary::active(&doc.state));
         window::hide(&app.chrome.ui);
         assert!(!preview::active(&doc.state));

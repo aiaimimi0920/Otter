@@ -4,22 +4,9 @@ unsafe fn recycle(hwnd: HWND) {
     SendMessageW(hwnd, WM_CLOSE, None, None);
 }
 unsafe fn dispatch_one(app: &mut Application, deadline: Instant) {
-    let mut message = MSG::default();
-    loop {
-        if PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-            assert_ne!(message.message, WM_QUIT);
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-            app.pending_windows(false).unwrap();
-            tick(app);
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no internal wake for retained Live intent"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    dispatch_wake(app, deadline);
+    app.pending_windows(false).unwrap();
+    tick(app);
 }
 #[test]
 fn multiple_freeze_and_recycle_intents_survive_automatic_save_and_need_no_external_input() {

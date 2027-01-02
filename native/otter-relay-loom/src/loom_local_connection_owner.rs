@@ -23,6 +23,29 @@ pub struct Owner {
     password: zeroize::Zeroizing<String>,
 }
 impl Owner {
+    /// Exercise real pending-task cancellation without discovering the desktop user's Loom.
+    #[cfg(feature = "test-support")]
+    pub fn test_pending_connect(
+        &mut self,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::sync::mpsc::Receiver<bool> {
+        use std::sync::mpsc;
+        assert!(self.pending.is_none() && self.next.is_none());
+        let (entered, ready) = mpsc::channel();
+        let (stopped, cancelled) = mpsc::channel();
+        self.pending = Some(
+            Task::spawn("otter-local-loom-test", wake, move |cancel| {
+                entered.send(()).unwrap();
+                // A watchdog expiry is a failure, not a successful cancellation.
+                let _ = stopped.send(!cancel.wait(Duration::from_secs(30)));
+                Err(Error::Stopped)
+            })
+            .unwrap(),
+        );
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        cancelled
+    }
+
     pub fn password(&mut self, password: zeroize::Zeroizing<String>) {
         self.password = password;
     }

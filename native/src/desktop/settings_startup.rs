@@ -32,6 +32,8 @@ impl Loaded {
         };
         crate::ui_text::set_language(language);
         super::strip_theme::publish(theme);
+        // Extracted dialogs can report a hidden-owner error before the host's first dialog.
+        super::modal_message::ensure_headless_notice();
         Ok(())
     }
     pub(super) fn install(&self, state: &super::State) -> Result<()> {

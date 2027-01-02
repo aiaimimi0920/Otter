@@ -100,6 +100,14 @@ fn tokens(source: &str) -> Vec<Token<'_>> {
 
 fn references(source: &str) -> Vec<(&str, bool)> {
     use Token::{Punct as P, Text, Word as W};
+    // Most host sources contain none of the three identifiers recognized below.
+    // Keep scanning every file, but skip allocating a token stream for those.
+    if !source.contains("ui_text")
+        && !source.contains("Caption")
+        && !source.contains("localized_error")
+    {
+        return Vec::new();
+    }
     let tokens = tokens(source);
     let mut references = Vec::new();
     for i in 0..tokens.len() {
@@ -210,6 +218,14 @@ fn literal_ui_message_references_exist_and_static_lookups_have_no_arguments() {
 
 #[test]
 fn reference_scanner_ignores_comments_raw_strings_and_unrelated_values() {
+    for expression in [
+        r#"ui_text :: text("id")"#,
+        r#"Caption::plain("id")"#,
+        r#"x.localized_error("id")"#,
+    ] {
+        assert_eq!(references(expression), [("id", true)], "{expression}");
+    }
+    assert!(references(r#"other::text("id")"#).is_empty());
     let source = r###"
         // ui_text::text("ignored-comment")
         /* /* nested */ ui_text::text("ignored-block") */

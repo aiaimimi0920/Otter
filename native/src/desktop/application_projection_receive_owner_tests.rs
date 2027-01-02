@@ -197,8 +197,10 @@ unsafe fn run_routed(case: u8, offline: bool) {
         }
         // Match run_loop: consume the actual WM_QUIT before empty-workspace finalization, without skipping main-loop preconditions.
         crate::desktop::application::execution_test_pump::Pump::new().expect_quit(&mut fixture.app);
+        assert!(!fixture.app.remote_sessions.projection_pending());
         fixture.app.finish_deleted_workspace().unwrap();
         assert!(!fixture.app.projection_receive.busy());
+        assert!(!fixture.app.remote_sessions.projection_pending());
         assert!(fixture.app.workspace.units().is_empty());
         let bytes = std::fs::read(fixture.files.root().join("workspace.json")).unwrap();
         assert!(crate::session_document::decode(&bytes)
@@ -288,6 +290,29 @@ unsafe fn run_routed(case: u8, offline: bool) {
         assert!(fixture.store.pending().unwrap()[0].cleanup_pending());
     }
     assert_eq!(fixture.store.pending().unwrap().len(), 1);
+    if case == 7 {
+        // Prove the dispatch boundary even if the worker would lose the race to connect.
+        assert!(!fixture.app.authorization.borrow().projection.busy);
+        fixture.app.dispatch_projection_cleanup(
+            &mut |_| panic!("empty checkpoint must not prepare unlink"),
+            Instant::now(),
+        );
+        fixture
+            .app
+            .add_empty_resident_state(State::new(None, false).unwrap())
+            .unwrap();
+        let mut attempts = 0;
+        fixture.app.dispatch_projection_cleanup(
+            &mut |origin| {
+                assert_eq!(origin, fixture.origin);
+                attempts += 1;
+                Err(crate::device_authorization_config::Error::Profile)
+            },
+            Instant::now(),
+        );
+        assert_eq!(attempts, 1);
+        assert!(fixture.store.pending().unwrap()[0].cleanup_pending());
+    }
 }
 
 #[test]

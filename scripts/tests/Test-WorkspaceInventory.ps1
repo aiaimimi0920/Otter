@@ -32,11 +32,10 @@ foreach ($actionName in 'Check', 'Full') {
 }
 
 # A library batch must not build product binaries, switch host features or
-# silently consume the local CI selector. A mixed batch shares the warmed
-# workspace harness while pure batches deduplicate just the named owners.
+# silently consume the local CI selector. Even mixed batches select only named owners.
 $other = 'otter-runtime suite::first'
 $batch = & $entry -Action Batch -Cases "$one,$other" -PlanOnly
-$batchScope = '--locked --offline --workspace --lib --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile default'
+$batchScope = '--locked --offline -p otter-native -p otter-runtime --lib --manifest-path native/Cargo.toml --config-file native/.config/nextest.toml --profile default'
 $exact = '(binary_id(=otter-native) & test(=suite::first)) | (binary_id(=otter-runtime) & test(=suite::first))'
 if ($batch.Count -ne 3 -or $batch[1] -cne "cargo nextest list $batchScope -E '$exact'" -or
     $batch[2] -cne "cargo nextest run $batchScope --no-tests=fail -E '$exact'") {
@@ -69,7 +68,7 @@ foreach ($sample in @(
     if ($ciPlan[2] -cne $plan[2] -or ($ciPlan[3] -split ' -E ')[1] -cne ($flowPlan[2] -split ' -E ')[1]) {
         throw 'A named flow must not narrow CI inventory or change its exact execution set'
     }
-    if ($libPlan[2] -match 'otter-native|--workspace' -or
+    if ($libPlan[2] -match 'otter-native|--workspace' -or $flowPlan[2] -match '--workspace' -or
         [regex]::Matches($flowPlan[2], 'binary_id\(=otter-native\)').Count -ne $sample.HostCount) {
         throw "Wrong host coverage: $($sample.Flow)"
     }

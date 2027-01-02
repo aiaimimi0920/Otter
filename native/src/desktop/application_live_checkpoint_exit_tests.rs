@@ -116,15 +116,7 @@ fn final_worker_and_internal_messages_resume_exit_without_external_input() {
         begin(&mut app);
         let end = Instant::now() + Duration::from_secs(5);
         loop {
-            let mut message = MSG::default();
-            if !PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                assert!(Instant::now() < end, "no internal exit wake");
-                std::thread::sleep(Duration::from_millis(1));
-                continue;
-            }
-            assert_ne!(message.message, WM_QUIT);
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+            dispatch_wake(&app, end);
             if app.close_requested_with(|_| panic!("final exit must not re-prompt")) {
                 break;
             }

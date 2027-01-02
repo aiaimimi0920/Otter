@@ -136,7 +136,7 @@ fn malformed_or_oversized_identity_is_preserved_without_replacement() {
 fn cooperating_lock_and_failed_commit_preserve_destination_and_remove_only_owned_temp() {
     let fixture = Fixture::new();
     let store = fixture.store();
-    let loaded = store.load_or_create().unwrap();
+    let mut loaded = store.load_or_create().unwrap();
     let (_root, lock) = store.lock(false).unwrap();
     assert!(matches!(fixture.store().load_existing(), Err(Error::Lock)));
     drop(lock);
@@ -148,7 +148,28 @@ fn cooperating_lock_and_failed_commit_preserve_destination_and_remove_only_owned
         .share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0)
         .open(fixture.file())
         .unwrap();
-    assert!(device_identity_file::write(&fixture.file(), &protected, true).is_err());
+    // A non-cooperating reader permits check_current but denies rename/delete.
+    // Exercise the same bind path as the HTTP pairing fixture, not just file I/O.
+    let error = device_identity_file::write(&fixture.file(), &protected, true).unwrap_err();
+    let hr = error
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<windows::core::Error>()
+        .unwrap()
+        .code();
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+    assert!(
+        [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION]
+            .iter()
+            .any(|code| hr == windows::core::HRESULT::from_win32(code.0)),
+        "{hr:?}"
+    );
+    assert_eq!(
+        store.bind_and_save(&mut loaded, "device-old"),
+        Err(Error::Write)
+    );
+    assert_eq!(loaded.identity().device_id(), None);
+    assert_eq!(store.load_existing().unwrap().identity().device_id(), None);
     drop(held);
     assert_eq!(std::fs::read(fixture.file()).unwrap(), before);
     assert!(device_identity_file::write(&fixture.file(), &legacy(), true).is_err());

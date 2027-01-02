@@ -90,7 +90,7 @@ unsafe fn strip(app: &Application) -> HWND {
 }
 #[test]
 fn real_tab_is_child_only_and_fixed_inputs_do_not_scroll_with_public_parameters() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let ui = &app.chrome.ui;
         let entry = ui.scene.borrow().as_ref().unwrap().catalog.endpoints[0]
@@ -155,11 +155,11 @@ fn real_tab_is_child_only_and_fixed_inputs_do_not_scroll_with_public_parameters(
             "all rows share the document owner"
         );
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn scroll_reveal_tab_roundtrip_and_frozen_thumb_drag_keep_the_same_field_windows() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let host = app.documents[0].window.0;
         let panel = app.documents[0].parameters.as_ref().unwrap().handle();
@@ -203,5 +203,5 @@ fn scroll_reveal_tab_roundtrip_and_frozen_thumb_drag_keep_the_same_field_windows
                 < saved
         );
         app.shutdown();
-    }
+    });
 }

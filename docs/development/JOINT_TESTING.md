@@ -47,7 +47,8 @@ Never put signing keys, control roots, login tokens or real screenshots in evide
   Omitting `--model` does **not** test translation recovery.
 - **Live components.** Use the runtime test EXE, the same-build packaged DLL,
   and a trusted earlier DLL with its independently recorded digest. This loads
-  code: never pass an unknown DLL. `--native-test` also exercises synthetic
+  code: never pass an unknown DLL. Supply the `otter-native`, `otter-capture-ui`
+  and `otter-relay-loom` library test EXEs together to also exercise synthetic
   region selection, selector hierarchy, edit/close and JPEG decode in each layout.
 - **Paint.** Run each ignored measurement in its own process. Save the printed
   samples, not captures. The source is 3840×2160; compare the actual host size,
@@ -60,7 +61,7 @@ Never put signing keys, control roots, login tokens or real screenshots in evide
 
 ```powershell
 python -I scripts/tests/first-recognition.py --loom $loom --native $native --fixtures $fixtures --artifacts $staging --model $gguf
-python -I scripts/tests/live-hook-package.py $runtime $currentDll $oldDll --old-sha256 $reviewedHash --native-test $native
+python -I scripts/tests/live-hook-package.py $runtime $currentDll $oldDll --old-sha256 $reviewedHash --native-test $native --capture-test $captureUi --relay-test $relayLoom
 $suite = 'desktop::application::chrome::tests::window_tests::pin_lifecycle'
 foreach ($case in 'isolated_500_pin_lifecycles','repaint::single_4k_pin_repaint','repaint::three_4k_pin_repaint') {
   & $native --exact "${suite}::$case" --ignored --nocapture --test-threads=1
@@ -126,19 +127,19 @@ local control omit the peer variables and launcher and use a fresh directory.
 
 ## Layered pin joint testing
 
-Use the unscoped host **library test binary** selected by Nextest, not the resident application.
-Check the names with `--list`. Only the two ignored probes below use the real local Loom. Leave
+Use the `otter-relay-loom` **library test binary** (`$relayLoom`) for steps 1–2, not the host or resident application.
+Check the names with `--list --ignored`, and require exactly one test per probe. Only the two ignored probes below use the real local Loom. Leave
 the probe variable unset for ordinary tests. Missing discovery or permission is a blocked result,
 not permission to read keys, modify the active instance or call Gateway directly.
 
 1. In a separate PowerShell process set `$env:OTTER_LOOM_IMAGE_PROBE='read-only'`, then run
-   `& $native --ignored --exact loom_image_task::probe::m0_inventory --nocapture`. Verify
+   `& $relayLoom --ignored --exact loom_image_task::probe::m0_inventory --nocapture`. Verify
    the active Loom identity and deployment beforehand. The fixed primary endpoint must be
    `http://127.0.0.1:4200`, listing `gemini-nano-banana-3`. Listing alone is not image permission.
 2. Only with explicit approval for external inference and a matching image grant, set **one** of
    `send-one-edit`, `send-one-mask`, `send-one-reference`, `send-one-extract`, `send-one-layers`,
    `send-one-extract-and-fill` as the probe value. Run
-   `& $native --ignored --exact loom_image_task::probe::m3_one_task --nocapture` once. The only scene
+   `& $relayLoom --ignored --exact loom_image_task::probe::m3_one_task --nocapture` once. The only scene
    is a source-defined red square and blue circle. Check for zero local outside-mask differences.
    Do not automatically retry on ambiguous delivery. Assess visual fidelity separately in the UI;
    this probe does not assert artistic quality, exact upstream mask use or provider cancellation.

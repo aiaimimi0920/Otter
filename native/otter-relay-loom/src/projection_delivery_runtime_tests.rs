@@ -162,6 +162,8 @@ fn configured_job_loads_scoped_ca_and_resolves_in_background_without_repairing_i
     let (files, _store, _loaded) = crate::device_session_client::tests::pairing::Files::new();
     let identity_path = files.root().join("device-identity.json");
     let before = std::fs::read(&identity_path).unwrap();
+    // Keep one configured request on an IPv4-only peer: on IPv6-first hosts
+    // this still exercises real address fallback, unlike the multi-request suites.
     let (listener, client, tls, pem) = crate::device_session_client::tests::fixture_with_pem();
     let origin = client.origin().to_owned();
     let ca = files.root().join("ca.pem");

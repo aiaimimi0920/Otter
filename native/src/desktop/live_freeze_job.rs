@@ -70,6 +70,12 @@ impl Job {
                 .and_then(|result| result),
         )
     }
+    #[cfg(test)]
+    pub(super) fn test_wait_finished(&self) {
+        crate::desktop::loom_execution_tasks::reap_fixture::wait_finished(
+            self.worker.as_ref().unwrap(),
+        );
+    }
     pub fn deadline(&self) -> Option<std::time::Instant> {
         self.worker.as_ref()?;
         reap_deadline(&self.ready)

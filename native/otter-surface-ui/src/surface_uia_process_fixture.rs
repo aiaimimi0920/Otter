@@ -27,10 +27,12 @@ impl Fixture {
         Self::start_mode("foreground")
     }
     fn start_mode(mode: &str) -> Self {
+        // libtest omits the crate segment. Keep the child address tied to this module.
+        let (_, fixture) = module_path!().split_once("::").unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "desktop::surface_window::uia::process_tests::fixture::uia_process_fixture_child",
+                &format!("{fixture}::uia_process_fixture_child"),
                 "--ignored",
                 "--nocapture",
                 "--test-threads=1",

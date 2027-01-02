@@ -184,9 +184,17 @@ fn projection_display_recovery_cleanup_marker_cannot_be_upgraded_back_to_display
         saved(&mut fixture);
         drop(fixture.ticket().retry().queue_cleanup().unwrap());
         fixture.app.projection_profile.refresh();
-        fixture
-            .app
-            .process_authorization_with_projection(Config::from_env);
+        // Keep cleanup eligible but offline. A real unlink would race teardown and
+        // could mask the marker guard by making the projection slot busy.
+        let mut attempts = 0;
+        fixture.app.process_authorization_with_projection(|origin| {
+            assert_eq!(origin, fixture.origin);
+            attempts += 1;
+            Err(crate::device_authorization_config::Error::Profile)
+        });
+        assert_eq!(attempts, 1);
+        assert!(!fixture.app.authorization.borrow().projection.busy);
+        assert!(!fixture.app.remote_sessions.projection_pending());
         let entry = fixture.app.projection_profile.entries().unwrap()[0].clone();
         assert!(entry.cleanup_pending());
         assert!(fixture

@@ -31,7 +31,11 @@ Before changing a dependency, review source, license, feature set, advisories an
 `neuro-mini-ui` comes only from the approved NeuroDesign repository at a full Git SHA; the candidate checks
 its resolved checkout, commit, files and MIT license. Renderer patches have separately verified manifests in
 [`third_party`](../../third_party/README.md). The package gate inventories all-platform normal/build dependency materials,
-including exact reviewed license supplements for QuickJS. There are no legacy frontend/runtime npm dependencies.
+including exact reviewed license supplements for QuickJS. When workspace test features
+activate an optional dependency also used as a dev dependency, the collector checks
+the locked offline `cargo tree --target all -e normal,build` for the two product roots.
+It excludes only absent optional edges and requires the inventory to cover every
+production name/version in that tree. There are no legacy frontend/runtime npm dependencies.
 
 The offline matrix readers use upstream `rxing` 0.9.4 at commit
 `912b1083ffd164b29e6b244e4845de9df06b107a`. Candidate source and license checks require exactly

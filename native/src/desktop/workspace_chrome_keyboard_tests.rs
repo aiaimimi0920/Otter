@@ -72,7 +72,7 @@ fn at(node: usize, side: Side) -> Port {
 
 #[test]
 fn f6_navigation_wraps_visible_owned_strips_and_repeat_only_moves_navigation() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         assert!(key(&app, VK_F6, &[], false));
         assert_eq!(app.chrome.ui.keyboard.focused(), Some(at(0, Side::Input)));
@@ -88,11 +88,11 @@ fn f6_navigation_wraps_visible_owned_strips_and_repeat_only_moves_navigation() {
         assert!(key(&app, VK_END, &[], false));
         assert_eq!(app.chrome.ui.keyboard.focused(), Some(at(1, Side::Output)));
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn enter_space_disclose_once_and_escape_keyup_never_deletes_the_origin() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let host = app.documents[0].window.0;
         key(&app, VK_F6, &[], false);
@@ -110,7 +110,7 @@ fn enter_space_disclose_once_and_escape_keyup_never_deletes_the_origin() {
         assert!(app.documents[0].is_alive());
         assert!(app.chrome.ui.keyboard.focused().is_none());
         app.shutdown();
-    }
+    });
 }
 unsafe fn queue_first_output_to_second_input(app: &Application) {
     assert!(key(app, VK_F6, &[VK_SHIFT], false));
@@ -133,7 +133,7 @@ unsafe fn queue_first_output_to_second_input(app: &Application) {
 
 #[test]
 fn ctrl_enter_queues_one_link_through_original_transaction_and_ignores_repeat() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         queue_first_output_to_second_input(&app);
         assert!(key(&app, VK_RETURN, &[VK_CONTROL], true));
@@ -147,12 +147,12 @@ fn ctrl_enter_queues_one_link_through_original_transaction_and_ignores_repeat() 
         assert!(app.chrome.ui.keyboard.focused().is_none());
         assert!(app.chrome.idle());
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn chrome_link_queue_rechecks_endpoint_locks_and_group_visibility_at_commit() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         for case in ["locked source", "locked target", "group-hidden target"] {
             let mut app = app();
             queue_first_output_to_second_input(&app);
@@ -170,11 +170,11 @@ fn chrome_link_queue_rechecks_endpoint_locks_and_group_visibility_at_commit() {
             assert!(topology.matches(&app.workspace), "{case}");
             app.shutdown();
         }
-    }
+    });
 }
 #[test]
 fn reconnect_escape_is_two_stage_and_old_edge_survives_cancel_and_lock_before_commit() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let catalog = app
             .chrome
@@ -207,11 +207,11 @@ fn reconnect_escape_is_two_stage_and_old_edge_survives_cancel_and_lock_before_co
         app.pending_link_changes();
         assert_eq!(app.workspace.links(), [old]);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn hidden_ports_locked_nodes_and_clean_mode_cannot_gain_keyboard_focus() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         app.workspace
             .set_port_visibility(
@@ -231,11 +231,11 @@ fn hidden_ports_locked_nodes_and_clean_mode_cannot_gain_keyboard_focus() {
         window::refresh(&app.chrome.ui).unwrap();
         assert!(app.chrome.ui.keyboard.focused().is_none());
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn stale_catalog_hidden_source_and_capture_pause_retire_keyboard_link_without_topology_changes() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         for pause in [false, true] {
             key(&app, VK_F6, &[VK_SHIFT], false);
@@ -257,7 +257,7 @@ fn stale_catalog_hidden_source_and_capture_pause_retire_keyboard_link_without_to
             let _ = SetFocus(Some(app.documents[0].window.0));
         }
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn external_focus_and_host_destruction_retire_without_changing_foreground() {
@@ -297,7 +297,7 @@ unsafe extern "system" fn retire_on_focus(
 }
 #[test]
 fn synchronous_focus_reentry_cannot_resurrect_retired_candidate() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let hwnd = strip(&app.chrome.ui, at(0, Side::Input)).unwrap();
         SetWindowSubclass(
@@ -315,12 +315,12 @@ fn synchronous_focus_reentry_cannot_resurrect_retired_candidate() {
             .ok()
             .unwrap();
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn extra_modifiers_foreign_message_and_unselected_host_enter_do_not_change_state() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         assert!(!key(&app, VK_RETURN, &[VK_CONTROL], false));
         for held in [&[VK_CONTROL][..], &[VK_MENU], &[VK_LWIN], &[VK_RWIN]] {
@@ -338,12 +338,12 @@ fn extra_modifiers_foreign_message_and_unselected_host_enter_do_not_change_state
         assert_eq!(app.chrome.ui.keyboard.focused(), focus);
         assert!(app.chrome.ui.pending.borrow().is_none());
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn mouse_takeover_and_stale_owner_marker_cannot_keep_keyboard_source() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         key(&app, VK_F6, &[VK_SHIFT], false);
         key(&app, VK_RETURN, &[VK_CONTROL], false);
@@ -376,5 +376,5 @@ fn mouse_takeover_and_stale_owner_marker_cannot_keep_keyboard_source() {
         assert!(app.chrome.ui.keyboard.focused().is_none());
         assert!(app.chrome.idle());
         app.shutdown();
-    }
+    });
 }

@@ -61,7 +61,7 @@ def create(stage, expected_stage, build, expected_build, output):
         for category, root, records in (("builder", owner.parent / "native-angle", context["receipt"]["sourceSha256"]), ("collector", owner, sources)):
             for name, digest in records.items():
                 copy(root, name, f"evidence/source/{category}/{name}", digest)
-        copy(owner.parents[1] / "native/src", "shader_angle_api.rs", "evidence/source/shader_angle_api.rs", context["receipt"]["requiredApiSha256"])
+        copy(owner.parents[1] / "native/otter-surface-engine/src", "shader_angle_api.rs", "evidence/source/shader_angle_api.rs", context["receipt"]["requiredApiSha256"])
         records = [{key: row[key] for key in ("path", "bytes", "sha256")} for row in writer.files.values()]
         records.sort(key=lambda row: row["path"])
         for name, value in documents(records, expected_build).items():

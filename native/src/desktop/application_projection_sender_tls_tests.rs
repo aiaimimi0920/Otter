@@ -85,7 +85,7 @@ pub(super) fn run_source(mode: u8, case: source::Case) {
     let _com = Apartment::new().unwrap();
     let (files, identity, _) = Files::new();
     let identity_before = std::fs::read(files.root().join("device-identity.json")).unwrap();
-    let (listener, client, tls, pem) = fixture_with_pem();
+    let (listener, client, tls, pem) = resolved_localhost_fixture();
     let origin = client.origin().to_owned();
     std::fs::write(files.root().join("ca.pem"), pem).unwrap();
     let outbox = files.root().join("projection-sender.json");

@@ -1,4 +1,4 @@
-//! Real 750ms deadline/TLS/read seam; no menu clicks or fabricated completion values, using original Application poll.
+//! Continuous sync through the original Application poll, TLS peer and worker completion.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
@@ -127,7 +127,9 @@ pub(super) fn peer_with_renew(
     rx
 }
 pub(super) fn cycle(fixture: &mut Fixture, received: &mpsc::Receiver<()>) {
-    let end = Instant::now() + Duration::from_secs(10);
+    finish_cycle(fixture, received, Instant::now() + Duration::from_secs(10));
+}
+fn finish_cycle(fixture: &mut Fixture, received: &mpsc::Receiver<()>, end: Instant) {
     let mut seen = false;
     loop {
         poll(fixture);
@@ -139,13 +141,38 @@ pub(super) fn cycle(fixture: &mut Fixture, received: &mpsc::Receiver<()>) {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
-pub(super) unsafe fn completed(fixture: &mut Fixture, received: &mpsc::Receiver<()>) {
-    let end = Instant::now() + Duration::from_secs(10);
+// For content and late-result matrices only. Let the normal poll establish eligibility
+// and publish its actual wake, then deliver that instant to the scheduler, not a fake
+// result. Timing, slow-inbox and automatic multi-cycle tests still use wall time.
+fn start_at_wake(fixture: &mut Fixture, end: Instant) {
     while !fixture.app.projection_receive.busy() {
         poll(fixture);
         assert!(Instant::now() < end, "continuous read start deadline");
-        std::thread::sleep(Duration::from_millis(1));
+        if fixture.app.projection_receive.busy() {
+            break;
+        }
+        let now = crate::desktop::surface_windows::now_ms().unwrap();
+        if let Some(wake) = fixture.app.projection_receive.deadline(now) {
+            assert!(wake <= end, "continuous read wake exceeds start deadline");
+            unsafe {
+                fixture.app.process_projection_sync(
+                    &mut |origin| config(origin, fixture.files.root()),
+                    wake,
+                );
+            }
+            assert!(fixture.app.projection_receive.busy(), "missed sync wake");
+        } else {
+            std::thread::yield_now();
+        }
     }
+}
+pub(super) fn cycle_at_wake(fixture: &mut Fixture, received: &mpsc::Receiver<()>) {
+    let end = Instant::now() + Duration::from_secs(10);
+    start_at_wake(fixture, end);
+    finish_cycle(fixture, received, end);
+}
+pub(super) unsafe fn completed(fixture: &mut Fixture, received: &mpsc::Receiver<()>) {
+    start_at_wake(fixture, Instant::now() + Duration::from_secs(10));
     // Stop polling after startup, exactly at the boundary where the real worker finished but UI has not collected it.
     received.recv_timeout(Duration::from_secs(5)).unwrap();
     let handle = fixture.app.projection_receive.wait_handle().unwrap();

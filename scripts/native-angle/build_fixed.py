@@ -80,7 +80,7 @@ def execute(stage, expected, output):
         env["PATH"] = str(stage / "tools") + os.pathsep + env["PATH"]
         output = new_output(output, stage, config)
         sources = own_sources()
-        api = Path(__file__).resolve().parents[2] / "native/src/shader_angle_api.rs"
+        api = Path(__file__).resolve().parents[2] / "native/otter-surface-engine/src/shader_angle_api.rs"
         api_hash = file_hash(api)
         output.mkdir()
         try:

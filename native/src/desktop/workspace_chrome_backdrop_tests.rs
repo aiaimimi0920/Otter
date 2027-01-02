@@ -32,7 +32,7 @@ unsafe fn pixel(ui: &Ui, point: Point) -> COLORREF {
 
 #[test]
 fn visible_tab_backing_follows_topmost_and_capture_protection_with_its_real_inline_controls() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let ui = app.chrome.ui.clone();
         let host = app.documents[0].window.0;
@@ -83,12 +83,12 @@ fn visible_tab_backing_follows_topmost_and_capture_protection_with_its_real_inli
             .into_iter()
             .all(|hwnd| !IsWindow(Some(hwnd)).as_bool()));
         assert!(ui.backings.borrow().is_empty());
-    }
+    });
 }
 
 #[test]
 fn moving_a_distant_pin_keeps_the_other_tab_backing_cached_and_closing_it_preserves_the_backing() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         app.add_window(false).unwrap();
         let other = app.documents[1].window.0;
@@ -135,11 +135,11 @@ fn moving_a_distant_pin_keeps_the_other_tab_backing_cached_and_closing_it_preser
         );
         drop(backing);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn tab_groups_paint_continuously_without_turning_row_gaps_into_input_or_repainting_when_idle() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let ui = &app.chrome.ui;
         let handles = ui.handles();
@@ -189,12 +189,12 @@ fn tab_groups_paint_continuously_without_turning_row_gaps_into_input_or_repainti
         );
         assert_eq!(ui.handles(), handles);
         app.shutdown();
-    }
+    });
 }
 
 #[test]
 fn cached_pin_move_includes_the_visible_tab_backing_before_the_next_refresh() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let ui = app.chrome.ui.clone();
         let doc = &app.documents[0];
@@ -235,11 +235,11 @@ fn cached_pin_move_includes_the_visible_tab_backing_before_the_next_refresh() {
         }
         SendMessageW(host, WM_CANCELMODE, None, None);
         app.shutdown();
-    }
+    });
 }
 #[test]
 fn backdrop_tracks_scroll_clip_and_excludes_the_image_even_when_it_is_transparent() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = app();
         let ui = &app.chrome.ui;
         let node = ui.node(0).unwrap();
@@ -307,5 +307,5 @@ fn backdrop_tracks_scroll_clip_and_excludes_the_image_even_when_it_is_transparen
             backing_color()
         );
         app.shutdown();
-    }
+    });
 }

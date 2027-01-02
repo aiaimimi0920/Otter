@@ -11,12 +11,14 @@ import tempfile
 MATRIX = "live_native_hooks::package_tests::cross_process_window_package_and_input_release"
 RECOVERY = ("live_recovery_client::runtime_tests::"
             "actual_parent_exit_releases_surviving_menu_layer_without_hiding_or_moving_it")
-HOST_CASES = (
-    "desktop::capture_region::tests::hidden_native_region_selects_synthetic_pixels_and_cancels_without_document",
-    "desktop::capture_region::release::element::tests::realtime_wheel_then_click_commits_the_displayed_level",
-    "desktop::application::chrome::tests::window_tests::pin_lifecycle::pin_annotation_history_and_close_return_to_warm_owners",
-    "desktop::live_relay_image::tests::loom_live_jpeg_v1_fixture_requires_negotiation_and_decodes_both_panels",
-)
+LIBRARY_CASES = {
+    "capture": (
+        "capture_region::tests::hidden_native_region_selects_synthetic_pixels_and_cancels_without_document",
+        "capture_region::release::element::tests::realtime_wheel_then_click_commits_the_displayed_level",
+    ),
+    "native": ("desktop::application::chrome::tests::window_tests::pin_lifecycle::pin_annotation_history_and_close_return_to_warm_owners",),
+    "relay": ("live_relay_image::tests::loom_live_jpeg_v1_fixture_requires_negotiation_and_decodes_both_panels",),
+}
 
 
 def run(exe, case, name, *, ignored=True):
@@ -36,8 +38,12 @@ def main():
     parser.add_argument("current_dll", type=Path)
     parser.add_argument("old_dll", type=Path)
     parser.add_argument("--old-sha256", required=True, help="digest of a reviewed earlier build")
-    parser.add_argument("--native-test", type=Path, help="also check capture, selector, editing and read-only decoding")
+    for owner in LIBRARY_CASES:
+        parser.add_argument(f"--{owner}-test", type=Path, help="provide all three library test binaries or none")
     args = parser.parse_args()
+    libraries = {owner: getattr(args, f"{owner}_test") for owner in LIBRARY_CASES}
+    if any(libraries.values()) and not all(libraries.values()):
+        parser.error("--capture-test, --native-test and --relay-test must be supplied together")
     if hashlib.sha256(args.old_dll.read_bytes()).hexdigest() != args.old_sha256.lower():
         parser.error("old DLL digest mismatch")
     with tempfile.TemporaryDirectory(prefix="otter-live-package-") as temp:
@@ -56,10 +62,11 @@ def main():
                 run(exe, case, RECOVERY)
             if args.native_test:
                 # Stage alongside the same DLL, not next to Cargo's matching build.
-                host = root / "host-test.exe"
-                shutil.copyfile(args.native_test, host)
-                for name in HOST_CASES:
-                    run(host, case, name, ignored=False)
+                for owner, source in libraries.items():
+                    staged = root / f"{owner}-test.exe"
+                    shutil.copyfile(source, staged)
+                    for name in LIBRARY_CASES[owner]:
+                        run(staged, case, name, ignored=False)
 
 
 if __name__ == "__main__":

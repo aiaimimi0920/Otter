@@ -1,4 +1,5 @@
 //! Actual collaboration receive/metadata read/Editor/original Checkpoint reopening; independent wire and original-source pixel oracles.
+use super::sync_fixture::cycle_at_wake as cycle;
 use super::*;
 use crate::{
     projection_edit::{self as edit, workspace::Role},

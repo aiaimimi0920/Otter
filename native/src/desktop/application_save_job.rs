@@ -284,6 +284,13 @@ impl Job {
             .as_ref()
             .is_some_and(|worker| worker.is_finished())
     }
+    #[cfg(all(test, any(not(feature = "scoped-tests"), feature = "test-live")))]
+    pub(in crate::desktop::application) fn test_wait_finished(&self) {
+        crate::desktop::loom_execution_tasks::reap_fixture::wait_finished(
+            self.worker.as_ref().unwrap(),
+        );
+        assert!(self.is_ready());
+    }
     pub fn deadline(&self) -> Option<std::time::Instant> {
         self.worker.as_ref()?;
         crate::desktop::loom_execution_signal::reap_deadline(&self.ready)

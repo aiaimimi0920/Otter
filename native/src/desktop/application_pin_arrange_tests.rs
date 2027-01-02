@@ -338,6 +338,28 @@ fn pin_context_menu_exposes_all_visible_pins_layout_and_global_pass_through_togg
 
 #[test]
 fn pin_arrange_palette_modal_executes_selected_and_all_scopes_while_owner_disabled() {
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::WM_ENTERIDLE;
+    // Only this owner thread can deliver the modal loop's first idle notification.
+    // No worker polling deadline can expire before DialogBox finishes creating its HWND.
+    thread_local! {
+        static READY: std::cell::Cell<Option<std::sync::mpsc::Sender<isize>>> = const { std::cell::Cell::new(None) };
+    }
+    unsafe extern "system" fn ready(
+        hwnd: HWND,
+        msg: u32,
+        wp: WPARAM,
+        lp: LPARAM,
+        _: usize,
+        _: usize,
+    ) -> LRESULT {
+        if msg == WM_ENTERIDLE && wp.0 == 0 && lp.0 != 0 {
+            if let Some(tx) = READY.take() {
+                let _ = tx.send(lp.0);
+            }
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
+    }
     crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let _apt = crate::desktop::Apartment::new().unwrap();
         let mut app = pins();
@@ -352,52 +374,47 @@ fn pin_arrange_palette_modal_executes_selected_and_all_scopes_while_owner_disabl
             app.chrome.select_for_test(app.documents[idx].window.0);
         }
         let anchor_id = app.documents[1].state.unit_id.clone();
-        let owner_raw = app.documents[1].window.0 .0 as isize;
+        let owner = app.documents[1].window.0;
+        let owner_raw = owner.0 as isize;
         let snapshot = menu::Snapshot::capture(&app, &anchor_id);
         assert_eq!(snapshot.selected_count(), 2);
         assert_eq!(snapshot.all_count(), 3);
-        let tid = windows::Win32::System::Threading::GetCurrentThreadId();
+        let (tx, rx) = std::sync::mpsc::channel();
+        SetWindowSubclass(owner, Some(ready), 1, 0).ok().unwrap();
+        READY.set(Some(tx));
         let worker = std::thread::spawn(move || {
-            unsafe extern "system" fn find(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
-                let slot = &mut *(lp.0 as *mut (isize, HWND));
-                if hwnd.0 as isize != slot.0 && IsWindowVisible(hwnd).as_bool() {
-                    let mut class = [0u16; 16];
-                    let len = GetClassNameW(hwnd, &mut class) as usize;
-                    if len == 6 && String::from_utf16_lossy(&class[..len]) == "#32770" {
-                        slot.1 = hwnd;
-                        return false.into();
-                    }
-                }
-                true.into()
-            }
-            let mut dialog = HWND::default();
-            for _ in 0..300 {
-                let mut state = (owner_raw, HWND::default());
-                let _ = EnumThreadWindows(tid, Some(find), LPARAM(&mut state as *mut _ as isize));
-                if !state.1.is_invalid() {
-                    dialog = state.1;
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            assert!(!dialog.is_invalid(), "pin arrange palette did not open");
+            let dialog = HWND(rx.recv().expect("pin arrange palette did not open") as _);
+            let mut class = [0u16; 16];
+            let len = GetClassNameW(dialog, &mut class) as usize;
+            let visible = IsWindowVisible(dialog).as_bool();
+            let disabled =
+                !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(HWND(owner_raw as _))
+                    .as_bool();
             // Default scope is Selected (2 pins): align Top (400 + 3 = 403).
             let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(403)), None);
             // Switch to All (301), set gap to 20, and run CompactX (400 + 8 = 408).
             let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(301)), None);
-            let _ = SetDlgItemTextW(dialog, 502, &HSTRING::from("20"));
+            let gap = SetDlgItemTextW(dialog, 502, &HSTRING::from("20"));
             let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(408)), None);
-            let _ = PostMessageW(
+            PostMessageW(
                 Some(dialog),
                 WM_COMMAND,
                 WPARAM(IDCANCEL.0 as usize),
                 LPARAM(0),
-            );
+            )
+            .unwrap();
+            // Always request close before asserting, so a failure cannot strand the modal loop.
+            assert_ne!(dialog.0 as isize, owner_raw);
+            assert_eq!(String::from_utf16_lossy(&class[..len]), "#32770");
+            assert!(visible && disabled);
+            gap.unwrap();
         });
-        assert!(snapshot
-            .execute(&mut app, &anchor_id, menu::OPEN_PALETTE)
-            .unwrap());
+        let opened = snapshot.execute(&mut app, &anchor_id, menu::OPEN_PALETTE);
+        READY.set(None);
+        let removed = RemoveWindowSubclass(owner, Some(ready), 1);
         worker.join().unwrap();
+        removed.unwrap();
+        assert!(opened.unwrap());
         let r1 = frame(app.documents[1].window.0).unwrap();
         let r2 = frame(app.documents[2].window.0).unwrap();
         let r3 = frame(third).unwrap();

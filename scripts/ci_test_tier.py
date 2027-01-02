@@ -92,7 +92,7 @@ DOMAIN_RULES = (
       "native/otter-relay-loom/src/ai_flow_", "native/otter-relay-loom/src/loom_image_"), "ai_flow_|loom_image"),
     (("native/src/projection_", "native/src/device_",
       "native/otter-relay-loom/src/projection_", "native/otter-relay-loom/src/device_",
-      "native/otter-session-store/src/projection_"), "projection_|device_"),
+      "native/otter-session-store/src/projection_", "native/otter-relay-ui/src/composition_projection_inbox"), "projection_|device_"),
     (("native/src/session_", "native/src/app_settings", "native/src/settings_",
       "native/otter-session-store/src/session_", "native/otter-session-store/src/app_settings",
       "native/otter-session-store/src/settings_", "native/otter-session-store/src/unit_node_settings",
@@ -136,7 +136,8 @@ DOMAIN_RULES = (
     # their host consumers too, not only the foundational crate tests.
     (("native/otter-core/src/structured_ocr_mathml", "native/otter-core/src/structured_ocr_latex",
       "native/otter-media/src/extension_visual_formulas", "native/otter-media/src/extension_visual_structured",
-      "native/src/surface_selection_ocr", "native/src/desktop/ocr_selection_formula",
+      "native/src/surface_selection_ocr", "native/otter-surface-engine/src/surface_selection_ocr",
+      "native/src/desktop/ocr_selection_formula",
       "native/src/desktop/clipboard_html", "native/src/desktop/ocr_selection_menu",
       "native/src/desktop/extension_ocr_selection", "native/src/desktop/extension_visual_input"),
      "ocr_selection|clipboard_html|extension_commands|extension_input|extension_visuals|extension_structured|"

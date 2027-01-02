@@ -59,8 +59,10 @@ certify performance or change the existing release and CI quality gates; continu
 use the documented release candidate path for formal package and runtime verification.
 
 The product CI uses a pinned Nextest runner (`profile = ci`) with process isolation: pure library,
-layout, codec and protocol cases run concurrently across runner cores, while desktop/window/clipboard/UIA
-cases serialize in `win32-serial`. Daily pushes, pull requests and ordinary releases run the `slim`
+layout, codec and protocol cases run concurrently across runner cores. Tests sharing the actual
+desktop, clipboard, UIA focus, Z-order or WARP capacity serialize in `win32-serial`. Reviewed hidden
+authorization fixtures use a separate three-slot group; see the [resource boundaries and timing probe](NATIVE_ITERATION.md#phase-5-nextest-resource-groups).
+Daily pushes, pull requests and ordinary releases run the `slim`
 test tier (all foundational workspace crates, `integration` startup contracts and diff-impacted host
 domains). Missing diffs, unknown paths, shared crates, build and CI inputs use `full`; desktop files
 select the desktop namespace rather than guessing Rust module names from filenames.

@@ -8,8 +8,8 @@ pub(super) unsafe fn prepared(app: &mut Application) -> Result<save_publish::Pre
         if let Some(value) = app.take_save_candidate()? {
             return Ok(value);
         }
+        app.save_job.as_ref().unwrap().1.test_wait_finished();
         assert!(Instant::now() < deadline, "Live save worker did not settle");
-        std::thread::sleep(Duration::from_millis(1));
     }
 }
 #[test]

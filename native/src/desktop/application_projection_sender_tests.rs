@@ -4,7 +4,9 @@ use crate::{
     desktop::{device_authorization_ui as ui, image::Image, workspace_profile::Profile, Apartment},
     device_authorization_config::Config,
     device_authorization_runtime::Task,
-    device_session_client::tests::{accept, fixture_with_pem, pairing::Files, reply, request},
+    device_session_client::tests::{
+        accept, pairing::Files, reply, request, resolved_localhost_fixture,
+    },
 };
 use rustls::{ServerConnection, StreamOwned};
 use std::{

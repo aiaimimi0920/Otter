@@ -248,6 +248,8 @@ pub(super) struct Application {
     live_freeze_job: Option<live::freeze::Pending>,
     remote_sessions: super::composition::relay::sessions::Sessions,
     surface_windows: super::surface_windows::Windows,
+    #[cfg(test)]
+    surface_journal_root: Option<std::path::PathBuf>,
     live_visibility: crate::live_visibility_owner::Owner,
     display_cache: std::cell::RefCell<Option<display::Cache>>,
     workspace: crate::workspace::Workspace,

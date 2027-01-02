@@ -104,7 +104,7 @@ fn pure_z_order_changes_keep_each_border_immediately_above_its_host() {
 
 #[test]
 fn opacity_changes_only_its_border_and_modes_keep_ports_independent() {
-    unsafe {
+    crate::desktop::workspace_window_fixture::with_private_input_desktop(|| unsafe {
         let mut app = visible_app();
         let ui = app.chrome.ui.clone();
         let first = border_handle(&ui, 0);
@@ -145,7 +145,7 @@ fn opacity_changes_only_its_border_and_modes_keep_ports_independent() {
         app.shutdown();
         assert!(!IsWindow(Some(first)).as_bool() && !IsWindow(Some(second)).as_bool());
         assert!(ui.borders.borrow().is_empty());
-    }
+    });
 }
 
 #[test]
